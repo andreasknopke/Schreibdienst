@@ -26,7 +26,7 @@ interface BausteinPaletteProps {
   /** Wird aufgerufen wenn ein Gruppen-Baustein als Kopie übernommen werden soll */
   onCopyTemplate?: (template: BausteinTemplate) => void;
   /** Wird aufgerufen wenn sich Templates durch Ordner-Operationen geändert haben */
-  onTemplatesChanged?: () => void;
+  onTemplatesChanged?: () => Promise<void>;
 }
 
 /** Extrahiert eine Gruppen-Überschrift, z. B. "CCT" aus "CCT – Standard" */
@@ -107,7 +107,7 @@ export default function BausteinPalette({
       body: JSON.stringify({ id, deleteTemplates }),
     });
     await loadFolders();
-    onTemplatesChanged?.();
+    await onTemplatesChanged?.();
   }, [apiFetch, loadFolders, onTemplatesChanged]);
 
   // Flache Ordner-Liste für PaletteRow-Verschieben
@@ -137,7 +137,7 @@ export default function BausteinPalette({
         body: JSON.stringify({ id: templateId, folderId }),
       });
       await loadFolders();
-      onTemplatesChanged?.();
+      await onTemplatesChanged?.();
     } catch { /* silent */ }
   }, [apiFetch, loadFolders, onTemplatesChanged]);
 

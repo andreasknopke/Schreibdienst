@@ -545,7 +545,9 @@ export default function TemplateSelectorPopover({
 
             {view === 'tree' ? (
             /* ── Ordner-Ansicht ── */
-            <div className="overflow-y-auto" style={{ maxHeight: '50vh' }}>
+            <div className="flex flex-col" style={{ maxHeight: 'calc(75vh - 120px)' }}>
+              {/* Ordner-Struktur: sticky am oberen Rand */}
+              <div className="sticky top-0 z-10 bg-white dark:bg-gray-900 overflow-y-auto border-b border-gray-100 dark:border-gray-800 shrink-0" style={{ maxHeight: '40%' }}>
               <div className="px-1 pb-1">
                 {/* Username als Root für persönliche Bausteine */}
                 <div
@@ -639,8 +641,10 @@ export default function TemplateSelectorPopover({
                   </div>
                 ))}
               </div>
+              </div>
 
-              {/* Templates im ausgewählten Ordner */}
+              {/* Bausteine im ausgewählten Ordner: scrollbar */}
+              <div className="overflow-y-auto flex-1">
               {selectedFolderId !== null ? (
                 <div className="divide-y divide-gray-100 dark:divide-gray-800 border-t border-gray-100 dark:border-gray-800">
                   {folderFilteredTemplates === null && folderFilteredComplex === null ? (
@@ -669,6 +673,7 @@ export default function TemplateSelectorPopover({
                   )}
                 </div>
               ) : null}
+              </div>
             </div>
           ) : (
             /* ── Listen-Ansicht ── */

@@ -891,9 +891,11 @@ export default function TemplateSelectorPopover({
                       }`}
                     >
                       <span className="flex gap-0.5">
-                        {set.colors.map((c, i) => (
-                          <span key={i} className={`w-3 h-3 rounded-full ${c.split(' ')[0]}`} />
-                        ))}
+                        {set.colors.map((c, i) => {
+                          // Swatch: bg-*-50 durch bg-*-400 ersetzen für sichtbare Farbtupfer
+                          const bg = c.split(' ')[0].replace(/-50\b/, '-400');
+                          return <span key={i} className={`w-3 h-3 rounded-sm ${bg} ring-1 ring-black/10 dark:ring-white/20`} />;
+                        })}
                       </span>
                       <span className="truncate">{set.name}</span>
                     </button>
@@ -918,9 +920,9 @@ export default function TemplateSelectorPopover({
                     }`}
                   >
                     <span className="flex gap-0.5">
-                      <span className="w-3 h-3 rounded-full bg-pink-50 dark:bg-pink-900/30" />
-                      <span className="w-3 h-3 rounded-full bg-sky-50 dark:bg-sky-900/30" />
-                      <span className="w-3 h-3 rounded-full bg-emerald-50 dark:bg-emerald-900/30" />
+                      <span className="w-3 h-3 rounded-sm bg-pink-400 ring-1 ring-black/10 dark:ring-white/20" />
+                      <span className="w-3 h-3 rounded-sm bg-sky-400 ring-1 ring-black/10 dark:ring-white/20" />
+                      <span className="w-3 h-3 rounded-sm bg-emerald-400 ring-1 ring-black/10 dark:ring-white/20" />
                     </span>
                     <span>Benutzerdefiniert</span>
                   </button>

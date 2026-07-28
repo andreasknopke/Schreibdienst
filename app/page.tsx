@@ -6538,6 +6538,7 @@ export default function HomePage() {
                       await fetchTemplates();
                     } catch { /* silent */ }
                   }}
+                  onTemplatesChanged={fetchTemplates}
                 />
               </div>
             </div>
@@ -7505,6 +7506,7 @@ export default function HomePage() {
               username={username || undefined}
               defaultView={complexTemplateFilterIds ? 'list' : 'tree'}
               preserveOrder={!!complexTemplateFilterIds}
+              onTemplatesChanged={fetchTemplates}
             />
           </div>
         </div>

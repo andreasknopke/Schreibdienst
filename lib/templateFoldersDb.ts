@@ -225,19 +225,68 @@ export async function moveTemplateToFolder(
 }
 
 /**
- * Löscht einen Ordner (und alle Unterordner via CASCADE).
+ * Löscht einen Ordner (und alle Unterordner).
+ * @param deleteTemplates true = Bausteine mitlöschen, false = in "Ohne Ordner" verschieben, undefined = nur zählen (Vorschau)
  */
 export async function deleteFolder(
   request: NextRequest,
   folderId: number,
-): Promise<{ success: boolean; error?: string }> {
+  deleteTemplates?: boolean,
+): Promise<{ success: boolean; error?: string; templateCount?: { personal: number; group: number } }> {
   await ensureTemplateFoldersTable(request);
   const db = await getPoolForRequest(request);
 
-  // Templates in diesem Ordner auf NULL setzen
-  await db.execute('UPDATE templates SET folder_id = NULL WHERE folder_id = ?', [folderId]);
-  await db.execute('UPDATE template_group_entries SET folder_id = NULL WHERE folder_id = ?', [folderId]);
+  // Alle Unterordner-IDs sammeln
+  const allIds = new Set<number>([folderId]);
+  let found = true;
+  while (found) {
+    found = false;
+    const [rows] = await db.execute<any[]>(
+      'SELECT id FROM template_folders WHERE parent_id IN (' + Array.from(allIds).map(() => '?').join(',') + ')',
+      Array.from(allIds),
+    );
+    for (const row of rows as any[]) {
+      if (!allIds.has(row.id)) {
+        allIds.add(row.id);
+        found = true;
+      }
+    }
+  }
 
-  await db.execute('DELETE FROM template_folders WHERE id = ?', [folderId]);
-  return { success: true };
+  const ids = Array.from(allIds);
+  const placeholders = ids.map(() => '?').join(',');
+
+  // Bausteine zählen
+  const [personal] = await db.execute<any[]>(
+    `SELECT COUNT(*) as count FROM templates WHERE folder_id IN (${placeholders})`,
+    ids,
+  );
+  const [group] = await db.execute<any[]>(
+    `SELECT COUNT(*) as count FROM template_group_entries WHERE folder_id IN (${placeholders})`,
+    ids,
+  );
+  const templateCount = {
+    personal: Number((personal as any[])[0]?.count || 0),
+    group: Number((group as any[])[0]?.count || 0),
+  };
+
+  // Nur Vorschau (noch nicht löschen)
+  if (deleteTemplates === undefined) {
+    return { success: true, templateCount };
+  }
+
+  if (deleteTemplates) {
+    // Bausteine in allen Ordnern löschen
+    await db.execute(`DELETE FROM templates WHERE folder_id IN (${placeholders})`, ids);
+    await db.execute(`DELETE FROM template_group_entries WHERE folder_id IN (${placeholders})`, ids);
+  } else {
+    // Bausteine in "Ohne Ordner" verschieben
+    await db.execute(`UPDATE templates SET folder_id = NULL WHERE folder_id IN (${placeholders})`, ids);
+    await db.execute(`UPDATE template_group_entries SET folder_id = NULL WHERE folder_id IN (${placeholders})`, ids);
+  }
+
+  // Alle Ordner (inkl. Unterordner) löschen
+  await db.execute(`DELETE FROM template_folders WHERE id IN (${placeholders})`, ids);
+
+  return { success: true, templateCount };
 }

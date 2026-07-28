@@ -3,9 +3,9 @@
 import { type ReactNode } from 'react';
 
 const OPT_STYLES = [
-  'bg-green-100 dark:bg-green-900/40 text-green-800 dark:text-green-200',
-  'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200',
-  'bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-200',
+  'bg-blue-50 dark:bg-blue-900/30 text-blue-800 dark:text-blue-200',
+  'bg-purple-50 dark:bg-purple-900/30 text-purple-800 dark:text-purple-200',
+  'bg-teal-50 dark:bg-teal-900/30 text-teal-800 dark:text-teal-200',
 ];
 
 /**

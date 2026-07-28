@@ -603,7 +603,7 @@ function splitBracketOptions(
 
 /**
  * Hebt Optionen in [eckigen Klammern] mehrfarbig hervor:
- *   [gut/schlecht/mittel] → grün / gelb / rot
+ *   [Option A/Option B/Option C] → blau / lila / petrol
  * Nutzt die CSS Custom Highlight API – keine DOM-Manipulation.
  * Singleton: alle Editor-Instanzen teilen sich die Highlight-Objekte.
  */

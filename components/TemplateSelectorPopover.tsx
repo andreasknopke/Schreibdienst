@@ -109,6 +109,7 @@ export default function TemplateSelectorPopover({
   const [showColorMenu, setShowColorMenu] = useState(false);
   const [activeColorSet, setActiveColorSet] = useState(() => getActiveBracketSetId());
   const [customHexColors, setCustomHexColors] = useState<[string, string, string]>(() => getCustomBracketHexColors());
+  const [customExpanded, setCustomExpanded] = useState(false);
 
   // Schliessen bei Klick ausserhalb
   useEffect(() => {
@@ -852,7 +853,7 @@ export default function TemplateSelectorPopover({
             <div className="relative inline-block">
               <button
                 ref={colorMenuBtnRef}
-                onClick={() => setShowColorMenu((prev) => !prev)}
+                onClick={() => { setShowColorMenu((prev) => !prev); setCustomExpanded(false); }}
                 className={`text-[11px] p-1.5 rounded-md transition-colors ${
                   showColorMenu
                     ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
@@ -918,55 +919,73 @@ export default function TemplateSelectorPopover({
                     </button>
                   ))}
                   <div className="border-t border-gray-100 dark:border-gray-700 my-1" />
-                  {/* ── Benutzerdefiniert – Color Picker ── */}
-                  <div className="px-1 pt-1 pb-0.5">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[10px] uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                        Benutzerdefiniert
+                  {/* ── Benutzerdefiniert – einklappbar ── */}
+                  <div className="flex flex-col gap-0.5">
+                    <button
+                      onClick={() => setCustomExpanded((prev) => !prev)}
+                      className={`w-full text-left px-2 py-1.5 text-xs rounded flex items-center gap-2 transition-colors ${
+                        activeColorSet === 'custom' && !customExpanded
+                          ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
+                          : 'hover:bg-gray-100 dark:hover:bg-gray-700'
+                      }`}
+                    >
+                      <span className="flex gap-0.5">
+                        {customHexColors.map((hex, i) => (
+                          <span
+                            key={i}
+                            className="w-3 h-3 rounded-sm ring-1 ring-black/10 dark:ring-white/20"
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
                       </span>
+                      <span className="truncate">Benutzerdefiniert</span>
                       {activeColorSet === 'custom' && (
-                        <span className="text-[10px] text-blue-500 font-medium">Aktiv</span>
+                        <span className="text-[10px] text-blue-500 font-medium ml-1">Aktiv</span>
                       )}
-                    </div>
-                    {[0, 1, 2].map((idx) => (
-                      <label
-                        key={idx}
-                        className="flex items-center gap-2 px-1 py-1 rounded hover:bg-gray-50 dark:hover:bg-gray-800/60 cursor-pointer transition-colors"
-                      >
-                        <span className="text-[10px] text-gray-400 w-12 shrink-0">Ebene {idx + 1}</span>
-                        <input
-                          type="color"
-                          value={customHexColors[idx]}
-                          onChange={(e) => {
-                            const next = [...customHexColors] as [string, string, string];
-                            next[idx] = e.target.value;
-                            setCustomHexColors(next);
-                            setCustomBracketHexColors(next);
+                      <span className="text-[10px] opacity-40 ml-auto transition-transform duration-200" style={{ transform: customExpanded ? 'rotate(180deg)' : 'none' }}>▼</span>
+                    </button>
+                    {customExpanded && (
+                      <div className="pl-2 pr-1 pb-1 flex flex-col gap-0.5">
+                        {[0, 1, 2].map((idx) => (
+                          <label
+                            key={idx}
+                            className="flex items-center gap-2 px-2 py-1 rounded hover:bg-gray-50 dark:hover:bg-gray-800/60 cursor-pointer transition-colors"
+                          >
+                            <span className="text-[10px] text-gray-400 w-12 shrink-0">Ebene {idx + 1}</span>
+                            <input
+                              type="color"
+                              value={customHexColors[idx]}
+                              onChange={(e) => {
+                                const next = [...customHexColors] as [string, string, string];
+                                next[idx] = e.target.value;
+                                setCustomHexColors(next);
+                                setCustomBracketHexColors(next);
+                                setActiveColorSet('custom');
+                              }}
+                              className="w-6 h-6 p-0 border border-gray-300 dark:border-gray-600 rounded cursor-pointer bg-transparent"
+                            />
+                            <span
+                              className="w-4 h-4 rounded-sm ring-1 ring-black/10 dark:ring-white/20 shrink-0"
+                              style={{ backgroundColor: customHexColors[idx] }}
+                            />
+                            <span className="text-[10px] text-gray-500 dark:text-gray-400 font-mono">
+                              {customHexColors[idx]}
+                            </span>
+                          </label>
+                        ))}
+                        <button
+                          onClick={() => {
+                            const defaults: [string, string, string] = ['#3b82f6', '#a855f7', '#14b8a6'];
+                            setCustomHexColors(defaults);
+                            setCustomBracketHexColors(defaults);
                             setActiveColorSet('custom');
                           }}
-                          className="w-6 h-6 p-0 border border-gray-300 dark:border-gray-600 rounded cursor-pointer bg-transparent"
-                        />
-                        <span
-                          className="w-4 h-4 rounded-sm ring-1 ring-black/10 dark:ring-white/20 shrink-0"
-                          style={{ backgroundColor: customHexColors[idx] }}
-                        />
-                        <span className="text-[10px] text-gray-500 dark:text-gray-400 font-mono">
-                          {customHexColors[idx]}
-                        </span>
-                      </label>
-                    ))}
-                    {/* Reset-Button */}
-                    <button
-                      onClick={() => {
-                        const defaults: [string, string, string] = ['#3b82f6', '#a855f7', '#14b8a6'];
-                        setCustomHexColors(defaults);
-                        setCustomBracketHexColors(defaults);
-                        setActiveColorSet('custom');
-                      }}
-                      className="w-full text-left px-2 py-1 mt-0.5 text-[10px] text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-                    >
-                      ↺ Auf Standard zurücksetzen
-                    </button>
+                          className="w-full text-left px-2 py-1 mt-0.5 text-[10px] text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                        >
+                          ↺ Auf Standard zurücksetzen
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

@@ -159,16 +159,8 @@ export default function ComplexTemplateManager({
           groupName: g.groupName,
           folders: buildFolderTree(g.folders || []),
         })));
-        // Alle Ordner aufgeklappt starten lassen
-        const allIds = new Set<number>();
-        const collect = (nodes: FolderNode[]) => {
-          for (const n of nodes) { allIds.add(n.id); collect(n.children); }
-        };
-        collect(buildFolderTree(data.tree.personal || []));
-        for (const g of (data.tree.groups || [])) {
-          collect(buildFolderTree(g.folders || []));
-        }
-        setExpandedFolders(allIds);
+        // Alle Ordner anfänglich zugeklappt
+        setExpandedFolders(new Set());
       }
     } catch { /* silent */ }
   }, [apiFetch]);
@@ -480,7 +472,16 @@ export default function ComplexTemplateManager({
                   Verfügbare Bausteine (anklicken zum Hinzufügen) — nach Ordnern gruppiert
                 </label>
                 <div className="max-h-48 overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-lg divide-y divide-gray-100 dark:divide-gray-800">
-                  {/* Ohne Ordner */}
+                  {/* Persönliche Ordner (immer zuerst) */}
+                  {renderFolderTemplates(personalFolders, 0)}
+                  {/* Gruppen-Ordner */}
+                  {groupFolders.map((gf) => (
+                    <div key={gf.groupId}>
+                      <div className="sticky top-0 px-2 py-0.5 text-[10px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider bg-gray-50 dark:bg-gray-800/50">🏢 {gf.groupName}</div>
+                      {renderFolderTemplates(gf.folders, 0)}
+                    </div>
+                  ))}
+                  {/* Ohne Ordner (immer zuletzt) */}
                   {filteredTemplates.filter((t) => !selectedIds.includes(t.id) && (t.folderId === undefined || t.folderId === null)).length > 0 && (
                     <div>
                       <div className="sticky top-0 px-2 py-0.5 text-[10px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider bg-gray-50 dark:bg-gray-800/50">
@@ -496,15 +497,6 @@ export default function ComplexTemplateManager({
                         ))}
                     </div>
                   )}
-                  {/* Persönliche Ordner */}
-                  {renderFolderTemplates(personalFolders, 0)}
-                  {/* Gruppen-Ordner */}
-                  {groupFolders.map((gf) => (
-                    <div key={gf.groupId}>
-                      <div className="sticky top-0 px-2 py-0.5 text-[10px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider bg-gray-50 dark:bg-gray-800/50">🏢 {gf.groupName}</div>
-                      {renderFolderTemplates(gf.folders, 0)}
-                    </div>
-                  ))}
                   {filteredTemplates.filter((t) => !selectedIds.includes(t.id)).length === 0 && (
                     <div className="px-3 py-4 text-xs text-gray-400 text-center">Alle Bausteine bereits ausgewählt.</div>
                   )}

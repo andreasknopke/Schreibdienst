@@ -456,6 +456,7 @@ function EnterKeyPlugin() {
 
 // ─── Bracket Highlight (mehrere Editoren via Shared-Highlight-Singleton) ───
 // Farben: erste Option grün, zweite gelb/amber, dritte+ rot
+// Unterstützt rekursive Verschachtelung: [A/B mit [B1/B2]/C]
 
 const BRACKET_OPT_COUNT = 3;
 const BRACKET_OPT_NAMES = ['bracket-opt-0', 'bracket-opt-1', 'bracket-opt-2'];
@@ -503,8 +504,63 @@ function scheduleBracketRebuild() {
 }
 
 /**
+ * Findet den zu einer öffnenden Klammer an Position `start` gehörigen
+ * ausbalancierten Schließer. Gibt den Index NACH der schließenden Klammer
+ * zurück, oder -1 wenn nicht gefunden.
+ */
+function findBalancedClose(text: string, start: number): number {
+  let depth = 1;
+  let i = start + 1;
+  while (i < text.length && depth > 0) {
+    if (text[i] === '[') depth++;
+    else if (text[i] === ']') depth--;
+    i++;
+  }
+  return depth === 0 ? i : -1;
+}
+
+/**
+ * Teilt `inner` (Inhalt einer Klammer ohne die äußeren `[ ]`) an `/`,
+ * wobei verschachtelte Klammern ignoriert werden.
+ * Gibt ein Array von Optionen mit ihren Start-Offsets innerhalb von `inner` zurück.
+ */
+function splitBracketOptions(
+  inner: string,
+): Array<{ text: string; start: number }> {
+  const result: Array<{ text: string; start: number }> = [];
+  let current = '';
+  let currentStart = 0;
+  let depth = 0;
+
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (ch === '[') {
+      depth++;
+      current += ch;
+    } else if (ch === ']') {
+      depth--;
+      current += ch;
+    } else if (ch === '/' && depth === 0) {
+      const trimmed = current.trim();
+      if (trimmed) {
+        result.push({ text: trimmed, start: currentStart + current.length - current.trimStart().length });
+      }
+      current = '';
+      currentStart = i + 1;
+    } else {
+      current += ch;
+    }
+  }
+  const trimmed = current.trim();
+  if (trimmed) {
+    result.push({ text: trimmed, start: currentStart + current.length - current.trimStart().length });
+  }
+  return result;
+}
+
+/**
  * Hebt Optionen in [eckigen Klammern] mehrfarbig hervor:
- *   [gut/schlecht/mittel] → grün / rot / gelb
+ *   [gut/schlecht/mittel] → grün / gelb / rot
  * Nutzt die CSS Custom Highlight API – keine DOM-Manipulation.
  * Singleton: alle Editor-Instanzen teilen sich die Highlight-Objekte.
  */
@@ -523,6 +579,43 @@ function BracketHighlightPlugin() {
     };
     bracketEntries.set(entryId, entry);
 
+    function processNode(node: Text): void {
+      const text = node.textContent || '';
+      let i = 0;
+      while (i < text.length) {
+        const openIdx = text.indexOf('[', i);
+        if (openIdx === -1) break;
+
+        const closeIdx = findBalancedClose(text, openIdx);
+        if (closeIdx === -1) {
+          i = openIdx + 1;
+          continue;
+        }
+
+        const innerStart = openIdx + 1;
+        const inner = text.slice(innerStart, closeIdx - 1);
+        const options = splitBracketOptions(inner);
+
+        for (let optIdx = 0; optIdx < options.length; optIdx++) {
+          const { text: optText, start } = options[optIdx];
+          const optStart = openIdx + 1 + start;
+          const optEnd = optStart + optText.length;
+          const highlightIdx = optIdx % BRACKET_OPT_COUNT;
+
+          try {
+            const range = new Range();
+            range.setStart(node, optStart);
+            range.setEnd(node, optEnd);
+            entry.ranges[highlightIdx].push(range);
+          } catch {
+            // Range ungültig
+          }
+        }
+
+        i = closeIdx;
+      }
+    }
+
     const update = () => {
       for (const arr of entry.ranges) arr.length = 0;
       const root = editor.getRootElement();
@@ -534,38 +627,7 @@ function BracketHighlightPlugin() {
       const treeWalker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       let node: Text | null;
       while ((node = treeWalker.nextNode() as Text | null)) {
-        const text = node.textContent || '';
-        const bracketRegex = /\[([^\]]*)\]/g;
-        let match;
-        while ((match = bracketRegex.exec(text)) !== null) {
-          const fullStart = match.index;
-          const inner = match[1]; // Inhalt zwischen [ und ]
-
-          // Roh-Segmente (mit Leerzeichen) für Positionen, getrimmt für Highlight
-          const rawOptions = inner.split('/');
-          let posInBracket = 1; // nach öffnender Klammer
-          for (let optIdx = 0; optIdx < rawOptions.length; optIdx++) {
-            const raw = rawOptions[optIdx];
-            const trimmed = raw.trim();
-            if (!trimmed) {
-              posInBracket += raw.length + 1;
-              continue;
-            }
-            const leadingSpaces = raw.length - raw.trimStart().length;
-            const optStart = fullStart + posInBracket + leadingSpaces;
-            const optEnd = optStart + trimmed.length;
-            const highlightIdx = optIdx % BRACKET_OPT_COUNT;
-            try {
-              const range = new Range();
-              range.setStart(node, optStart);
-              range.setEnd(node, optEnd);
-              entry.ranges[highlightIdx].push(range);
-            } catch {
-              // Range ungültig
-            }
-            posInBracket += raw.length + 1; // +1 für /
-          }
-        }
+        processNode(node);
       }
 
       entry.dirty = true;

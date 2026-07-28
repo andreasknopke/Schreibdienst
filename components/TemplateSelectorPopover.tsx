@@ -47,7 +47,7 @@ interface TemplateSelectorPopoverProps {
   apiFetch?: (url: string, options?: RequestInit) => Promise<Response>;
   username?: string;
   /** Wird aufgerufen wenn sich Templates durch Ordner-Operationen geändert haben */
-  onTemplatesChanged?: () => void;
+  onTemplatesChanged?: () => Promise<void>;
 }
 
 /**
@@ -289,7 +289,7 @@ export default function TemplateSelectorPopover({
       body: JSON.stringify({ id, deleteTemplates }),
     });
     await loadFolders();
-    onTemplatesChanged?.();
+    await onTemplatesChanged?.();
   }, [apiFetch, loadFolders, onTemplatesChanged]);
 
   const handleDropOnFolder = useCallback(async (folderId: number, templateId: number, scope: string) => {
@@ -313,10 +313,10 @@ export default function TemplateSelectorPopover({
           setFolderIdOverrides((prev) => ({ ...prev, [templateId]: targetFolderId }));
         }
         await loadFolders();
-        onTemplatesChanged?.();
+        await onTemplatesChanged?.();
       }
     } catch { /* silent */ }
-  }, [apiFetch, loadFolders]);
+  }, [apiFetch, loadFolders, onTemplatesChanged]);
 
   // Nach Ordner gefilterte Templates
   const folderFilteredTemplates = useMemo(() => {

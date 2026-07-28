@@ -34,35 +34,50 @@ html, body, #__next {
 }
 
 /* Bracket-Highlight in Lexical-Editoren (via CSS Custom Highlight API)
-   Farben: neutral (Grau-Töne mit dezenten Akzenten), damit keine
-   positive/negative Emotion (grün/gelb/rot) assoziiert wird. */
+   Farben werden über CSS-Variablen gesteuert, damit der User sie im
+   Baustein-Dropdown ändern kann. */
 
-/* Option 0 – Akzent: Blau */
+:root {
+  --bracket-opt-0-bg: #eff6ff;
+  --bracket-opt-0-text: #1e40af;
+  --bracket-opt-1-bg: #faf5ff;
+  --bracket-opt-1-text: #6b21a8;
+  --bracket-opt-2-bg: #f0fdfa;
+  --bracket-opt-2-text: #0f766e;
+  --bracket-opt-0-bg-dark: rgba(59, 130, 246, 0.25);
+  --bracket-opt-0-text-dark: #bfdbfe;
+  --bracket-opt-1-bg-dark: rgba(168, 85, 247, 0.25);
+  --bracket-opt-1-text-dark: #e9d5ff;
+  --bracket-opt-2-bg-dark: rgba(20, 184, 166, 0.25);
+  --bracket-opt-2-text-dark: #99f6e4;
+}
+
+/* Option 0 */
 ::highlight(bracket-opt-0) {
-  background-color: #eff6ff;
-  color: #1e40af;
+  background-color: var(--bracket-opt-0-bg);
+  color: var(--bracket-opt-0-text);
 }
 .dark ::highlight(bracket-opt-0) {
-  background-color: rgba(59, 130, 246, 0.25);
-  color: #bfdbfe;
+  background-color: var(--bracket-opt-0-bg-dark);
+  color: var(--bracket-opt-0-text-dark);
 }
-/* Option 1 – Akzent: Lila */
+/* Option 1 */
 ::highlight(bracket-opt-1) {
-  background-color: #faf5ff;
-  color: #6b21a8;
+  background-color: var(--bracket-opt-1-bg);
+  color: var(--bracket-opt-1-text);
 }
 .dark ::highlight(bracket-opt-1) {
-  background-color: rgba(168, 85, 247, 0.25);
-  color: #e9d5ff;
+  background-color: var(--bracket-opt-1-bg-dark);
+  color: var(--bracket-opt-1-text-dark);
 }
-/* Option 2 – Akzent: Petrol/Teal */
+/* Option 2 */
 ::highlight(bracket-opt-2) {
-  background-color: #f0fdfa;
-  color: #0f766e;
+  background-color: var(--bracket-opt-2-bg);
+  color: var(--bracket-opt-2-text);
 }
 .dark ::highlight(bracket-opt-2) {
-  background-color: rgba(20, 184, 166, 0.25);
-  color: #99f6e4;
+  background-color: var(--bracket-opt-2-bg-dark);
+  color: var(--bracket-opt-2-text-dark);
 }
 
 /* Verschachtelte Klammern: neutraler Hintergrund, damit der User sie als

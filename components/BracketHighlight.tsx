@@ -1,26 +1,30 @@
 "use client";
 
-import { type ReactNode } from 'react';
-
-const OPT_STYLES = [
-  'bg-blue-50 dark:bg-blue-900/30 text-blue-800 dark:text-blue-200',
-  'bg-purple-50 dark:bg-purple-900/30 text-purple-800 dark:text-purple-200',
-  'bg-teal-50 dark:bg-teal-900/30 text-teal-800 dark:text-teal-200',
-];
+import { useState, useEffect, type ReactNode } from 'react';
+import { getActiveBracketColors } from '@/lib/bracketColors';
 
 /**
  * Zeigt Text an und hebt Inhalte in [eckigen Klammern] mehrfarbig hervor.
  * Unterstützt rekursive Verschachtelung: [A/B mit [B1/B2]/C]
  *
  * Farbvergabe pro Option:
- *   - Ebene 0:   [0]=grün, [1]=gelb, [2]=rot
- *   - Verschachtelt: Optionen starten immer bei [0]=grün,
+ *   - Ebene 0:   [0], [1], [2] aus dem gewählten Farbset
+ *   - Verschachtelt: Optionen starten immer bei [0],
  *     innere Klammern bekommen einen Rahmen, damit sie als
  *     separate Entscheidungsebene erkennbar sind.
  */
 export default function BracketHighlight({ text, className = '' }: { text: string; className?: string }) {
+  const [styles, setStyles] = useState<[string, string, string]>(() => getActiveBracketColors());
+
+  useEffect(() => {
+    setStyles(getActiveBracketColors());
+    const handler = () => setStyles(getActiveBracketColors());
+    window.addEventListener('bracketcolorschange', handler);
+    return () => window.removeEventListener('bracketcolorschange', handler);
+  }, []);
+
   if (!text) return null;
-  return <span className={className}>{parseAndRender(text)}</span>;
+  return <span className={className}>{parseAndRender(text, 0, styles)}</span>;
 }
 
 /**
@@ -29,7 +33,7 @@ export default function BracketHighlight({ text, className = '' }: { text: strin
  * Bracket-Inhalte werden an splitAndRenderOptions übergeben.
  * `depth` = 0 für oberste Ebene, wird für Rahmen-Stil genutzt.
  */
-function parseAndRender(input: string, depth = 0): ReactNode[] {
+function parseAndRender(input: string, depth = 0, styles: [string, string, string]): ReactNode[] {
   const segments: ReactNode[] = [];
   let i = 0;
 
@@ -56,7 +60,7 @@ function parseAndRender(input: string, depth = 0): ReactNode[] {
       segments.push(
         <span key={`b-${start}-${depth}`} className={bracketClass}>
           <span className="opacity-40">[</span>
-          {splitAndRenderOptions(inner, depth + 1)}
+          {splitAndRenderOptions(inner, depth + 1, styles)}
           <span className="opacity-40">]</span>
         </span>,
       );
@@ -76,34 +80,34 @@ function parseAndRender(input: string, depth = 0): ReactNode[] {
  * verschachtelter Klammern) und färbt jede Option ein.
  * Optionen mit verschachtelten Klammern werden rekursiv aufgerufen.
  */
-function splitAndRenderOptions(inner: string, depth: number): ReactNode[] {
+function splitAndRenderOptions(inner: string, depth: number, styles: [string, string, string]): ReactNode[] {
   const options = splitOptions(inner);
   return options.map((opt, idx) => (
     <span key={idx}>
       {idx > 0 && <span className="opacity-30 mx-px">/</span>}
-      {renderOption(opt, idx, depth)}
+      {renderOption(opt, idx, depth, styles)}
     </span>
   ));
 }
 
 /**
  * Eine einzelne Option wird in ihrer eigenen Farbe gezeichnet:
- *   Farbe = OPT_STYLES[optIdx % 3]   (immer base: 0=grün, 1=gelb, 2=rot)
+ *   Farbe = styles[optIdx % 3]   (immer base: 0, 1, 2)
  * Enthält die Option selbst Klammern, wird der innere Text
  * rekursiv über parseAndRender verarbeitet – die Farbschicht
  * bleibt die der Eltern-Option.
  */
-function renderOption(opt: string, optIdx: number, depth: number): ReactNode {
+function renderOption(opt: string, optIdx: number, depth: number, styles: [string, string, string]): ReactNode {
   const hasBrackets = /\[[^\]]*\]/.test(opt);
   if (!hasBrackets) {
-    return <span className={OPT_STYLES[optIdx % 3]}>{opt}</span>;
+    return <span className={styles[optIdx % 3]}>{opt}</span>;
   }
 
   // Option mit inneren Klammern → parseAndRender macht innere Segmente,
   // das äußere span trägt die Farbe dieser Option.
   return (
-    <span className={OPT_STYLES[optIdx % 3]}>
-      {parseAndRender(opt, depth)}
+    <span className={styles[optIdx % 3]}>
+      {parseAndRender(opt, depth, styles)}
     </span>
   );
 }

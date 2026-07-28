@@ -2,6 +2,13 @@
 
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import FolderExplorer, { type FolderNode } from './FolderExplorer';
+import {
+  BRACKET_COLOR_SETS,
+  getActiveBracketSetId,
+  setActiveBracketSetId,
+  setCustomBracketColors,
+  type BracketColorSet,
+} from '@/lib/bracketColors';
 
 interface Template {
   id: number;
@@ -98,6 +105,8 @@ export default function TemplateSelectorPopover({
   const [folderIdOverrides, setFolderIdOverrides] = useState<Record<number, number | null | undefined>>({});
   const [complexFolderIdOverrides, setComplexFolderIdOverrides] = useState<Record<number, number | null | undefined>>({});
   const [showNewMenu, setShowNewMenu] = useState(false);
+  const [showColorMenu, setShowColorMenu] = useState(false);
+  const [activeColorSet, setActiveColorSet] = useState(() => getActiveBracketSetId());
 
   // Schliessen bei Klick ausserhalb
   useEffect(() => {
@@ -230,6 +239,8 @@ export default function TemplateSelectorPopover({
   // Neu-Menü schliessen bei Klick ausserhalb
   const newMenuRef = useRef<HTMLDivElement>(null);
   const newMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const colorMenuRef = useRef<HTMLDivElement>(null);
+  const colorMenuBtnRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!showNewMenu) return;
     const handler = (e: MouseEvent) => {
@@ -244,6 +255,29 @@ export default function TemplateSelectorPopover({
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, [showNewMenu]);
+
+  // Farb-Menü schliessen bei Klick ausserhalb
+  useEffect(() => {
+    if (!showColorMenu) return;
+    const handler = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        colorMenuBtnRef.current && !colorMenuBtnRef.current.contains(target) &&
+        colorMenuRef.current && !colorMenuRef.current.contains(target)
+      ) {
+        setShowColorMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [showColorMenu]);
+
+  // Aktives Farbset synchronisieren, falls es woanders geändert wird
+  useEffect(() => {
+    const handler = () => setActiveColorSet(getActiveBracketSetId());
+    window.addEventListener('bracketcolorschange', handler);
+    return () => window.removeEventListener('bracketcolorschange', handler);
+  }, []);
 
   // ── Ordner-Struktur ──
   const loadFolders = useCallback(async () => {
@@ -755,8 +789,8 @@ export default function TemplateSelectorPopover({
 
           </div>
 
-          {/* Action-Footer – nur noch ➕ Neu */}
-          <div className="border-t border-gray-100 dark:border-gray-800 px-1.5 py-1.5 bg-gray-50/80 dark:bg-gray-800/40 shrink-0">
+          {/* Action-Footer – Neu + Farben */}
+          <div className="border-t border-gray-100 dark:border-gray-800 px-1.5 py-1.5 bg-gray-50/80 dark:bg-gray-800/40 shrink-0 flex items-center justify-between">
             <div className="relative inline-block">
               <button
                 ref={newMenuBtnRef}
@@ -806,6 +840,90 @@ export default function TemplateSelectorPopover({
                       <span>Baustein automatisch erzeugen</span>
                     </button>
                   )}
+                </div>
+              )}
+            </div>
+
+            <div className="relative inline-block">
+              <button
+                ref={colorMenuBtnRef}
+                onClick={() => setShowColorMenu((prev) => !prev)}
+                className={`text-[11px] p-1.5 rounded-md transition-colors ${
+                  showColorMenu
+                    ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
+                    : 'text-gray-500 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-700'
+                }`}
+                title="Farben für Klammer-Einfärbung"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z"/>
+                  <path d="M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"/>
+                  <path d="M12 2v2"/>
+                  <path d="M12 20v2"/>
+                  <path d="m4.93 4.93 1.41 1.41"/>
+                  <path d="m17.66 17.66 1.41 1.41"/>
+                  <path d="M2 12h2"/>
+                  <path d="M20 12h2"/>
+                  <path d="m6.34 17.66-1.41 1.41"/>
+                  <path d="m19.07 4.93-1.41 1.41"/>
+                </svg>
+              </button>
+              {showColorMenu && (
+                <div
+                  ref={colorMenuRef}
+                  className="absolute bottom-full right-0 mb-1 z-20 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl p-2 flex flex-col gap-1 min-w-[180px]"
+                >
+                  <div className="text-[10px] uppercase tracking-wide text-gray-500 dark:text-gray-400 px-1 pb-1">
+                    Farbschema
+                  </div>
+                  {Object.entries(BRACKET_COLOR_SETS).map(([key, set]) => (
+                    <button
+                      key={key}
+                      onClick={() => {
+                        setActiveBracketSetId(key);
+                        setActiveColorSet(key);
+                        setShowColorMenu(false);
+                      }}
+                      className={`w-full text-left px-2 py-1.5 text-xs rounded flex items-center gap-2 transition-colors ${
+                        activeColorSet === key
+                          ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
+                          : 'hover:bg-gray-100 dark:hover:bg-gray-700'
+                      }`}
+                    >
+                      <span className="flex gap-0.5">
+                        {set.colors.map((c, i) => (
+                          <span key={i} className={`w-3 h-3 rounded-full ${c.split(' ')[0]}`} />
+                        ))}
+                      </span>
+                      <span className="truncate">{set.name}</span>
+                    </button>
+                  ))}
+                  <div className="border-t border-gray-100 dark:border-gray-700 my-1" />
+                  <button
+                    onClick={() => {
+                      // Beispiel-Custom-Farben (später durch einen Picker ersetzbar)
+                      const custom: [string, string, string] = [
+                        'bg-pink-50 dark:bg-pink-900/30 text-pink-800 dark:text-pink-200',
+                        'bg-sky-50 dark:bg-sky-900/30 text-sky-800 dark:text-sky-200',
+                        'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-200',
+                      ];
+                      setCustomBracketColors(custom);
+                      setActiveColorSet('custom');
+                      setShowColorMenu(false);
+                    }}
+                    className={`w-full text-left px-2 py-1.5 text-xs rounded flex items-center gap-2 transition-colors ${
+                      activeColorSet === 'custom'
+                        ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
+                        : 'hover:bg-gray-100 dark:hover:bg-gray-700'
+                    }`}
+                  >
+                    <span className="flex gap-0.5">
+                      <span className="w-3 h-3 rounded-full bg-pink-50 dark:bg-pink-900/30" />
+                      <span className="w-3 h-3 rounded-full bg-sky-50 dark:bg-sky-900/30" />
+                      <span className="w-3 h-3 rounded-full bg-emerald-50 dark:bg-emerald-900/30" />
+                    </span>
+                    <span>Benutzerdefiniert</span>
+                  </button>
                 </div>
               )}
             </div>

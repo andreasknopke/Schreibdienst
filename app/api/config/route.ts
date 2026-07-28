@@ -234,6 +234,19 @@ export async function POST(request: NextRequest) {
     if (typeof body.lmStudioUseApiMode === 'boolean') {
       newConfig.lmStudioUseApiMode = body.lmStudioUseApiMode;
     }
+    
+    // Auto-Generate LLM settings
+    if (body.autoGenerateLlmProvider && ['openai', 'lmstudio', 'mistral'].includes(body.autoGenerateLlmProvider)) {
+      newConfig.autoGenerateLlmProvider = body.autoGenerateLlmProvider;
+    }
+    
+    if (typeof body.autoGenerateOpenaiModel === 'string') {
+      newConfig.autoGenerateOpenaiModel = body.autoGenerateOpenaiModel;
+    }
+    
+    if (typeof body.autoGenerateMistralModel === 'string') {
+      newConfig.autoGenerateMistralModel = body.autoGenerateMistralModel;
+    }
 
     if (body.voxtralLocalOnlineMode && ['websocket', 'chunk'].includes(body.voxtralLocalOnlineMode)) {
       newConfig.voxtralLocalOnlineMode = body.voxtralLocalOnlineMode;

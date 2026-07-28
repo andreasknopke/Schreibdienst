@@ -479,10 +479,10 @@ function PaletteRow({
       {template.scope === 'group' && onCopyTemplate && (
         <button
           onClick={(e) => { e.stopPropagation(); onCopyTemplate(template); }}
-          className="absolute right-2 top-2 opacity-0 group-hover:opacity-100 transition-opacity text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-200 dark:hover:bg-emerald-800/40"
+          className="absolute right-2 top-2 text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-800/30"
           title="Kopie in eigenen Bausteinen anlegen"
         >
-          📋 Kopie
+          📋
         </button>
       )}
       {showMove && folders && onMoveToFolder && (

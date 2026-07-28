@@ -456,7 +456,7 @@ export default function TemplateSelectorPopover({
       {/* Popover Panel */}
       {open && (
         <div
-          className="absolute left-0 top-full mt-1 z-50 w-80 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-2xl backdrop-blur-sm overflow-hidden"
+          className="absolute left-0 top-full mt-1 z-50 w-80 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-2xl backdrop-blur-sm flex flex-col"
           style={{ maxHeight: '75vh' }}
         >
           {/* Search */}
@@ -496,9 +496,10 @@ export default function TemplateSelectorPopover({
             })}
           </div>
 
-          {/* ── Abteilung-Tab: geteilte Bausteine nach User ── */}
+          {/* ── Content-Bereich (flex-col, overflow hidden damit innere Struktur scrollen kann) ── */}
+          <div className="flex flex-col overflow-hidden min-h-0">
           {activeTab === 'group' ? (
-            <div className="overflow-y-auto" style={{ maxHeight: '50vh' }}>
+            <div className="h-full overflow-y-auto">
               {groupTemplatesFiltered.length === 0 && (
                 <div className="px-3 py-4 text-xs text-gray-400 text-center">Keine geteilten Bausteine.</div>
               )}
@@ -545,7 +546,7 @@ export default function TemplateSelectorPopover({
 
             {view === 'tree' ? (
             /* ── Ordner-Ansicht ── */
-            <div className="flex flex-col" style={{ maxHeight: 'calc(75vh - 120px)' }}>
+            <div className="flex flex-col min-h-0 flex-1">
               {/* Ordner-Struktur: sticky am oberen Rand */}
               <div className="sticky top-0 z-10 bg-white dark:bg-gray-900 overflow-y-auto border-b border-gray-100 dark:border-gray-800 shrink-0" style={{ maxHeight: '40%' }}>
               <div className="px-1 pb-1">
@@ -700,7 +701,7 @@ export default function TemplateSelectorPopover({
             })}
           </div>
 
-          <div className="overflow-y-auto" style={{ maxHeight: '50vh' }}>
+          <div className="h-full overflow-y-auto">
             {/* Komplexbausteine */}
             {hasComplex && (
               <div>
@@ -752,8 +753,10 @@ export default function TemplateSelectorPopover({
           )}
           </>)}
 
+          </div>
+
           {/* Action-Footer – nur noch ➕ Neu */}
-          <div className="border-t border-gray-100 dark:border-gray-800 px-1.5 py-1.5 bg-gray-50/80 dark:bg-gray-800/40">
+          <div className="border-t border-gray-100 dark:border-gray-800 px-1.5 py-1.5 bg-gray-50/80 dark:bg-gray-800/40 shrink-0">
             <div className="relative inline-block">
               <button
                 ref={newMenuBtnRef}

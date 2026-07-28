@@ -1,7 +1,36 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import Spinner from '@/components/Spinner';
+import FolderExplorer, { type FolderNode } from '@/components/FolderExplorer';
+
+// Hilfsfunktion zum Aufbauen des Ordner-Baums aus flacher Liste
+function buildFolderTree(flatList: { id: number; parentId: number | null; name: string; sortOrder: number; children?: any[] }[]): FolderNode[] {
+  const map = new Map<number, FolderNode>();
+  const roots: FolderNode[] = [];
+  for (const item of flatList) {
+    map.set(item.id, { id: item.id, parentId: item.parentId, name: item.name, children: [] });
+  }
+  for (const item of flatList) {
+    const node = map.get(item.id)!;
+    if (item.parentId !== null && map.has(item.parentId)) {
+      map.get(item.parentId)!.children.push(node);
+    } else {
+      roots.push(node);
+    }
+  }
+  return roots;
+}
+
+/** Sammelt alle Ordner-IDs inkl. Unterordner */
+function collectFolderIds(folders: FolderNode[]): Set<number> {
+  const ids = new Set<number>();
+  const walk = (nodes: FolderNode[]) => {
+    for (const n of nodes) { ids.add(n.id); walk(n.children); }
+  };
+  walk(folders);
+  return ids;
+}
 
 interface ComplexTemplate {
   id: number;
@@ -16,6 +45,7 @@ interface AvailableTemplate {
   name: string;
   content: string;
   field: string;
+  folderId?: number | null;
 }
 
 interface ComplexTemplateManagerProps {
@@ -58,6 +88,9 @@ export default function ComplexTemplateManager({
   const [name, setName] = useState('');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [personalFolders, setPersonalFolders] = useState<FolderNode[]>([]);
+  const [groupFolders, setGroupFolders] = useState<{ groupId: number; groupName: string; folders: FolderNode[] }[]>([]);
+  const [expandedFolders, setExpandedFolders] = useState<Set<number>>(new Set());
   const createHandledRef = useRef(false);
   const editHandledRef = useRef(false);
 
@@ -110,8 +143,35 @@ export default function ComplexTemplateManager({
       setSelectedIds([]);
       setError(null);
     }
+    // Ordner laden für die Baumansicht
+    loadFolders();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  const loadFolders = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/templates/folders', {});
+      const data = await res.json();
+      if (data.success && data.tree) {
+        setPersonalFolders(buildFolderTree(data.tree.personal || []));
+        setGroupFolders((data.tree.groups || []).map((g: any) => ({
+          groupId: g.groupId,
+          groupName: g.groupName,
+          folders: buildFolderTree(g.folders || []),
+        })));
+        // Alle Ordner aufgeklappt starten lassen
+        const allIds = new Set<number>();
+        const collect = (nodes: FolderNode[]) => {
+          for (const n of nodes) { allIds.add(n.id); collect(n.children); }
+        };
+        collect(buildFolderTree(data.tree.personal || []));
+        for (const g of (data.tree.groups || [])) {
+          collect(buildFolderTree(g.folders || []));
+        }
+        setExpandedFolders(allIds);
+      }
+    } catch { /* silent */ }
+  }, [apiFetch]);
 
   // Wird ausgelöst nachdem Templates geladen sind und editComplexId gesetzt ist
   useEffect(() => {
@@ -224,6 +284,58 @@ export default function ComplexTemplateManager({
   const filteredTemplates = availableTemplates.filter((t) => t.field === currentField);
 
   if (!open) return null;
+
+  /** Rendert Templates innerhalb eines Ordners (rekursiv für Unterordner) */
+  const renderFolderTemplates = (folders: FolderNode[], depth: number) => {
+    return folders.map((folder) => {
+      const isExpanded = expandedFolders.has(folder.id);
+      const folderTemplates = filteredTemplates.filter(
+        (t) => !selectedIds.includes(t.id) && t.folderId === folder.id,
+      );
+      const hasChildren = folder.children.length > 0;
+
+      return (
+        <div key={folder.id}>
+          <div
+            className="flex items-center gap-1 px-2 py-1 text-xs text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800/50 cursor-pointer"
+            style={{ paddingLeft: `${depth * 14 + 8}px` }}
+            onClick={() => {
+              setExpandedFolders((prev) => {
+                const next = new Set(prev);
+                if (next.has(folder.id)) next.delete(folder.id);
+                else next.add(folder.id);
+                return next;
+              });
+            }}
+          >
+            <span className="w-3 text-center text-[10px] shrink-0">
+              {hasChildren ? (isExpanded ? '▼' : '▶') : ''}
+            </span>
+            <span className="shrink-0">{isExpanded ? '📂' : '📁'}</span>
+            <span className="truncate">{folder.name}</span>
+            {folderTemplates.length > 0 && (
+              <span className="text-[10px] text-gray-400 ml-auto">{folderTemplates.length}</span>
+            )}
+          </div>
+          {isExpanded && (
+            <div>
+              {hasChildren && renderFolderTemplates(folder.children, depth + 1)}
+              {folderTemplates.map((t) => (
+                <label
+                  key={t.id}
+                  className="flex items-center gap-2 px-3 py-1.5 hover:bg-blue-50 dark:hover:bg-blue-900/20 cursor-pointer text-xs transition-colors"
+                  style={{ paddingLeft: `${(depth + 1) * 14 + 24}px` }}
+                >
+                  <input type="checkbox" checked={false} onChange={() => toggleTemplate(t.id)} className="accent-blue-600" />
+                  <span className="text-gray-800 dark:text-gray-200 truncate">{t.name}</span>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    });
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] bg-black/40 px-4" onClick={onClose}>
@@ -365,30 +477,36 @@ export default function ComplexTemplateManager({
 
                 {/* Verfügbare Bausteine zum Hinzufügen */}
                 <label className="text-xs font-medium text-gray-500 dark:text-gray-400 block mb-1">
-                  Verfügbare Bausteine (anklicken zum Hinzufügen)
+                  Verfügbare Bausteine (anklicken zum Hinzufügen) — nach Ordnern gruppiert
                 </label>
-                <div className="max-h-36 overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-lg divide-y divide-gray-100 dark:divide-gray-800">
-                  {filteredTemplates.length === 0 ? (
-                    <div className="px-3 py-4 text-xs text-gray-400 text-center">
-                      Keine Bausteine für dieses Feld vorhanden.
+                <div className="max-h-48 overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-lg divide-y divide-gray-100 dark:divide-gray-800">
+                  {/* Ohne Ordner */}
+                  {filteredTemplates.filter((t) => !selectedIds.includes(t.id) && (t.folderId === undefined || t.folderId === null)).length > 0 && (
+                    <div>
+                      <div className="sticky top-0 px-2 py-0.5 text-[10px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider bg-gray-50 dark:bg-gray-800/50">
+                        Ohne Ordner
+                      </div>
+                      {filteredTemplates
+                        .filter((t) => !selectedIds.includes(t.id) && (t.folderId === undefined || t.folderId === null))
+                        .map((t) => (
+                          <label key={t.id} className="flex items-center gap-2 px-3 py-1.5 hover:bg-blue-50 dark:hover:bg-blue-900/20 cursor-pointer text-xs transition-colors">
+                            <input type="checkbox" checked={false} onChange={() => toggleTemplate(t.id)} className="accent-blue-600" />
+                            <span className="text-gray-800 dark:text-gray-200 truncate">{t.name}</span>
+                          </label>
+                        ))}
                     </div>
-                  ) : (
-                    filteredTemplates
-                      .filter((t) => !selectedIds.includes(t.id))
-                      .map((t) => (
-                        <label
-                          key={t.id}
-                          className="flex items-center gap-2 px-3 py-2 hover:bg-blue-50 dark:hover:bg-blue-900/20 cursor-pointer text-xs transition-colors"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={false}
-                            onChange={() => toggleTemplate(t.id)}
-                            className="accent-blue-600"
-                          />
-                          <span className="text-gray-800 dark:text-gray-200 truncate">{t.name}</span>
-                        </label>
-                      ))
+                  )}
+                  {/* Persönliche Ordner */}
+                  {renderFolderTemplates(personalFolders, 0)}
+                  {/* Gruppen-Ordner */}
+                  {groupFolders.map((gf) => (
+                    <div key={gf.groupId}>
+                      <div className="sticky top-0 px-2 py-0.5 text-[10px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider bg-gray-50 dark:bg-gray-800/50">🏢 {gf.groupName}</div>
+                      {renderFolderTemplates(gf.folders, 0)}
+                    </div>
+                  ))}
+                  {filteredTemplates.filter((t) => !selectedIds.includes(t.id)).length === 0 && (
+                    <div className="px-3 py-4 text-xs text-gray-400 text-center">Alle Bausteine bereits ausgewählt.</div>
                   )}
                 </div>
               </div>

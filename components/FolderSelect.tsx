@@ -14,6 +14,8 @@ interface FolderSelectProps {
   groupId?: number;
   /** Kompakte Darstellung (für Inline in Zeilen) */
   compact?: boolean;
+  /** Wird dieser Wert erhöht, werden die Ordner neu geladen */
+  refreshKey?: number;
 }
 
 interface FolderOption {
@@ -32,7 +34,7 @@ function flattenFolders(folders: any[], depth: number = 0): FolderOption[] {
   return result;
 }
 
-export default function FolderSelect({ value, onChange, apiFetch, compact }: FolderSelectProps) {
+export default function FolderSelect({ value, onChange, apiFetch, compact, refreshKey }: FolderSelectProps) {
   const [folders, setFolders] = useState<FolderOption[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -54,7 +56,7 @@ export default function FolderSelect({ value, onChange, apiFetch, compact }: Fol
       })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [apiFetch]);
+  }, [apiFetch, refreshKey]);
 
   const selected = folders.find((f) => f.id === value);
 

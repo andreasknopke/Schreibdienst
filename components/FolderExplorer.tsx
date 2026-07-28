@@ -44,7 +44,6 @@ export default function FolderExplorer({
   renderFolderExtra,
   folderIcon = '📁',
   folderOpenIcon = '📂',
-  folderOpenIcon = '📂',
   onDropOnFolder,
   apiFetch,
 }: FolderExplorerProps) {

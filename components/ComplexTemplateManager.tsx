@@ -275,6 +275,15 @@ export default function ComplexTemplateManager({
 
   const filteredTemplates = availableTemplates.filter((t) => t.field === currentField);
 
+  /** Fügt alle noch nicht ausgewählten Templates eines Ordners auf einmal hinzu */
+  const selectAllInFolder = useCallback((folderId: number | null) => {
+    const ids = filteredTemplates
+      .filter((t) => !selectedIds.includes(t.id) && t.folderId === folderId)
+      .map((t) => t.id);
+    if (ids.length === 0) return;
+    setSelectedIds((prev) => [...prev, ...ids]);
+  }, [filteredTemplates, selectedIds]);
+
   if (!open) return null;
 
   /** Rendert Templates innerhalb eines Ordners (rekursiv für Unterordner) */
@@ -289,7 +298,7 @@ export default function ComplexTemplateManager({
       return (
         <div key={folder.id}>
           <div
-            className="flex items-center gap-1 px-2 py-1 text-xs text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800/50 cursor-pointer"
+            className="flex items-center gap-1 px-2 py-1 text-xs text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800/50 cursor-pointer group"
             style={{ paddingLeft: `${depth * 14 + 8}px` }}
             onClick={() => {
               setExpandedFolders((prev) => {
@@ -307,6 +316,15 @@ export default function ComplexTemplateManager({
             <span className="truncate">{folder.name}</span>
             {folderTemplates.length > 0 && (
               <span className="text-[10px] text-gray-400 ml-auto">{folderTemplates.length}</span>
+            )}
+            {folderTemplates.length > 0 && (
+              <button
+                onClick={(e) => { e.stopPropagation(); selectAllInFolder(folder.id); }}
+                className="opacity-0 group-hover:opacity-100 text-[9px] px-1 py-0.5 rounded bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-800/30 transition-opacity shrink-0 ml-1"
+                title="Alle Bausteine dieses Ordners hinzufügen"
+              >
+                Alle einfügen
+              </button>
             )}
           </div>
           {isExpanded && (
@@ -477,15 +495,24 @@ export default function ComplexTemplateManager({
                   {/* Gruppen-Ordner */}
                   {groupFolders.map((gf) => (
                     <div key={gf.groupId}>
-                      <div className="sticky top-0 px-2 py-0.5 text-[10px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider bg-gray-50 dark:bg-gray-800/50">🏢 {gf.groupName}</div>
+                      <div className="sticky top-0 px-2 py-0.5 text-[10px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider bg-gray-50 dark:bg-gray-800/50">
+                        🏢 {gf.groupName}
+                      </div>
                       {renderFolderTemplates(gf.folders, 0)}
                     </div>
                   ))}
                   {/* Ohne Ordner (immer zuletzt) */}
                   {filteredTemplates.filter((t) => !selectedIds.includes(t.id) && (t.folderId === undefined || t.folderId === null)).length > 0 && (
                     <div>
-                      <div className="sticky top-0 px-2 py-0.5 text-[10px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider bg-gray-50 dark:bg-gray-800/50">
-                        Ohne Ordner
+                      <div className="sticky top-0 px-2 py-0.5 text-[10px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider bg-gray-50 dark:bg-gray-800/50 flex items-center gap-2">
+                        <span>Ohne Ordner</span>
+                        <button
+                          onClick={(e) => { e.stopPropagation(); selectAllInFolder(null); }}
+                          className="text-[9px] px-1 py-0.5 rounded bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-800/30 ml-auto"
+                          title="Alle Bausteine ohne Ordner hinzufügen"
+                        >
+                          Alle einfügen
+                        </button>
                       </div>
                       {filteredTemplates
                         .filter((t) => !selectedIds.includes(t.id) && (t.folderId === undefined || t.folderId === null))

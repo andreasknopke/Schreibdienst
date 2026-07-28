@@ -89,9 +89,44 @@ export function setActiveBracketSetId(id: string): void {
   dispatchBracketColorChange();
 }
 
+/** @deprecated Use setCustomBracketHexColors instead */
 export function setCustomBracketColors(colors: [string, string, string]): void {
+  const hex = colors.map((c) => {
+    if (c.startsWith('#')) return c;
+    if (c.startsWith('bg-')) return '#3b82f6'; // alter Tailwind-Stil → Fallback
+    return '#3b82f6';
+  }) as [string, string, string];
+  setCustomBracketHexColors(hex);
+}
+
+export function isCustomBracketSet(): boolean {
+  return getActiveBracketSetId() === 'custom';
+}
+
+/**
+ * Liest die gespeicherten Hex-Farben für den benutzerdefinierten Modus.
+ * Fallback auf blaue Defaults, falls nichts gespeichert ist.
+ */
+export function getCustomBracketHexColors(): [string, string, string] {
+  if (typeof window === 'undefined') return ['#3b82f6', '#a855f7', '#14b8a6'];
+  try {
+    const stored = JSON.parse(localStorage.getItem(BRACKET_CUSTOM_COLORS_KEY) || 'null');
+    // Neues Format: { hex: [...] }
+    if (stored && stored.hex && Array.isArray(stored.hex) && stored.hex.length === 3) {
+      return stored.hex.map((h: string) => h.startsWith('#') ? h : `#${h}`).slice(0, 3) as [string, string, string];
+    }
+    // Altes Format: Array von Tailwind-Strings → ignoriere, gib Defaults
+  } catch { /* ignore */ }
+  return ['#3b82f6', '#a855f7', '#14b8a6'];
+}
+
+/**
+ * Speichert drei Hex-Farben und aktiviert das 'custom'-Schema.
+ */
+export function setCustomBracketHexColors(hexColors: [string, string, string]): void {
   if (typeof window === 'undefined') return;
-  localStorage.setItem(BRACKET_CUSTOM_COLORS_KEY, JSON.stringify(colors));
+  const normalized = hexColors.map((h) => (h.startsWith('#') ? h : `#${h}`).slice(0, 7)) as [string, string, string];
+  localStorage.setItem(BRACKET_CUSTOM_COLORS_KEY, JSON.stringify({ hex: normalized }));
   setActiveBracketSetId('custom');
 }
 
@@ -121,16 +156,43 @@ export function getActiveBracketSet(): BracketColorSet {
   if (id === 'custom') {
     if (typeof window === 'undefined') return BRACKET_COLOR_SETS.neutral;
     try {
-      const customClasses = JSON.parse(localStorage.getItem(BRACKET_CUSTOM_COLORS_KEY) || 'null');
-      if (Array.isArray(customClasses) && customClasses.length === 3 && customClasses.every((c) => typeof c === 'string')) {
-        // Für Custom setzen wir dieselben Farbwerte wie Neutral als Fallback,
-        // bis ein Picker echte RGB-Werte liefert.
-        return { ...BRACKET_COLOR_SETS.neutral, colors: customClasses as [string, string, string] };
+      const stored = JSON.parse(localStorage.getItem(BRACKET_CUSTOM_COLORS_KEY) || 'null');
+      let hex: [string, string, string];
+      if (stored && stored.hex && Array.isArray(stored.hex) && stored.hex.length === 3) {
+        hex = stored.hex.map((h: string) => h.startsWith('#') ? h : `#${h}`) as [string, string, string];
+      } else {
+        return BRACKET_COLOR_SETS.neutral;
       }
+      return {
+        name: 'Benutzerdefiniert',
+        colors: [
+          'bg-custom-0 text-custom-0-text',
+          'bg-custom-1 text-custom-1-text',
+          'bg-custom-2 text-custom-2-text',
+        ] as [string, string, string],
+        editor: {
+          light: {
+            bg: hex.map((h) => hexToRgba(h, 0.12)) as [string, string, string],
+            text: hex.map((h) => hexToRgba(h, 0.9)) as [string, string, string],
+          },
+          dark: {
+            bg: hex.map((h) => hexToRgba(h, 0.25)) as [string, string, string],
+            text: hex.map((h) => hexToRgba(h, 0.85)) as [string, string, string],
+          },
+        },
+      };
     } catch {
       // ignore
     }
     return BRACKET_COLOR_SETS.neutral;
   }
   return BRACKET_COLOR_SETS[id] ?? BRACKET_COLOR_SETS.neutral;
+}
+
+/** Hilfsfunktion: Hex-Farbe in rgba-String umwandeln */
+function hexToRgba(hex: string, alpha: number): string {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }

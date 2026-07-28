@@ -65,35 +65,15 @@ html, body, #__next {
   color: #99f6e4;
 }
 
-/* Verschachtelte Klammern: Unterstreichungs-Marker, damit der User sie als
-   separate Entscheidungsebene erkennt.
-   Hinweis: CSS Custom Highlight API unterstützt keine border-Eigenschaften,
-   deshalb wird text-decoration verwendet. */
-::highlight(bracket-nested-open),
-::highlight(bracket-nested-close) {
-  text-decoration: underline;
-  text-decoration-style: wavy;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 3px;
+/* Verschachtelte Klammern: neutraler Hintergrund, damit der User sie als
+   separate Entscheidungsebene erkennt. */
+::highlight(bracket-nested-box) {
+  background-color: rgba(107, 114, 128, 0.15);
+  color: inherit;
 }
-::highlight(bracket-nested-opt) {
-  text-decoration: underline;
-  text-decoration-style: double;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 3px;
-}
-.dark ::highlight(bracket-nested-open),
-.dark ::highlight(bracket-nested-close) {
-  text-decoration: underline;
-  text-decoration-style: wavy;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 3px;
-}
-.dark ::highlight(bracket-nested-opt) {
-  text-decoration: underline;
-  text-decoration-style: double;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 3px;
+.dark ::highlight(bracket-nested-box) {
+  background-color: rgba(156, 163, 175, 0.22);
+  color: inherit;
 }
 
 body {

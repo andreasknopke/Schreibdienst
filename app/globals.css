@@ -62,6 +62,25 @@ html, body, #__next {
   color: #fca5a5;
 }
 
+/* Verschachtelte Klammern: Rahmen-Marker, damit der User sie als
+   separate Entscheidungsebene erkennt. */
+::highlight(bracket-nested-open),
+::highlight(bracket-nested-close) {
+  border: 1px solid currentColor;
+  border-radius: 2px;
+}
+::highlight(bracket-nested-opt) {
+  border-bottom: 2px solid currentColor;
+}
+.dark ::highlight(bracket-nested-open),
+.dark ::highlight(bracket-nested-close) {
+  border: 1px solid currentColor;
+  border-radius: 2px;
+}
+.dark ::highlight(bracket-nested-opt) {
+  border-bottom: 2px solid currentColor;
+}
+
 body {
   color: rgb(var(--fg));
   background: rgb(var(--bg));

@@ -125,6 +125,12 @@ export interface RuntimeConfig {
   // LM-Studio Session Override
   lmStudioModelOverride?: string;  // Überschreibt LLM_STUDIO_MODEL für diese Session
   lmStudioUseApiMode?: boolean;    // true = Prompts wie API-Model (OpenAI), false = wie LM-Studio (Chunking)
+
+  // --- Auto-Generate LLM (separate Modell-Auswahl für "Baustein automatisch erzeugen") ---
+  autoGenerateLlmProvider?: 'openai' | 'lmstudio' | 'mistral';
+  autoGenerateOpenaiModel?: string;
+  autoGenerateMistralModel?: string;
+
   // Double Precision Pipeline
   doublePrecisionEnabled?: boolean;
   doublePrecisionMode?: 'parallel' | 'sequential';
@@ -180,6 +186,9 @@ const DEFAULT_CONFIG: RuntimeConfig = {
   offlineService: DEFAULT_OFFLINE_SERVICE,
   openaiModel: process.env.OPENAI_MODEL || 'gpt-4o-mini',
   mistralModel: process.env.MISTRAL_MODEL || 'mistral-large-latest',
+  autoGenerateLlmProvider: undefined,
+  autoGenerateOpenaiModel: undefined,
+  autoGenerateMistralModel: undefined,
   doublePrecisionEnabled: false,
   doublePrecisionSecondProvider: 'elevenlabs',
   doublePrecisionService: 'elevenlabs',
@@ -265,6 +274,17 @@ export async function getRuntimeConfig(): Promise<RuntimeConfig> {
           break;
         case 'voxtralLocalUseFinetune':
           config.voxtralLocalUseFinetune = row.config_value === 'true';
+          break;
+        case 'autoGenerateLlmProvider':
+          if (['openai', 'lmstudio', 'mistral'].includes(row.config_value)) {
+            config.autoGenerateLlmProvider = row.config_value as any;
+          }
+          break;
+        case 'autoGenerateOpenaiModel':
+          config.autoGenerateOpenaiModel = row.config_value;
+          break;
+        case 'autoGenerateMistralModel':
+          config.autoGenerateMistralModel = row.config_value;
           break;
       }
     }
@@ -395,6 +415,17 @@ export async function getRuntimeConfigWithRequest(request: NextRequest): Promise
           break;
         case 'voxtralLocalUseFinetune':
           config.voxtralLocalUseFinetune = row.config_value === 'true';
+          break;
+        case 'autoGenerateLlmProvider':
+          if (['openai', 'lmstudio', 'mistral'].includes(row.config_value)) {
+            config.autoGenerateLlmProvider = row.config_value as any;
+          }
+          break;
+        case 'autoGenerateOpenaiModel':
+          config.autoGenerateOpenaiModel = row.config_value;
+          break;
+        case 'autoGenerateMistralModel':
+          config.autoGenerateMistralModel = row.config_value;
           break;
       }
     }

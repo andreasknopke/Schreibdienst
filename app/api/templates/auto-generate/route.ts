@@ -29,7 +29,8 @@ async function getLLMConfig(req: NextRequest): Promise<LLMConfig> {
   const { getRuntimeConfigWithRequest } = await import('@/lib/configDb');
   const runtimeConfig = await getRuntimeConfigWithRequest(req);
 
-  const provider: LLMProvider = (runtimeConfig?.llmProvider || process.env.LLM_PROVIDER || 'openai') as LLMProvider;
+  // Zuerst auto-generate spezifische Konfiguration prüfen, sonst auf allgemeine LLM-Konfiguration fallen
+  const provider: LLMProvider = (runtimeConfig?.autoGenerateLlmProvider || runtimeConfig?.llmProvider || process.env.LLM_PROVIDER || 'openai') as LLMProvider;
 
   if (provider === 'lmstudio') {
     return {
@@ -45,7 +46,7 @@ async function getLLMConfig(req: NextRequest): Promise<LLMConfig> {
       provider: 'mistral',
       baseUrl: 'https://api.mistral.ai',
       apiKey: process.env.MISTRAL_API_KEY || '',
-      model: runtimeConfig?.mistralModel || process.env.MISTRAL_MODEL || 'mistral-large-latest',
+      model: runtimeConfig?.autoGenerateMistralModel || runtimeConfig?.mistralModel || process.env.MISTRAL_MODEL || 'mistral-large-latest',
     };
   }
 
@@ -53,7 +54,7 @@ async function getLLMConfig(req: NextRequest): Promise<LLMConfig> {
     provider: 'openai',
     baseUrl: 'https://api.openai.com',
     apiKey: process.env.OPENAI_API_KEY || '',
-    model: runtimeConfig?.openaiModel || process.env.TEMPLATE_OPENAI_MODEL || process.env.OPENAI_MODEL || 'gpt-4o',
+    model: runtimeConfig?.autoGenerateOpenaiModel || runtimeConfig?.openaiModel || process.env.TEMPLATE_OPENAI_MODEL || process.env.OPENAI_MODEL || 'gpt-4o',
   };
 }
 

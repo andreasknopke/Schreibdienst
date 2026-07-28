@@ -31,6 +31,10 @@ interface RuntimeConfig {
   // LM-Studio Session Override
   lmStudioModelOverride?: string;
   lmStudioUseApiMode?: boolean;
+  // Auto-Generate LLM (separate Auswahl)
+  autoGenerateLlmProvider?: 'openai' | 'lmstudio' | 'mistral';
+  autoGenerateOpenaiModel?: string;
+  autoGenerateMistralModel?: string;
   // Double Precision Pipeline
   doublePrecisionEnabled?: boolean;
   doublePrecisionMode?: 'parallel' | 'sequential';
@@ -524,6 +528,129 @@ export default function ConfigPanel() {
             Diese Anweisungen werden dem System-Prompt für die LLM-Korrektur hinzugefügt.
           </p>
         </div>
+      </div>
+
+      {/* Auto-Generate LLM Provider */}
+      <div className="space-y-3">
+        <h4 className="font-medium text-sm flex items-center gap-2">
+          <span>⚡</span>
+          <span>Baustein automatisch erzeugen (LLM)</span>
+        </h4>
+        
+        <p className="text-xs text-gray-500">
+          Wähle ein separates Modell für die Funktion "Baustein automatisch erzeugen". 
+          Wenn hier nichts ausgewählt ist, wird das unter "KI-Korrektur" eingestellte Modell verwendet.
+        </p>
+        
+        <div className="grid gap-2">
+          <label
+            className={`flex items-center gap-3 p-3 rounded-lg border transition-colors cursor-pointer
+              ${!config.autoGenerateLlmProvider 
+                ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' 
+                : 'border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600'}
+              ${!isRoot ? 'pointer-events-none' : ''}
+            `}
+          >
+            <input
+              type="radio"
+              name="autoGenerateLlmProvider"
+              value=""
+              checked={!config.autoGenerateLlmProvider}
+              onChange={() => updateConfig({ 
+                autoGenerateLlmProvider: undefined as any,
+                autoGenerateOpenaiModel: undefined,
+                autoGenerateMistralModel: undefined,
+              })}
+              disabled={!isRoot || saving}
+              className="w-4 h-4 text-blue-600"
+            />
+            <div className="flex-1">
+              <div className="font-medium text-sm">Standard (KI-Korrektur Einstellung)</div>
+              <div className="text-xs text-gray-500">
+                Verwendet dasselbe Modell wie unter KI-Korrektur konfiguriert
+              </div>
+            </div>
+            {!config.autoGenerateLlmProvider && (
+              <span className="text-green-500">✓</span>
+            )}
+          </label>
+          
+          {llmProviders.map((provider) => (
+            <label
+              key={provider.id}
+              className={`flex items-center gap-3 p-3 rounded-lg border transition-colors cursor-pointer
+                ${config.autoGenerateLlmProvider === provider.id 
+                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' 
+                  : 'border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600'}
+                ${!provider.available ? 'opacity-50 cursor-not-allowed' : ''}
+                ${!isRoot ? 'pointer-events-none' : ''}
+              `}
+            >
+              <input
+                type="radio"
+                name="autoGenerateLlmProvider"
+                value={provider.id}
+                checked={config.autoGenerateLlmProvider === provider.id}
+                onChange={() => updateConfig({ autoGenerateLlmProvider: provider.id as any })}
+                disabled={!provider.available || !isRoot || saving}
+                className="w-4 h-4 text-blue-600"
+              />
+              <div className="flex-1">
+                <div className="font-medium text-sm">{provider.name}</div>
+                {!provider.available && provider.reason && (
+                  <div className="text-xs text-gray-500">{provider.reason}</div>
+                )}
+              </div>
+              {config.autoGenerateLlmProvider === provider.id && (
+                <span className="text-green-500">✓</span>
+              )}
+            </label>
+          ))}
+        </div>
+
+        {/* OpenAI Model Selection for Auto-Generate */}
+        {config.autoGenerateLlmProvider === 'openai' && (
+          <div className="ml-6 mt-2">
+            <label className="text-xs text-gray-500 block mb-1">OpenAI-Modell für Baustein-Generierung</label>
+            <select
+              value={config.autoGenerateOpenaiModel || config.openaiModel || 'gpt-4o-mini'}
+              onChange={(e) => updateConfig({ autoGenerateOpenaiModel: e.target.value })}
+              disabled={!isRoot || saving}
+              className="input text-sm w-full max-w-xs"
+            >
+              {openaiModels.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.name}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-gray-400 mt-1">
+              Standard: {config.openaiModel || 'gpt-4o-mini'} (aus KI-Korrektur)
+            </p>
+          </div>
+        )}
+
+        {/* Mistral Model Selection for Auto-Generate */}
+        {config.autoGenerateLlmProvider === 'mistral' && (
+          <div className="ml-6 mt-2">
+            <label className="text-xs text-gray-500 block mb-1">Mistral-Modell für Baustein-Generierung</label>
+            <select
+              value={config.autoGenerateMistralModel || config.mistralModel || 'mistral-large-latest'}
+              onChange={(e) => updateConfig({ autoGenerateMistralModel: e.target.value })}
+              disabled={!isRoot || saving}
+              className="input text-sm w-full max-w-xs"
+            >
+              {mistralModels.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.name}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-gray-400 mt-1">
+              Standard: {config.mistralModel || 'mistral-large-latest'} (aus KI-Korrektur)
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Status-Anzeige */}

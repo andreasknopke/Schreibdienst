@@ -7896,7 +7896,7 @@ export default function HomePage() {
       <ComplexTemplateManager
         open={showComplexTemplateManager}
         onClose={() => { setShowComplexTemplateManager(false); setPendingEditComplexId(null); }}
-        availableTemplates={templates.map((t) => ({ id: t.id, name: t.name, content: t.content, field: t.field }))}
+        availableTemplates={templates.map((t) => ({ id: t.id, name: t.name, content: t.content, field: t.field, folderId: t.folderId }))}
         currentField={currentTemplateField}
         onChanged={fetchComplexTemplates}
         onLoadComplex={handleLoadComplexTemplate}

@@ -892,8 +892,20 @@ export default function TemplateSelectorPopover({
                     >
                       <span className="flex gap-0.5">
                         {set.colors.map((c, i) => {
-                          // Swatch: bg-*-50 durch bg-*-400 ersetzen für sichtbare Farbtupfer
-                          const bg = c.split(' ')[0].replace(/-50\b/, '-400');
+                          // Statische Map – Tailwind JIT muss die kompletten Class-Namen literal sehen
+                          const SWATCH_MAP: Record<string, string> = {
+                            'bg-blue-50': 'bg-blue-400',
+                            'bg-purple-50': 'bg-purple-400',
+                            'bg-teal-50': 'bg-teal-400',
+                            'bg-orange-50': 'bg-orange-400',
+                            'bg-rose-50': 'bg-rose-400',
+                            'bg-lime-50': 'bg-lime-400',
+                            'bg-indigo-50': 'bg-indigo-400',
+                            'bg-fuchsia-50': 'bg-fuchsia-400',
+                            'bg-cyan-50': 'bg-cyan-400',
+                          };
+                          const orig = c.split(' ')[0];
+                          const bg = SWATCH_MAP[orig] ?? orig;
                           return <span key={i} className={`w-3 h-3 rounded-sm ${bg} ring-1 ring-black/10 dark:ring-white/20`} />;
                         })}
                       </span>

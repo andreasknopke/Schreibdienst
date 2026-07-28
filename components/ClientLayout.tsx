@@ -10,6 +10,7 @@ import LoginForm from '@/components/LoginForm';
 import { MicrophoneProvider } from '@/lib/MicrophoneContext';
 import MicrophoneSelector from '@/components/MicrophoneSelector';
 import { startHidMediaControls, stopHidMediaControls } from '@/lib/hidMediaControls';
+import { applyBracketColorsToDocument } from '@/lib/bracketColors';
 
 const LIVE_EDITOR_WIDTH_CHANGED_EVENT = 'schreibdienst:live-editor-width-changed';
 const LIVE_EDITOR_WIDTH_STORAGE_KEY = 'schreibdienst:live-editor-width';
@@ -33,6 +34,11 @@ function LayoutContent({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const isRoot = (username || '').toLowerCase() === 'root';
   const [liveEditorWidth, setLiveEditorWidth] = React.useState<LiveEditorWidth>('small');
+
+  // Gewählte Klammer-Farben beim initialen Laden anwenden
+  useEffect(() => {
+    applyBracketColorsToDocument();
+  }, []);
 
   useEffect(() => {
     if (pathname !== '/') {

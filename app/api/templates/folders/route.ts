@@ -89,20 +89,25 @@ export async function PUT(request: NextRequest) {
   }
 }
 
-// DELETE /api/templates/folders - Ordner löschen
+// DELETE /api/templates/folders - Ordner löschen (oder Vorschau der enthaltenen Bausteine)
 export async function DELETE(request: NextRequest) {
   const { username, error } = await getAuth(request);
   if (error) return error;
 
   try {
     const body = await request.json();
-    const { id } = body;
+    const { id, deleteTemplates } = body;
     if (!id) return NextResponse.json({ success: false, error: 'id erforderlich' }, { status: 400 });
 
-    const result = await deleteFolder(request, id);
+    const result = await deleteFolder(request, id, deleteTemplates);
     if (!result.success) return NextResponse.json({ success: false, error: result.error }, { status: 400 });
 
-    return NextResponse.json({ success: true });
+    // Ohne deleteTemplates nur Vorschau (nichts gelöscht)
+    if (deleteTemplates === undefined) {
+      return NextResponse.json({ success: true, preview: true, templateCount: result.templateCount });
+    }
+
+    return NextResponse.json({ success: true, templateCount: result.templateCount });
   } catch (err: any) {
     console.error('[Folders DELETE] Error:', err);
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });

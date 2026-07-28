@@ -25,6 +25,8 @@ interface BausteinPaletteProps {
   preserveOrder?: boolean;
   /** Wird aufgerufen wenn ein Gruppen-Baustein als Kopie übernommen werden soll */
   onCopyTemplate?: (template: BausteinTemplate) => void;
+  /** Wird aufgerufen wenn sich Templates durch Ordner-Operationen geändert haben */
+  onTemplatesChanged?: () => void;
 }
 
 /** Extrahiert eine Gruppen-Überschrift, z. B. "CCT" aus "CCT – Standard" */
@@ -42,6 +44,7 @@ export default function BausteinPalette({
   defaultView = 'list',
   preserveOrder = false,
   onCopyTemplate,
+  onTemplatesChanged,
 }: BausteinPaletteProps) {
   const [search, setSearch] = useState('');
   const [activeTab, setActiveTab] = useState<'private' | 'group'>('private');
@@ -96,15 +99,16 @@ export default function BausteinPalette({
     await loadFolders();
   }, [apiFetch, loadFolders]);
 
-  const handleDeleteFolder = useCallback(async (id: number) => {
+  const handleDeleteFolder = useCallback(async (id: number, deleteTemplates?: boolean) => {
     if (!apiFetch) return;
     await apiFetch('/api/templates/folders', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ id, deleteTemplates }),
     });
     await loadFolders();
-  }, [apiFetch, loadFolders]);
+    onTemplatesChanged?.();
+  }, [apiFetch, loadFolders, onTemplatesChanged]);
 
   // Flache Ordner-Liste für PaletteRow-Verschieben
   const flatFolders = useMemo(() => {
@@ -133,8 +137,9 @@ export default function BausteinPalette({
         body: JSON.stringify({ id: templateId, folderId }),
       });
       await loadFolders();
+      onTemplatesChanged?.();
     } catch { /* silent */ }
-  }, [apiFetch, loadFolders]);
+  }, [apiFetch, loadFolders, onTemplatesChanged]);
 
   // Templates nach ausgewähltem Ordner filtern
   const filteredTemplatesFromFolder = useMemo(() => {
@@ -313,6 +318,7 @@ export default function BausteinPalette({
                 onCreateFolder={handleCreateFolder}
                 onRenameFolder={handleRenameFolder}
                 onDeleteFolder={handleDeleteFolder}
+                apiFetch={apiFetch}
               />
 
               {selectedFolderId === null && templates.filter((t) => t.scope !== 'group' && (t.folderId === undefined || t.folderId === null)).length > 0 && (

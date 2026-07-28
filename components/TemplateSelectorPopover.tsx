@@ -46,6 +46,8 @@ interface TemplateSelectorPopoverProps {
   onAutoGenerate?: () => void;
   apiFetch?: (url: string, options?: RequestInit) => Promise<Response>;
   username?: string;
+  /** Wird aufgerufen wenn sich Templates durch Ordner-Operationen geändert haben */
+  onTemplatesChanged?: () => void;
 }
 
 /**
@@ -81,6 +83,7 @@ export default function TemplateSelectorPopover({
   onAutoGenerate,
   apiFetch,
   username: _username,
+  onTemplatesChanged,
 }: TemplateSelectorPopoverProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -279,14 +282,15 @@ export default function TemplateSelectorPopover({
     await loadFolders();
   }, [apiFetch, loadFolders]);
 
-  const handleDeleteFolder = useCallback(async (id: number) => {
+  const handleDeleteFolder = useCallback(async (id: number, deleteTemplates?: boolean) => {
     if (!apiFetch) return;
     await apiFetch('/api/templates/folders', {
       method: 'DELETE', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ id, deleteTemplates }),
     });
     await loadFolders();
-  }, [apiFetch, loadFolders]);
+    onTemplatesChanged?.();
+  }, [apiFetch, loadFolders, onTemplatesChanged]);
 
   const handleDropOnFolder = useCallback(async (folderId: number, templateId: number, scope: string) => {
     if (!apiFetch) return;
@@ -309,6 +313,7 @@ export default function TemplateSelectorPopover({
           setFolderIdOverrides((prev) => ({ ...prev, [templateId]: targetFolderId }));
         }
         await loadFolders();
+        onTemplatesChanged?.();
       }
     } catch { /* silent */ }
   }, [apiFetch, loadFolders]);
@@ -577,6 +582,7 @@ export default function TemplateSelectorPopover({
                   onRenameFolder={handleRenameFolder}
                   onDeleteFolder={handleDeleteFolder}
                   onDropOnFolder={handleDropOnFolder}
+                  apiFetch={apiFetch}
                 />
 
                 {/* Ohne Ordner (nur wenn kein Ordner-Filter aktiv) */}
@@ -628,6 +634,7 @@ export default function TemplateSelectorPopover({
                       onRenameFolder={handleRenameFolder}
                       onDeleteFolder={handleDeleteFolder}
                       onDropOnFolder={handleDropOnFolder}
+                      apiFetch={apiFetch}
                     />
                   </div>
                 ))}

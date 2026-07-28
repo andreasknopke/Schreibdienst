@@ -20,8 +20,8 @@ interface FolderExplorerProps {
   onCreateFolder: (name: string, parentId: number | null) => Promise<void>;
   /** Ordner umbenennen */
   onRenameFolder: (id: number, name: string) => Promise<void>;
-  /** Ordner löschen */
-  onDeleteFolder: (id: number) => Promise<void>;
+  /** Ordner löschen – deleteTemplates: true = mit Bausteinen löschen, false = verschieben */
+  onDeleteFolder: (id: number, deleteTemplates: boolean) => Promise<void>;
   /** Optional: Extra Actions pro Ordner (z. B. Counter) */
   renderFolderExtra?: (folder: FolderNode) => ReactNode;
   /** Icon für Ordner (Standard: 📁) */
@@ -30,6 +30,8 @@ interface FolderExplorerProps {
   folderOpenIcon?: string;
   /** Wird aufgerufen wenn ein Baustein per Drag & Drop auf einen Ordner gezogen wird */
   onDropOnFolder?: (folderId: number, templateId: number, scope: string) => void;
+  /** API-Fetch für Vorschau der Baustein-Anzahl vor dem Löschen */
+  apiFetch?: (url: string, options?: RequestInit) => Promise<Response>;
 }
 
 export default function FolderExplorer({
@@ -42,7 +44,9 @@ export default function FolderExplorer({
   renderFolderExtra,
   folderIcon = '📁',
   folderOpenIcon = '📂',
+  folderOpenIcon = '📂',
   onDropOnFolder,
+  apiFetch,
 }: FolderExplorerProps) {
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [creating, setCreating] = useState<{ parentId: number | null } | null>(null);
@@ -50,6 +54,8 @@ export default function FolderExplorer({
   const [renaming, setRenaming] = useState<number | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [dragOverFolderId, setDragOverFolderId] = useState<number | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ id: number; name: string; templateCount: number } | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const toggle = useCallback((id: number) => {
     setExpanded((prev) => {
@@ -77,6 +83,36 @@ export default function FolderExplorer({
     setRenaming(null);
     setRenameValue('');
   }, [renameValue, onRenameFolder]);
+
+  const handleDeleteClick = useCallback(async (folder: FolderNode) => {
+    // Vorschau: Anzahl der Bausteine abfragen
+    let count = 0;
+    if (apiFetch) {
+      try {
+        const res = await apiFetch('/api/templates/folders', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: folder.id }),
+        });
+        const data = await res.json();
+        if (data.preview && data.templateCount) {
+          count = data.templateCount.personal + data.templateCount.group;
+        }
+      } catch { /* silent */ }
+    }
+    setPendingDelete({ id: folder.id, name: folder.name, templateCount: count });
+  }, [apiFetch]);
+
+  const confirmDelete = useCallback(async (deleteTemplates: boolean) => {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    try {
+      await onDeleteFolder(pendingDelete.id, deleteTemplates);
+      if (selectedFolderId === pendingDelete.id) onSelectFolder(null);
+    } catch { /* silent */ }
+    setDeleting(false);
+    setPendingDelete(null);
+  }, [pendingDelete, onDeleteFolder, selectedFolderId, onSelectFolder]);
 
   const renderFolder = (folder: FolderNode, depth: number): ReactNode => {
     const isExpanded = expanded.has(folder.id);
@@ -198,10 +234,7 @@ export default function FolderExplorer({
             <button
               onClick={async (e) => {
                 e.stopPropagation();
-                if (window.confirm(`Ordner "${folder.name}" wirklich löschen?`)) {
-                  await onDeleteFolder(folder.id);
-                  if (selectedFolderId === folder.id) onSelectFolder(null);
-                }
+                await handleDeleteClick(folder);
               }}
               className="px-0.5 text-gray-400 hover:text-red-600 text-[10px]"
               title="Löschen"
@@ -301,6 +334,63 @@ export default function FolderExplorer({
         >
           + Neuer Ordner
         </button>
+      )}
+
+      {/* ── Lösch-Bestätigung ── */}
+      {pendingDelete && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/30" onClick={() => !deleting && setPendingDelete(null)}>
+          <div
+            className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-2xl p-4 max-w-sm w-full mx-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-2">
+              Ordner löschen
+            </div>
+            <p className="text-xs text-gray-600 dark:text-gray-400 mb-1">
+              Möchtest du den Ordner <strong>"{pendingDelete.name}"</strong> wirklich löschen?
+            </p>
+            {pendingDelete.templateCount > 0 && (
+              <p className="text-xs text-amber-600 dark:text-amber-400 mb-3">
+                ⚠️ Enthält {pendingDelete.templateCount} Baustein{pendingDelete.templateCount !== 1 ? 'e' : ''}.
+              </p>
+            )}
+            <div className="flex flex-col gap-1.5 mt-3">
+              {pendingDelete.templateCount > 0 ? (
+                <>
+                  <button
+                    onClick={() => confirmDelete(true)}
+                    disabled={deleting}
+                    className="w-full px-3 py-1.5 text-xs bg-red-500 text-white rounded-lg hover:bg-red-600 disabled:opacity-50"
+                  >
+                    {deleting ? 'Lösche...' : 'Bausteine im Ordner mit löschen'}
+                  </button>
+                  <button
+                    onClick={() => confirmDelete(false)}
+                    disabled={deleting}
+                    className="w-full px-3 py-1.5 text-xs bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 disabled:opacity-50"
+                  >
+                    Ordner löschen und Bausteine in "Ohne Ordner" verschieben
+                  </button>
+                </>
+              ) : (
+                <button
+                  onClick={() => confirmDelete(false)}
+                  disabled={deleting}
+                  className="w-full px-3 py-1.5 text-xs bg-red-500 text-white rounded-lg hover:bg-red-600 disabled:opacity-50"
+                >
+                  {deleting ? 'Lösche...' : 'Ordner löschen'}
+                </button>
+              )}
+              <button
+                onClick={() => setPendingDelete(null)}
+                disabled={deleting}
+                className="w-full px-3 py-1.5 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 disabled:opacity-50"
+              >
+                Abbrechen
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

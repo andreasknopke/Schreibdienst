@@ -9,58 +9,94 @@ const OPT_STYLES = [
 ];
 
 /**
- * Parst einen Text in Segmente und wendet die Farbe rekursiv an.
- * Jede Verschachtelungsebene verschiebt den Farbindex um +1,
- * sodass Unter-Optionen einen Ton der Elternfarbe annehmen.
+ * Zeigt Text an und hebt Inhalte in [eckigen Klammern] mehrfarbig hervor.
+ * Unterstützt rekursive Verschachtelung: [A/B mit [B1/B2]/C]
+ *
+ * Farbvergabe pro Option:
+ *   - Ebene 0:   [0]=grün, [1]=gelb, [2]=rot
+ *   - Verschachtelt: Optionen starten immer bei [0]=grün,
+ *     das umgebende span in der Elternfarbe sorgt für optische Abschattung.
  */
 export default function BracketHighlight({ text, className = '' }: { text: string; className?: string }) {
   if (!text) return null;
-  return <span className={className}>{renderSegments(text, 0)}</span>;
+  return <span className={className}>{parseAndRender(text)}</span>;
 }
 
-/** Rekursive Darstellung: `depth` = aktuelle Schachtelungstiefe (0=oberste Ebene) */
-function renderSegments(input: string, depth: number): ReactNode[] {
+/**
+ * Einmaliger Parse-Durchlauf: zerlegt den Text in
+ * plainText- und bracket-Segmente, ohne Rekursion für plainText.
+ * Bracket-Inhalte werden an splitAndRenderOptions übergeben.
+ */
+function parseAndRender(input: string): ReactNode[] {
   const segments: ReactNode[] = [];
   let i = 0;
 
   while (i < input.length) {
     if (input[i] === '[') {
-      // Äußerste Klammer finden (ausbalanciert)
-      const bracketStart = i;
-      let bracketDepth = 1;
+      // Ausbalancierte schließende Klammer finden
+      const start = i;
+      let depth = 1;
       let j = i + 1;
-      while (j < input.length && bracketDepth > 0) {
-        if (input[j] === '[') bracketDepth++;
-        else if (input[j] === ']') bracketDepth--;
+      while (j < input.length && depth > 0) {
+        if (input[j] === '[') depth++;
+        else if (input[j] === ']') depth--;
         j++;
       }
-      const inner = input.slice(bracketStart + 1, j - 1);
-      const options = splitOptions(inner);
+      const inner = input.slice(start + 1, j - 1);
 
       segments.push(
-        <span key={`b-${bracketStart}`} className="rounded px-0.5 font-medium whitespace-nowrap">
-          <span className="opacity-50">[</span>
-          {options.map((opt, optIdx) => (
-            <span key={optIdx}>
-              {optIdx > 0 && <span className="opacity-40 mx-px">/</span>}
-              {renderOption(opt, depth, optIdx)}
-            </span>
-          ))}
-          <span className="opacity-50">]</span>
+        <span key={`b-${start}`} className="rounded px-0.5 font-medium whitespace-nowrap">
+          <span className="opacity-40">[</span>
+          {splitAndRenderOptions(inner)}
+          <span className="opacity-40">]</span>
         </span>,
       );
-
       i = j;
     } else {
-      // Text sammeln bis zur nächsten Klammer
       let end = i;
       while (end < input.length && input[end] !== '[') end++;
       segments.push(<span key={`t-${i}`}>{input.slice(i, end)}</span>);
       i = end;
     }
   }
-
   return segments;
+}
+
+/**
+ * Zerlegt den Inhalt einer Klammer an '/' (nicht innerhalb
+ * verschachtelter Klammern) und färbt jede Option ein.
+ * Optionen mit verschachtelten Klammern werden rekursiv aufgerufen.
+ */
+function splitAndRenderOptions(inner: string): ReactNode[] {
+  const options = splitOptions(inner);
+  return options.map((opt, idx) => (
+    <span key={idx}>
+      {idx > 0 && <span className="opacity-30 mx-px">/</span>}
+      {renderOption(opt, idx)}
+    </span>
+  ));
+}
+
+/**
+ * Eine einzelne Option wird in ihrer eigenen Farbe gezeichnet:
+ *   Farbe = OPT_STYLES[optIdx % 3]   (immer base: 0=grün, 1=gelb, 2=rot)
+ * Enthält die Option selbst Klammern, wird der innere Text
+ * rekursiv über parseAndRender verarbeitet – die Farbschicht
+ * bleibt aber die der Eltern-Option.
+ */
+function renderOption(opt: string, optIdx: number): ReactNode {
+  const hasBrackets = /\[[^\]]*\]/.test(opt);
+  if (!hasBrackets) {
+    return <span className={OPT_STYLES[optIdx % 3]}>{opt}</span>;
+  }
+
+  // Option mit inneren Klammern → parseAndRender macht innere Segmente,
+  // das äußere span trägt die Farbe dieser Option.
+  return (
+    <span className={OPT_STYLES[optIdx % 3]}>
+      {parseAndRender(opt)}
+    </span>
+  );
 }
 
 /** Teilt den Inhalt einer Klammer in Optionen, ohne innere Klammern zu zerschneiden. */
@@ -71,34 +107,11 @@ function splitOptions(inner: string): string[] {
 
   for (let i = 0; i < inner.length; i++) {
     const ch = inner[i];
-    if (ch === '[') {
-      bracketDepth++;
-      current += ch;
-    } else if (ch === ']') {
-      bracketDepth--;
-      current += ch;
-    } else if (ch === '/' && bracketDepth === 0) {
-      result.push(current.trim());
-      current = '';
-    } else {
-      current += ch;
-    }
+    if (ch === '[') { bracketDepth++; current += ch; }
+    else if (ch === ']') { bracketDepth--; current += ch; }
+    else if (ch === '/' && bracketDepth === 0) { result.push(current.trim()); current = ''; }
+    else { current += ch; }
   }
   if (current.trim()) result.push(current.trim());
   return result;
-}
-
-/** Rendert eine einzelne Option – rekursiv, wenn sie Klammern enthält. */
-function renderOption(opt: string, parentDepth: number, optIndex: number): ReactNode {
-  const hasNestedBrackets = /\[[^\]]*\]/.test(opt);
-  if (hasNestedBrackets) {
-    // Verschachtelt: Kinder bekommen verschobene Farbe (parentDepth + 1)
-    return (
-      <span className={OPT_STYLES[(parentDepth + optIndex) % 3]}>
-        {renderSegments(opt, parentDepth + 1)}
-      </span>
-    );
-  }
-  // Einfache Option ohne Verschachtelung
-  return <span className={OPT_STYLES[(parentDepth + optIndex) % 3]}>{opt}</span>;
 }

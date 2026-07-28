@@ -1,7 +1,11 @@
 "use client";
 
 import { useState, useEffect, type ReactNode } from 'react';
-import { getActiveBracketColors } from '@/lib/bracketColors';
+import {
+  getActiveBracketColors,
+  getActiveBracketSetId,
+  getCustomBracketHexColors,
+} from '@/lib/bracketColors';
 
 /**
  * Zeigt Text an und hebt Inhalte in [eckigen Klammern] mehrfarbig hervor.
@@ -15,16 +19,23 @@ import { getActiveBracketColors } from '@/lib/bracketColors';
  */
 export default function BracketHighlight({ text, className = '' }: { text: string; className?: string }) {
   const [styles, setStyles] = useState<[string, string, string]>(() => getActiveBracketColors());
+  const [customHex, setCustomHex] = useState<[string, string, string] | null>(() =>
+    getActiveBracketSetId() === 'custom' ? getCustomBracketHexColors() : null,
+  );
 
   useEffect(() => {
     setStyles(getActiveBracketColors());
-    const handler = () => setStyles(getActiveBracketColors());
+    setCustomHex(getActiveBracketSetId() === 'custom' ? getCustomBracketHexColors() : null);
+    const handler = () => {
+      setStyles(getActiveBracketColors());
+      setCustomHex(getActiveBracketSetId() === 'custom' ? getCustomBracketHexColors() : null);
+    };
     window.addEventListener('bracketcolorschange', handler);
     return () => window.removeEventListener('bracketcolorschange', handler);
   }, []);
 
   if (!text) return null;
-  return <span className={className}>{parseAndRender(text, 0, styles)}</span>;
+  return <span className={className}>{parseAndRender(text, 0, styles, customHex)}</span>;
 }
 
 /**
@@ -33,7 +44,7 @@ export default function BracketHighlight({ text, className = '' }: { text: strin
  * Bracket-Inhalte werden an splitAndRenderOptions übergeben.
  * `depth` = 0 für oberste Ebene, wird für Rahmen-Stil genutzt.
  */
-function parseAndRender(input: string, depth = 0, styles: [string, string, string]): ReactNode[] {
+function parseAndRender(input: string, depth = 0, styles: [string, string, string], customHex?: [string, string, string] | null): ReactNode[] {
   const segments: ReactNode[] = [];
   let i = 0;
 
@@ -60,7 +71,7 @@ function parseAndRender(input: string, depth = 0, styles: [string, string, strin
       segments.push(
         <span key={`b-${start}-${depth}`} className={bracketClass}>
           <span className="opacity-40">[</span>
-          {splitAndRenderOptions(inner, depth + 1, styles)}
+          {splitAndRenderOptions(inner, depth + 1, styles, customHex)}
           <span className="opacity-40">]</span>
         </span>,
       );
@@ -80,12 +91,12 @@ function parseAndRender(input: string, depth = 0, styles: [string, string, strin
  * verschachtelter Klammern) und färbt jede Option ein.
  * Optionen mit verschachtelten Klammern werden rekursiv aufgerufen.
  */
-function splitAndRenderOptions(inner: string, depth: number, styles: [string, string, string]): ReactNode[] {
+function splitAndRenderOptions(inner: string, depth: number, styles: [string, string, string], customHex?: [string, string, string] | null): ReactNode[] {
   const options = splitOptions(inner);
   return options.map((opt, idx) => (
     <span key={idx}>
       {idx > 0 && <span className="opacity-30 mx-px">/</span>}
-      {renderOption(opt, idx, depth, styles)}
+      {renderOption(opt, idx, depth, styles, customHex)}
     </span>
   ));
 }
@@ -97,17 +108,31 @@ function splitAndRenderOptions(inner: string, depth: number, styles: [string, st
  * rekursiv über parseAndRender verarbeitet – die Farbschicht
  * bleibt die der Eltern-Option.
  */
-function renderOption(opt: string, optIdx: number, depth: number, styles: [string, string, string]): ReactNode {
+function renderOption(opt: string, optIdx: number, depth: number, styles: [string, string, string], customHex?: [string, string, string] | null): ReactNode {
   const hasBrackets = /\[[^\]]*\]/.test(opt);
+  const colorIdx = optIdx % 3;
+
   if (!hasBrackets) {
-    return <span className={styles[optIdx % 3]}>{opt}</span>;
+    if (customHex) {
+      const hex = customHex[colorIdx];
+      return <span style={{ backgroundColor: hex + '18', color: hex, borderRadius: '0.125rem', padding: '0 0.125rem' }}>{opt}</span>;
+    }
+    return <span className={styles[colorIdx]}>{opt}</span>;
   }
 
   // Option mit inneren Klammern → parseAndRender macht innere Segmente,
   // das äußere span trägt die Farbe dieser Option.
+  if (customHex) {
+    const hex = customHex[colorIdx];
+    return (
+      <span style={{ backgroundColor: hex + '18', color: hex, borderRadius: '0.125rem', padding: '0 0.125rem' }}>
+        {parseAndRender(opt, depth, styles, customHex)}
+      </span>
+    );
+  }
   return (
-    <span className={styles[optIdx % 3]}>
-      {parseAndRender(opt, depth, styles)}
+    <span className={styles[colorIdx]}>
+      {parseAndRender(opt, depth, styles, customHex)}
     </span>
   );
 }

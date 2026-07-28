@@ -455,15 +455,13 @@ function EnterKeyPlugin() {
 }
 
 // ─── Bracket Highlight (mehrere Editoren via Shared-Highlight-Singleton) ───
-// Farben: erste Option grün, zweite gelb/amber, dritte+ rot
+// Farben: erste Option blau, zweite lila, dritte+ petrol
 // Unterstützt rekursive Verschachtelung: [A/B mit [B1/B2]/C]
-// Verschachtelte Klammern erhalten zusätzliche Rahmen-Marker.
+// Verschachtelte Klammern erhalten einen neutralen Hintergrund.
 
 const BRACKET_OPT_COUNT = 3;
 const BRACKET_OPT_NAMES = ['bracket-opt-0', 'bracket-opt-1', 'bracket-opt-2'];
-const BRACKET_NESTED_OPEN_NAME = 'bracket-nested-open';
-const BRACKET_NESTED_CLOSE_NAME = 'bracket-nested-close';
-const BRACKET_NESTED_OPT_NAME = 'bracket-nested-opt';
+const BRACKET_NESTED_BOX_NAME = 'bracket-nested-box';
 
 interface BracketRangeEntry {
   ranges: Range[][]; // pro Highlight-Name ein Array
@@ -472,9 +470,7 @@ interface BracketRangeEntry {
 
 const bracketEntries = new Map<number, BracketRangeEntry>();
 const bracketOptHighlights: (Highlight | null)[] = [null, null, null];
-let bracketNestedOpenHighlight: Highlight | null = null;
-let bracketNestedCloseHighlight: Highlight | null = null;
-let bracketNestedOptHighlight: Highlight | null = null;
+let bracketNestedBoxHighlight: Highlight | null = null;
 let nextBracketEntryId = 0;
 let bracketRebuildPending = false;
 
@@ -491,25 +487,13 @@ function ensureBracketOptHighlights(): Highlight[] {
   return result;
 }
 
-function ensureNestedHighlights(): { open: Highlight; close: Highlight; opt: Highlight } | null {
+function ensureNestedBoxHighlight(): Highlight | null {
   if (typeof CSS === 'undefined' || !CSS.highlights) return null;
-  if (!bracketNestedOpenHighlight) {
-    bracketNestedOpenHighlight = new Highlight();
-    CSS.highlights.set(BRACKET_NESTED_OPEN_NAME, bracketNestedOpenHighlight);
+  if (!bracketNestedBoxHighlight) {
+    bracketNestedBoxHighlight = new Highlight();
+    CSS.highlights.set(BRACKET_NESTED_BOX_NAME, bracketNestedBoxHighlight);
   }
-  if (!bracketNestedCloseHighlight) {
-    bracketNestedCloseHighlight = new Highlight();
-    CSS.highlights.set(BRACKET_NESTED_CLOSE_NAME, bracketNestedCloseHighlight);
-  }
-  if (!bracketNestedOptHighlight) {
-    bracketNestedOptHighlight = new Highlight();
-    CSS.highlights.set(BRACKET_NESTED_OPT_NAME, bracketNestedOptHighlight);
-  }
-  return {
-    open: bracketNestedOpenHighlight,
-    close: bracketNestedCloseHighlight,
-    opt: bracketNestedOptHighlight,
-  };
+  return bracketNestedBoxHighlight;
 }
 
 function scheduleBracketRebuild() {
@@ -518,12 +502,10 @@ function scheduleBracketRebuild() {
   requestAnimationFrame(() => {
     bracketRebuildPending = false;
     const highlights = ensureBracketOptHighlights();
-    const nested = ensureNestedHighlights();
+    const nestedBox = ensureNestedBoxHighlight();
     if (highlights.length === 0) return;
     for (const h of highlights) h.clear();
-    nested?.open.clear();
-    nested?.close.clear();
-    nested?.opt.clear();
+    nestedBox?.clear();
     for (const entry of bracketEntries.values()) {
       if (!entry.dirty) continue;
       for (let i = 0; i < BRACKET_OPT_COUNT && i < entry.ranges.length; i++) {
@@ -531,15 +513,9 @@ function scheduleBracketRebuild() {
           try { highlights[i].add(range); } catch { /* ignore */ }
         }
       }
-      if (nested && entry.ranges.length > BRACKET_OPT_COUNT) {
+      if (nestedBox && entry.ranges.length > BRACKET_OPT_COUNT) {
         for (const range of entry.ranges[BRACKET_OPT_COUNT]) {
-          try { nested.open.add(range); } catch { /* ignore */ }
-        }
-        for (const range of entry.ranges[BRACKET_OPT_COUNT + 1]) {
-          try { nested.close.add(range); } catch { /* ignore */ }
-        }
-        for (const range of entry.ranges[BRACKET_OPT_COUNT + 2]) {
-          try { nested.opt.add(range); } catch { /* ignore */ }
+          try { nestedBox.add(range); } catch { /* ignore */ }
         }
       }
     }
@@ -621,9 +597,7 @@ function BracketHighlightPlugin() {
         new Array<Range>(), // 0: option 0
         new Array<Range>(), // 1: option 1
         new Array<Range>(), // 2: option 2
-        new Array<Range>(), // 3: nested [
-        new Array<Range>(), // 4: nested ]
-        new Array<Range>(), // 5: nested option markers
+        new Array<Range>(), // 3: nested bracket box background
       ],
       dirty: false,
     };
@@ -671,14 +645,9 @@ function BracketHighlightPlugin() {
               continue;
             }
 
-            // Markiert die innere Klammer als separate Entscheidungsebene:
-            // öffnende/schließende Klammer + erstes Zeichen der ersten Option
-            addRange(nestedOpen, nestedOpen + 1, 3);
-            addRange(nestedClose - 1, nestedClose, 4);
-            const nestedInnerStart = nestedOpen + 1;
-            if (nestedInnerStart < nestedClose - 1) {
-              addRange(nestedInnerStart, nestedInnerStart + 1, 5);
-            }
+            // Markiert die gesamte innere Klammer mit einem neutralen
+            // Hintergrund, damit sie als separate Entscheidungsebene erkennbar ist.
+            addRange(nestedOpen, nestedClose, 3);
 
             innerSearch = nestedClose;
           }

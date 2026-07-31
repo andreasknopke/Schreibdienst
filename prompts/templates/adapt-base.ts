@@ -8,5 +8,6 @@ HINWEIS: Da im Multi-Baustein-Modus mehrere Bausteine nacheinander eingefügt
 werden koennen, entfaellt die { }-Wiederholungs-Syntax. Jeder Absatz wird
 hoe chstens einmal ausgegeben.
 
-WICHTIG: Beim Auflösen von [Optionen] die eckigen Klammern entfernen – nur den
-gewählten Inhalt schreiben (z. B. "[positiv/negativ]" → "positiv", NIE "[positiv]").`;
+WICHTIG: Nur die [Option] der diktierten Änderung auflösen – dabei deren Klammern
+entfernen ("[positiv/negativ]" → "positiv"). Alle übrigen [Optionen] im Text
+bleiben UNVERÄNDERT mit ihren Klammern erhalten.`;

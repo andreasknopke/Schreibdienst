@@ -30,6 +30,7 @@ import {
   type RichTextFormatRange,
   type RichTextSelection,
 } from '@/lib/richTextFormatting';
+import { splitBracketOptions } from '@/lib/bracketOptionSplit';
 
 interface RichTextDictationEditorProps {
   editorRef: React.RefObject<HTMLDivElement | null>;
@@ -536,45 +537,6 @@ function findBalancedClose(text: string, start: number): number {
     i++;
   }
   return depth === 0 ? i : -1;
-}
-
-/**
- * Teilt `inner` (Inhalt einer Klammer ohne die äußeren `[ ]`) an `/`,
- * wobei verschachtelte Klammern ignoriert werden.
- * Gibt ein Array von Optionen mit ihren Start-Offsets innerhalb von `inner` zurück.
- */
-function splitBracketOptions(
-  inner: string,
-): Array<{ text: string; start: number }> {
-  const result: Array<{ text: string; start: number }> = [];
-  let current = '';
-  let currentStart = 0;
-  let depth = 0;
-
-  for (let i = 0; i < inner.length; i++) {
-    const ch = inner[i];
-    if (ch === '[') {
-      depth++;
-      current += ch;
-    } else if (ch === ']') {
-      depth--;
-      current += ch;
-    } else if (ch === '/' && depth === 0) {
-      const trimmed = current.trim();
-      if (trimmed) {
-        result.push({ text: trimmed, start: currentStart + current.length - current.trimStart().length });
-      }
-      current = '';
-      currentStart = i + 1;
-    } else {
-      current += ch;
-    }
-  }
-  const trimmed = current.trim();
-  if (trimmed) {
-    result.push({ text: trimmed, start: currentStart + current.length - current.trimStart().length });
-  }
-  return result;
 }
 
 /**

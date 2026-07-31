@@ -1,4 +1,5 @@
 import { diffChars } from 'diff';
+import { splitBracketOptions } from './bracketOptionSplit';
 
 export const RICH_TEXT_RENDER_MARKER = '\u200B';
 
@@ -342,7 +343,7 @@ function* generateSegmentVariants(text: string): Generator<string> {
   if (optionMatch) {
     const before = text.slice(0, optionMatch.index);
     const after = text.slice(optionMatch.index! + optionMatch[0].length);
-    const options = optionMatch[1].split('/').map((s) => s.trim()).filter(Boolean);
+    const options = splitBracketOptions(optionMatch[1]).map((o) => o.text);
     for (const opt of options) {
       yield (before + opt + after).replace(/\s+/g, ' ').trim();
     }

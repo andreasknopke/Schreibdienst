@@ -68,6 +68,23 @@ const konzentrationen: AbbreviationEntry[] = [
   { id: 'ml/min', commands: ['Milliliter pro Minute'], pattern: /\bmilliliter\s+pro\s+minute\b/gi, replacement: 'ml/min', category: 'Einheiten' },
   { id: 'g/h', commands: ['Gramm pro Stunde'], pattern: /\bgramm\s+pro\s+stunde\b/gi, replacement: 'g/h', category: 'Einheiten' },
   { id: 'mg/h', commands: ['Milligramm pro Stunde'], pattern: /\bmilligramm\s+pro\s+stunde\b/gi, replacement: 'mg/h', category: 'Einheiten' },
+  // Weitere Konzentrationen (wichtig für die Baustein-Optionen-Erkennung:
+  // ein "/" zwischen zwei bekannten Einheiten ist KEIN Optionstrenner)
+  { id: 'mg/ml', commands: ['Milligramm pro Milliliter'], pattern: /\bmilligramm\s+pro\s+milliliter\b/gi, replacement: 'mg/ml', category: 'Laborwerte' },
+  { id: 'µg/ml', commands: ['Mikrogramm pro Milliliter'], pattern: /\bmikrogramm\s+pro\s+milliliter\b/gi, replacement: 'µg/ml', category: 'Laborwerte' },
+  { id: 'ng/ml', commands: ['Nanogramm pro Milliliter'], pattern: /\bnanogramm\s+pro\s+milliliter\b/gi, replacement: 'ng/ml', category: 'Laborwerte' },
+  { id: 'pg/ml', commands: ['Pikogramm pro Milliliter'], pattern: /\bpikogramm\s+pro\s+milliliter\b/gi, replacement: 'pg/ml', category: 'Laborwerte' },
+  { id: 'µg/l', commands: ['Mikrogramm pro Liter'], pattern: /\bmikrogramm\s+pro\s+liter\b/gi, replacement: 'µg/l', category: 'Laborwerte' },
+  { id: 'mg/l', commands: ['Milligramm pro Liter'], pattern: /\bmilligramm\s+pro\s+liter\b/gi, replacement: 'mg/l', category: 'Laborwerte' },
+  { id: 'ng/l', commands: ['Nanogramm pro Liter'], pattern: /\bnanogramm\s+pro\s+liter\b/gi, replacement: 'ng/l', category: 'Laborwerte' },
+  { id: 'pg/l', commands: ['Pikogramm pro Liter'], pattern: /\bpikogramm\s+pro\s+liter\b/gi, replacement: 'pg/l', category: 'Laborwerte' },
+  { id: 'ng/dl', commands: ['Nanogramm pro Deziliter'], pattern: /\bnanogramm\s+pro\s+deziliter\b/gi, replacement: 'ng/dl', category: 'Laborwerte' },
+  { id: 'µg/dl', commands: ['Mikrogramm pro Deziliter'], pattern: /\bmikrogramm\s+pro\s+deziliter\b/gi, replacement: 'µg/dl', category: 'Laborwerte' },
+  { id: 'pg/dl', commands: ['Pikogramm pro Deziliter'], pattern: /\bpikogramm\s+pro\s+deziliter\b/gi, replacement: 'pg/dl', category: 'Laborwerte' },
+  { id: 'U/l', commands: ['Einheiten pro Liter'], pattern: /\beinheiten\s+pro\s+liter\b/gi, replacement: 'U/l', category: 'Laborwerte' },
+  { id: 'mU/l', commands: ['Milli-Einheiten pro Liter'], pattern: /\bmilli-?einheiten\s+pro\s+liter\b/gi, replacement: 'mU/l', category: 'Laborwerte' },
+  { id: 'kU/l', commands: ['Kilo-Einheiten pro Liter'], pattern: /\bkilo-?einheiten\s+pro\s+liter\b/gi, replacement: 'kU/l', category: 'Laborwerte' },
+  { id: 'mg/m²', commands: ['Milligramm pro Quadratmeter'], pattern: /\bmilligramm\s+pro\s+quadratmeter\b/gi, replacement: 'mg/m²', category: 'Laborwerte' },
 ];
 
 // ---- Vitalwerte ----

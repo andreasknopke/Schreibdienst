@@ -6,6 +6,7 @@ import {
   getActiveBracketSetId,
   getCustomBracketHexColors,
 } from '@/lib/bracketColors';
+import { splitBracketOptions } from '@/lib/bracketOptionSplit';
 
 /**
  * Zeigt Text an und hebt Inhalte in [eckigen Klammern] mehrfarbig hervor.
@@ -92,7 +93,7 @@ function parseAndRender(input: string, depth = 0, styles: [string, string, strin
  * Optionen mit verschachtelten Klammern werden rekursiv aufgerufen.
  */
 function splitAndRenderOptions(inner: string, depth: number, styles: [string, string, string], customHex?: [string, string, string] | null): ReactNode[] {
-  const options = splitOptions(inner);
+  const options = splitBracketOptions(inner).map((o) => o.text);
   return options.map((opt, idx) => (
     <span key={idx}>
       {idx > 0 && <span className="opacity-30 mx-px">/</span>}
@@ -135,21 +136,4 @@ function renderOption(opt: string, optIdx: number, depth: number, styles: [strin
       {parseAndRender(opt, depth, styles, customHex)}
     </span>
   );
-}
-
-/** Teilt den Inhalt einer Klammer in Optionen, ohne innere Klammern zu zerschneiden. */
-function splitOptions(inner: string): string[] {
-  const result: string[] = [];
-  let current = '';
-  let bracketDepth = 0;
-
-  for (let i = 0; i < inner.length; i++) {
-    const ch = inner[i];
-    if (ch === '[') { bracketDepth++; current += ch; }
-    else if (ch === ']') { bracketDepth--; current += ch; }
-    else if (ch === '/' && bracketDepth === 0) { result.push(current.trim()); current = ''; }
-    else { current += ch; }
-  }
-  if (current.trim()) result.push(current.trim());
-  return result;
 }

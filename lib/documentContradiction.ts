@@ -45,14 +45,29 @@ export const DOCUMENT_CONTRADICTION_CATEGORY_MAP: Record<
 );
 
 /**
- * Erkennt unaufgelöste Option-Klammern wie "[links/rechts]",
- * "[positiv | negativ]" oder "[gut / schlecht]" im finalen Dokumenttext.
- * Solche Klammern sind im Baustein-System (Syntax "[Option A/Option B]")
- * Auswahl-Platzhalter – tauchen sie im fertigen Dokument auf, wurde die
- * Option vergessen.
+ * Erkennt unaufgelöste Option-Klammern im finalen Dokumenttext.
+ *
+ * Im Baustein-System werden Optionen wie "[links/rechts]",
+ * "[positiv/negativ]" beim Einarbeiten aufgelöst und die KLAMMERN ENTFERNT
+ * (siehe adapt-base-Prompt). Taucht also irgendeine eckige Klammer im fertigen
+ * Dokument auf, wurde eine Option vergessen – unabhängig davon, ob sie mit
+ * "/", "|" oder "oder" geschrieben wurde (z. B. auch "[unauffällig]").
+ *
+ * Ausgenommen werden nur reine Zahlen-Klammern wie "[1]" oder "[12]"
+ * (typische Zitat-/Referenz-Klammern, keine Optionen).
  */
 export function detectUnfilledBrackets(text: string): string[] {
   const pattern = /\[[^\[\]\n]{1,250}\]/g;
   const matches = text.match(pattern) || [];
-  return matches.filter((bracket) => /[\/|]|\soder\s/i.test(bracket));
+  return matches.filter((bracket) => {
+    const content = bracket.slice(1, -1).trim();
+    if (!content) {
+      return false;
+    }
+    // Reine Zahlen-Klammern ([1], [12]) als Referenzen ignorieren
+    if (/^\d+$/.test(content)) {
+      return false;
+    }
+    return true;
+  });
 }

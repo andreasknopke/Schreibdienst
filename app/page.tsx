@@ -5916,6 +5916,23 @@ export default function HomePage() {
     }
   }
 
+  /**
+   * Liefert den vollständigen Dokumenttext des Arztbriefs.
+   * Im Multi-Baustein-Modus enthält `transcript` nur den aktiven Block –
+   * der komplette Text steht in den Befund-Blöcken. Dieser Helfer verbindet
+   * alle Blöcke (wie die Kopieren-Logik), damit Widerspruchsprüfung und
+   * .docx-Export das GESAMTE Dokument verarbeiten.
+   */
+  const getDocumentFullText = useCallback((): string => {
+    if (showMultiBausteinMode) {
+      const blocks = editorBlocksByField.befund;
+      if (blocks.length > 0) {
+        return blocks.map((b) => b.currentText).filter(Boolean).join('\n\n');
+      }
+    }
+    return transcript;
+  }, [showMultiBausteinMode, editorBlocksByField.befund, transcript]);
+
   function handleCopy() {
     if (showMultiBausteinMode) {
       const blocks = editorBlocksByField.befund;
@@ -5932,7 +5949,7 @@ export default function HomePage() {
   }
 
   async function handleExportDocx() {
-    await exportDocx(transcript, mode);
+    await exportDocx(getDocumentFullText(), mode);
   }
 
   const Aufnahme = (
@@ -7512,13 +7529,13 @@ export default function HomePage() {
                 <div className="mt-2 flex gap-2">
                   <DocumentContradictionCheck
                     className="w-[30%] shrink-0"
-                    text={transcript}
+                    text={getDocumentFullText()}
                     username={username}
                     getAuthHeader={getAuthHeader}
                     getDbTokenHeader={getDbTokenHeader}
                     disabled={isProcessing}
                   />
-                  <button className="btn btn-outline text-sm py-2 flex-1" onClick={handleExportDocx} disabled={!transcript}>.docx</button>
+                  <button className="btn btn-outline text-sm py-2 flex-1" onClick={handleExportDocx} disabled={!getDocumentFullText() && !showMultiBausteinMode}>.docx</button>
                 </div>
               </div>
             </div>

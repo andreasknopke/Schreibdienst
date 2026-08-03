@@ -3295,7 +3295,20 @@ export default function HomePage() {
         fd.append('audio_duration_seconds', String(audioDurationSeconds));
       }
       const res = await fetchWithDbToken('/api/transcribe', { method: 'POST', body: fd });
-      if (!res.ok) throw new Error(`Transkription fehlgeschlagen (${res.status})`);
+      if (!res.ok) {
+        // Server-Fehlermeldung mitlesen (gleiche Verbesserung wie im VAD-Pfad)
+        let serverMessage = '';
+        try {
+          const errorData = await res.json();
+          serverMessage = errorData?.message || errorData?.error || '';
+        } catch {
+          // kein JSON
+        }
+        const detail = serverMessage && typeof serverMessage === 'string'
+          ? `: ${serverMessage.slice(0, 300)}${serverMessage.length > 300 ? '…' : ''}`
+          : '';
+        throw new Error(`Transkription fehlgeschlagen (${res.status})${detail}`);
+      }
       const data = await res.json();
       
       // Log provider info to browser console
@@ -3350,7 +3363,26 @@ export default function HomePage() {
           signal: controller.signal,
         });
         clearTimeout(timeout);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          // Server-Fehlermeldung mitlesen, damit die tatsächliche Ursache
+          // (z. B. "WhisperX API error (502): …" oder "MISTRAL_API_KEY not
+          // configured") im UI und Log sichtbar wird – nicht nur "HTTP 500".
+          let serverMessage = '';
+          try {
+            const errorData = await res.json();
+            serverMessage = errorData?.message || errorData?.error || '';
+          } catch {
+            // Antwort war kein JSON – dann reicht der Status
+          }
+          if (serverMessage && typeof serverMessage === 'string') {
+            // Fehlermeldung kürzen, da sie sehr lang werden kann
+            const shortMessage = serverMessage.length > 300
+              ? `${serverMessage.slice(0, 300)}…`
+              : serverMessage;
+            throw new Error(`HTTP ${res.status}: ${shortMessage}`);
+          }
+          throw new Error(`HTTP ${res.status}`);
+        }
         const data = await res.json();
         return data.text || '';
       } catch (err: any) {

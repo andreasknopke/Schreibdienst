@@ -54,6 +54,58 @@ export interface BracketOption {
 }
 
 /**
+ * Beschreibt eine gefundene eckige Klammer – einfach `[a/b]` (Einzelauswahl)
+ * oder doppelt `[[a/b/c]]` (Mehrfachauswahl: mehrere Optionen können gleichzeitig
+ * zutreffen).
+ */
+export interface BracketParse {
+  /** true bei `[[...]]` (Mehrfachauswahl), false bei `[...]` (Einzelauswahl) */
+  isMulti: boolean;
+  /** Start des Klammer-Inhalts (nach `[` bzw. `[[`) */
+  innerStart: number;
+  /** Ende des Klammer-Inhalts (vor `]` bzw. `]]`) */
+  innerEnd: number;
+  /** Position NACH der schließenden Klammer(n) */
+  closeEnd: number;
+}
+
+/**
+ * Findet an Position `openIdx` eine ausbalancierte eckige Klammer.
+ * Erkennt doppelte Klammern `[[...]]` als Mehrfachauswahl.
+ * Verschachtelte Klammern innerhalb werden korrekt balanciert.
+ * Gibt `null` zurück, wenn keine gültige Klammer vorliegt.
+ */
+export function findBracketAt(text: string, openIdx: number): BracketParse | null {
+  if (text[openIdx] !== '[') return null;
+
+  const isMulti = text[openIdx + 1] === '[';
+  const innerStart = openIdx + (isMulti ? 2 : 1);
+
+  let depth = 0;
+  let i = innerStart;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '[') {
+      depth++;
+    } else if (ch === ']') {
+      if (depth === 0) {
+        if (!isMulti) {
+          return { isMulti, innerStart, innerEnd: i, closeEnd: i + 1 };
+        }
+        // Bei Mehrfachauswahl muss auf ] noch ein weiteres ] folgen
+        if (text[i + 1] === ']') {
+          return { isMulti, innerStart, innerEnd: i, closeEnd: i + 2 };
+        }
+        return null;
+      }
+      depth--;
+    }
+    i++;
+  }
+  return null;
+}
+
+/**
  * Teilt den Inhalt einer [Klammer] an Optionstrennern "/" auf, wobei
  * verschachtelte Klammern ignoriert werden.
  *

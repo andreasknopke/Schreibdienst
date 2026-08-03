@@ -30,7 +30,7 @@ import {
   type RichTextFormatRange,
   type RichTextSelection,
 } from '@/lib/richTextFormatting';
-import { splitBracketOptions } from '@/lib/bracketOptionSplit';
+import { splitBracketOptions, findBracketAt } from '@/lib/bracketOptionSplit';
 
 interface RichTextDictationEditorProps {
   editorRef: React.RefObject<HTMLDivElement | null>;
@@ -580,6 +580,23 @@ function BracketHighlightPlugin() {
       }
 
       function walkBracket(openIdx: number): number {
+        // Doppelte Klammer [[...]] = Mehrfachauswahl: äußere Klammer mit
+        // findBracketAt überspringen, Inhalt ist der Text zwischen [[ und ]].
+        const multiBracket = text[openIdx + 1] === '[' ? findBracketAt(text, openIdx) : null;
+        if (multiBracket && multiBracket.isMulti) {
+          const inner = text.slice(multiBracket.innerStart, multiBracket.innerEnd);
+          const options = splitBracketOptions(inner);
+
+          for (let optIdx = 0; optIdx < options.length; optIdx++) {
+            const { text: optText, start } = options[optIdx];
+            const optStart = multiBracket.innerStart + start;
+            const optEnd = optStart + optText.length;
+            const highlightIdx = optIdx % BRACKET_OPT_COUNT;
+            addRange(optStart, optEnd, highlightIdx);
+          }
+          return multiBracket.closeEnd;
+        }
+
         const closeIdx = findBalancedClose(text, openIdx);
         if (closeIdx === -1) return openIdx + 1;
 

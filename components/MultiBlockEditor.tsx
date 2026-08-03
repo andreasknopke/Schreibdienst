@@ -228,6 +228,7 @@ export default function MultiBlockEditor({
                       onDeleteBlock(block.id);
                     }
                   }}
+                  draggable={false}
                   className="opacity-0 group-hover:opacity-100 text-blue-400 hover:text-red-500 dark:hover:text-red-400 transition-opacity text-sm leading-none shrink-0"
                   title="Block löschen"
                 >
@@ -308,6 +309,7 @@ export default function MultiBlockEditor({
                       onDeleteBlock(block.id);
                     }
                   }}
+                  draggable={false}
                   className="px-0.5 text-gray-400 hover:text-red-500 dark:hover:text-red-400 text-[10px] leading-none"
                   title="Block löschen"
                 >×</button>

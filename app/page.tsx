@@ -43,6 +43,7 @@ import {
   createFreitextBlock,
   ensureFieldHasBlocks,
   emptyEditorBlocksByField,
+  type EditorBlock,
   type EditorBlocksByField,
 } from '@/lib/editorBlocks';
 
@@ -3113,6 +3114,69 @@ export default function HomePage() {
     setFocusedTextField(field);
     handleRichTextSelectionChange(field, editor);
   }, [getFieldTextValue, getFieldRichTextFormats, handleRichTextSelectionChange]);
+
+  /**
+   * Löscht einen Block in einem Feld.
+   *
+   * WICHTIG (Bugfix): Das Löschen basiert auf dem funktionalen State-Update
+   * (`prev`) und nicht auf einem Render-Closure. Vorher wurde das gefilterte
+   * Array aus `editorBlocksByField[field]` des Render-Zeitpunkts berechnet und
+   * dann absolut gesetzt – ein zwischenzeitlich hinzugefügter Block ging dabei
+   * verloren, sodass beim Löschen der falsche Baustein verschwand.
+   *
+   * `activeBlockId` wird sauber nachgeführt: Wird der aktive Block gelöscht,
+   * übernimmt der erste verbleibende Block (bzw. ein neuer Freitext-Block).
+   */
+  const handleDeleteBlock = useCallback((field: BefundField, blockId: string) => {
+    const remaining = editorBlocksByFieldRef.current[field].filter((b) => b.id !== blockId);
+    const needsFallback = remaining.length === 0;
+    const fallbackBlock = needsFallback
+      ? createFreitextBlock(field, getFieldTextValue(field), getFieldRichTextFormats(field))
+      : null;
+
+    setEditorBlocksByField((prev) => {
+      const updated = prev[field].filter((b) => b.id !== blockId);
+      return {
+        ...prev,
+        [field]: updated.length === 0 && fallbackBlock ? [fallbackBlock] : updated,
+      };
+    });
+
+    if (activeBlockIdRef.current === blockId) {
+      setActiveBlockId(remaining[0]?.id ?? fallbackBlock?.id ?? null);
+    }
+  }, [getFieldTextValue, getFieldRichTextFormats]);
+
+  /**
+   * Sortiert die Blöcke eines Feldes neu.
+   *
+   * WICHTIG (Bugfix): Die übergebene Reihenfolge wird angewendet, aber es
+   * werden NIE Blöcke verworfen. Vorher verlor `.filter(Boolean)` still alle
+   * Blöcke, deren ID in der (evtl. veralteten) Client-Liste nicht gefunden
+   * wurde – dadurch verschwanden beim Sortieren falsche Bausteine.
+   * Alle existierenden Blöcke, die nicht in der Liste vorkommen, werden ans
+   * Ende angehängt.
+   */
+  const handleReorderBlocks = useCallback((field: BefundField, blockIds: string[]) => {
+    setEditorBlocksByField((prev) => {
+      const remainingById = new Map(prev[field].map((b) => [b.id, b]));
+      const reordered: EditorBlock[] = [];
+      for (const id of blockIds) {
+        const block = remainingById.get(id);
+        if (block) {
+          reordered.push(block);
+          remainingById.delete(id);
+        }
+      }
+      // Nicht genannte Blöcke am Ende anfügen (niemals verwerfen)
+      for (const block of prev[field]) {
+        if (remainingById.has(block.id)) {
+          reordered.push(block);
+        }
+      }
+      return { ...prev, [field]: reordered };
+    });
+  }, []);
 
   const handleRichTextWordDoubleClick = useCallback((
     field: TextInsertionTarget,
@@ -6971,22 +7035,8 @@ export default function HomePage() {
                     checkContradictions={checkContradictions}
                     onCheckContradictionsChange={setCheckContradictions}
                     onBlockActivate={(blockId) => setActiveBlockId(blockId)}
-                    onDeleteBlock={(blockId) => {
-                      const updated = editorBlocksByField.methodik.filter((b) => b.id !== blockId);
-                      const nextBlocks = updated.length === 0
-                        ? [createFreitextBlock('methodik', methodik, getFieldRichTextFormats('methodik'))]
-                        : updated;
-                      setEditorBlocksByField((prev) => ({ ...prev, methodik: nextBlocks }));
-                      if (activeBlockId === blockId && updated.length > 0) {
-                        setActiveBlockId(updated[0].id);
-                      }
-                    }}
-                    onReorderBlocks={(blockIds) => {
-                      setEditorBlocksByField((prev) => {
-                        const reordered = blockIds.map((id) => prev.methodik.find((b) => b.id === id)!).filter(Boolean);
-                        return { ...prev, methodik: reordered };
-                      });
-                    }}
+                    onDeleteBlock={(blockId) => handleDeleteBlock('methodik', blockId)}
+                    onReorderBlocks={(blockIds) => handleReorderBlocks('methodik', blockIds)}
                     onChange={(value, editor, formats) => {
                       handleRichTextEditorChange('methodik', value, setMethodik, editor, formats);
                     }}
@@ -7101,22 +7151,8 @@ export default function HomePage() {
                     checkContradictions={checkContradictions}
                     onCheckContradictionsChange={setCheckContradictions}
                     onBlockActivate={(blockId) => setActiveBlockId(blockId)}
-                    onDeleteBlock={(blockId) => {
-                      const updated = editorBlocksByField.befund.filter((b) => b.id !== blockId);
-                      const nextBlocks = updated.length === 0
-                        ? [createFreitextBlock('befund', transcript, getFieldRichTextFormats('befund'))]
-                        : updated;
-                      setEditorBlocksByField((prev) => ({ ...prev, befund: nextBlocks }));
-                      if (activeBlockId === blockId && updated.length > 0) {
-                        setActiveBlockId(updated[0].id);
-                      }
-                    }}
-                    onReorderBlocks={(blockIds) => {
-                      setEditorBlocksByField((prev) => {
-                        const reordered = blockIds.map((id) => prev.befund.find((b) => b.id === id)!).filter(Boolean);
-                        return { ...prev, befund: reordered };
-                      });
-                    }}
+                    onDeleteBlock={(blockId) => handleDeleteBlock('befund', blockId)}
+                    onReorderBlocks={(blockIds) => handleReorderBlocks('befund', blockIds)}
                     onChange={(value, editor, formats) => {
                       handleRichTextEditorChange('befund', value, setTranscript, editor, formats);
                     }}
@@ -7246,22 +7282,8 @@ export default function HomePage() {
                     checkContradictions={checkContradictions}
                     onCheckContradictionsChange={setCheckContradictions}
                     onBlockActivate={(blockId) => setActiveBlockId(blockId)}
-                    onDeleteBlock={(blockId) => {
-                      const updated = editorBlocksByField.beurteilung.filter((b) => b.id !== blockId);
-                      const nextBlocks = updated.length === 0
-                        ? [createFreitextBlock('beurteilung', beurteilung, getFieldRichTextFormats('beurteilung'))]
-                        : updated;
-                      setEditorBlocksByField((prev) => ({ ...prev, beurteilung: nextBlocks }));
-                      if (activeBlockId === blockId && updated.length > 0) {
-                        setActiveBlockId(updated[0].id);
-                      }
-                    }}
-                    onReorderBlocks={(blockIds) => {
-                      setEditorBlocksByField((prev) => {
-                        const reordered = blockIds.map((id) => prev.beurteilung.find((b) => b.id === id)!).filter(Boolean);
-                        return { ...prev, beurteilung: reordered };
-                      });
-                    }}
+                    onDeleteBlock={(blockId) => handleDeleteBlock('beurteilung', blockId)}
+                    onReorderBlocks={(blockIds) => handleReorderBlocks('beurteilung', blockIds)}
                     onChange={(value, editor, formats) => {
                       handleRichTextEditorChange('beurteilung', value, setBeurteilung, editor, formats);
                     }}
@@ -7416,22 +7438,8 @@ export default function HomePage() {
                   checkContradictions={checkContradictions}
                   onCheckContradictionsChange={setCheckContradictions}
                   onBlockActivate={(blockId) => setActiveBlockId(blockId)}
-                  onDeleteBlock={(blockId) => {
-                    const updated = editorBlocksByField.befund.filter((b) => b.id !== blockId);
-                    const nextBlocks = updated.length === 0
-                      ? [createFreitextBlock('befund', transcript, getFieldRichTextFormats('befund'))]
-                      : updated;
-                    setEditorBlocksByField((prev) => ({ ...prev, befund: nextBlocks }));
-                    if (activeBlockId === blockId && updated.length > 0) {
-                      setActiveBlockId(updated[0].id);
-                    }
-                  }}
-                  onReorderBlocks={(blockIds) => {
-                    setEditorBlocksByField((prev) => {
-                      const reordered = blockIds.map((id) => prev.befund.find((b) => b.id === id)!).filter(Boolean);
-                      return { ...prev, befund: reordered };
-                    });
-                  }}
+                  onDeleteBlock={(blockId) => handleDeleteBlock('befund', blockId)}
+                  onReorderBlocks={(blockIds) => handleReorderBlocks('befund', blockIds)}
                   onChange={(value, editor, formats) => {
                     handleRichTextEditorChange('transcript', value, setTranscript, editor, formats);
                   }}

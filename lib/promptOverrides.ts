@@ -96,6 +96,20 @@ const PROMPT_TEMPLATES: PromptTemplateMeta[] = [
     defaultContent: '',
   },
   {
+    id: 'document-contradiction/analyze',
+    label: 'Dokument-Widerspruchsprüfung: Analyse',
+    group: 'Widerspruchsprüfung',
+    file: 'prompts/document-contradiction/analyze.ts',
+    defaultContent: '',
+  },
+  {
+    id: 'document-contradiction/check',
+    label: 'Dokument-Widerspruchsprüfung: Fokus-Check',
+    group: 'Widerspruchsprüfung',
+    file: 'prompts/document-contradiction/check.ts',
+    defaultContent: '',
+  },
+  {
     id: 'templates/template-niemals',
     label: 'Textbaustein-Verbotsregeln',
     group: 'Textbausteine',

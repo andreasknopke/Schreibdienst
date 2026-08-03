@@ -1225,7 +1225,7 @@ function SharedTemplateRow({
           }`}
           title={copied ? 'Kopie angelegt' : 'Kopie in eigenen Bausteinen anlegen'}
         >
-          {copied ? '✅' : '📋'}
+          {copied ? '✅ kopiert!' : '📋 kopieren'}
         </button>
       )}
     </div>

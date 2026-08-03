@@ -473,7 +473,7 @@ function PaletteRow({
         <span className="text-sm leading-none mt-0.5 shrink-0">
           '📋'
         </span>
-        <div className="min-w-0 flex-1">
+        <div className={`min-w-0 flex-1 ${template.scope === 'group' && onCopyTemplate ? 'pr-24' : ''}`}>
           <div className="flex items-center gap-1.5">
             <span className="text-xs font-medium text-gray-800 dark:text-gray-200 truncate">
               {template.name}
@@ -509,7 +509,7 @@ function PaletteRow({
           }`}
           title={copied ? 'Kopie angelegt' : 'Kopie in eigenen Bausteinen anlegen'}
         >
-          {copied ? '✅' : '📋'}
+          {copied ? '✅ kopiert!' : '📋 kopieren'}
         </button>
       )}
       {showMove && folders && onMoveToFolder && (

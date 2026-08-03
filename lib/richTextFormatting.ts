@@ -333,6 +333,33 @@ function* generateSegmentVariants(text: string): Generator<string> {
   // 1. Original
   yield text;
 
+  // Mehrfachauswahl [[Option1/Option2]]: Das LLM löst zu einer Kombination
+  // auf (z. B. "Option1 und Option2" oder "Option1, Option2"). Wir erzeugen
+  // zusätzlich die kommaseparierte Kombination aller Optionen und einzelne
+  // Optionen, damit die Format-Übertragung auch bei Mehrfachauflösung greift.
+  const multiMatch = text.match(/\[\[([^\[\]]+)\]\]/);
+  if (multiMatch) {
+    const multiOptions = splitBracketOptions(multiMatch[1]).map((o) => o.text);
+    if (multiOptions.length > 0) {
+      const before = text.slice(0, multiMatch.index);
+      const after = text.slice(multiMatch.index! + multiMatch[0].length);
+
+      // 2a. Ohne doppelte Klammern, Inhalt bleibt: «a/b Fuß»
+      yield (before + multiMatch[1] + after).replace(/\s+/g, ' ').trim();
+      // 2b. Alle Optionen kommasepariert: «a, b, c Fuß»
+      yield (before + multiOptions.join(', ') + after).replace(/\s+/g, ' ').trim();
+      // 2c. Alle Optionen mit " und " am Ende: «a, b und c Fuß»
+      const undList = multiOptions.length > 1
+        ? `${multiOptions.slice(0, -1).join(', ')} und ${multiOptions[multiOptions.length - 1]}`
+        : multiOptions[0];
+      yield (before + undList + after).replace(/\s+/g, ' ').trim();
+      // 2d. Jede einzelne Option
+      for (const opt of multiOptions) {
+        yield (before + opt + after).replace(/\s+/g, ' ').trim();
+      }
+    }
+  }
+
   // 2. Ohne umschließende Klammern «[» / «]», Inhalt bleibt
   const noBrackets = text.replace(/\[([^\]]*)\]/g, '$1');
   if (noBrackets !== text) yield noBrackets;
@@ -350,7 +377,7 @@ function* generateSegmentVariants(text: string): Generator<string> {
   }
 
   // 4. Kompletten «[…]»-Block entfernen (Inhalt + Klammern)
-  const stripped = text.replace(/\[[^\]]*\]\s*/g, '').trim();
+  const stripped = text.replace(/\[\[[^\]]*\]\]\s*/g, ' ').replace(/\[[^\]]*\]\s*/g, ' ').trim();
   if (stripped && stripped !== text) yield stripped;
 }
 

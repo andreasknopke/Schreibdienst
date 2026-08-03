@@ -6,7 +6,7 @@ import {
   getActiveBracketSetId,
   getCustomBracketHexColors,
 } from '@/lib/bracketColors';
-import { splitBracketOptions } from '@/lib/bracketOptionSplit';
+import { splitBracketOptions, findBracketAt } from '@/lib/bracketOptionSplit';
 
 /**
  * Zeigt Text an und hebt Inhalte in [eckigen Klammern] mehrfarbig hervor.
@@ -51,6 +51,27 @@ function parseAndRender(input: string, depth = 0, styles: [string, string, strin
 
   while (i < input.length) {
     if (input[i] === '[') {
+      // Doppelte Klammer [[...]] = Mehrfachauswahl: mehrere Optionen können
+      // gleichzeitig zutreffen. Wird mit ☑-Marker und gestricheltem Rahmen
+      // dargestellt, damit sie sich visuell von der Einzelauswahl unterscheidet.
+      if (input[i + 1] === '[') {
+        const bracket = findBracketAt(input, i);
+        if (bracket && bracket.isMulti) {
+          const inner = input.slice(bracket.innerStart, bracket.innerEnd);
+          segments.push(
+            <span key={`b-${i}-${depth}`} className="rounded px-0.5 font-medium whitespace-nowrap border border-dashed border-current">
+              <span className="opacity-40">[[</span>
+              <span className="mr-0.5" title="Mehrfachauswahl – mehrere Optionen können zutreffen">☑</span>
+              {splitAndRenderOptions(inner, depth + 1, styles, customHex)}
+              <span className="opacity-40">]]</span>
+            </span>,
+          );
+          i = bracket.closeEnd;
+          continue;
+        }
+        // Keine gültige doppelte Klammer → normal weiterlaufen lassen
+      }
+
       // Ausbalancierte schließende Klammer finden
       const start = i;
       let bracketDepth = 1;

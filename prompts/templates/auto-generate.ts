@@ -11,6 +11,7 @@ RICHTLINIEN:
    - [Wert] für Messwerte oder Zahlen
    - [Freitext] für freie Texteingabe
    - [Option A/Option B] für Auswahlmöglichkeiten, z. B. [links/rechts], [positiv/negativ], [unauffällig/auffällig]
+   - [[Option A/Option B/Option C]] für MEHRFACHAUSWAHL: mehrere Optionen können gleichzeitig zutreffen, z. B. [[morgens/abends/nachts]] für zeitliche Häufungen
    - [Name] für Patientennamen, Ärztenamen
    - [Körperteil] für anatomische Strukturen
 

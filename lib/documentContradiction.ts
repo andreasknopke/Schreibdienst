@@ -45,29 +45,49 @@ export const DOCUMENT_CONTRADICTION_CATEGORY_MAP: Record<
 );
 
 /**
- * Erkennt unaufgelöste Option-Klammern im finalen Dokumenttext.
+ * Erkennt unaufgelöste Option-Klammern im finalen Dokumenttext – sowohl
+ * Einzelauswahl `[a/b]` als auch Mehrfachauswahl `[[a/b/c]]`.
  *
- * Im Baustein-System werden Optionen wie "[links/rechts]",
- * "[positiv/negativ]" beim Einarbeiten aufgelöst und die KLAMMERN ENTFERNT
- * (siehe adapt-base-Prompt). Taucht also irgendeine eckige Klammer im fertigen
- * Dokument auf, wurde eine Option vergessen – unabhängig davon, ob sie mit
- * "/", "|" oder "oder" geschrieben wurde (z. B. auch "[unauffällig]").
+ * Im Baustein-System werden Optionen beim Einarbeiten aufgelöst und die
+ * KLAMMERN ENTFERNT (siehe adapt-base-Prompt). Taucht also irgendeine eckige
+ * Klammer im fertigen Dokument auf, wurde eine Option vergessen – unabhängig
+ * davon, ob sie mit "/", "|" oder "oder" geschrieben wurde (z. B. auch
+ * "[unauffällig]").
  *
  * Ausgenommen werden nur reine Zahlen-Klammern wie "[1]" oder "[12]"
  * (typische Zitat-/Referenz-Klammern, keine Optionen).
  */
 export function detectUnfilledBrackets(text: string): string[] {
-  const pattern = /\[[^\[\]\n]{1,250}\]/g;
-  const matches = text.match(pattern) || [];
-  return matches.filter((bracket) => {
+  const results: string[] = [];
+
+  // Mehrfachauswahl [[...]]
+  const multiPattern = /\[\[[^\[\]\n]{1,250}\]\]/g;
+  const multiMatches = text.match(multiPattern) || [];
+  for (const bracket of multiMatches) {
+    const content = bracket.slice(2, -2).trim();
+    if (content && !/^\d+$/.test(content)) {
+      results.push(bracket);
+    }
+  }
+
+  // Einzelauswahl [...]
+  const singlePattern = /\[[^\[\]\n]{1,250}\]/g;
+  const singleMatches = text.match(singlePattern) || [];
+  for (const bracket of singleMatches) {
+    // Doppelte Klammern wurden oben schon erfasst
+    if (bracket.startsWith('[[') || bracket.endsWith(']]')) {
+      continue;
+    }
     const content = bracket.slice(1, -1).trim();
     if (!content) {
-      return false;
+      continue;
     }
     // Reine Zahlen-Klammern ([1], [12]) als Referenzen ignorieren
     if (/^\d+$/.test(content)) {
-      return false;
+      continue;
     }
-    return true;
-  });
+    results.push(bracket);
+  }
+
+  return results;
 }

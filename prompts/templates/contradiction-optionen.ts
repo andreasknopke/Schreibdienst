@@ -8,6 +8,16 @@ DEINE AUFGABE FUER [ECKIGE KLAMMERN] (STRENG NACH PRIORITAET):
    inklusive Inhalt durch diese Option.
 3. Stimmt KEINE Option exakt ueberein: Lasse die Klammer UNVERAENDERT.
    Waehle NICHT die "am naechsten liegende" Option als Kompromiss.
+
+MEHRFACHAUSWAHL [[...]]:
+Doppelte eckige Klammern [[Option A/Option B/Option C]] bedeuten, dass MEHRERE
+Optionen gleichzeitig zutreffen koennen. Waehle ALLE Optionen aus, die die
+diktierte Aenderung nennt, und verbinde sie mit " und " bzw. Komma:
+  "[[morgens/abends/tagsueber/nachts]]" + Diktat "morgens und abends"
+  → "morgens und abends" (Klammern entfernt)
+Dasselbe Prinzip wie oben: Nur EXAKT genannte Optionen uebernehmen; wenn keine
+der Optionen genannt wird, lasse die doppelte Klammer UNVERAENDERT.
+
 - Widerspruchsprufung ist in diesem Modus NICHT noetig – die Optionen definieren die
   gueltigen Alternativen bereits
 

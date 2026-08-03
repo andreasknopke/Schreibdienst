@@ -3129,10 +3129,12 @@ export default function HomePage() {
    */
   const handleDeleteBlock = useCallback((field: BefundField, blockId: string) => {
     const remaining = editorBlocksByFieldRef.current[field].filter((b) => b.id !== blockId);
+    const wasActive = activeBlockIdRef.current === blockId;
     const needsFallback = remaining.length === 0;
     const fallbackBlock = needsFallback
       ? createFreitextBlock(field, getFieldTextValue(field), getFieldRichTextFormats(field))
       : null;
+    const nextActive = remaining[0] ?? fallbackBlock;
 
     setEditorBlocksByField((prev) => {
       const updated = prev[field].filter((b) => b.id !== blockId);
@@ -3142,10 +3144,21 @@ export default function HomePage() {
       };
     });
 
-    if (activeBlockIdRef.current === blockId) {
-      setActiveBlockId(remaining[0]?.id ?? fallbackBlock?.id ?? null);
+    if (wasActive) {
+      setActiveBlockId(nextActive?.id ?? null);
+      // Feld-State (transcript) mit dem neuen aktiven Block synchron halten.
+      // Ohne diese Korrektur bleibt nach dem Löschen des aktiven Blocks der
+      // Inhalt des GELÖSCHTEN Blocks im Feld-State stehen. Im Einzel-Modus
+      // zeigt der Editor dann den falschen Text – das wirkt wie „der falsche
+      // Baustein wurde entfernt“, besonders nach dem Einfügen über das
+      // Baustein-Dropdown („Anhängen“), das den Feld-State auf den Baustein
+      // setzt. Der Komplexbrief-Pfad fasst den Feld-State nie an und war
+      // deshalb nie betroffen.
+      if (nextActive) {
+        setFieldTextWithFormats(field, nextActive.currentText, nextActive.formatRanges);
+      }
     }
-  }, [getFieldTextValue, getFieldRichTextFormats]);
+  }, [getFieldTextValue, getFieldRichTextFormats, setFieldTextWithFormats]);
 
   /**
    * Sortiert die Blöcke eines Feldes neu.

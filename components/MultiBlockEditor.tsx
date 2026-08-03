@@ -158,6 +158,7 @@ export default function MultiBlockEditor({
                     <div className="flex rounded border border-emerald-300 dark:border-emerald-700 overflow-hidden shrink-0">
                       <button
                         type="button"
+                        draggable={false}
                         className={`px-1 py-0.5 text-[9px] transition-colors ${
                           (contradictionMode ?? 'wortgetreu') === 'wortgetreu'
                             ? 'bg-emerald-600 text-white'
@@ -170,6 +171,7 @@ export default function MultiBlockEditor({
                       </button>
                       <button
                         type="button"
+                        draggable={false}
                         className={`px-1 py-0.5 text-[9px] transition-colors ${
                           contradictionMode === 'optionen'
                             ? 'bg-emerald-600 text-white'
@@ -181,7 +183,7 @@ export default function MultiBlockEditor({
                         optionen
                       </button>
                     </div>
-                    <label className="flex items-center gap-0.5 text-[9px] text-emerald-600 dark:text-emerald-400 cursor-pointer select-none shrink-0">
+                    <label draggable={false} className="flex items-center gap-0.5 text-[9px] text-emerald-600 dark:text-emerald-400 cursor-pointer select-none shrink-0">
                       <input
                         type="checkbox"
                         checked={!!checkContradictions}
@@ -201,6 +203,7 @@ export default function MultiBlockEditor({
                 <button
                   onClick={moveUp}
                   disabled={isFirst}
+                  draggable={false}
                   className="opacity-0 group-hover:opacity-100 px-0.5 text-blue-400 hover:text-blue-600 dark:hover:text-blue-300 transition-opacity text-xs leading-none shrink-0 disabled:opacity-0 disabled:pointer-events-none"
                   title="Nach oben verschieben"
                 >
@@ -209,6 +212,7 @@ export default function MultiBlockEditor({
                 <button
                   onClick={moveDown}
                   disabled={isLast}
+                  draggable={false}
                   className="opacity-0 group-hover:opacity-100 px-0.5 text-blue-400 hover:text-blue-600 dark:hover:text-blue-300 transition-opacity text-xs leading-none shrink-0 disabled:opacity-0 disabled:pointer-events-none"
                   title="Nach unten verschieben"
                 >
@@ -216,6 +220,7 @@ export default function MultiBlockEditor({
                 </button>
                 <button
                   onClick={copyBlock}
+                  draggable={false}
                   className="px-1 text-blue-400 hover:text-blue-600 dark:hover:text-blue-300 text-[10px] leading-none shrink-0"
                   title="Blocktext kopieren"
                 >
@@ -288,17 +293,20 @@ export default function MultiBlockEditor({
                 <button
                   onClick={(e) => { e.stopPropagation(); moveUp(e); }}
                   disabled={isFirst}
+                  draggable={false}
                   className="px-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-[10px] leading-none disabled:opacity-30 disabled:pointer-events-none"
                   title="Nach oben verschieben"
                 >▲</button>
                 <button
                   onClick={(e) => { e.stopPropagation(); moveDown(e); }}
                   disabled={isLast}
+                  draggable={false}
                   className="px-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-[10px] leading-none disabled:opacity-30 disabled:pointer-events-none"
                   title="Nach unten verschieben"
                 >▼</button>
                 <button
                   onClick={(e) => { e.stopPropagation(); copyBlock(e); }}
+                  draggable={false}
                   className="px-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-[10px] leading-none"
                   title="Blocktext kopieren"
                 >📋</button>

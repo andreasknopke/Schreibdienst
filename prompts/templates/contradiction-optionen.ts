@@ -1,22 +1,31 @@
 export const CONTRADICTION_OPTIONEN = `
 Der Textbaustein enthält Wahlmöglichkeiten in [eckigen Klammern], z. B. "[Option A/Option B]".
 
-DEINE AUFGABE FUER [ECKIGE KLAMMERN] (STRENG NACH PRIORITAET):
-1. Pruefe, ob die diktierte Aenderung EXAKT mit einer der Optionen uebereinstimmt
-   (auch synonymisch, z.B. "rechte Seite" = "rechts").
-2. Nur bei exakter Uebereinstimmung: Ersetze die gesamte eckige Klammer
-   inklusive Inhalt durch diese Option.
-3. Stimmt KEINE Option exakt ueberein: Lasse die Klammer UNVERAENDERT.
-   Waehle NICHT die "am naechsten liegende" Option als Kompromiss.
+DIE ZWEI KLAMMER-ARTEN SIND STRENG ZU UNTERSCHEIDEN:
 
-MEHRFACHAUSWAHL [[...]]:
-Doppelte eckige Klammern [[Option A/Option B/Option C]] bedeuten, dass MEHRERE
-Optionen gleichzeitig zutreffen koennen. Waehle ALLE Optionen aus, die die
-diktierte Aenderung nennt, und verbinde sie mit " und " bzw. Komma:
-  "[[morgens/abends/tagsueber/nachts]]" + Diktat "morgens und abends"
-  → "morgens und abends" (Klammern entfernt)
-Dasselbe Prinzip wie oben: Nur EXAKT genannte Optionen uebernehmen; wenn keine
-der Optionen genannt wird, lasse die doppelte Klammer UNVERAENDERT.
+1) EINFACHE Klammern [Option A/Option B] = GENAU EINE Option wird gewählt.
+   - Pruefe, ob die diktierte Aenderung EXAKT mit einer der Optionen uebereinstimmt
+     (auch synonymisch, z.B. "rechte Seite" = "rechts").
+   - Nur bei exakter Uebereinstimmung: Ersetze die gesamte eckige Klammer
+     inklusive Inhalt durch diese EINE Option.
+   - Stimmt KEINE Option exakt ueberein: Lasse die Klammer UNVERAENDERT.
+   - NIE mehrere Optionen aus einer einfachen Klammer uebernehmen.
+   - Waehle NICHT die "am naechsten liegende" Option als Kompromiss.
+
+2) DOPPELTE Klammern [[Option A/Option B/Option C]] = MEHRFACHAUSWAHL,
+   MEHRERE Optionen koennen gleichzeitig zutreffen.
+   - Waehle ALLE Optionen aus, die die diktierte Aenderung nennt, und verbinde
+     sie mit " und " bzw. Komma (Klammern entfernen):
+     "[[morgens/abends/tagsueber/nachts]]" + Diktat "morgens und abends"
+     → "morgens und abends"
+   - Nennt das Diktat nur EINE Option → nur diese eine uebernehmen.
+   - Nennt das Diktat KEINE der Optionen → doppelte Klammer UNVERAENDERT lassen.
+
+VERGLEICH:
+  "Schwellung [links/rechts]" + Diktat "rechts" → "Schwellung rechts"
+  "Schwellung [links/rechts]" + Diktat "links und rechts" → UNVERAENDERT
+  "Beschwerden [[morgens/abends/nachts]]" + Diktat "morgens und abends" → "Beschwerden morgens und abends"
+  "Beschwerden [[morgens/abends/nachts]]" + Diktat "abends" → "Beschwerden abends"
 
 - Widerspruchsprufung ist in diesem Modus NICHT noetig – die Optionen definieren die
   gueltigen Alternativen bereits

@@ -448,9 +448,20 @@ function PaletteRow({
   onAdd: (t: BausteinTemplate) => void;
   folders?: { id: number; name: string; depth: number }[];
   onMoveToFolder?: (templateId: number, folderId: number | null) => void;
-  onCopyTemplate?: (template: BausteinTemplate) => void;
+  onCopyTemplate?: (template: BausteinTemplate) => void | Promise<void>;
 }) {
   const [showMove, setShowMove] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const handleCopyTemplate = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!onCopyTemplate) return;
+    try {
+      await onCopyTemplate(template);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { /* silent */ }
+  };
 
   return (
     <div className="relative group">
@@ -490,11 +501,15 @@ function PaletteRow({
       </button>
       {template.scope === 'group' && onCopyTemplate && (
         <button
-          onClick={(e) => { e.stopPropagation(); onCopyTemplate(template); }}
-          className="absolute right-2 top-2 text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-800/30"
-          title="Kopie in eigenen Bausteinen anlegen"
+          onClick={handleCopyTemplate}
+          className={`absolute right-2 top-2 text-[10px] px-1.5 py-0.5 rounded transition-colors ${
+            copied
+              ? 'bg-emerald-100 dark:bg-emerald-800/40 text-emerald-700 dark:text-emerald-300'
+              : 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-800/30'
+          }`}
+          title={copied ? 'Kopie angelegt' : 'Kopie in eigenen Bausteinen anlegen'}
         >
-          📋
+          {copied ? '✅' : '📋'}
         </button>
       )}
       {showMove && folders && onMoveToFolder && (

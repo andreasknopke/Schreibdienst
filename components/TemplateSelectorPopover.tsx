@@ -1188,8 +1188,20 @@ function SharedTemplateRow({
 }: {
   template: Template;
   onSelect: (tpl: Template) => void;
-  onCopy?: (tpl: Template) => void;
+  onCopy?: (tpl: Template) => void | Promise<void>;
 }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!onCopy) return;
+    try {
+      await onCopy(template);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { /* silent */ }
+  };
+
   return (
     <div
       role="button"
@@ -1205,11 +1217,15 @@ function SharedTemplateRow({
       </span>
       {onCopy && (
         <button
-          onClick={(e) => { e.stopPropagation(); onCopy(template); }}
-          className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-800/30 shrink-0"
-          title="Kopie in eigenen Bausteinen anlegen"
+          onClick={handleCopy}
+          className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 transition-colors ${
+            copied
+              ? 'bg-emerald-100 dark:bg-emerald-800/40 text-emerald-700 dark:text-emerald-300'
+              : 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-800/30'
+          }`}
+          title={copied ? 'Kopie angelegt' : 'Kopie in eigenen Bausteinen anlegen'}
         >
-          📋
+          {copied ? '✅' : '📋'}
         </button>
       )}
     </div>

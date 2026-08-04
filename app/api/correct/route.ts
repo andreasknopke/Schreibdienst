@@ -118,7 +118,7 @@ function splitTextIntoChunks(text: string, maxSentences: number = 5): string[] {
   for (let i = 0; i < sentences.length; i += maxSentences) {
     const chunk = sentences.slice(i, i + maxSentences).join('');
     if (chunk.trim()) {
-      chunks.push(chunk.trim());
+      chunks.push(trimHorizontalWhitespace(chunk));
     }
   }
   
@@ -180,15 +180,15 @@ function splitTextIntoChunksByCharLimit(text: string, maxChars: number = CLOUD_L
   for (const sentence of sentences) {
     if (sentence.length > maxChars) {
       if (currentChunk.trim()) {
-        chunks.push(currentChunk.trim());
+        chunks.push(trimHorizontalWhitespace(currentChunk));
         currentChunk = '';
       }
-      chunks.push(sentence.trim());
+      chunks.push(trimHorizontalWhitespace(sentence));
       continue;
     }
 
     if (currentChunk.length + sentence.length > maxChars && currentChunk.trim()) {
-      chunks.push(currentChunk.trim());
+      chunks.push(trimHorizontalWhitespace(currentChunk));
       currentChunk = '';
     }
 
@@ -196,7 +196,7 @@ function splitTextIntoChunksByCharLimit(text: string, maxChars: number = CLOUD_L
   }
 
   if (currentChunk.trim()) {
-    chunks.push(currentChunk.trim());
+    chunks.push(trimHorizontalWhitespace(currentChunk));
   }
 
   return chunks.length > 0 ? chunks : [text];
@@ -225,6 +225,15 @@ function safeReplace(text: string, pattern: RegExp, replacement: string, origina
   return text.replace(pattern, replacement);
 }
 
+/**
+ * Entfernt NUR horizontale Whitespace (Leerzeichen, Tabs) an den Rändern,
+ * erhält aber Zeilenumbrüche (\n) – damit gehen beim Korrigieren keine
+ * Absätze am Textanfang/-ende verloren.
+ */
+function trimHorizontalWhitespace(text: string): string {
+  return text.replace(/^[^\S\n]+/, '').replace(/[^\S\n]+$/, '');
+}
+
 // Function to clean LLM output from prompt artifacts
 // Returns null if the output appears to be example text from the prompt (LLM malfunction)
 function cleanLLMOutput(text: string, originalChunk?: string): string | null {
@@ -238,34 +247,36 @@ function cleanLLMOutput(text: string, originalChunk?: string): string | null {
     }
   }
   
-  let cleaned = text
-    // Remove marker tags (these are never part of original text)
-    .replace(/<<<DIKTAT_START>>>/g, '')
-    .replace(/<<<DIKTAT_ENDE>>>/g, '')
-    .replace(/<<<DIKTAT>>>/g, '')
-    .replace(/<<<BEREITS_KORRIGIERT>>>/g, '')
-    .replace(/<<<ENDE_KORRIGIERT>>>/g, '')
-    .trim();
+  let cleaned = trimHorizontalWhitespace(
+    text
+      // Remove marker tags (these are never part of original text)
+      .replace(/<<<DIKTAT_START>>>/g, '')
+      .replace(/<<<DIKTAT_ENDE>>>/g, '')
+      .replace(/<<<DIKTAT>>>/g, '')
+      .replace(/<<<BEREITS_KORRIGIERT>>>/g, '')
+      .replace(/<<<ENDE_KORRIGIERT>>>/g, ''),
+  );
   
   // Remove complete LLM meta-sentences that explain what it's doing
   // These are full sentences the LLM adds instead of just returning the corrected text
   // These patterns are very specific and unlikely to appear in medical dictations
-  cleaned = cleaned
-    .replace(/Der (diktierte )?Text enthält keine Fehler[^.]*\.\s*/gi, '')
-    .replace(/Es wurden keine Fehler gefunden[^.]*\.\s*/gi, '')
-    .replace(/Der Text ist bereits korrekt[^.]*\.\s*/gi, '')
-    .replace(/Keine Korrekturen (sind )?erforderlich[^.]*\.\s*/gi, '')
-    .replace(/Der Text (wurde |wird )?unverändert zurückgegeben[^.]*\.\s*/gi, '')
-    .replace(/Hier ist der unveränderte Text[^.]*\.\s*/gi, '')
-    .replace(/Der Text muss nicht korrigiert werden[^.]*\.\s*/gi, '')
-    .replace(/Es gibt keine Fehler[^.]*\.\s*/gi, '')
-    .replace(/Der Text braucht keine Korrektur[^.]*\.\s*/gi, '')
-    .replace(/Es sind keine Korrekturen notwendig[^.]*\.\s*/gi, '')
-    .replace(/Der Text ist fehlerfrei[^.]*\.\s*/gi, '')
-    .replace(/Ich habe keine Fehler gefunden[^.]*\.\s*/gi, '')
-    .replace(/Es wurden keine Änderungen vorgenommen[^.]*\.\s*/gi, '')
-    .replace(/Der Text wurde nicht verändert[^.]*\.\s*/gi, '')
-    .trim();
+  cleaned = trimHorizontalWhitespace(
+    cleaned
+      .replace(/Der (diktierte )?Text enthält keine Fehler[^.]*\.\s*/gi, '')
+      .replace(/Es wurden keine Fehler gefunden[^.]*\.\s*/gi, '')
+      .replace(/Der Text ist bereits korrekt[^.]*\.\s*/gi, '')
+      .replace(/Keine Korrekturen (sind )?erforderlich[^.]*\.\s*/gi, '')
+      .replace(/Der Text (wurde |wird )?unverändert zurückgegeben[^.]*\.\s*/gi, '')
+      .replace(/Hier ist der unveränderte Text[^.]*\.\s*/gi, '')
+      .replace(/Der Text muss nicht korrigiert werden[^.]*\.\s*/gi, '')
+      .replace(/Es gibt keine Fehler[^.]*\.\s*/gi, '')
+      .replace(/Der Text braucht keine Korrektur[^.]*\.\s*/gi, '')
+      .replace(/Es sind keine Korrekturen notwendig[^.]*\.\s*/gi, '')
+      .replace(/Der Text ist fehlerfrei[^.]*\.\s*/gi, '')
+      .replace(/Ich habe keine Fehler gefunden[^.]*\.\s*/gi, '')
+      .replace(/Es wurden keine Änderungen vorgenommen[^.]*\.\s*/gi, '')
+      .replace(/Der Text wurde nicht verändert[^.]*\.\s*/gi, ''),
+  );
   
   // Remove prefix patterns followed by colon - BUT only if not in original text
   // These could legitimately appear in medical dictations (e.g. "Ergebnis: negativ")
@@ -281,10 +292,11 @@ function cleanLLMOutput(text: string, originalChunk?: string): string | null {
   cleaned = safeReplace(cleaned, /^\s*Antwort:?\s*/i, '', originalChunk);
   cleaned = safeReplace(cleaned, /^\s*\*\*Korrigierter Text:?\*\*\s*/i, '', originalChunk);
   cleaned = safeReplace(cleaned, /^\s*\*\*Korrektur:?\*\*\s*/i, '', originalChunk);
-  cleaned = cleaned
-    .replace(/^\s*Korrigiere den folgenden diktierten Text:?\s*/i, '')
-    .replace(/korrigieren Sie bitte den Text entsprechend der vorgegebenen Regeln und geben Sie das Ergebnis zurück\.?\s*/gi, '')
-    .trim();
+  cleaned = trimHorizontalWhitespace(
+    cleaned
+      .replace(/^\s*Korrigiere den folgenden diktierten Text:?\s*/i, '')
+      .replace(/korrigieren Sie bitte den Text entsprechend der vorgegebenen Regeln und geben Sie das Ergebnis zurück\.?\s*/gi, ''),
+  );
   
   // Remove "Korrekturhinweise:" blocks with bullet points that LLM sometimes adds
   // Pattern: "Korrekturhinweise:" followed by bullet points (*, -, •) until end or next sentence
@@ -310,12 +322,12 @@ function cleanLLMOutput(text: string, originalChunk?: string): string | null {
   cleaned = safeReplace(cleaned, /\s*Korrektur:[^.]*\.?\s*$/gi, '', originalChunk);
   cleaned = safeReplace(cleaned, /\s*Anmerkung:[^.]*\.?\s*$/gi, '', originalChunk);
   cleaned = safeReplace(cleaned, /\s*Hinweis:[^.]*\.?\s*$/gi, '', originalChunk);
-  cleaned = cleaned.trim();
+  cleaned = trimHorizontalWhitespace(cleaned);
   
   // Remove surrounding quotes if the LLM wrapped the text in quotes
   if ((cleaned.startsWith('"') && cleaned.endsWith('"')) || 
       (cleaned.startsWith('„') && cleaned.endsWith('"'))) {
-    cleaned = cleaned.slice(1, -1).trim();
+    cleaned = trimHorizontalWhitespace(cleaned.slice(1, -1));
   }
   
   // Remove any Markdown formatting that the LLM may have added despite instructions
@@ -561,7 +573,7 @@ async function callLLM(
     }
     
     const data = await res.json();
-    const content = data.choices?.[0]?.message?.content?.trim() || '';
+    const content = trimHorizontalWhitespace(data.choices?.[0]?.message?.content ?? '') || '';
     const finishReason = data.choices?.[0]?.finish_reason;
     const tokens = data.usage ? { input: data.usage.prompt_tokens, output: data.usage.completion_tokens } : undefined;
     
@@ -977,7 +989,13 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
               correctedChunks.push(correctedChunk);
             }
 
-            return correctedChunks.join(' ').replace(/\s+/g, ' ').trim();
+            // Join corrected chunks – Absätze und Zeilenumbrüche der Chunks erhalten
+            return trimHorizontalWhitespace(
+              correctedChunks
+                .join('\n\n')
+                .replace(/\n{3,}/g, '\n\n')
+                .replace(/[^\S\n]+/g, ' '),
+            );
           };
           
           // Process each field - USE PREPROCESSED VERSIONS
@@ -1182,11 +1200,12 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
           }
           
           // Join corrected chunks - preserve paragraph breaks, normalize other whitespace
-          const correctedText = correctedChunks
-            .join('\n\n')  // Join chunks with paragraph break
-            .replace(/\n{3,}/g, '\n\n')  // Max 2 newlines (1 empty line)
-            .replace(/[^\S\n]+/g, ' ')  // Normalize spaces but keep newlines
-            .trim();
+          const correctedText = trimHorizontalWhitespace(
+            correctedChunks
+              .join('\n\n')  // Join chunks with paragraph break
+              .replace(/\n{3,}/g, '\n\n')  // Max 2 newlines (1 empty line)
+              .replace(/[^\S\n]+/g, ' '),  // Normalize spaces but keep newlines
+          );
           
           // Berechne Änderungsscore für Ampelsystem (compare with original text, not preprocessed)
           const changeScore = calculateChangeScore(text || '', correctedText);
@@ -1252,11 +1271,12 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
           }
         }
         
-        const correctedText = correctedChunks
-          .join('\n\n')
-          .replace(/\n{3,}/g, '\n\n')
-          .replace(/[^\S\n]+/g, ' ')
-          .trim();
+        const correctedText = trimHorizontalWhitespace(
+          correctedChunks
+            .join('\n\n')
+            .replace(/\n{3,}/g, '\n\n')
+            .replace(/[^\S\n]+/g, ' '),
+        );
         
         const changeScore = calculateChangeScore(text || '', correctedText);
         

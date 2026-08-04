@@ -1315,23 +1315,14 @@ export default function HomePage() {
     updateTextHistoryAvailability();
   }, [applyTextHistorySnapshot, isProcessing, updateTextHistoryAvailability]);
 
-  // Revert-Funktion: Speichert den Text VOR der letzten Korrektur
+  // Speichert den Text VOR der letzten Korrektur (für die Diff-Ansicht)
   const [preCorrectionState, setPreCorrectionState] = useState<{
     methodik: string;
     befund: string;
     beurteilung: string;
     transcript: string; // Für Arztbrief-Modus
   } | null>(null);
-  // Roher Whisper-Text (vor Formatierung) für Toggle zwischen roh und formatiert
-  const [rawWhisperState, setRawWhisperState] = useState<{
-    methodik: string;
-    befund: string;
-    beurteilung: string;
-    transcript: string;
-  } | null>(null);
   const [canRevert, setCanRevert] = useState(false);
-  const [isReverted, setIsReverted] = useState(false); // Zeigt an ob gerade der unkorrigierte Text angezeigt wird
-  const [applyFormatting, setApplyFormatting] = useState(true); // Formatierung standardmäßig an
   
   // Änderungsscore für Ampelsystem
   const [changeScore, setChangeScore] = useState<number | null>(null);
@@ -3993,7 +3984,6 @@ export default function HomePage() {
     setActiveField('befund');
     setError(null);
     setPreCorrectionState(null);
-    setRawWhisperState(null);
     setCanRevert(false);
     setPendingCorrection(false);
     setActiveTemplateContext(null);
@@ -4011,7 +4001,6 @@ export default function HomePage() {
     setShowMultiBausteinMode(false);
     setComplexTemplateFilterIds(null);
     setBefundChangeScores({ methodik: 0, befund: 0, beurteilung: 0 });
-    setApplyFormatting(true); // Reset auf Standard
     setShowDiffView(false); // Reset diff view
     // VAD-State zurücksetzen
     setCommittedUtterances([]);
@@ -4024,109 +4013,6 @@ export default function HomePage() {
     vadPendingResultsRef.current.clear();
     setVadFailedUtterances([]);
   }, [beurteilung, methodik, richTextFormats, transcript, editorBlocksByField, activeBlockId, showMultiBausteinMode]);
-
-  // Revert-Funktion: Stellt den Text vor der letzten Korrektur wieder her
-  const handleRevert = useCallback(() => {
-    if (!preCorrectionState) return;
-    
-    if (mode === 'befund') {
-      setMethodik(preCorrectionState.methodik);
-      setTranscript(preCorrectionState.befund);
-      setBeurteilung(preCorrectionState.beurteilung);
-    } else {
-      setTranscript(preCorrectionState.transcript);
-    }
-    setCanRevert(false);
-    setIsReverted(true); // Jetzt zeigen wir den unkorrigierten Text
-    // Formatierung bleibt wie sie war (standardmäßig true = formatiert)
-  }, [preCorrectionState, mode]);
-
-  // Formatierung auf den unkorrigierten Text anwenden/entfernen
-  // Toggle zwischen rohem Whisper-Text und formatiertem Text
-  const handleApplyFormattingToggle = useCallback((apply: boolean) => {
-    if (!rawWhisperState || !preCorrectionState) return;
-    setApplyFormatting(apply);
-    
-    if (apply) {
-      // Formatierung anwenden (preCorrectionState enthält bereits den formatierten Text)
-      if (mode === 'befund') {
-        setMethodik(preCorrectionState.methodik);
-        setTranscript(preCorrectionState.befund);
-        setBeurteilung(preCorrectionState.beurteilung);
-      } else {
-        setTranscript(preCorrectionState.transcript);
-      }
-    } else {
-      // Zurück zum rohen Whisper-Text (ohne Formatierung)
-      if (mode === 'befund') {
-        setMethodik(rawWhisperState.methodik);
-        setTranscript(rawWhisperState.befund);
-        setBeurteilung(rawWhisperState.beurteilung);
-      } else {
-        setTranscript(rawWhisperState.transcript);
-      }
-    }
-  }, [rawWhisperState, preCorrectionState, mode]);
-
-  // Re-Correct-Funktion: Führt die Korrektur erneut durch
-  const handleReCorrect = useCallback(async () => {
-    if (!preCorrectionState) return;
-    
-    setCorrecting(true);
-    setError(null);
-    
-    try {
-      if (mode === 'befund') {
-        const res = await fetchWithDbToken('/api/correct', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ 
-            befundFields: {
-              methodik: preCorrectionState.methodik,
-              befund: preCorrectionState.befund,
-              beurteilung: preCorrectionState.beurteilung
-            },
-            username
-          }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.befundFields) {
-            setMethodik(data.befundFields.methodik || preCorrectionState.methodik);
-            setTranscript(data.befundFields.befund || preCorrectionState.befund);
-            setBeurteilung(data.befundFields.beurteilung || preCorrectionState.beurteilung);
-            if (data.changeScores) {
-              setBefundChangeScores(data.changeScores);
-            }
-            setChangeScore(data.changeScore ?? null);
-          }
-          setCanRevert(true);
-          setIsReverted(false);
-        } else {
-          throw new Error('Korrektur fehlgeschlagen');
-        }
-      } else {
-        const res = await fetchWithDbToken('/api/correct', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: preCorrectionState.transcript, username }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          setTranscript(data.correctedText || preCorrectionState.transcript);
-          setChangeScore(data.changeScore ?? null);
-          setCanRevert(true);
-          setIsReverted(false);
-        } else {
-          throw new Error('Korrektur fehlgeschlagen');
-        }
-      }
-    } catch (err: any) {
-      setError(err.message || 'Fehler bei erneuter Korrektur');
-    } finally {
-      setCorrecting(false);
-    }
-  }, [preCorrectionState, mode, username]);
 
   // Hotkey-Unterstützung für Philips SpeechMike und andere Diktiermikrofone
   // Konfigurieren Sie das SpeechMike im "Keyboard Mode" mit folgenden Tasten:
@@ -5361,18 +5247,11 @@ export default function HomePage() {
             if (mode === 'befund') {
               // Im Befund-Modus: Parse Steuerbefehle und verteile auf Felder
               const parsed = parseFieldCommands(formattedTranscript);
-              // Parse auch den rohen Text für rawWhisperState
-              const rawParsed = parseFieldCommands(sessionTranscript);
               
               // Aktualisiere die Felder basierend auf parsed results
               let currentMethodik = methodik;
               let currentBefund = transcript;
               let currentBeurteilung = beurteilung;
-              
-              // Rohe Whisper-Werte (vor Formatierung)
-              let rawMethodik = methodik;
-              let rawBefund = transcript;
-              let rawBeurteilung = beurteilung;
               
               if (parsed.lastField) {
                 // Steuerbefehle erkannt - verteile auf entsprechende Felder
@@ -5385,31 +5264,18 @@ export default function HomePage() {
                 if (parsed.beurteilung !== null) {
                   currentBeurteilung = combineTextForField('beurteilung', existingBeurteilungRef.current, parsed.beurteilung);
                 }
-                // Rohe Version
-                if (rawParsed.methodik !== null) {
-                  rawMethodik = combineTextForField('methodik', existingMethodikRef.current, rawParsed.methodik);
-                }
-                if (rawParsed.befund !== null) {
-                  rawBefund = combineTextForField('befund', existingTextRef.current, rawParsed.befund);
-                }
-                if (rawParsed.beurteilung !== null) {
-                  rawBeurteilung = combineTextForField('beurteilung', existingBeurteilungRef.current, rawParsed.beurteilung);
-                }
               } else {
               // Kein Steuerbefehl - Text geht ins aktive Feld
               switch (activeField) {
                 case 'methodik':
                   currentMethodik = combineTextForField('methodik', existingMethodikRef.current, formattedTranscript);
-                  rawMethodik = combineTextForField('methodik', existingMethodikRef.current, sessionTranscript);
                   break;
                 case 'beurteilung':
                   currentBeurteilung = combineTextForField('beurteilung', existingBeurteilungRef.current, formattedTranscript);
-                  rawBeurteilung = combineTextForField('beurteilung', existingBeurteilungRef.current, sessionTranscript);
                   break;
                 case 'befund':
                 default:
                   currentBefund = combineTextForField('befund', existingTextRef.current, formattedTranscript);
-                  rawBefund = combineTextForField('befund', existingTextRef.current, sessionTranscript);
                   break;
               }
             }
@@ -5419,14 +5285,6 @@ export default function HomePage() {
               methodik: currentMethodik,
               befund: currentBefund,
               beurteilung: currentBeurteilung,
-              transcript: ''
-            });
-            
-            // Speichere rohen Whisper-Text (ohne Formatierung)
-            setRawWhisperState({
-              methodik: rawMethodik,
-              befund: rawBefund,
-              beurteilung: rawBeurteilung,
               transcript: ''
             });
             
@@ -5519,7 +5377,6 @@ export default function HomePage() {
           } else {
             // Im Arztbrief-Modus: Normales Verhalten
             const fullText = combineTextForField('transcript', existingTextRef.current, formattedTranscript);
-            const rawFullText = combineTextForField('transcript', existingTextRef.current, sessionTranscript);
             
             // Speichere Text VOR der Korrektur für Revert-Funktion (formatierte Version)
             setPreCorrectionState({
@@ -5527,14 +5384,6 @@ export default function HomePage() {
               befund: '',
               beurteilung: '',
               transcript: fullText
-            });
-            
-            // Speichere rohen Whisper-Text (ohne Formatierung)
-            setRawWhisperState({
-              methodik: '',
-              befund: '',
-              beurteilung: '',
-              transcript: rawFullText
             });
             
             // Wenn autoCorrect deaktiviert: Nur Text setzen, keine Korrektur
@@ -6534,51 +6383,17 @@ export default function HomePage() {
               )}
             </div>
 
-            {/* Mitte: Revert/Diff/Neu korrigieren */}
+            {/* Mitte: Änderungen anzeigen */}
             <div className="flex-1 flex items-center justify-center gap-2 flex-wrap">
               {canRevert && preCorrectionState && (
-                <>
-                  <button
-                    className="btn btn-outline h-9 text-sm px-3 text-amber-600 border-amber-300 hover:bg-amber-50 dark:text-amber-400 dark:border-amber-600 dark:hover:bg-amber-900/20"
-                    onClick={handleRevert}
-                    title="Korrektur rückgängig machen - zeigt den Originaltext"
-                    disabled={correcting}
-                  >
-                    ↩ Revert
-                  </button>
-                  <button
-                    className={`btn h-9 text-sm px-3 ${showDiffView ? 'btn-primary' : 'btn-outline'}`}
-                    onClick={() => setShowDiffView(!showDiffView)}
-                    title="Änderungen zwischen Original und bereinigtem Text anzeigen"
-                    disabled={correcting || isReverted}
-                  >
-                    🔍 {showDiffView ? 'Änderungen ausblenden' : 'Änderungen anzeigen'}
-                  </button>
-                </>
-              )}
-              {isReverted && preCorrectionState && (
-                <>
-                  <button
-                    className="btn btn-outline h-9 text-sm px-3 text-purple-600 border-purple-300 hover:bg-purple-50 dark:text-purple-400 dark:border-purple-600 dark:hover:bg-purple-900/20"
-                    onClick={handleReCorrect}
-                    title="Korrektur erneut durchführen"
-                    disabled={correcting}
-                  >
-                    {correcting ? <Spinner size={14} /> : '🔄 Neu korrigieren'}
-                  </button>
-                  <label
-                    className="flex h-9 items-center gap-1.5 text-xs cursor-pointer select-none px-2 rounded border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800"
-                    title="Sprachbefehle wie 'Punkt eins', 'Nächster Punkt', 'Absatz' anwenden"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={applyFormatting}
-                      onChange={(e) => handleApplyFormattingToggle(e.target.checked)}
-                      className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    <span className="text-gray-600 dark:text-gray-400">Formatierung</span>
-                  </label>
-                </>
+                <button
+                  className={`btn h-9 text-sm px-3 ${showDiffView ? 'btn-primary' : 'btn-outline'}`}
+                  onClick={() => setShowDiffView(!showDiffView)}
+                  title="Änderungen zwischen Original und bereinigtem Text anzeigen"
+                  disabled={correcting}
+                >
+                  🔍 {showDiffView ? 'Änderungen ausblenden' : 'Änderungen anzeigen'}
+                </button>
               )}
             </div>
 
@@ -7041,7 +6856,7 @@ export default function HomePage() {
                   </div>
                 </div>
                 {/* Diff View für Methodik */}
-                {showDiffView && preCorrectionState && !isReverted && preCorrectionState.methodik && (
+                {showDiffView && preCorrectionState && preCorrectionState.methodik && (
                   <div className="p-2 rounded-lg border bg-gray-50 dark:bg-gray-900 border-gray-200 dark:border-gray-700 max-h-32 overflow-auto text-xs">
                     <DiffHighlight
                       originalText={preCorrectionState.methodik}
@@ -7157,7 +6972,7 @@ export default function HomePage() {
                   </div>
                 </div>
                 {/* Diff View für Befund */}
-                {showDiffView && preCorrectionState && !isReverted && preCorrectionState.befund && (
+                {showDiffView && preCorrectionState && preCorrectionState.befund && (
                   <div className="p-2 rounded-lg border bg-gray-50 dark:bg-gray-900 border-gray-200 dark:border-gray-700 max-h-48 overflow-auto text-xs">
                     <DiffHighlight
                       originalText={preCorrectionState.befund}
@@ -7288,7 +7103,7 @@ export default function HomePage() {
                   </div>
                 </div>
                 {/* Diff View für Beurteilung */}
-                {showDiffView && preCorrectionState && !isReverted && preCorrectionState.beurteilung && (
+                {showDiffView && preCorrectionState && preCorrectionState.beurteilung && (
                   <div className="p-2 rounded-lg border bg-gray-50 dark:bg-gray-900 border-gray-200 dark:border-gray-700 max-h-32 overflow-auto text-xs">
                     <DiffHighlight
                       originalText={preCorrectionState.beurteilung}
@@ -7470,7 +7285,7 @@ export default function HomePage() {
             <ChangeWarningBanner score={changeScore} />
             
             {/* Diff View für Arztbrief */}
-            {showDiffView && preCorrectionState && !isReverted && preCorrectionState.transcript && (
+            {showDiffView && preCorrectionState && preCorrectionState.transcript && (
               <div className="p-3 rounded-lg border bg-gray-50 dark:bg-gray-900 border-gray-200 dark:border-gray-700 max-h-64 overflow-auto">
                 <DiffHighlight
                   originalText={preCorrectionState.transcript}

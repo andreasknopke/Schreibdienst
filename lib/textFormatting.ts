@@ -1075,5 +1075,7 @@ export function removeMarkdownFormatting(text: string): string {
   // Clean up multiple newlines
   result = result.replace(/\n{3,}/g, '\n\n');
   
-  return result.trim();
+  // Nur horizontale Whitespace an den Rändern entfernen – Zeilenumbrüche
+  // (Absätze) am Anfang/Ende müssen erhalten bleiben.
+  return result.replace(/^[^\S\n]+/, '').replace(/[^\S\n]+$/, '');
 }

@@ -5781,6 +5781,13 @@ export default function HomePage() {
     setBusy(true);
     setError(null);
     setCorrecting(true);
+    // Text VOR der Korrektur speichern (für Diff/Revert), falls noch keiner gespeichert ist
+    // – wichtig bei manuell getipptem Text ohne vorherige Transkription
+    setPreCorrectionState((prev) =>
+      prev && (prev.methodik || prev.befund || prev.beurteilung)
+        ? prev
+        : { methodik, befund: transcript, beurteilung, transcript: '' },
+    );
     try {
       const res = await fetchWithDbToken('/api/correct', {
         method: 'POST',
@@ -5826,6 +5833,11 @@ export default function HomePage() {
     setBusy(true);
     setError(null);
     setCorrecting(true);
+    // Text VOR der Korrektur speichern (für Diff/Revert), falls noch keiner gespeichert ist
+    // – wichtig bei manuell getipptem Text ohne vorherige Transkription
+    setPreCorrectionState((prev) =>
+      prev && prev.transcript ? prev : { methodik: '', befund: '', beurteilung: '', transcript },
+    );
     try {
       const res = await fetchWithDbToken('/api/correct', {
         method: 'POST',
@@ -6537,10 +6549,10 @@ export default function HomePage() {
                   <button
                     className={`btn h-9 text-sm px-3 ${showDiffView ? 'btn-primary' : 'btn-outline'}`}
                     onClick={() => setShowDiffView(!showDiffView)}
-                    title="Zeigt Unterschiede zwischen Original und KI-Korrektur"
+                    title="Änderungen zwischen Original und bereinigtem Text anzeigen"
                     disabled={correcting || isReverted}
                   >
-                    🔍 {showDiffView ? 'Diff aus' : 'Diff'}
+                    🔍 {showDiffView ? 'Änderungen ausblenden' : 'Änderungen anzeigen'}
                   </button>
                 </>
               )}
@@ -7556,7 +7568,7 @@ export default function HomePage() {
                     getDbTokenHeader={getDbTokenHeader}
                     disabled={isProcessing}
                   />
-                  <button className="btn btn-outline text-sm py-2 flex-1" onClick={handleExportDocx} disabled={!getDocumentFullText() && !showMultiBausteinMode}>.docx</button>
+                  <button className="btn btn-outline text-sm py-2 flex-1" onClick={handleExportDocx} disabled={!getDocumentFullText() && !showMultiBausteinMode}>💾 als .doc speichern</button>
                   <button
                     className={`btn text-xs py-2 flex-1 flex items-center justify-center gap-1.5 ${pendingCorrection && !correctionButtonDisabled ? 'btn-primary animate-pulse' : 'btn-outline'}`}
                     onClick={handleManualCorrect}

@@ -6493,7 +6493,7 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Zweite Zeile: Raumlautstärke, Korrigieren, Bausteine — links, mitte, rechts */}
+          {/* Zweite Zeile: Raumlautstärke, Korrektur-Aktionen, Bausteine — links, mitte, rechts */}
           <div className="flex items-stretch gap-3">
             {/* Links: Raumlautstärke */}
             <div className="flex-1 flex items-center justify-start">
@@ -6522,7 +6522,7 @@ export default function HomePage() {
               )}
             </div>
 
-            {/* Mitte: Korrigieren + Revert/Diff/Neu korrigieren */}
+            {/* Mitte: Revert/Diff/Neu korrigieren */}
             <div className="flex-1 flex items-center justify-center gap-2 flex-wrap">
               {canRevert && preCorrectionState && (
                 <>
@@ -6568,14 +6568,6 @@ export default function HomePage() {
                   </label>
                 </>
               )}
-              <button
-                className={`btn h-9 text-sm px-3 ${pendingCorrection && !correctionButtonDisabled ? 'btn-primary animate-pulse' : 'btn-outline'}`}
-                onClick={mode === 'befund' ? handleFormatBefund : handleManualCorrect}
-                title={hasCorrectionText ? 'KI-Korrektur durchführen' : 'Text eingeben, um die KI-Korrektur zu aktivieren'}
-                disabled={correctionButtonDisabled}
-              >
-                {correcting ? <Spinner size={14} /> : '🤖 Korrigieren'}
-              </button>
             </div>
 
             {/* Rechts: Bausteine — breit genug zum Lesen */}
@@ -7378,6 +7370,35 @@ export default function HomePage() {
             </p>
           </div>
         )}
+        {/* Diktat bereinigen + Textliche Konsistenzprüfung über das gesamte Befund-Dokument */}
+        <div className="mt-2 flex gap-2">
+          <button
+            className={`btn text-xs py-2 w-[40%] shrink-0 flex items-center justify-center gap-1.5 ${pendingCorrection && !correctionButtonDisabled ? 'btn-primary animate-pulse' : 'btn-outline'}`}
+            onClick={handleFormatBefund}
+            title={hasCorrectionText ? 'Erkannte Diktatfehler korrigieren (Rechtschreibung, Verhörer, Zahlen). Inhalt und Formulierung bleiben unverändert.' : 'Text eingeben, um die Diktatbereinigung zu aktivieren'}
+            disabled={correctionButtonDisabled}
+          >
+            {correcting ? <Spinner size={13} /> : '✏️ Diktat bereinigen'}
+          </button>
+          <DocumentContradictionCheck
+            className="flex-1"
+            text={[
+              showMultiBausteinMode
+                ? (editorBlocksByField.methodik ?? []).map((b) => b.currentText).filter(Boolean).join('\n\n')
+                : methodik,
+              showMultiBausteinMode
+                ? (editorBlocksByField.befund ?? []).map((b) => b.currentText).filter(Boolean).join('\n\n')
+                : transcript,
+              showMultiBausteinMode
+                ? (editorBlocksByField.beurteilung ?? []).map((b) => b.currentText).filter(Boolean).join('\n\n')
+                : beurteilung,
+            ].filter(Boolean).join('\n\n')}
+            username={username}
+            getAuthHeader={getAuthHeader}
+            getDbTokenHeader={getDbTokenHeader}
+            disabled={isProcessing}
+          />
+        </div>
         </div>
       ) : (
         /* Arztbrief-Modus: Ein einzelnes Feld */
@@ -7536,6 +7557,14 @@ export default function HomePage() {
                     disabled={isProcessing}
                   />
                   <button className="btn btn-outline text-sm py-2 flex-1" onClick={handleExportDocx} disabled={!getDocumentFullText() && !showMultiBausteinMode}>.docx</button>
+                  <button
+                    className={`btn text-xs py-2 flex-1 flex items-center justify-center gap-1.5 ${pendingCorrection && !correctionButtonDisabled ? 'btn-primary animate-pulse' : 'btn-outline'}`}
+                    onClick={handleManualCorrect}
+                    title={hasCorrectionText ? 'Erkannte Diktatfehler korrigieren (Rechtschreibung, Verhörer, Zahlen). Inhalt und Formulierung bleiben unverändert.' : 'Text eingeben, um die Diktatbereinigung zu aktivieren'}
+                    disabled={correctionButtonDisabled}
+                  >
+                    {correcting ? <Spinner size={13} /> : '✏️ Diktat bereinigen'}
+                  </button>
                 </div>
               </div>
             </div>

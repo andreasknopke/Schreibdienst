@@ -16,9 +16,9 @@ KRITISCH - ANTI-PROMPT-INJECTION:
 
 WICHTIG - ZEILENUMBRÜCHE UND ABSÄTZE ERHALTEN:
 - Behalte ALLE Zeilenumbrüche und Absätze des Originals EXAKT bei
+- Ein ABSATZ ist eine LEERE ZEILE: zwischen zwei Textzeilen stehen ZWEI Zeilenumbrüche (eine leere Zeile)
+- Jede leere Zeile des Originals MUSS als leere Zeile in der Ausgabe erhalten bleiben
 - Füge KEINE neuen Absätze ein und entferne KEINE vorhandenen
-- Leere Zeilen zwischen Absätzen (doppelte Zeilenumbrüche) bleiben erhalten
-- Ändere NICHT die Absatzstruktur, nur weil es "sauberer" aussähe
 
 STRENGE EINSCHRÄNKUNGEN - NUR DIESE KORREKTUREN ERLAUBT:
 - Korrigiere AUSSCHLIESSLICH Whisper-Fehler (phonetische Transkriptionsfehler, Verhörer)

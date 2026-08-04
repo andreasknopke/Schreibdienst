@@ -234,6 +234,113 @@ function trimHorizontalWhitespace(text: string): string {
   return text.replace(/^[^\S\n]+/, '').replace(/[^\S\n]+$/, '');
 }
 
+/**
+ * Stellt die Zeilenumbruch-/Absatzstruktur des Originals im korrigierten
+ * Text wieder her. Die KI-Korrektur darf nur einzelne Wörter ersetzen,
+ * aber nie die Reihenfolge oder die Absatzstruktur verändern. Falls das
+ * LLM Absätze (leere Zeilen, \n\n) oder Zeilenumbrüche (\n) entfernt hat,
+ * werden sie anhand der Wortfolge rekonstruiert.
+ */
+function restoreLineBreaks(original: string, corrected: string): string {
+  if (!original || !corrected || original === corrected) return corrected;
+
+  const origWords = original.match(/\S+/g) ?? [];
+  const corrWords = corrected.match(/\S+/g) ?? [];
+  if (origWords.length === 0 || corrWords.length === 0) return corrected;
+
+  // Umbruch, der im Original VOR jedem Wort steht ("" | "\n" | "\n\n")
+  const origBreaks: string[] = [];
+  let cursor = 0;
+  for (const word of origWords) {
+    const pos = original.indexOf(word, cursor);
+    if (pos === -1) {
+      origBreaks.push('');
+      continue;
+    }
+    const gap = original.slice(cursor, pos);
+    const br = gap.match(/\n+$/)?.[0] ?? '';
+    origBreaks.push(br.length >= 2 ? '\n\n' : br.length === 1 ? '\n' : '');
+    cursor = pos + word.length;
+  }
+
+  // Normalisierung für den Wortvergleich: Satzzeichen am Rand ignorieren
+  const norm = (w: string): string =>
+    w
+      .toLowerCase()
+      .replace(/[.,;:!?()"'„“«»]+$/g, '')
+      .replace(/^[.,;:!?()"'„“«»]+/g, '');
+
+  // Korrigierte Wörter den Original-Positionen zuordnen und die Umbrüche übernehmen
+  const pieces: { br: string; word: string }[] = [];
+  let o = 0;
+  for (let c = 0; c < corrWords.length; c++) {
+    let br = '';
+    if (o < origWords.length) {
+      if (norm(corrWords[c]) === norm(origWords[o])) {
+        br = origBreaks[o];
+        o++;
+      } else {
+        // Wort wurde ersetzt/korrigiert: nächste passende Original-Position suchen
+        let found = -1;
+        const maxLookahead = Math.min(origWords.length, o + 4);
+        for (let j = o; j < maxLookahead; j++) {
+          if (norm(corrWords[c]) === norm(origWords[j])) {
+            found = j;
+            break;
+          }
+        }
+        if (found !== -1) {
+          br = origBreaks[found];
+          o = found + 1;
+        } else {
+          br = origBreaks[o];
+          o = Math.min(o + 1, origWords.length);
+        }
+      }
+    }
+    pieces.push({ br, word: corrWords[c] });
+  }
+
+  // Text zusammensetzen – Umbrüche einfügen, Leerzeichen nur zwischen Wörtern
+  let out = '';
+  for (const { br, word } of pieces) {
+    if (br) {
+      out = out.replace(/[ \t]+$/, '');
+      out += br + word;
+    } else {
+      out += (out ? ' ' : '') + word;
+    }
+  }
+
+  // Führenden und abschließenden Umbruch des Originals wiederherstellen
+  const origLeading = original.match(/^\n+/)?.[0] ?? '';
+  if (origLeading && !out.startsWith('\n')) {
+    out = (origLeading.length >= 2 ? '\n\n' : '\n') + out;
+  }
+  const origTrailing = original.match(/\n+$/)?.[0] ?? '';
+  if (origTrailing && !out.endsWith('\n')) {
+    out += origTrailing.length >= 2 ? '\n\n' : '\n';
+  }
+
+  return out;
+}
+
+/**
+ * Verbindet korrigierte Chunks so, dass an den Fugen exakt der Umbruch
+ * steht, der im Original zwischen den Chunks vorhanden war – statt immer
+ * einen Absatz einzufügen.
+ */
+function joinCorrectedChunks(originalChunks: string[], correctedChunks: string[]): string {
+  let result = correctedChunks[0] ?? '';
+  for (let i = 1; i < correctedChunks.length; i++) {
+    const prev = originalChunks[i - 1] ?? '';
+    const gap = prev.match(/\n+$/)?.[0] ?? '';
+    const separator = gap.length >= 2 ? '\n\n' : gap.length === 1 ? '\n' : ' ';
+    result += separator + correctedChunks[i].replace(/^[ \t]+/, '');
+  }
+  return result;
+}
+
 // Function to clean LLM output from prompt artifacts
 // Returns null if the output appears to be example text from the prompt (LLM malfunction)
 function cleanLLMOutput(text: string, originalChunk?: string): string | null {
@@ -959,6 +1066,7 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
               if (cleaned === null || !cleaned.trim()) {
                 cleaned = fieldText;
               }
+              cleaned = restoreLineBreaks(fieldText, cleaned);
               logLLMCorrections(`Befund/${fieldName}`, fieldText, cleaned, dictionarySet);
               return cleaned;
             }
@@ -985,14 +1093,14 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
               if (correctedChunk === null || !correctedChunk.trim()) {
                 correctedChunk = chunk;
               }
+              correctedChunk = restoreLineBreaks(chunk, correctedChunk);
               logLLMCorrections(`Befund/${fieldName}/Chunk${i + 1}`, chunk, correctedChunk, dictionarySet);
               correctedChunks.push(correctedChunk);
             }
 
             // Join corrected chunks – Absätze und Zeilenumbrüche der Chunks erhalten
             return trimHorizontalWhitespace(
-              correctedChunks
-                .join('\n\n')
+              joinCorrectedChunks(chunks, correctedChunks)
                 .replace(/\n{3,}/g, '\n\n')
                 .replace(/[^\S\n]+/g, ' '),
             );
@@ -1084,6 +1192,17 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
             befund: cleanLLMOutput(rawFields.befund || '', befundFields.befund) || rawFields.befund || '',
             beurteilung: cleanLLMOutput(rawFields.beurteilung || '', befundFields.beurteilung) || rawFields.beurteilung || ''
           };
+
+          // Absätze und Zeilenumbrüche der Felder wiederherstellen, falls das LLM sie entfernt hat
+          if (hasMethodik && preprocessedBefundFields?.methodik) {
+            correctedFields.methodik = restoreLineBreaks(preprocessedBefundFields.methodik, correctedFields.methodik);
+          }
+          if (hasBefund && preprocessedBefundFields?.befund) {
+            correctedFields.befund = restoreLineBreaks(preprocessedBefundFields.befund, correctedFields.befund);
+          }
+          if (hasBeurteilung && preprocessedBefundFields?.beurteilung) {
+            correctedFields.beurteilung = restoreLineBreaks(preprocessedBefundFields.beurteilung, correctedFields.beurteilung);
+          }
 
           if (hasMethodik) logLLMCorrections('Befund/Methodik', preprocessedBefundFields?.methodik || '', correctedFields.methodik, dictionarySet);
           if (hasBefund) logLLMCorrections('Befund/Befund', preprocessedBefundFields?.befund || '', correctedFields.befund, dictionarySet);
@@ -1190,6 +1309,7 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
               console.log(`[Chunk ${i + 1}] Warning: LLM malfunction or empty result, using original`);
               correctedChunk = chunk;
             }
+            correctedChunk = restoreLineBreaks(chunk, correctedChunk);
             logLLMCorrections(`Standard/Chunk${i + 1}`, chunk, correctedChunk, dictionarySet);
             correctedChunks.push(correctedChunk);
             
@@ -1201,8 +1321,7 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
           
           // Join corrected chunks - preserve paragraph breaks, normalize other whitespace
           const correctedText = trimHorizontalWhitespace(
-            correctedChunks
-              .join('\n\n')  // Join chunks with paragraph break
+            joinCorrectedChunks(chunks, correctedChunks)
               .replace(/\n{3,}/g, '\n\n')  // Max 2 newlines (1 empty line)
               .replace(/[^\S\n]+/g, ' '),  // Normalize spaces but keep newlines
           );
@@ -1262,6 +1381,7 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
             console.log(`[Cloud Chunk ${i + 1}] Warning: Empty result, using original`);
             correctedChunk = chunk;
           }
+          correctedChunk = restoreLineBreaks(chunk, correctedChunk);
           logLLMCorrections(`Standard/CloudChunk${i + 1}`, chunk, correctedChunk, dictionarySet);
           correctedChunks.push(correctedChunk);
           
@@ -1272,8 +1392,7 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
         }
         
         const correctedText = trimHorizontalWhitespace(
-          correctedChunks
-            .join('\n\n')
+          joinCorrectedChunks(cloudChunks, correctedChunks)
             .replace(/\n{3,}/g, '\n\n')
             .replace(/[^\S\n]+/g, ' '),
         );
@@ -1320,6 +1439,8 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
         console.log(`[Warning] LLM malfunction detected, returning original text without correction`);
         correctedText = preprocessedText;
       }
+      // Absätze und Zeilenumbrüche des Originals wiederherstellen, falls das LLM sie entfernt hat
+      correctedText = restoreLineBreaks(preprocessedText, correctedText);
       logLLMCorrections('Standard/Single', preprocessedText, correctedText, dictionarySet);
 
       // Warn if output is significantly shorter than input (potential truncation)

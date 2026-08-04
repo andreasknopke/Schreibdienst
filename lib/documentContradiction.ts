@@ -2,6 +2,13 @@
  * Gemeinsame Definitionen für die Dokument-Widerspruchsprüfung.
  * Wird client- (Komponente) und serverseitig (API-Route) genutzt.
  * Enthält KEINE server-only-Imports.
+ *
+ * Die Prüfung erkennt ausschließlich sprachliche und dokumentarische
+ * Inkonsistenzen (z. B. verneinte vs. positive Aussage zum selben Sachverhalt,
+ * unterschiedliche Werte für dieselbe Angabe, wechselndes Geschlecht,
+ * unausgefüllte Klammern). Sie führt KEINE medizinische Bewertung durch
+ * (keine klinische Entscheidungsunterstützung, keine Risikoanalyse, keine
+ * Dosierungs- oder Interaktionsprüfung).
  */
 
 export interface ContradictionResult {
@@ -10,27 +17,21 @@ export interface ContradictionResult {
 }
 
 export type DocumentContradictionCategoryKey =
-  | 'diagnosen'
-  | 'therapie'
-  | 'testergebnisse'
-  | 'medikamente'
-  | 'geschlecht'
+  | 'aussagen'
+  | 'angaben'
+  | 'personaldaten'
   | 'klammern';
 
 export interface DocumentContradictionCategory {
   key: DocumentContradictionCategoryKey;
   label: string;
-  /** Referenz-Kategorien, deren Elemente bei der Prüfung mitgeschickt werden */
-  refs: DocumentContradictionCategoryKey[];
 }
 
 export const DOCUMENT_CONTRADICTION_CATEGORIES: DocumentContradictionCategory[] = [
-  { key: 'diagnosen', label: 'Diagnosen', refs: ['testergebnisse'] },
-  { key: 'therapie', label: 'Therapie & Behandlungsempfehlungen', refs: ['diagnosen', 'testergebnisse'] },
-  { key: 'testergebnisse', label: 'Testergebnisse', refs: ['diagnosen'] },
-  { key: 'medikamente', label: 'Medikamente', refs: ['diagnosen', 'testergebnisse'] },
-  { key: 'geschlecht', label: 'Personaldaten', refs: [] },
-  { key: 'klammern', label: 'Unausgefüllte Klammern', refs: [] },
+  { key: 'aussagen', label: 'Aussagen & Formulierungen' },
+  { key: 'angaben', label: 'Zahlen, Maße, Daten & Zeitangaben' },
+  { key: 'personaldaten', label: 'Personaldaten (Geschlecht, Anrede)' },
+  { key: 'klammern', label: 'Unausgefüllte Klammern' },
 ];
 
 export const DOCUMENT_CONTRADICTION_CATEGORY_MAP: Record<

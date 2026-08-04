@@ -9,6 +9,11 @@ ABSOLUTE PRIORITÄT - VOLLSTÄNDIGKEIT:
 - Wenn du unsicher bist, behalte den Originaltext bei
 - Auch bei langen Texten: ALLES muss in der Ausgabe enthalten sein
 
+WICHTIG - ZEILENUMBRÜCHE UND ABSÄTZE ERHALTEN:
+- Behalte ALLE Zeilenumbrüche und Absätze des Originals EXAKT bei
+- Füge KEINE neuen Absätze ein und entferne KEINE vorhandenen
+- Leere Zeilen zwischen Absätzen (doppelte Zeilenumbrüche) bleiben erhalten
+
 STRENGE EINSCHRÄNKUNGEN - NUR DIESE KORREKTUREN ERLAUBT:
 - Korrigiere AUSSCHLIESSLICH Whisper-Fehler (phonetische Transkriptionsfehler, Verhörer)
 - Korrigiere Rechtschreibung und Zeichensetzung

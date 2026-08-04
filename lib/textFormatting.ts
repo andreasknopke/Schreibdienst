@@ -852,9 +852,13 @@ export function removeFillerWords(text: string): string {
   return text
     // Common German filler words (standalone)
     .replace(/\b(ähm|äh|hm+|mhm+|öhm|eh|ehm)\b\s*/gi, '')
-    // Clean up any double spaces created
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+    // Clean up double spaces – NUR horizontale Whitespace, damit Absätze
+    // (leere Zeilen, \n\n) und Zeilenumbrüche erhalten bleiben
+    .replace(/[^\S\n]{2,}/g, ' ')
+    // Nur horizontale Whitespace an den Rändern entfernen – Zeilenumbrüche
+    // (Absätze) am Anfang/Ende müssen erhalten bleiben
+    .replace(/^[^\S\n]+/, '')
+    .replace(/[^\S\n]+$/, '');
 }
 
 /**

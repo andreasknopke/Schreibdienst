@@ -78,7 +78,8 @@ async function callLLM(
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userMessage },
       ],
-      temperature: 0.1,
+      // Deterministische Ausgabe – die Prüfung liefert textliche Befunde, keine generativen Texte.
+      temperature: 0,
       max_tokens: 1200,
     };
 
@@ -194,42 +195,32 @@ function parseContradictions(raw: string): ContradictionResult[] {
 /** Normalisiert die Analyse-Antwort auf die Kategorien-Schlüssel der Prüfung. */
 function normalizeAnalysis(raw: string, documentText: string): Record<DocumentContradictionCategoryKey, string[]> {
   return {
-    diagnosen: extractStringArray(raw, 'diagnosen'),
-    therapie: extractStringArray(raw, 'therapie'),
-    testergebnisse: extractStringArray(raw, 'testergebnisse'),
-    medikamente: extractStringArray(raw, 'medikamente'),
-    geschlecht: extractStringArray(raw, 'geschlechtsangaben'),
+    aussagen: extractStringArray(raw, 'aussagen'),
+    angaben: extractStringArray(raw, 'angaben'),
+    personaldaten: extractStringArray(raw, 'personaldaten'),
     klammern: detectUnfilledBrackets(documentText),
   };
 }
 
-function labelForKey(key: DocumentContradictionCategoryKey): string {
-  return DOCUMENT_CONTRADICTION_CATEGORY_MAP[key].label;
-}
-
 function checkTaskFor(key: DocumentContradictionCategoryKey): string {
   switch (key) {
-    case 'diagnosen':
-      return 'Pruefe, ob sich die Diagnosen untereinander oder mit den Testergebnissen widersprechen.';
-    case 'therapie':
-      return 'Pruefe, ob die Therapie- und Behandlungsempfehlungen zu den Diagnosen und Testergebnissen passen (z. B. Widerspruch zwischen empfohlener Therapie und Diagnose).';
-    case 'testergebnisse':
-      return 'Pruefe, ob die Testergebnisse den Diagnosen widersprechen oder sich untereinander ausschliessen.';
-    case 'medikamente':
-      return 'Pruefe, ob die Medikamente zu den Diagnosen und Testergebnissen passen (z. B. "Ist das Medikament passend fuer diese Diagnose?").';
-    case 'geschlecht':
-      return 'Pruefe, ob alle Geschlechtsangaben konsistent sind (z. B. "Patientin" vs. "er", "weiblich" vs. "maennlich").';
+    case 'aussagen':
+      return 'Pruefe, ob zwei Aussagen zum selben Sachverhalt sich textlich widersprechen (z. B. verneinte Aussage "kein Fieber" vs. positive Aussage "Fieber 39 Grad Celsius"). Bewerte NICHT, ob eine Aussage medizinisch richtig oder falsch ist.';
+    case 'angaben':
+      return 'Pruefe, ob dieselbe Angabe (Datum, Zahl, Mass, Zeitangabe, Dosierung) im Text mit unterschiedlichen Werten genannt wird (z. B. "Entlassung heute" vs. "Entlassung morgen", "Blutdruck 120/80" vs. "Blutdruck 150/95").';
+    case 'personaldaten':
+      return 'Pruefe, ob die Personaldaten textlich konsistent sind (z. B. "Patientin" vs. "er", "weiblich" vs. "maennlich", wechselnde Anredeform).';
     default:
-      return 'Pruefe die Elemente auf inhaltliche Widersprueche.';
+      return 'Pruefe die Elemente auf textliche Widersprueche.';
   }
 }
 
 /**
  * Baut die fokussierte Prüfanfrage für eine Kategorie auf.
- * Es wird NUR die Kategorie selbst plus die nötigen Referenz-Informationen
- * mitgeschickt – nie der gesamte Dokumenttext (spart Rechenzeit).
+ * Es wird NUR die Kategorie selbst mitgeschickt – nie der gesamte
+ * Dokumenttext (spart Rechenzeit).
  */
-function buildCheckUserMessage(key: DocumentContradictionCategoryKey, elements: string[], analysis: Record<DocumentContradictionCategoryKey, string[]>): string {
+function buildCheckUserMessage(key: DocumentContradictionCategoryKey, elements: string[]): string {
   const category = DOCUMENT_CONTRADICTION_CATEGORY_MAP[key];
   const lines: string[] = [];
 
@@ -237,18 +228,6 @@ function buildCheckUserMessage(key: DocumentContradictionCategoryKey, elements: 
   lines.push('');
   lines.push('ELEMENTE:');
   elements.forEach((element, index) => lines.push(`${index + 1}. "${element}"`));
-
-  const referenceKeys = category.refs.filter((refKey) => (analysis[refKey]?.length ?? 0) > 0);
-  if (referenceKeys.length > 0) {
-    lines.push('');
-    lines.push('REFERENZINFORMATIONEN (zum Abgleich):');
-    for (const refKey of referenceKeys) {
-      lines.push(`${labelForKey(refKey)}:`);
-      for (const element of analysis[refKey]) {
-        lines.push(`- "${element}"`);
-      }
-    }
-  }
 
   lines.push('');
   lines.push('PRUEFAUFGABE:');
@@ -325,7 +304,7 @@ export async function POST(req: NextRequest) {
           } else {
             for (let index = 0; index < elements.length; index += BATCH_SIZE) {
               const batch = elements.slice(index, index + BATCH_SIZE);
-              const userMessage = buildCheckUserMessage(category.key, batch, analysis);
+              const userMessage = buildCheckUserMessage(category.key, batch);
               const raw = await callLLM(llmConfig, checkPrompt, userMessage, { username });
               categoryContradictions.push(...parseContradictions(raw));
 

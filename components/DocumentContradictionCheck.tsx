@@ -221,8 +221,8 @@ export default function DocumentContradictionCheck({
         className="btn btn-outline text-xs py-2 w-full h-full flex items-center justify-center gap-1.5"
         onClick={() => void runCheck()}
         disabled={disabled || !hasText || isRunning}
-        title="Das gesamte Dokument auf medizinische Widersprüche prüfen: Diagnosen, Therapie & Behandlungsempfehlungen, Testergebnisse, Medikamente, wechselndes Patientengeschlecht und unausgefüllte Klammern"
-        aria-label="Widerspruchsprüfung starten"
+        title="Das gesamte Dokument auf textliche Inkonsistenzen prüfen: widersprüchliche Aussagen, unterschiedliche Zahlen-, Maß- und Datumsangaben, Personaldaten sowie unausgefüllte Klammern"
+        aria-label="Textliche Inkonsistenzprüfung starten"
       >
         {isRunning ? (
           <Spinner size={13} />
@@ -230,14 +230,14 @@ export default function DocumentContradictionCheck({
           <span
             className={
               totalContradictions > 0
-                ? 'text-amber-600 dark:text-amber-400'
+                ? 'text-blue-600 dark:text-blue-400'
                 : 'text-green-600 dark:text-green-400'
             }
           >
-            {totalContradictions > 0 ? `⚠ ${totalContradictions}` : '✓'}
+            {totalContradictions > 0 ? `${totalContradictions}` : '✓'}
           </span>
         ) : (
-          <span aria-hidden="true">⚠</span>
+          <span aria-hidden="true">🔍</span>
         )}
         <span className="truncate">Widerspruchsprüfung</span>
       </button>
@@ -248,7 +248,7 @@ export default function DocumentContradictionCheck({
             {/* Kopfzeile */}
             <div className="flex items-center justify-between gap-3 border-b border-gray-200 px-4 py-2.5 dark:border-gray-700">
               <div className="flex items-center gap-2 text-sm font-semibold text-gray-800 dark:text-gray-100">
-                <span aria-hidden="true">🩺</span>
+                <span aria-hidden="true">🔍</span>
                 Widerspruchsprüfung
                 {phase === 'analyzing' && (
                   <span className="inline-flex items-center gap-1.5 text-xs font-normal text-gray-500 dark:text-gray-400">
@@ -323,9 +323,9 @@ export default function DocumentContradictionCheck({
                           <span className="text-green-600 dark:text-green-400">ok</span>
                         )}
                       {category.status === 'done' && category.contradictions.length > 0 && (
-                        <span className="font-medium text-amber-600 dark:text-amber-400">
+                        <span className="font-medium text-blue-600 dark:text-blue-400">
                           {category.contradictions.length}{' '}
-                          {category.contradictions.length === 1 ? 'Widerspruch' : 'Widersprüche'}
+                          {category.contradictions.length === 1 ? 'Inkonsistenz' : 'Inkonsistenzen'}
                         </span>
                       )}
                     </div>
@@ -345,24 +345,26 @@ export default function DocumentContradictionCheck({
                 <div className="mt-3">
                   {totalContradictions === 0 ? (
                     <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-700 dark:border-green-800 dark:bg-green-900/30 dark:text-green-300">
-                      ✓ Keine Widersprüche gefunden.
+                      Keine textlichen Inkonsistenzen gefunden.
                     </div>
                   ) : (
                     <>
-                      <div className="mb-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                      <div className="mb-2 text-xs font-semibold text-blue-700 dark:text-blue-300">
                         {totalContradictions}{' '}
-                        {totalContradictions === 1 ? 'Widerspruch gefunden' : 'Widersprüche gefunden'}
+                        {totalContradictions === 1
+                          ? 'textliche Inkonsistenz gefunden'
+                          : 'textliche Inkonsistenzen gefunden'}
                       </div>
                       <div className="space-y-2">
                         {contradictions.map((contradiction, index) => (
                           <div
                             key={index}
-                            className="rounded border border-amber-200 bg-amber-50 p-2.5 dark:border-amber-800 dark:bg-amber-900/20"
+                            className="rounded border border-blue-200 bg-blue-50 p-2.5 dark:border-blue-800 dark:bg-blue-900/20"
                           >
                             <p className="text-sm text-gray-900 dark:text-gray-100">
                               {contradiction.passage}
                             </p>
-                            <p className="mt-0.5 text-[11px] italic text-amber-700 dark:text-amber-300">
+                            <p className="mt-0.5 text-[11px] italic text-blue-700 dark:text-blue-300">
                               {contradiction.description}
                             </p>
                           </div>

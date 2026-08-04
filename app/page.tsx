@@ -7361,20 +7361,20 @@ export default function HomePage() {
           </div>
         )}
         {templateContradictions.length > 0 && (templateMode || activeTemplateContext || showMultiBausteinMode) && mode === 'befund' && (
-          <div className="rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20">
-            <label className="mb-1 block text-xs font-medium text-red-800 dark:text-red-200">
-              Medizinische Widersprüche gefunden
+          <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-800 dark:bg-blue-900/20">
+            <label className="mb-1 block text-xs font-medium text-blue-800 dark:text-blue-200">
+              Textliche Inkonsistenzen gefunden
             </label>
             <div className="space-y-2">
               {templateContradictions.map((c, i) => (
                 <div key={i} className="rounded bg-white/80 p-2 text-sm dark:bg-gray-900/60">
-                  <p className="text-red-800 dark:text-red-200">{c.passage}</p>
-                  <p className="mt-0.5 text-[11px] text-red-600 dark:text-red-400 italic">{c.description}</p>
+                  <p className="text-blue-800 dark:text-blue-200">{c.passage}</p>
+                  <p className="mt-0.5 text-[11px] text-blue-600 dark:text-blue-400 italic">{c.description}</p>
                 </div>
               ))}
             </div>
-            <p className="mt-1 text-[11px] text-red-700 dark:text-red-300">
-              Bitte prüfen und ggf. korrigieren.
+            <p className="mt-1 text-[11px] text-blue-700 dark:text-blue-300">
+              Bitte im Text prüfen und ggf. korrigieren.
             </p>
           </div>
         )}
@@ -7494,20 +7494,20 @@ export default function HomePage() {
                   </div>
                 )}
                 {templateContradictions.length > 0 && (templateMode || activeTemplateContext || showMultiBausteinMode) && (
-                  <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20">
-                    <label className="mb-1 block text-xs font-medium text-red-800 dark:text-red-200">
-                      Medizinische Widersprüche gefunden
+                  <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-800 dark:bg-blue-900/20">
+                    <label className="mb-1 block text-xs font-medium text-blue-800 dark:text-blue-200">
+                      Textliche Inkonsistenzen gefunden
                     </label>
                     <div className="space-y-2">
                       {templateContradictions.map((c, i) => (
                         <div key={i} className="rounded bg-white/80 p-2 text-sm dark:bg-gray-900/60">
-                          <p className="text-red-800 dark:text-red-200">{c.passage}</p>
-                          <p className="mt-0.5 text-[11px] text-red-600 dark:text-red-400 italic">{c.description}</p>
+                          <p className="text-blue-800 dark:text-blue-200">{c.passage}</p>
+                          <p className="mt-0.5 text-[11px] text-blue-600 dark:text-blue-400 italic">{c.description}</p>
                         </div>
                       ))}
                     </div>
-                    <p className="mt-1 text-[11px] text-red-700 dark:text-red-300">
-                      Bitte prüfen und ggf. korrigieren.
+                    <p className="mt-1 text-[11px] text-blue-700 dark:text-blue-300">
+                      Bitte im Text prüfen und ggf. korrigieren.
                     </p>
                   </div>
                 )}

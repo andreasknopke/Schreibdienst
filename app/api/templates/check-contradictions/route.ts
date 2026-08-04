@@ -62,7 +62,8 @@ async function callLLM(config: { provider: LLMProvider; baseUrl: string; apiKey:
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userMessage },
       ],
-      temperature: 0.1,
+      // Deterministische Ausgabe – die Prüfung liefert textliche Befunde, keine generativen Texte.
+      temperature: 0,
       max_tokens: 1000,
     };
 

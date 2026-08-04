@@ -83,7 +83,7 @@ const PROMPT_TEMPLATES: PromptTemplateMeta[] = [
   },
   {
     id: 'templates/contradiction-check',
-    label: 'Widerspruchsprüfung (separater Check)',
+    label: 'Textliche Konsistenzprüfung (separater Check)',
     group: 'Textbausteine',
     file: 'prompts/templates/contradiction-check.ts',
     defaultContent: '',
@@ -97,15 +97,15 @@ const PROMPT_TEMPLATES: PromptTemplateMeta[] = [
   },
   {
     id: 'document-contradiction/analyze',
-    label: 'Dokument-Widerspruchsprüfung: Analyse',
-    group: 'Widerspruchsprüfung',
+    label: 'Dokument-Check (textliche Inkonsistenzen): Analyse',
+    group: 'Textliche Konsistenzprüfung',
     file: 'prompts/document-contradiction/analyze.ts',
     defaultContent: '',
   },
   {
     id: 'document-contradiction/check',
-    label: 'Dokument-Widerspruchsprüfung: Fokus-Check',
-    group: 'Widerspruchsprüfung',
+    label: 'Dokument-Check (textliche Inkonsistenzen): Fokus-Check',
+    group: 'Textliche Konsistenzprüfung',
     file: 'prompts/document-contradiction/check.ts',
     defaultContent: '',
   },

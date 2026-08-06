@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState, useCallback, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo, type SetStateAction } from 'react';
 import { diffWordsWithSpace } from 'diff';
 import { Tabs } from '@/components/Tabs';
 import { exportDocx } from '@/lib/formatMedical';
@@ -46,6 +46,7 @@ import {
   type EditorBlock,
   type EditorBlocksByField,
 } from '@/lib/editorBlocks';
+import { buildFolderTreeFromFlat, buildFolderPathMap, assembleBlocksWithFolderHeadings } from '@/lib/complexBriefFolders';
 
 const DICTIONARY_CHANGED_EVENT = 'schreibdienst:dictionary-changed';
 const UNRECOGNIZED_UTTERANCE_PLACEHOLDER = '[nicht verstanden]';
@@ -1121,6 +1122,9 @@ export default function HomePage() {
   const editorBlocksByFieldRef = useRef<EditorBlocksByField>(editorBlocksByField);
   editorBlocksByFieldRef.current = editorBlocksByField;
 
+  // Ordnerpfade für den Komplexbrief (folderId → voller Pfad, z. B. "Orthopädie / Knie")
+  const [folderPathById, setFolderPathById] = useState<Map<number, string>>(new Map());
+
   // Aktuelles aktives Feld für Befund-Modus
   const [activeField, setActiveField] = useState<BefundField>('befund');
   // Spiegel von activeField als Ref, damit asynchrone VAD-Commits (Voxtral online)
@@ -1938,6 +1942,27 @@ export default function HomePage() {
       },
     });
   }, [getAuthHeader, getDbTokenHeader]);
+
+  // Ordnerstruktur laden, sobald ein Komplexbaustein aktiv ist – die Pfade
+  // werden als Zwischenüberschriften im Komplexbrief verwendet.
+  useEffect(() => {
+    if (!username || complexTemplateFilterIds === null) return;
+    let cancelled = false;
+    apiFetchWithAuth('/api/templates/folders', {})
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled || !data.success || !data.tree) return;
+        const map = buildFolderPathMap(buildFolderTreeFromFlat(data.tree.personal || []));
+        for (const [folderId, path] of buildFolderPathMap(
+          buildFolderTreeFromFlat((data.tree.groups || []).flatMap((g: any) => g.folders || [])),
+        )) {
+          map.set(folderId, path);
+        }
+        setFolderPathById(map);
+      })
+      .catch(() => { /* silent */ });
+    return () => { cancelled = true; };
+  }, [username, complexTemplateFilterIds, apiFetchWithAuth]);
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
   // Lade disabledAbbreviations aus der DB (für applyAbbreviations)
@@ -5728,9 +5753,15 @@ export default function HomePage() {
       parts.push(`Methodik:\n${methodik}`);
       htmlParts.push(`<p><strong>Methodik:</strong></p><p>${buildRichTextHtml(methodik, allFormats.methodik ?? [])}</p>`);
     }
-    if (transcript) {
-      parts.push(`Befund:\n${transcript}`);
-      htmlParts.push(`<p><strong>Befund:</strong></p><p>${buildRichTextHtml(transcript, allFormats.transcript ?? [])}</p>`);
+    const befundText = showMultiBausteinMode
+      ? assembleComplexBriefBlocks(editorBlocksByField.befund).text
+      : transcript;
+    if (befundText) {
+      parts.push(`Befund:\n${befundText}`);
+      const befundHtml = showMultiBausteinMode
+        ? assembleComplexBriefBlocks(editorBlocksByField.befund).html
+        : buildRichTextHtml(transcript, allFormats.transcript ?? []);
+      htmlParts.push(`<p><strong>Befund:</strong></p><p>${befundHtml}</p>`);
     }
     if (beurteilung) {
       parts.push(`Beurteilung:\n${beurteilung}`);
@@ -5744,9 +5775,12 @@ export default function HomePage() {
   }
 
   async function handleExportDocxBefund() {
+    const befundText = showMultiBausteinMode
+      ? assembleComplexBriefBlocks(editorBlocksByField.befund).text
+      : transcript;
     const combinedText = [
       methodik ? `Methodik:\n${methodik}` : '',
-      transcript ? `Befund:\n${transcript}` : '',
+      befundText ? `Befund:\n${befundText}` : '',
       beurteilung ? `Beurteilung:\n${beurteilung}` : ''
     ].filter(Boolean).join('\n\n');
     await exportDocx(combinedText, mode);
@@ -5786,6 +5820,31 @@ export default function HomePage() {
     }
   }
 
+  // templateId → folderId für die Ordner-Zwischenüberschriften im Komplexbrief
+  const templateFolderById = useMemo(() => {
+    return new Map<number, number | null | undefined>(templates.map((t) => [t.id, t.folderId ?? null]));
+  }, [templates]);
+
+  /**
+   * Fügt die Befund-Blöcke zu Brieftext + HTML zusammen. Im Komplexbrief
+   * (Komplexbaustein geladen) werden Ordnernamen als Zwischenüberschriften
+   * eingefügt, sobald sich der Ordner zwischen zwei Blöcken ändert.
+   */
+  const assembleComplexBriefBlocks = useCallback((blocks: EditorBlock[]): { text: string; html: string } => {
+    if (complexTemplateFilterIds === null || blocks.length === 0) {
+      return {
+        text: blocks.map((b) => b.currentText).filter(Boolean).join('\n\n'),
+        html: blocks.map((b) => buildRichTextHtml(b.currentText, b.formatRanges)).filter(Boolean).join('<br/><br/>'),
+      };
+    }
+    return assembleBlocksWithFolderHeadings(
+      blocks,
+      templateFolderById,
+      folderPathById,
+      (text, ranges) => buildRichTextHtml(text, ranges),
+    );
+  }, [complexTemplateFilterIds, templateFolderById, folderPathById]);
+
   /**
    * Liefert den vollständigen Dokumenttext des Arztbriefs.
    * Im Multi-Baustein-Modus enthält `transcript` nur den aktiven Block –
@@ -5797,19 +5856,18 @@ export default function HomePage() {
     if (showMultiBausteinMode) {
       const blocks = editorBlocksByField.befund;
       if (blocks.length > 0) {
-        return blocks.map((b) => b.currentText).filter(Boolean).join('\n\n');
+        return assembleComplexBriefBlocks(blocks).text;
       }
     }
     return transcript;
-  }, [showMultiBausteinMode, editorBlocksByField.befund, transcript]);
+  }, [showMultiBausteinMode, editorBlocksByField.befund, transcript, assembleComplexBriefBlocks]);
 
   function handleCopy() {
     if (showMultiBausteinMode) {
       const blocks = editorBlocksByField.befund;
       if (blocks.length > 0) {
-        const combinedText = blocks.map((b) => b.currentText).filter(Boolean).join('\n\n');
-        const combinedHtml = blocks.map((b) => buildRichTextHtml(b.currentText, b.formatRanges)).filter(Boolean).join('<br/><br/>');
-        copyRichTextToClipboard(combinedText, combinedHtml);
+        const combined = assembleComplexBriefBlocks(blocks);
+        copyRichTextToClipboard(combined.text, combined.html);
         showToast('✅ Kopiert!');
         return;
       }
@@ -6937,10 +6995,8 @@ export default function HomePage() {
                       className="text-base text-gray-500 hover:text-gray-700 px-3 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800" 
                       onClick={() => {
                         if (showMultiBausteinMode) {
-                          const blocks = editorBlocksByField.befund;
-                          const t = blocks.map((b) => b.currentText).filter(Boolean).join('\n\n');
-                          const h = blocks.map((b) => buildRichTextHtml(b.currentText, b.formatRanges)).filter(Boolean).join('<br/><br/>');
-                          copyRichTextToClipboard(t, h);
+                          const combined = assembleComplexBriefBlocks(editorBlocksByField.befund);
+                          copyRichTextToClipboard(combined.text, combined.html);
                         } else {
                           copyRichTextToClipboard(transcript, buildRichTextHtml(transcript, getFieldRichTextFormats('befund')));
                         }
@@ -6955,10 +7011,8 @@ export default function HomePage() {
                       className="text-sm text-gray-500 hover:text-gray-700 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800" 
                       onClick={() => {
                         if (showMultiBausteinMode) {
-                          const blocks = editorBlocksByField.befund;
-                          const t = blocks.map((b) => b.currentText).filter(Boolean).join('\n\n');
-                          const h = blocks.map((b) => buildRichTextHtml(b.currentText, b.formatRanges)).filter(Boolean).join('<br/><br/>');
-                          printRichText(t, h, 'Befund');
+                          const combined = assembleComplexBriefBlocks(editorBlocksByField.befund);
+                          printRichText(combined.text, combined.html, 'Befund');
                         } else {
                           printRichText(transcript, buildRichTextHtml(transcript, getFieldRichTextFormats('befund')), 'Befund');
                         }
@@ -7223,7 +7277,7 @@ export default function HomePage() {
                 ? (editorBlocksByField.methodik ?? []).map((b) => b.currentText).filter(Boolean).join('\n\n')
                 : methodik,
               showMultiBausteinMode
-                ? (editorBlocksByField.befund ?? []).map((b) => b.currentText).filter(Boolean).join('\n\n')
+                ? assembleComplexBriefBlocks(editorBlocksByField.befund ?? []).text
                 : transcript,
               showMultiBausteinMode
                 ? (editorBlocksByField.beurteilung ?? []).map((b) => b.currentText).filter(Boolean).join('\n\n')
@@ -7265,10 +7319,8 @@ export default function HomePage() {
                   className="text-sm text-gray-500 hover:text-gray-700 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800" 
                   onClick={() => {
                     if (showMultiBausteinMode) {
-                      const blocks = editorBlocksByField.befund;
-                      const t = blocks.map((b) => b.currentText).filter(Boolean).join('\n\n');
-                      const h = blocks.map((b) => buildRichTextHtml(b.currentText, b.formatRanges)).filter(Boolean).join('<br/><br/>');
-                      printRichText(t, h, 'Arztbrief');
+                      const combined = assembleComplexBriefBlocks(editorBlocksByField.befund);
+                      printRichText(combined.text, combined.html, 'Arztbrief');
                     } else {
                       printRichText(transcript, buildRichTextHtml(transcript, getFieldRichTextFormats('transcript')), 'Arztbrief');
                     }

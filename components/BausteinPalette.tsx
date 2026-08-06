@@ -75,9 +75,11 @@ export default function BausteinPalette({
     } catch { /* silent */ }
   }, [apiFetch]);
 
+  // Ordner auch im Komplex-Modus (preserveOrder) laden, damit die
+  // Ordnerstruktur der Komplex-Bausteine angezeigt werden kann.
   useEffect(() => {
-    if (view === 'tree') loadFolders();
-  }, [view, loadFolders]);
+    if (view === 'tree' || preserveOrder) loadFolders();
+  }, [view, loadFolders, preserveOrder]);
 
   const handleCreateFolder = useCallback(async (name: string, parentId: number | null) => {
     if (!apiFetch) return;
@@ -140,6 +142,21 @@ export default function BausteinPalette({
       await onTemplatesChanged?.();
     } catch { /* silent */ }
   }, [apiFetch, loadFolders, onTemplatesChanged]);
+
+  // Ordnerpfad-Map: folderId → voller Pfad (z. B. "Orthopädie / Knie")
+  const folderPathById = useMemo(() => {
+    const map = new Map<number, string>();
+    const walk = (nodes: FolderNode[], parentPath: string) => {
+      for (const n of nodes) {
+        const path = parentPath ? `${parentPath} / ${n.name}` : n.name;
+        map.set(n.id, path);
+        walk(n.children, path);
+      }
+    };
+    walk(personalFolders, '');
+    for (const gf of groupFolders) walk(gf.folders, gf.groupName);
+    return map;
+  }, [personalFolders, groupFolders]);
 
   // Templates nach ausgewähltem Ordner filtern
   const filteredTemplatesFromFolder = useMemo(() => {
@@ -266,22 +283,46 @@ export default function BausteinPalette({
 
   function renderContent() {
     if (preserveOrder) {
+      // Komplex-Modus: Reihenfolge des Komplexbausteins beibehalten, aber die
+      // Bausteine nach ihrer Ordnerstruktur gruppiert mit Ordnerköpfen anzeigen.
+      const groups: { path: string | null; items: BausteinTemplate[] }[] = [];
+      const groupByPath = new Map<string | null, { path: string | null; items: BausteinTemplate[] }>();
+      for (const tpl of filteredTemplates) {
+        const path = tpl.folderId != null ? folderPathById.get(tpl.folderId) ?? null : null;
+        let group = groupByPath.get(path);
+        if (!group) {
+          group = { path, items: [] };
+          groupByPath.set(path, group);
+          groups.push(group);
+        }
+        group.items.push(tpl);
+      }
       return (
         <div className="divide-y divide-gray-100 dark:divide-gray-800">
-          {filteredTemplates.length === 0 && (
+          {groups.length === 0 && (
             <div className="px-3 py-4 text-xs text-gray-400 dark:text-gray-500 text-center">
               {search ? 'Keine Bausteine gefunden.' : 'Keine Bausteine in diesem Komplexbaustein.'}
             </div>
           )}
-          {filteredTemplates.map((tpl) => (
-            <PaletteRow
-              key={tpl.id}
-              template={tpl}
-              onAdd={onAddBaustein}
-              folders={flatFolders}
-              onMoveToFolder={handleMoveToFolder}
-              onCopyTemplate={onCopyTemplate}
-            />
+          {groups.map((group) => (
+            <div key={group.path ?? '__ohne_ordner__'}>
+              {group.path && (
+                <div className="flex items-center gap-1 px-3 py-1 text-[10px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider bg-gray-50 dark:bg-gray-800/50 sticky top-0">
+                  <span className="shrink-0">📁</span>
+                  <span className="truncate">{group.path}</span>
+                </div>
+              )}
+              {group.items.map((tpl) => (
+                <PaletteRow
+                  key={tpl.id}
+                  template={tpl}
+                  onAdd={onAddBaustein}
+                  folders={flatFolders}
+                  onMoveToFolder={handleMoveToFolder}
+                  onCopyTemplate={onCopyTemplate}
+                />
+              ))}
+            </div>
           ))}
         </div>
       );

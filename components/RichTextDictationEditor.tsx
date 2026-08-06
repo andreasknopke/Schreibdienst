@@ -425,8 +425,18 @@ function ExternalStateSyncPlugin({
       const rootElement = editor.getRootElement() as HTMLDivElement | null;
       if (rootElement) {
         const stillHasFocus = rootElement === document.activeElement || rootElement.contains(document.activeElement);
-        if (stillHasFocus) {
-          restoreSelection(rootElement, selectionRef.current);
+        // WICHTIG: Auch bei nicht fokussiertem Editor restaurieren, solange er
+        // readOnly ist (z.B. waehrend der laufenden Aufnahme). Nach einem
+        // externen Schreibvorgang (Diktat-Chunk) kollabiert die DOM-Selection
+        // sonst auf Position 0. Diese 0-Selection wuerde danach von Selection-
+        // Handlern (Focus/MouseUp) als Einfuegepunkt uebernommen, sodass neue
+        // Diktat-Saetze am ANFANG statt am Ende erscheinen (falsche Reihenfolge).
+        if (stillHasFocus || !editor.isEditable()) {
+          restoreSelection(rootElement, selectionRef.current ?? {
+            start: value.length,
+            end: value.length,
+            direction: 'none',
+          });
         }
       }
     });
@@ -816,7 +826,20 @@ export default function RichTextDictationEditor({
             }
 
             const nextState = editorState.read(() => extractTextAndFormatsFromEditor());
-            lastAppliedRef.current = { value: nextState.text, formatSignature: JSON.stringify(nextState.formats) };
+            const nextFormatSignature = JSON.stringify(nextState.formats);
+            // Robustes Suppression-Fallback: Ein von ExternalStateSyncPlugin
+            // geschriebener Zustand wird NICHT als Benutzer-Eingabe behandelt.
+            // Das verhindert, dass bei schnell aufeinanderfolgenden Diktat-
+            // Commits eine zweite (nicht mehr gesuppte) onChange die DOM-
+            // Selection (die nach dem Rewrite kurz auf 0 steht) als
+            // Einfuegepunkt in den App-State uebernimmt.
+            if (
+              nextState.text === lastAppliedRef.current.value
+              && nextFormatSignature === lastAppliedRef.current.formatSignature
+            ) {
+              return;
+            }
+            lastAppliedRef.current = { value: nextState.text, formatSignature: nextFormatSignature };
             onChange(nextState.text, rootElement, nextState.formats);
           }}
         />

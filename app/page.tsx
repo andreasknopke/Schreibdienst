@@ -3063,6 +3063,15 @@ export default function HomePage() {
   }, [getFieldTextValue, getStoredSelection, logManualCorrection, markRichTextHandledForNextTextChange, syncSelectionState, showMultiBausteinMode]);
 
   const handleRichTextSelectionChange = useCallback((field: TextInsertionTarget, editor: HTMLDivElement) => {
+    // Nur echte Nutzer-Selection uebernehmen. Wenn der Editor nicht fokussiert
+    // ist (z.B. readOnly waehrend der laufenden Aufnahme), liegt die
+    // DOM-Selection an einer veralteten Position (nach Diktat-Rewrites oft auf 0).
+    // Diese wuerde sonst als Einfuegepunkt gespeichert und neue Diktat-Saetze
+    // erschienen am falschen Ort (z.B. am Textanfang).
+    const isEditorFocused = editor === document.activeElement || editor.contains(document.activeElement);
+    if (!isEditorFocused) {
+      return;
+    }
     const nextSelection = getRichTextSelection(editor) ?? getDefaultSelection(getFieldTextValue(field));
     syncSelectionRef(field, nextSelection);
   }, [getFieldTextValue, syncSelectionRef]);
@@ -7197,15 +7206,15 @@ export default function HomePage() {
             </p>
           </div>
         )}
-        {/* Diktat bereinigen + Textliche Konsistenzprüfung über das gesamte Befund-Dokument */}
+        {/* Rechtschreibkorrektur + Textliche Konsistenzprüfung über das gesamte Befund-Dokument */}
         <div className="mt-2 flex gap-2">
           <button
             className={`btn text-xs py-2 w-[40%] shrink-0 flex items-center justify-center gap-1.5 ${pendingCorrection && !correctionButtonDisabled ? 'btn-primary animate-pulse' : 'btn-outline'}`}
             onClick={handleFormatBefund}
-            title={hasCorrectionText ? 'Erkannte Diktatfehler korrigieren (Rechtschreibung, Verhörer, Zahlen). Inhalt und Formulierung bleiben unverändert.' : 'Text eingeben, um die Diktatbereinigung zu aktivieren'}
+            title={hasCorrectionText ? 'Erkannte Diktatfehler korrigieren (Rechtschreibung, Verhörer, Zahlen). Inhalt und Formulierung bleiben unverändert.' : 'Text eingeben, um die Rechtschreibkorrektur zu aktivieren'}
             disabled={correctionButtonDisabled}
           >
-            {correcting ? <Spinner size={13} /> : '✏️ Diktat bereinigen'}
+            {correcting ? <Spinner size={13} /> : '✏️ Rechtschreibkorrektur'}
           </button>
           <DocumentContradictionCheck
             className="flex-1"
@@ -7387,10 +7396,10 @@ export default function HomePage() {
                   <button
                     className={`btn text-xs py-2 flex-1 flex items-center justify-center gap-1.5 ${pendingCorrection && !correctionButtonDisabled ? 'btn-primary animate-pulse' : 'btn-outline'}`}
                     onClick={handleManualCorrect}
-                    title={hasCorrectionText ? 'Erkannte Diktatfehler korrigieren (Rechtschreibung, Verhörer, Zahlen). Inhalt und Formulierung bleiben unverändert.' : 'Text eingeben, um die Diktatbereinigung zu aktivieren'}
+                    title={hasCorrectionText ? 'Erkannte Diktatfehler korrigieren (Rechtschreibung, Verhörer, Zahlen). Inhalt und Formulierung bleiben unverändert.' : 'Text eingeben, um die Rechtschreibkorrektur zu aktivieren'}
                     disabled={correctionButtonDisabled}
                   >
-                    {correcting ? <Spinner size={13} /> : '✏️ Diktat bereinigen'}
+                    {correcting ? <Spinner size={13} /> : '✏️ Rechtschreibkorrektur'}
                   </button>
                 </div>
               </div>

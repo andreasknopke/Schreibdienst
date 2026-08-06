@@ -94,6 +94,21 @@ export default function ComplexTemplateManager({
   const createHandledRef = useRef(false);
   const editHandledRef = useRef(false);
 
+  // Ordnerpfad-Map: folderId → voller Pfad (z. B. "Orthopädie / Knie")
+  const folderPathById = useMemo(() => {
+    const map = new Map<number, string>();
+    const walk = (nodes: FolderNode[], parentPath: string) => {
+      for (const n of nodes) {
+        const path = parentPath ? `${parentPath} / ${n.name}` : n.name;
+        map.set(n.id, path);
+        walk(n.children, path);
+      }
+    };
+    walk(personalFolders, '');
+    for (const gf of groupFolders) walk(gf.folders, gf.groupName);
+    return map;
+  }, [personalFolders, groupFolders]);
+
   const fetchComplexTemplates = useCallback(async () => {
     setLoading(true);
     try {
@@ -447,14 +462,24 @@ export default function ComplexTemplateManager({
                   <div className="border border-gray-200 dark:border-gray-700 rounded-lg divide-y divide-gray-100 dark:divide-gray-800 mb-2">
                     {selectedIds.map((id, index) => {
                       const tpl = filteredTemplates.find((t) => t.id === id);
+                      const folderPath = tpl?.folderId != null
+                        ? folderPathById.get(tpl.folderId) ?? null
+                        : null;
                       return (
                         <div
                           key={id}
                           className="flex items-center gap-1 px-2 py-1.5 text-xs"
                         >
                           <span className="text-gray-400 dark:text-gray-500 w-4 shrink-0">{index + 1}.</span>
-                          <span className="flex-1 truncate text-gray-800 dark:text-gray-200">
-                            {tpl?.name || '(unbekannt)'}
+                          <span className="flex-1 min-w-0">
+                            <span className="block truncate text-gray-800 dark:text-gray-200">
+                              {tpl?.name || '(unbekannt)'}
+                            </span>
+                            {folderPath && (
+                              <span className="block truncate text-[10px] text-gray-400 dark:text-gray-500">
+                                📁 {folderPath}
+                              </span>
+                            )}
                           </span>
                           <div className="flex items-center gap-0.5 shrink-0">
                             <button

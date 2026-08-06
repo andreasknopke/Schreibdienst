@@ -52,6 +52,10 @@ export default function BausteinPalette({
   const [personalFolders, setPersonalFolders] = useState<FolderNode[]>([]);
   const [groupFolders, setGroupFolders] = useState<{ groupId: number; groupName: string; folders: FolderNode[] }[]>([]);
   const [view, setView] = useState<'list' | 'tree'>(defaultView);
+  // Im Komplex-Modus (preserveOrder): Ordner-Gruppen als Accordion.
+  // Standardmäßig sind alle zugeklappt; es kann immer nur EIN Ordner
+  // gleichzeitig expandiert sein (Pfad der expandierten Gruppe).
+  const [expandedFolderPath, setExpandedFolderPath] = useState<string | null>(null);
 
   // Ordner-Struktur laden
   const loadFolders = useCallback(async () => {
@@ -285,6 +289,7 @@ export default function BausteinPalette({
     if (preserveOrder) {
       // Komplex-Modus: Reihenfolge des Komplexbausteins beibehalten, aber die
       // Bausteine nach ihrer Ordnerstruktur gruppiert mit Ordnerköpfen anzeigen.
+      // Ordner sind als Accordion auf-/zuklappbar; nur eine Gruppe ist offen.
       const groups: { path: string | null; items: BausteinTemplate[] }[] = [];
       const groupByPath = new Map<string | null, { path: string | null; items: BausteinTemplate[] }>();
       for (const tpl of filteredTemplates) {
@@ -297,6 +302,9 @@ export default function BausteinPalette({
         }
         group.items.push(tpl);
       }
+      // Ordner mit Bausteinen zuerst, dann die Gruppe ohne Ordner
+      const folderGroups = groups.filter((g) => g.path !== null);
+      const ungrouped = groups.find((g) => g.path === null);
       return (
         <div className="divide-y divide-gray-100 dark:divide-gray-800">
           {groups.length === 0 && (
@@ -304,15 +312,48 @@ export default function BausteinPalette({
               {search ? 'Keine Bausteine gefunden.' : 'Keine Bausteine in diesem Komplexbaustein.'}
             </div>
           )}
-          {groups.map((group) => (
-            <div key={group.path ?? '__ohne_ordner__'}>
-              {group.path && (
-                <div className="flex items-center gap-1 px-3 py-1 text-[10px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider bg-gray-50 dark:bg-gray-800/50 sticky top-0">
-                  <span className="shrink-0">📁</span>
+          {folderGroups.map((group) => {
+            // Bei aktiver Suche alle Gruppen aufklappen, damit Treffer in
+            // zugeklappten Ordnern sichtbar bleiben.
+            const isExpanded = search.trim() !== '' || expandedFolderPath === group.path;
+            return (
+              <div key={group.path ?? '__ohne_ordner__'}>
+                <button
+                  type="button"
+                  onClick={() => setExpandedFolderPath(isExpanded ? null : group.path)}
+                  className="w-full flex items-center gap-1 px-3 py-1.5 text-[11px] font-semibold text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800/50 hover:bg-gray-100 dark:hover:bg-gray-800/80 transition-colors text-left"
+                  title={isExpanded ? 'Ordner zuklappen' : 'Ordner aufklappen'}
+                >
+                  <span className="w-3 text-center text-[10px] shrink-0">
+                    {isExpanded ? '▼' : '▶'}
+                  </span>
+                  <span className="shrink-0">{isExpanded ? '📂' : '📁'}</span>
                   <span className="truncate">{group.path}</span>
-                </div>
-              )}
-              {group.items.map((tpl) => (
+                  <span className="ml-auto text-[10px] text-gray-400 shrink-0">{group.items.length}</span>
+                </button>
+                {isExpanded && (
+                  <div className="divide-y divide-gray-100 dark:divide-gray-800">
+                    {group.items.map((tpl) => (
+                      <PaletteRow
+                        key={tpl.id}
+                        template={tpl}
+                        onAdd={onAddBaustein}
+                        folders={flatFolders}
+                        onMoveToFolder={handleMoveToFolder}
+                        onCopyTemplate={onCopyTemplate}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {ungrouped && (
+            <div key="__ohne_ordner__">
+              <div className="px-3 py-1.5 text-[10px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider bg-gray-50 dark:bg-gray-800/50">
+                Ohne Ordner
+              </div>
+              {ungrouped.items.map((tpl) => (
                 <PaletteRow
                   key={tpl.id}
                   template={tpl}
@@ -323,7 +364,7 @@ export default function BausteinPalette({
                 />
               ))}
             </div>
-          ))}
+          )}
         </div>
       );
     }

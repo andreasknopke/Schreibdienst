@@ -212,37 +212,42 @@ export default function FolderExplorer({
           {renderFolderExtra?.(folder)}
 
           {/* Actions */}
-          <div className="flex items-center gap-0.5 opacity-0 hover:opacity-100 transition-opacity shrink-0">
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               onClick={(e) => {
                 e.stopPropagation();
+                // Ordner aufklappen, damit der Eingabebereich sichtbar wird
+                setExpanded((prev) => new Set(prev).add(folder.id));
                 setCreating({ parentId: folder.id });
               }}
               className="px-0.5 text-gray-400 hover:text-green-600 text-[10px]"
               title="Unterordner anlegen"
             >+</button>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setRenameValue(folder.name);
-                setRenaming(folder.id);
-              }}
-              className="px-0.5 text-gray-400 hover:text-blue-600 text-[10px]"
-              title="Umbenennen"
-            >✎</button>
-            <button
-              onClick={async (e) => {
-                e.stopPropagation();
-                await handleDeleteClick(folder);
-              }}
-              className="px-0.5 text-gray-400 hover:text-red-600 text-[10px]"
-              title="Löschen"
-            >×</button>
+            <div className="flex items-center gap-0.5 opacity-0 hover:opacity-100 transition-opacity">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRenameValue(folder.name);
+                  setRenaming(folder.id);
+                }}
+                className="px-0.5 text-gray-400 hover:text-blue-600 text-[10px]"
+                title="Umbenennen"
+              >✎</button>
+              <button
+                onClick={async (e) => {
+                  e.stopPropagation();
+                  await handleDeleteClick(folder);
+                }}
+                className="px-0.5 text-gray-400 hover:text-red-600 text-[10px]"
+                title="Löschen"
+              >×</button>
+            </div>
           </div>
         </div>
 
-        {/* Children */}
-        {isExpanded && hasChildren && (
+        {/* Children – auch anzeigen, wenn gerade ein Unterordner angelegt wird
+            (auch bei leeren, zugeklappten Ordnern) */}
+        {(isExpanded && hasChildren) || creating?.parentId === folder.id ? (
           <div>
             {folder.children.map((child) => renderFolder(child, depth + 1))}
             {/* Neuer Ordner innerhalb */}
@@ -269,7 +274,7 @@ export default function FolderExplorer({
               </div>
             )}
           </div>
-        )}
+        ) : null}
       </div>
     );
   };

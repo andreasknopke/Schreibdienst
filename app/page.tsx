@@ -2656,26 +2656,38 @@ export default function HomePage() {
     return { text: phoneticResult.text, corrections: [...exactCorrections, ...phoneticCorrections] };
   }, [dictionaryEntries, dictionarySet]);
 
-  // Leitet bei jeder Text- und Wörterbuchänderung die Korrekturen neu ab
+  // Leitet bei jeder Text- und Wörterbuchänderung die Korrekturen neu ab.
+  //
+  // PERFORMANCE (Ticket #bddbac8a "texteingabe wird langsam"): Die Ableitung
+  // läuft über den KOMPLETTEN Text aller Felder (exaktes Wort-Matching +
+  // applyPhoneticCorrectionsDetailed mit Multi-Wort-Fenstern). Ohne Debounce
+  // wird sie bei jedem Tastendruck synchron ausgeführt – bei großen Dokumenten
+  // (50K+ Zeichen) ergeben sich 800+ phonetische Matches pro Keystroke und
+  // dadurch Sekunden-Blockaden des Haupt-Threads. Die Korrekturen werden nur
+  // für das Doppelklick-Popup benötigt, daher ist eine Verzögerung von 400 ms
+  // nach dem letzten Tastendruck unkritisch.
   useEffect(() => {
-    const methodikResult = applyDictionaryToTextWithCorrections(methodik);
-    const beurteilungResult = applyDictionaryToTextWithCorrections(beurteilung);
-    const transcriptResult = applyDictionaryToTextWithCorrections(transcript);
+    const timer = setTimeout(() => {
+      const methodikResult = applyDictionaryToTextWithCorrections(methodik);
+      const beurteilungResult = applyDictionaryToTextWithCorrections(beurteilung);
+      const transcriptResult = applyDictionaryToTextWithCorrections(transcript);
 
-    // Multi-Baustein-Modus: Auch Block-Texte der Korrekturerkennung zuführen
-    const befundBlockText = editorBlocksByField.befund.map((b) => b.currentText).filter(Boolean).join(' ');
-    const methodikBlockText = editorBlocksByField.methodik.map((b) => b.currentText).filter(Boolean).join(' ');
-    const beurteilungBlockText = editorBlocksByField.beurteilung.map((b) => b.currentText).filter(Boolean).join(' ');
-    const befundBlockResult = befundBlockText !== transcript ? applyDictionaryToTextWithCorrections(befundBlockText) : null;
-    const methodikBlockResult = methodikBlockText !== methodik ? applyDictionaryToTextWithCorrections(methodikBlockText) : null;
-    const beurteilungBlockResult = beurteilungBlockText !== beurteilung ? applyDictionaryToTextWithCorrections(beurteilungBlockText) : null;
+      // Multi-Baustein-Modus: Auch Block-Texte der Korrekturerkennung zuführen
+      const befundBlockText = editorBlocksByField.befund.map((b) => b.currentText).filter(Boolean).join(' ');
+      const methodikBlockText = editorBlocksByField.methodik.map((b) => b.currentText).filter(Boolean).join(' ');
+      const beurteilungBlockText = editorBlocksByField.beurteilung.map((b) => b.currentText).filter(Boolean).join(' ');
+      const befundBlockResult = befundBlockText !== transcript ? applyDictionaryToTextWithCorrections(befundBlockText) : null;
+      const methodikBlockResult = methodikBlockText !== methodik ? applyDictionaryToTextWithCorrections(methodikBlockText) : null;
+      const beurteilungBlockResult = beurteilungBlockText !== beurteilung ? applyDictionaryToTextWithCorrections(beurteilungBlockText) : null;
 
-    setFieldCorrections({
-      methodik: mergeCorrections(methodikResult.corrections, methodikBlockResult?.corrections),
-      beurteilung: mergeCorrections(beurteilungResult.corrections, beurteilungBlockResult?.corrections),
-      befund: mergeCorrections(transcriptResult.corrections, befundBlockResult?.corrections),
-      transcript: mergeCorrections(transcriptResult.corrections, befundBlockResult?.corrections),
-    });
+      setFieldCorrections({
+        methodik: mergeCorrections(methodikResult.corrections, methodikBlockResult?.corrections),
+        beurteilung: mergeCorrections(beurteilungResult.corrections, beurteilungBlockResult?.corrections),
+        befund: mergeCorrections(transcriptResult.corrections, befundBlockResult?.corrections),
+        transcript: mergeCorrections(transcriptResult.corrections, befundBlockResult?.corrections),
+      });
+    }, 400);
+    return () => clearTimeout(timer);
   }, [methodik, beurteilung, transcript, dictionaryEntries, applyDictionaryToTextWithCorrections, editorBlocksByField]);
 
   // Doppelklick auf ein Wort: Popup mit passenden Aktionen öffnen

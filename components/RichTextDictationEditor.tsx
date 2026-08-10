@@ -653,7 +653,10 @@ function BracketHighlightPlugin() {
       }
     }
 
-    const update = () => {
+    let walkScheduled = false;
+
+    const performWalk = () => {
+      walkScheduled = false;
       for (const arr of entry.ranges) arr.length = 0;
       const root = editor.getRootElement();
       if (!root) {
@@ -669,6 +672,17 @@ function BracketHighlightPlugin() {
 
       entry.dirty = true;
       scheduleBracketRebuild();
+    };
+
+    // DOM-Walk in den rAF-Batch verschieben: pro Frame höchstens ein Walk,
+    // auch wenn mehrere Update-Events eintreffen (z. B. pro Tastendruck).
+    // Beim Walk wird ohnehin der aktuelle DOM-Zustand gelesen – Zwischenstände
+    // innerhalb desselben Frames sind nicht sichtbar und können übersprungen
+    // werden. Das hält die Texteingabe auch bei großen Dokumenten flüssig.
+    const update = () => {
+      if (walkScheduled) return;
+      walkScheduled = true;
+      requestAnimationFrame(performWalk);
     };
 
     const unregister = editor.registerUpdateListener(() => {

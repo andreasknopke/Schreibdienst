@@ -1,34 +1,110 @@
 # Schreibdienst
 
-Medizinische Diktate als Web-App: Audio (Mikrofon oder Datei) → Transkription via **WhisperX** (serverseitig) → Korrektur & Formatierung als Arztbrief/Befundbericht.
+Medizinische Diktate als Web-App: Audio (Mikrofon oder Datei) → Transkription via **KI-Systemen, die auf dem lokalen Krankenhaus-Server laufen** → Korrektur & Formatierung als Arztbrief/Befundbericht.
 
-## Features
-- Aufnahme im Browser (MediaRecorder) oder Datei-Upload
-- **Serverseitige Transkription mit WhisperX** (OpenAI Whisper + bessere Alignment)
-- Einfache Korrektur & medizinische Formatierung (ohne externes LLM)
-- Export als .docx, Kopieren in die Zwischenablage
-- Optionale Conversational-Agent-Vorschau (ElevenLabs ConvAI)
-- Benutzerverwaltung mit persönlichen Wörterbüchern
+## Projektbeschreibung
 
-## Architektur
+**Schreibdienst** ist eine webbasierte Anwendung zur automatisierten Transkription, Korrektur und Formatierung medizinischer Diktate. Ärzte nehmen Befundberichte und Arztbriefe per Spracheingabe auf; das System transkribiert die Aufnahme serverseitig, wendet medizinische Wörterbücher und Korrekturregeln an und liefert einen strukturierten, fertig formatierten Text.
+
+Die Anwendung ist für Praxen, Kliniken und radiologische Einrichtungen konzipiert und unterstützt zwei Arbeitsweisen:
+
+- **Online-Diktat (Echtzeit):** Live-Transkription während des Sprechens mit sofortiger Korrektur – ideal am Arbeitsplatz.
+- **Offline-Diktat (Warteschlange):** Aufnahme ohne Netzverbindung (z. B. auf Visite), Verarbeitung nach Wiederherstellung der Verbindung, anschließende Qualitätskontrolle durch das Sekretariat.
+
+## Hauptfeatures
+
+- **Sprachaufnahme im Browser** (MediaRecorder) oder **Datei-Upload** (MP3, WAV u. a.)
+- **Serverseitige Transkription** durch KI-Systeme auf dem lokalen Server
+- **Live-Mitlesen:** Transkription erscheint bereits während des Sprechens
+- **KI-gestützte Korrektur** mit Änderungs-Ampel (grün/gelb/rot) und Diff-Highlighting
+- **Medizinische Wörterbücher** – persönlich, gruppen- oder standardübergreifend
+- **Textbausteine & Templates** für wiederkehrende Formulierungen
+- **Custom Actions:** eigene KI-Prompts als direkt anwählbare Buttons
+- **Zwei Dokumentmodi:** Befundbericht (Radiologie) und Arztbrief (Klinik)
+- **Sprachsteuerung** (z. B. „Methodik Doppelpunkt“, „Neuer Absatz“, „Punkt“/„Komma“)
+- **Offline-Modus (PWA)** mit Diktat-Warteschlange
+- **Sekretariats-Workflow:** Review, Korrekturlesen und Freigabe
+- **Export** als .docx oder in die Zwischenablage
+- **Mehrbenutzerfähig** mit Rollen, persönlichen Einstellungen und eigenen Wörterbüchern
+- **Mandantenfähig (Multi-Tenant)** über ein DB-Token-System
+
+## Architekturüberblick
 
 Das System besteht aus zwei Services:
-1. **Next.js App** (Port 3000): Frontend + API-Routes
-2. **WhisperX Service** (Port 5000): Python-basierte Speech-to-Text
 
-## Voraussetzungen
+| Service | Port | Aufgabe |
+|---------|------|---------|
+| **Next.js App** | 3000 | Frontend, API-Routen, Authentifizierung, Konfiguration |
+| **Transkriptions-Service** | 5000 | KI-basierte Speech-to-Text-Transkription |
 
-### Lokale Entwicklung
+```mermaid
+flowchart LR
+    UI[Browser / PWA] -->|Audio| API[Next.js App]
+    API -->|Transkription| WX[Transkriptions-Service]
+    WX -->|Rohtext| API
+    API -->|korrigierter & formatierter Text| UI
+```
+
+**Typischer Verarbeitungsweg:**
+
+1. **Aufnahme:** Audio wird im Browser aufgenommen oder als Datei hochgeladen.
+2. **Transkription:** Der Transkriptions-Service wandelt das Audio in Rohtext um.
+3. **Wörterbuch:** Benutzer-, Gruppen- und Standard-Wörterbücher korrigieren Fachbegriffe automatisch.
+4. **KI-Korrektur:** Grammatik, Zahlen und Sprachsteuerung werden verarbeitet; ein Änderungs-Score zeigt den Umfang der Änderungen.
+5. **Ausgabe:** Der fertige Text steht zur Freigabe bereit – im Editor, als .docx-Export oder in der Zwischenablage.
+
+Optional lassen sich weitere Dienste anbinden: lokale KI-Systeme für die Korrektur oder alternative Transkriptions-Dienste.
+
+### Produktions-Setup (Beispiel)
+
+```
+Internet → Reverse Proxy (Port 443) → Next.js App (Port 3000)
+                                   → Transkriptions-Service (Port 5000)
+                                   → MySQL Datenbank
+```
+
+## Technische Komponenten
+
+| Bereich | Technologie |
+|---------|-------------|
+| Frontend | Next.js 14, React 18, TypeScript, Tailwind CSS |
+| Backend | Next.js API-Routen, Node.js |
+| Speech-to-Text | KI-Transkriptionssysteme (HTTP oder WebSocket) |
+| KI-Korrektur | Lokale oder cloudbasierte KI-Systeme |
+| Datenbank | MySQL (mandantenfähig) |
+| Offline-Speicher | Browser (IndexedDB, PWA / Service Worker) |
+| Bereitstellung | Docker, Docker Compose; optional NVIDIA CUDA (GPU) |
+
+### Projekt-Struktur
+
+```
+/workspaces/Schreibdienst/
+├── app/                    # Next.js App Router
+│   ├── api/                # API-Routen
+│   └── page.tsx            # Frontend
+├── components/             # React-Komponenten
+├── lib/                    # Helper-Funktionen
+├── whisper-service/        # KI-Transkriptions-Service
+│   ├── app.py              # Flask API
+│   ├── requirements.txt
+│   └── Dockerfile
+├── cache/                  # Lokale Datenspeicherung
+└── docker-compose.yml      # Multi-Service Setup
+```
+
+### Voraussetzungen
+
+**Lokale Entwicklung**
 - Node.js ≥ 18
 - Python 3.10+
 - FFmpeg (für Audio-Verarbeitung)
 - Optional: NVIDIA GPU mit CUDA für schnellere Transkription
 
-### Docker (empfohlen)
+**Docker (empfohlen)**
 - Docker & Docker Compose
-- Optional: NVIDIA Docker für GPU-Support
+- Optional: NVIDIA Container Toolkit für GPU-Support
 
-## Setup
+## Installationshinweise
 
 ### Variante 1: Docker Compose (empfohlen)
 
@@ -43,11 +119,13 @@ docker-compose logs -f
 docker-compose down
 ```
 
-Die App läuft auf http://localhost:3000, WhisperX auf http://localhost:5000
+Die App läuft danach auf http://localhost:3000, der Transkriptions-Service auf http://localhost:5000.
+
+> **Hinweis:** Beim ersten Start lädt der Transkriptions-Service das KI-Sprachmodell herunter (ca. 3 GB); das kann einige Minuten dauern.
 
 ### Variante 2: Lokale Entwicklung
 
-#### WhisperX Service starten
+**Transkriptions-Service starten**
 
 ```bash
 cd whisper-service
@@ -63,10 +141,9 @@ pip install -r requirements.txt
 python app.py
 ```
 
-#### Next.js App starten
+**Next.js App starten**
 
 ```bash
-# In neuem Terminal
 cd /workspaces/Schreibdienst
 
 # Dependencies installieren
@@ -74,260 +151,55 @@ npm install
 
 # Umgebungsvariablen konfigurieren
 cp .env.example .env.local
-# Bearbeite .env.local:
+# .env.local bearbeiten, z. B.:
 # WHISPER_SERVICE_URL=http://localhost:5000
 
 # Dev-Server starten
 npm run dev
 ```
 
-App läuft auf http://localhost:3000
+Die App läuft auf http://localhost:3000.
 
-### Externe Repositories für lokale STT-Services
+### Externe Transkriptions-Dienste (optional)
 
-Für lokale Transkriptions-Backends außerhalb dieses Repositories:
-
-1. **WhisperX (HTML API / HTTP API)**
-  - Repository: https://github.com/andreasknopke/WhisperX
-  - Zweck in Schreibdienst: serverseitige Transkription über `WHISPER_SERVICE_URL`
-2. **Fast-Whisper / Whisper-Live (WebSocket API)**
-  - Repository: https://github.com/andreasknopke/Whisper-Live
-  - Zweck in Schreibdienst: Echtzeit-Transkription über `FAST_WHISPER_WS_URL`
-
-### Empfohlene Installation (Best Practice)
-
-#### Schritt 1: WhisperX (HTTP) zuerst installieren
-
-WhisperX ist der robusteste Standardpfad für Batch-/Final-Transkription.
-
-```bash
-cd /workspaces
-git clone https://github.com/andreasknopke/WhisperX.git
-cd WhisperX
-
-# Empfohlen: gemäß Repo-README mit Docker starten
-# (alternativ venv + python app.py, je nach Repo-Doku)
-```
-
-Danach in Schreibdienst konfigurieren:
-
-```bash
-TRANSCRIPTION_PROVIDER=whisperx
-WHISPER_SERVICE_URL=http://localhost:5000
-```
-
-#### Schritt 2: Fast-Whisper/Whisper-Live (WebSocket) ergänzen
-
-Fast-Whisper eignet sich für sehr niedrige Latenz im Live-Modus.
-
-```bash
-cd /workspaces
-git clone https://github.com/andreasknopke/Whisper-Live.git
-cd Whisper-Live
-
-# Empfohlen: gemäß Repo-README starten (Docker oder Python-Startscript)
-```
-
-Danach in Schreibdienst konfigurieren:
-
-```bash
-TRANSCRIPTION_PROVIDER=fast_whisper
-FAST_WHISPER_WS_URL=ws://localhost:5001
-```
-
-### Betriebsempfehlung
-
-- **Produktion / Stabilität:** `TRANSCRIPTION_PROVIDER=whisperx`
-- **Echtzeit-Test / niedrige Latenz:** `TRANSCRIPTION_PROVIDER=fast_whisper`
-- Für robuste Entwicklungsumgebung beide Services lokal verfügbar halten.
+Optional können weitere Transkriptions-Dienste angebunden werden. Informationen zu unterstützten Systemen und deren Einrichtung finden sich in der [Entwicklerdokumentation](docs/ENTWICKLERDOKU.md).
 
 ### Installation verifizieren
 
-Nach dem Start der Services:
-
 ```bash
-# WhisperX (HTTP API)
+# Transkriptions-Service (HTTP API)
 curl http://localhost:5000/health
 
-# Schreibdienst Health
+# Schreibdienst Health Check
 curl http://localhost:3000/api/health
 ```
 
-Für Fast-Whisper (WebSocket) zusätzlich im Browser-Frontend testen:
+## Konfigurationshinweise
 
-- Provider auf `fast_whisper` stellen
-- Live-Diktat starten
-- Prüfen, ob während der Aufnahme Teiltranskripte erscheinen
+### Umgebungsvariablen (Next.js App, `.env.local`)
 
-### Port-/Service-Matrix (Quick Troubleshooting)
+| Variable | Beschreibung |
+|----------|--------------|
+| `TRANSCRIPTION_PROVIDER` | Auswahl des Transkriptions-Anbieters (lokal oder Cloud) |
+| `WHISPER_SERVICE_URL` | URL des lokalen Transkriptions-Service |
+| `FAST_WHISPER_WS_URL` | WebSocket-URL für Echtzeit-Transkription (optional) |
+| `ELEVENLABS_API_KEY` | API-Key für optionale Cloud-Dienste (optional) |
+| `NEXT_PUBLIC_ENABLE_AGENT` | Aktiviert den optionalen Sprach-Agenten (`1`) |
+| `NEXT_PUBLIC_ELEVENLABS_AGENT_ID` | Agent-ID des Sprach-Agenten |
 
-| Dienst | Standard-Port | Protokoll | Variable | Quick-Check | Typischer Fehler | Häufige Ursache |
-|-------|---------------|-----------|----------|-------------|------------------|-----------------|
-| Schreibdienst (Next.js) | 3000 | HTTP | - | `curl http://localhost:3000/api/health` | `ECONNREFUSED localhost:3000` | App nicht gestartet (`npm run dev`) |
-| WhisperX (HTTP API) | 5000 | HTTP | `WHISPER_SERVICE_URL` | `curl http://localhost:5000/health` | `WhisperX API error / connection refused` | WhisperX läuft nicht oder falsche URL/Port |
-| Fast-Whisper / Whisper-Live | 5001 | WS/WSS | `FAST_WHISPER_WS_URL` | Live-Diktat mit `fast_whisper` starten | `WebSocket connection failed` / keine Live-Transkripte | WS-Server nicht gestartet, falsches `ws://`/`wss://`, Zertifikat/Proxy |
+### Transkriptions-Service (`.env`)
 
-#### Entscheidungshilfe: `whisperx` vs `fast_whisper`
+| Variable | Beschreibung |
+|----------|--------------|
+| `PORT` | Service-Port (Standard: 5000) |
 
-| Ziel | Empfohlener Provider | Warum |
-|------|----------------------|-------|
-| Stabiler Produktionsbetrieb | `whisperx` | Robuster Standardpfad für serverseitige Verarbeitung |
-| Sehr niedrige Live-Latenz | `fast_whisper` | WebSocket-Realtime mit schneller Teiltranskription |
-| Beste Fallback-Resilienz | `whisperx` (+ optional ElevenLabs Key) | Fallback-Strategie in der API bereits vorgesehen |
-| Einfaches Troubleshooting | `whisperx` | HTTP-Healthcheck (`/health`) leicht prüfbar |
-| HTTPS-Deployment mit Browser-Client | `fast_whisper` mit `wss://` | Vermeidet Mixed-Content/WS-Blockaden |
+### Anbieter-Konfiguration
 
-#### Presets für `.env.local`
+Die Auswahl des Transkriptions- und Korrektur-Anbieters erfolgt über die Umgebungsvariablen der App. Empfohlene Einstellungen für den Produktionsbetrieb und Details zu unterstützten Anbietern finden sich in der [Entwicklerdokumentation](docs/ENTWICKLERDOKU.md).
 
-**Preset A – Produktion stabil (WhisperX):**
+### GPU-Support (optional)
 
-```bash
-TRANSCRIPTION_PROVIDER=whisperx
-WHISPER_SERVICE_URL=http://localhost:5000
-# Optionaler Fallback bei WhisperX-Ausfall:
-# ELEVENLABS_API_KEY=your_api_key
-```
-
-**Preset B – Realtime Entwicklung (Fast-Whisper):**
-
-```bash
-TRANSCRIPTION_PROVIDER=fast_whisper
-FAST_WHISPER_WS_URL=ws://localhost:5001
-# Für HTTPS-Umgebungen typischerweise:
-# FAST_WHISPER_WS_URL=wss://your-fast-whisper-domain
-```
-
-**Preset C – Hybrid/Fallback (WhisperX + ElevenLabs):**
-
-```bash
-TRANSCRIPTION_PROVIDER=whisperx
-WHISPER_SERVICE_URL=http://localhost:5000
-ELEVENLABS_API_KEY=your_api_key
-```
-
-Verhalten: Zuerst WhisperX, bei Nichterreichbarkeit Fallback auf ElevenLabs.
-
-#### Schnellhilfe bei häufigen Fehlern
-
-```bash
-# Port belegt / Prozess prüfen
-lsof -i :3000 -i :5000 -i :5001
-
-# Erreichbarkeit per HTTP
-curl -v http://localhost:3000/api/health
-curl -v http://localhost:5000/health
-```
-
-Wenn die App via HTTPS läuft, für Fast-Whisper in der Regel `wss://` verwenden (nicht `ws://`).
-
-## Umgebungsvariablen
-
-### Next.js App (.env.local)
-
-```bash
-# Transkriptions-Provider (whisperx, elevenlabs, mistral oder fast_whisper)
-TRANSCRIPTION_PROVIDER=whisperx
-
-# WhisperX Service URL (lokal oder remote)
-WHISPER_SERVICE_URL=http://localhost:5000
-
-# Fast Whisper WebSocket URL (optional, für Echtzeit-Transkription)
-FAST_WHISPER_WS_URL=ws://localhost:5001
-
-# ElevenLabs API Key (optional, als Fallback oder Primary)
-ELEVENLABS_API_KEY=your_api_key
-
-# Optional: Voice Agent
-NEXT_PUBLIC_ENABLE_AGENT=1
-NEXT_PUBLIC_ELEVENLABS_AGENT_ID=your_agent_id
-```
-
-### Provider-Optionen
-
-#### Option 1: WhisperX (lokal) - Empfohlen
-```bash
-TRANSCRIPTION_PROVIDER=whisperx
-WHISPER_SERVICE_URL=http://localhost:5000
-```
-
-#### Option 2: WhisperX (remote Server)
-```bash
-TRANSCRIPTION_PROVIDER=whisperx
-WHISPER_SERVICE_URL=https://your-whisper-server.com
-```
-
-#### Option 3: ElevenLabs (Cloud)
-```bash
-TRANSCRIPTION_PROVIDER=elevenlabs
-ELEVENLABS_API_KEY=your_api_key
-```
-
-#### Option 4: WhisperX mit ElevenLabs Fallback
-```bash
-TRANSCRIPTION_PROVIDER=whisperx
-WHISPER_SERVICE_URL=http://localhost:5000
-ELEVENLABS_API_KEY=your_api_key  # Wird verwendet wenn WhisperX nicht erreichbar
-```
-
-#### Option 5: Fast Whisper (WebSocket Server)
-```bash
-TRANSCRIPTION_PROVIDER=fast_whisper
-FAST_WHISPER_WS_URL=ws://localhost:5001
-```
-
-### WhisperX Service
-
-```bash
-# Whisper Modell (tiny, base, small, medium, large-v2, large-v3)
-WHISPER_MODEL=large-v2
-
-# Service Port
-PORT=5000
-```
-
-## API Routen
-
-### Next.js
-- `POST /api/transcribe` – Audio-Transkription (leitet zu WhisperX weiter)
-- `POST /api/format` – Text-Formatierung als Arztbrief/Befund
-- `POST /api/correct` – Rechtschreibkorrektur mit Wörterbuch
-- `GET /api/dictionary` – Wörterbuch-Management
-- `GET /api/users` – Benutzerverwaltung
-- `GET /api/health` – Health Check
-
-### WhisperX Service
-- `GET /health` – Service Status
-- `POST /transcribe` – Audio-Transkription mit WhisperX
-
-## Modell-Auswahl
-
-| Modell | Größe | VRAM | Geschwindigkeit | Genauigkeit | Empfehlung |
-|--------|-------|------|-----------------|-------------|------------|
-| tiny | 39M | ~1 GB | Sehr schnell | Niedrig | Schnelle Tests |
-| base | 74M | ~1 GB | Schnell | Mittel | Entwicklung |
-| small | 244M | ~2 GB | Mittel | Gut | Produktion (CPU) |
-| medium | 769M | ~5 GB | Langsam | Sehr gut | Produktion (GPU) |
-| large-v2 | 1550M | ~10 GB | Sehr langsam | Exzellent | Medizinische Transkription |
-
-**Empfehlung**: `large-v2` mit GPU für beste Ergebnisse bei medizinischen Diktaten.
-
-## Performance
-
-### CPU (Intel i7/AMD Ryzen)
-- small: ~5-10x Echtzeit
-- medium: ~10-20x Echtzeit
-- large-v2: ~20-40x Echtzeit
-
-### GPU (NVIDIA RTX 3090/4090)
-- small: <1x Echtzeit
-- medium: ~1-2x Echtzeit
-- large-v2: ~2-5x Echtzeit
-
-## GPU-Support aktivieren
-
-### Docker Compose
-
-Kommentiere in `docker-compose.yml` folgende Zeilen aus:
+In `docker-compose.yml` den GPU-Block auskommentieren:
 
 ```yaml
 deploy:
@@ -339,10 +211,9 @@ deploy:
           capabilities: [gpu]
 ```
 
-Stelle sicher, dass NVIDIA Container Toolkit installiert ist:
+Dazu das NVIDIA Container Toolkit installieren:
 
 ```bash
-# Installation
 distribution=$(. /etc/os-release;echo $ID$VERSION_ID)
 curl -s -L https://nvidia.github.io/nvidia-docker/gpgkey | sudo apt-key add -
 curl -s -L https://nvidia.github.io/nvidia-docker/$distribution/nvidia-docker.list | sudo tee /etc/apt/sources.list.d/nvidia-docker.list
@@ -351,87 +222,102 @@ sudo apt-get update && sudo apt-get install -y nvidia-container-toolkit
 sudo systemctl restart docker
 ```
 
-## Datenschutz
+## Rollen & Berechtigungen
 
-⚠️ **Wichtig**: Die Audio-Verarbeitung erfolgt **vollständig lokal** auf deinem Server. Es werden keine Daten an Drittanbieter gesendet (außer optional ElevenLabs für den Voice Agent).
+| Rolle | Berechtigungen |
+|-------|----------------|
+| **Administrator** | Benutzerverwaltung, Systemkonfiguration, eigene Diktate/Wörterbücher/Textbausteine, alle Diktate einsehen und bearbeiten |
+| **Arzt** | Eigene Diktate erstellen, eigenes Wörterbuch und eigene Textbausteine verwalten |
+| **Sekretariat** | Alle Diktate einsehen und bearbeiten, eigene Textbausteine, Warteschlangen-Review, optional Verwaltung anderer Benutzerwörterbücher |
 
-- WhisperX läuft komplett lokal
-- Transkriptionen verlassen nicht deinen Server
-- Benutzerdaten und Wörterbücher werden lokal gespeichert
+Grundprinzip: Standardnutzer sehen nur ihre eigenen Diktate und Daten; Sekretariat und Administratoren haben erweiterten Zugriff auf die globale Warteschlange und alle Diktate.
 
-## Produktions-Deployment
+## API-Endpunkte
 
-### Sicherheit
+| Bereich | Endpunkt | Beschreibung |
+|---------|----------|--------------|
+| Auth | `POST /api/auth` | Login |
+| Benutzer | `GET / POST / PATCH / DELETE /api/users` | Benutzerverwaltung (Admin) |
+| Benutzer | `GET / PATCH /api/users/settings` | Eigene Einstellungen |
+| Transkription | `POST /api/transcribe` | Audio-Transkription (`multipart/form-data`) |
+| Korrektur | `POST /api/correct` | KI-Korrekturpipeline (Grammatik, Zahlen, Steuerbefehle) |
+| Korrektur | `POST /api/quick-correct` | Schnelle Fachwort-Korrektur |
+| Formatierung | `POST /api/format` | Formatierung als Befund oder Arztbrief |
+| Wörterbuch | `GET / POST / PATCH / DELETE /api/dictionary` | Wörterbuch verwalten |
+| Textbausteine | `GET / POST / PUT / DELETE /api/templates` | Templates verwalten |
+| Textbausteine | `POST /api/templates/adapt` | Template per LLM anpassen |
+| Custom Actions | `GET / POST / PUT / DELETE /api/custom-actions` | Eigene KI-Aktionen verwalten |
+| Custom Actions | `POST /api/custom-actions/execute` | Aktion auf Text ausführen |
+| Offline-Diktate | `GET / POST / PATCH / DELETE /api/offline-dictations` | Warteschlange verwalten |
+| Offline-Diktate | `POST / GET /api/offline-dictations/worker` | Batch-Verarbeitung & Worker-Status |
+| Offline-Diktate | `POST /api/offline-dictations/recorrect` | Abgeschlossenes Diktat neu korrigieren |
+| Import | `POST /api/import-dictation` | SpeaKING-Import (XML + Audio) |
+| Archiv | `GET / POST / DELETE /api/archive` | Diktate archivieren / entarchivieren |
+| Logging | `GET /api/correction-log` | Korrektur-Log eines Diktats |
+| Monitoring | `GET /api/stats` | System-, Job- und DB-Statistiken |
+| Monitoring | `GET /api/health` | Health- und Diagnosedaten |
+| Konfiguration | `GET / POST /api/config` | Runtime-Konfiguration (Änderungen nur root) |
+| Konfiguration | `POST /api/config/migrate` | Datenbank-Migrationen (nur root) |
+| Modell | `GET / POST /api/warmup` | Warmup und Service-Zustand |
+| System | `GET / POST /api/whisperx-system` | Service-Health und Systemaktionen |
+| System | `GET / DELETE /api/whisperx-recovery-logs` | Recovery-Logs & Statistiken |
+| Mandant | `GET / POST /api/db-token` | DB-Token für Multi-Tenant (Erzeugung nur root) |
 
-1. **HTTPS verwenden**: Reverse Proxy mit nginx/Caddy
-2. **Authentifizierung**: Basic Auth oder OAuth vor den Services
-3. **Firewall**: Nur Port 443 nach außen öffnen
-4. **Updates**: Regelmäßig Docker Images aktualisieren
+**Transkriptions-Service**
 
-### Empfohlenes Setup
+| Endpunkt | Beschreibung |
+|----------|--------------|
+| `GET /health` | Service-Status |
+| `POST /transcribe` | Audio-Transkription |
 
-```
-Internet → nginx (Port 443, HTTPS) → Next.js App (Port 3000)
-                                    → WhisperX (Port 5000, nur intern)
-```
+**Authentifizierung:** Basic Auth per Header `Authorization: Basic <base64(Benutzer:Passwort)>`; bei mandantenfähigen Installationen zusätzlich Header `X-DB-Token`. Ausführliche Beispiele finden sich in der [API-Referenz](docs/API_REFERENZ.md) sowie in den Postman-/Insomnia-Collections.
 
-## Entwicklung
+## Beispiel-Workflows
 
-Eine detaillierte Entwicklerdokumentation für den Einstieg und die Weiterentwicklung findest du unter:
+### Online-Diktat (Echtzeit)
 
-- [docs/ENTWICKLERDOKU.md](docs/ENTWICKLERDOKU.md)
-- [docs/API_REFERENZ.md](docs/API_REFERENZ.md)
-- [docs/DEPLOY_INJECTOR_ADMIN.md](docs/DEPLOY_INJECTOR_ADMIN.md)
-- [docs/DEPLOY_INJECTOR_KUNDE.md](docs/DEPLOY_INJECTOR_KUNDE.md)
-- [docs/Schreibdienst.postman_collection.json](docs/Schreibdienst.postman_collection.json)
-- [docs/Schreibdienst.insomnia.json](docs/Schreibdienst.insomnia.json)
+1. Der Arzt startet die Aufnahme im Browser.
+2. Alle ca. 2 Sekunden werden Audio-Abschnitte transkribiert; der Text erscheint live („Mitlesen“).
+3. Wörterbuch-Ersetzungen werden automatisch angewendet.
+4. Nach dem Stoppen folgt optional die KI-Korrektur mit Diff-Highlighting und Änderungs-Score.
+5. Der Arzt prüft den Text, ergänzt Textbausteine oder Custom Actions und exportiert als .docx oder in die Zwischenablage.
 
-### Projekt-Struktur
+### Offline-Diktat (Warteschlange)
 
-```
-/workspaces/Schreibdienst/
-├── app/                    # Next.js App Router
-│   ├── api/               # API Routes
-│   └── page.tsx          # Frontend
-├── components/            # React Components
-├── lib/                  # Helper Functions
-├── whisper-service/      # WhisperX Python Service
-│   ├── app.py           # Flask API
-│   ├── requirements.txt
-│   └── Dockerfile
-├── cache/                # Lokale Datenspeicherung
-└── docker-compose.yml    # Multi-Service Setup
-```
+1. Der Arzt nimmt das Diktat ohne Netzverbindung auf (PWA) und erfasst Metadaten (Auftragsnummer, Patient, Priorität).
+2. Das Diktat wird in der lokalen Warteschlange gespeichert.
+3. Sobald wieder eine Verbindung besteht, verarbeitet ein Worker das Diktat (Transkription durch den lokalen Transkriptions-Service).
+4. Das Sekretariat öffnet das transkribierte Diktat, korrigiert und gibt es frei.
+5. Das Diktat wird abgeschlossen und archiviert.
 
-## Hinweise
+### Sprachsteuerung (Beispiele)
 
-- Die Formatierung nutzt heuristische Regeln (siehe [lib/formatMedical.ts](lib/formatMedical.ts))
-- Conversational-Agent ist optional und standardmäßig deaktiviert
-- Beim ersten Start lädt WhisperX das Modell (~3GB für large-v2), dies dauert einige Minuten
+| Sprachbefehl | Ergebnis |
+|--------------|----------|
+| „Methodik Doppelpunkt“ | Wechsel in das Feld „Methodik“ |
+| „Neuer Absatz“ | Leerzeile einfügen |
+| „Punkt“ / „Komma“ | Satzzeichen setzen |
 
-## Troubleshooting
+## Weitere Dokumentation
 
-### WhisperX lädt nicht
-```bash
-# Logs prüfen
-docker-compose logs whisper
+- [Architektur & Funktionalitäten](ARCHITECTURE.md)
+- [Entwicklerdokumentation](docs/ENTWICKLERDOKU.md)
+- [API-Referenz](docs/API_REFERENZ.md)
+- [Deployment: Injector Admin](docs/DEPLOY_INJECTOR_ADMIN.md)
+- [Deployment: Injector Kunde](docs/DEPLOY_INJECTOR_KUNDE.md)
+- [Postman-Collection](docs/Schreibdienst.postman_collection.json)
+- [Insomnia-Collection](docs/Schreibdienst.insomnia.json)
 
-# Manuell testen
-curl http://localhost:5000/health
-```
+## Kontakt
 
-### Langsame Transkription
-- Kleineres Modell verwenden (medium statt large-v2)
-- GPU aktivieren
-- Batch-Size in app.py anpassen
+**Klinikum Südstadt Rostock**
+- Südring 81, 18059 Rostock
+- Tel.: +49 (0)381 4401 -0
 
-### Out of Memory
-- Kleineres Modell wählen
-- GPU mit mehr VRAM nutzen
-- Swap erhöhen (nur für CPU)
-- 
-## Lizenz
+**Ansprechpartner Technik**
+- Christian Knopke, christian.knopke@opnwork.de
+- OWC Open Work Consulting GmbH, Göthestraße 28, 18209 Bad Doberan
 
-Dieses Projekt ist unter der MIT-Lizenz lizenziert – siehe [`LICENSE`](LICENSE).
+Für Fragen zur Implementierung, Anpassung oder Integration kann der Entwickler kontaktiert werden.
 
-Hinweis zu optionalen Abhängigkeiten/Integrationen: Dieses Repository kann mit externen (lokalen oder Cloud-)Services wie WhisperX, Fast-Whisper/Whisper-Live, vLLM/Mistral oder ElevenLabs zusammenarbeiten. Diese Komponenten sind **optional** und werden getrennt installiert/betrieben; ihre jeweiligen Lizenzen gelten unabhängig von der MIT-Lizenz dieses Projekts.
+Repository: https://github.com/andreasknopke/CuraFlow

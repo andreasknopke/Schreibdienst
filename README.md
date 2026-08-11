@@ -14,6 +14,7 @@ Die Anwendung ist für Praxen, Kliniken und radiologische Einrichtungen konzipie
 ## Hauptfeatures
 
 - **Sprachaufnahme im Browser** (MediaRecorder) oder **Datei-Upload** (MP3, WAV u. a.)
+- **Direkt-Diktat:** Live-Übertragung des transkribierten Textes in beliebige Ziel-Anwendungen über den **Schreibdienst-Injektor** (Windows)
 - **Serverseitige Transkription** durch KI-Systeme auf dem lokalen Server
 - **Live-Mitlesen:** Transkription erscheint bereits während des Sprechens
 - **KI-gestützte Korrektur** mit Änderungs-Ampel (grün/gelb/rot) und Diff-Highlighting
@@ -32,10 +33,10 @@ Die Anwendung ist für Praxen, Kliniken und radiologische Einrichtungen konzipie
 
 Das System besteht aus zwei Services:
 
-| Service | Port | Aufgabe |
-|---------|------|---------|
-| **Next.js App** | 3000 | Frontend, API-Routen, Authentifizierung, Konfiguration |
-| **Transkriptions-Service** | 5000 | KI-basierte Speech-to-Text-Transkription |
+| Service | Aufgabe |
+|---------|---------|
+| **Next.js App** | Frontend, API-Routen, Authentifizierung, Konfiguration |
+| **Transkriptions-Service** | KI-basierte Speech-to-Text-Transkription |
 
 ```mermaid
 flowchart LR
@@ -58,9 +59,9 @@ Optional lassen sich weitere Dienste anbinden: lokale KI-Systeme für die Korrek
 ### Produktions-Setup (Beispiel)
 
 ```
-Internet → Reverse Proxy (Port 443) → Next.js App (Port 3000)
-                                   → Transkriptions-Service (Port 5000)
-                                   → MySQL Datenbank
+Internet → Reverse Proxy → Next.js App
+                        → Transkriptions-Service
+                        → MySQL Datenbank
 ```
 
 ## Technische Komponenten
@@ -92,6 +93,66 @@ Internet → Reverse Proxy (Port 443) → Next.js App (Port 3000)
 └── docker-compose.yml      # Multi-Service Setup
 ```
 
+## Installation (Benutzer)
+
+Für Ärzt:innen und Sekretariat – Schreibdienst nutzen, ohne eigene Server betreiben zu müssen.
+
+### 1. Website aufrufen
+
+Schreibdienst im Browser öffnen, z. B.:
+
+```
+https://schreibdienst.coolify.kliniksued-rostock.de/
+```
+
+Anschließend mit dem persönlichen Benutzernamen und Passwort anmelden (Zugangsdaten werden vom Administrator vergeben).
+
+### 2. PWA auf dem Desktop installieren
+
+Schreibdienst ist eine Progressive Web App (PWA) und lässt sich wie eine normale Desktop-Anwendung installieren:
+
+1. Die Website in **Chrome** oder **Edge** öffnen.
+2. In der Adressleiste auf das **Installations-Symbol** klicken (oder im Menü *„Schreibdienst installieren“* wählen).
+3. Die App erscheint als eigenes Fenster mit **Desktop-Verknüpfung** und lässt sich direkt vom Desktop starten.
+
+### 3. Injector in den Autostart legen
+
+Der **Schreibdienst-Injektor** ermöglicht das Direkt-Diktat (Live-Übertragung des Textes in andere Anwendungen) und läuft unsichtbar im Hintergrund. Damit er nach jedem Windows-Login sofort verfügbar ist:
+
+- **Empfohlen:** Den Injector-Installer (`schreibdienst-injector-setup-{version}.exe`) ausführen und im Assistenten die Option **„Automatisch starten beim Windows-Anmelden“** wählen.
+- **Manuell:** `Win+R` → `shell:startup` öffnen und eine Verknüpfung auf `schreibdienst-injector.exe` in den Ordner legen.
+
+Ausführliche Anleitung: [Deployment: Injector Kunde](docs/DEPLOY_INJECTOR_KUNDE.md)
+
+## Datenspeicherung
+
+### Live-Diktat
+
+Beim Live-Diktat (Direkt-Diktat oder Online-Diktat im Editor) wird der Text **nicht automatisch gespeichert**. Der fertige Text liegt nur im Browser vor und muss aktiv gesichert werden:
+
+- **Kopieren** (Strg+C) und in die Ziel-Anwendung (z. B. das Kliniksystem) einfügen, oder
+- als **Word-Dokument (.docx)** exportieren bzw. in die Zwischenablage übernehmen.
+
+### Offline-Diktat (Warteschlange)
+
+Diktate, die über die **Offline-Warteschlange** (PWA) aufgenommen werden, werden nach der Verarbeitung **serverseitig in der Datenbank gespeichert** – inklusive Metadaten, Transkription und Korrekturprotokoll. Abgeschlossene Diktate können archiviert werden und bleiben danach durchsuchbar und wiederherstellbar (siehe [ARCHIVE_SYSTEM.md](ARCHIVE_SYSTEM.md)).
+
+### Wo liegen die Server?
+
+Sowohl der **Datenserver** (MySQL-Datenbank) als auch der **KI-Server** (Transkription/Korrektur) können **im Krankenhaus** betrieben werden. Die Audio- und Textdaten verlassen dann die Einrichtung nicht – eine Weitergabe an externe Dienste erfolgt nur, wenn dies in der Konfiguration ausdrücklich vorgesehen ist (z. B. optionaler Cloud-Fallback).
+
+### Einstellungen
+
+Die Datenbank-Verbindung und zugehörige Einstellungen werden im **Admin-Bereich** verwaltet:
+
+- **Datenbank-Verbindung / DB-Token:** Verbindung zu einer bestimmten Datenbank herstellen (mandantenfähig, AES-verschlüsseltes Token)
+- **Datenbank-Migrationen:** Schema auf den aktuellen Stand bringen
+- **Datenbank-Export:** gesamte Datenbank als SQL-Datei herunterladen
+
+## Installation (Betreiber)
+
+Für Administrator:innen, die Schreibdienst selbst bereitstellen und betreiben.
+
 ### Voraussetzungen
 
 **Lokale Entwicklung**
@@ -103,8 +164,6 @@ Internet → Reverse Proxy (Port 443) → Next.js App (Port 3000)
 **Docker (empfohlen)**
 - Docker & Docker Compose
 - Optional: NVIDIA Container Toolkit für GPU-Support
-
-## Installationshinweise
 
 ### Variante 1: Docker Compose (empfohlen)
 
@@ -118,8 +177,6 @@ docker-compose logs -f
 # Services stoppen
 docker-compose down
 ```
-
-Die App läuft danach auf http://localhost:3000, der Transkriptions-Service auf http://localhost:5000.
 
 > **Hinweis:** Beim ersten Start lädt der Transkriptions-Service das KI-Sprachmodell herunter (ca. 3 GB); das kann einige Minuten dauern.
 
@@ -157,8 +214,6 @@ cp .env.example .env.local
 # Dev-Server starten
 npm run dev
 ```
-
-Die App läuft auf http://localhost:3000.
 
 ### Externe Transkriptions-Dienste (optional)
 
@@ -289,6 +344,16 @@ Grundprinzip: Standardnutzer sehen nur ihre eigenen Diktate und Daten; Sekretari
 3. Sobald wieder eine Verbindung besteht, verarbeitet ein Worker das Diktat (Transkription durch den lokalen Transkriptions-Service).
 4. Das Sekretariat öffnet das transkribierte Diktat, korrigiert und gibt es frei.
 5. Das Diktat wird abgeschlossen und archiviert.
+
+### Direkt-Diktat (Schreibdienst-Injektor)
+
+1. Der **Schreibdienst-Injektor** ist installiert und läuft unsichtbar im Hintergrund (Windows, optional mit Autostart).
+2. Der Arzt startet das Direkt-Diktat in der Schreibdienst-Oberfläche (Live-Übertragung).
+3. Der transkribierte Text wird **direkt in die aktuell geöffnete Ziel-Anwendung** (z. B. das Kliniksystem) eingefügt – ohne manuelles Kopieren & Einfügen.
+4. Während der Aufnahme zeigt der Injector eine sichtbare „REC – AUFNAHME AKTIV“-Anzeige, sobald die Schreibdienst-Oberfläche nicht im Vordergrund ist.
+5. Die Korrektur & Formatierung erfolgt wie gewohnt in Schreibdienst.
+
+Details zur Installation: [Deployment: Injector Kunde](docs/DEPLOY_INJECTOR_KUNDE.md) und [Deployment: Injector Admin](docs/DEPLOY_INJECTOR_ADMIN.md).
 
 ### Sprachsteuerung (Beispiele)
 

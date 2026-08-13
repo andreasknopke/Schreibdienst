@@ -500,7 +500,7 @@ export default function TemplateSelectorPopover({
           style={{ maxHeight: '75vh' }}
         >
           {/* Search */}
-          <div className="px-3 pt-2.5 pb-1.5">
+          <div className="px-3 pt-2.5 pb-1.5 shrink-0">
             <input
               ref={searchRef}
               type="text"
@@ -512,7 +512,7 @@ export default function TemplateSelectorPopover({
           </div>
 
           {/* Scope-Tabs (nur Eigene + Abteilung) */}
-          <div className="flex gap-0.5 px-3 pb-1.5">
+          <div className="flex gap-0.5 px-3 pb-1.5 shrink-0">
             {([
               { key: 'private' as const, label: '👤 Eigene' },
               { key: 'group' as const, label: '🏢 Abteilung' },
@@ -537,9 +537,9 @@ export default function TemplateSelectorPopover({
           </div>
 
           {/* ── Content-Bereich (flex-col, overflow hidden damit innere Struktur scrollen kann) ── */}
-          <div className="flex flex-col overflow-hidden min-h-0">
+          <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
           {activeTab === 'group' ? (
-            <div className="h-full overflow-y-auto">
+            <div className="flex-1 min-h-0 overflow-y-auto">
               {groupTemplatesFiltered.length === 0 && (
                 <div className="px-3 py-4 text-xs text-gray-400 text-center">Keine geteilten Bausteine.</div>
               )}
@@ -565,7 +565,7 @@ export default function TemplateSelectorPopover({
           ) : (
             <>
             {/* Ansicht-Umschalter (nur für Alle/Eigene) */}
-            <div className="flex items-center gap-1 px-3 pb-1">
+            <div className="flex items-center gap-1 px-3 pb-1 shrink-0">
               <button
                 onClick={() => setView('tree')}
                 className={`px-1.5 py-0.5 text-[10px] rounded transition-colors ${
@@ -587,8 +587,8 @@ export default function TemplateSelectorPopover({
             {view === 'tree' ? (
             /* ── Ordner-Ansicht ── */
             <div className="flex flex-col min-h-0 flex-1">
-              {/* Ordner-Struktur: sticky am oberen Rand */}
-              <div className="sticky top-0 z-10 bg-white dark:bg-gray-900 overflow-y-auto border-b border-gray-100 dark:border-gray-800 shrink-0" style={{ maxHeight: '40%' }}>
+              {/* Ordner-Struktur: oben, max. 30vh, intern scrollbar */}
+              <div className="bg-white dark:bg-gray-900 overflow-y-auto border-b border-gray-100 dark:border-gray-800 shrink-0 min-h-0" style={{ maxHeight: '30vh' }}>
               <div className="px-1 pb-1">
                 {/* Username als Root für persönliche Bausteine */}
                 <div
@@ -685,7 +685,7 @@ export default function TemplateSelectorPopover({
               </div>
 
               {/* Bausteine im ausgewählten Ordner: scrollbar */}
-              <div className="overflow-y-auto flex-1">
+              <div className="overflow-y-auto flex-1 min-h-0">
               {selectedFolderId !== null ? (
                 <div className="divide-y divide-gray-100 dark:divide-gray-800 border-t border-gray-100 dark:border-gray-800">
                   {folderFilteredTemplates === null && folderFilteredComplex === null ? (
@@ -718,7 +718,7 @@ export default function TemplateSelectorPopover({
             </div>
           ) : (
             /* ── Listen-Ansicht ── */
-            <><div className="flex gap-0.5 px-3 pb-1.5">
+            <><div className="flex gap-0.5 px-3 pb-1.5 shrink-0">
             {[
               { key: 'private' as const, label: '👤 Eigene' },
             ].map((tab) => {
@@ -741,7 +741,7 @@ export default function TemplateSelectorPopover({
             })}
           </div>
 
-          <div className="h-full overflow-y-auto">
+          <div className="flex-1 min-h-0 overflow-y-auto">
             {/* Komplexbausteine */}
             {hasComplex && (
               <div>

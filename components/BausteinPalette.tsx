@@ -382,8 +382,8 @@ export default function BausteinPalette({
   function renderTreeView() {
     return (
       <div className="flex flex-col" style={{ maxHeight: 'calc(80vh - 100px)' }}>
-        {/* Ordner-Struktur: sticky am oberen Rand, eigenes Scrollen bei vielen Ordnern */}
-        <div className="sticky top-0 z-10 bg-white/95 dark:bg-gray-900/95 overflow-y-auto border-b border-gray-100 dark:border-gray-800" style={{ maxHeight: '40%' }}>
+        {/* Ordner-Struktur: oben, max. 32vh, intern scrollbar */}
+        <div className="bg-white/95 dark:bg-gray-900/95 overflow-y-auto border-b border-gray-100 dark:border-gray-800 shrink-0 min-h-0" style={{ maxHeight: '32vh' }}>
             <div>
               <div
                 className={`flex items-center gap-1 px-2 py-1 rounded cursor-pointer text-xs transition-colors mx-1 mt-0.5 ${selectedFolderId === null ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-200' : 'hover:bg-gray-100 dark:hover:bg-gray-800/60 text-gray-700 dark:text-gray-300'}`}
@@ -417,7 +417,7 @@ export default function BausteinPalette({
         </div>
 
         {/* Bausteine im ausgewählten Ordner: scrollbar */}
-        <div className="overflow-y-auto flex-1">
+        <div className="overflow-y-auto flex-1 min-h-0">
             {selectedFolderId !== null && (
               <div className="divide-y divide-gray-100 dark:divide-gray-800">
                 {filteredTemplatesFromFolder === null ? (

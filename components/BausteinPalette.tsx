@@ -116,6 +116,22 @@ export default function BausteinPalette({
     await onTemplatesChanged?.();
   }, [apiFetch, loadFolders, onTemplatesChanged]);
 
+  // Ordner per Drag & Drop verschieben (newParentId null = oberste Ebene)
+  const handleMoveFolder = useCallback(async (folderId: number, newParentId: number | null) => {
+    if (!apiFetch) return;
+    try {
+      const res = await apiFetch('/api/templates/folders', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: folderId, parentId: newParentId }),
+      });
+      if (res.ok) {
+        await loadFolders();
+        await onTemplatesChanged?.();
+      }
+    } catch { /* silent */ }
+  }, [apiFetch, loadFolders, onTemplatesChanged]);
+
   // Flache Ordner-Liste für PaletteRow-Verschieben
   const flatFolders = useMemo(() => {
     const flatten = (nodes: FolderNode[], depth: number): { id: number; name: string; depth: number }[] => {
@@ -388,7 +404,22 @@ export default function BausteinPalette({
               <div
                 className={`flex items-center gap-1 px-2 py-1 rounded cursor-pointer text-xs transition-colors mx-1 mt-0.5 ${selectedFolderId === null ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-200' : 'hover:bg-gray-100 dark:hover:bg-gray-800/60 text-gray-700 dark:text-gray-300'}`}
                 onClick={() => setSelectedFolderId(null)}
-                title="Alle persönlichen Bausteine anzeigen"
+                title="Alle persönlichen Bausteine anzeigen — hierher ziehen zum Entfernen aus Ordnern"
+                onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  // Ordner → wieder auf oberste Ebene
+                  const folderRaw = e.dataTransfer.getData('text/x-folder');
+                  if (folderRaw) {
+                    try {
+                      const { folderId, treeId } = JSON.parse(folderRaw);
+                      if (treeId === undefined || treeId === 'personal') {
+                        handleMoveFolder(folderId, null);
+                      }
+                    } catch {}
+                    return;
+                  }
+                }}
               >
                 <span className="shrink-0">👤</span>
                 <span className="font-medium truncate">{username || 'Eigene'}</span>
@@ -402,6 +433,7 @@ export default function BausteinPalette({
                 onCreateFolder={handleCreateFolder}
                 onRenameFolder={handleRenameFolder}
                 onDeleteFolder={handleDeleteFolder}
+                onMoveFolder={handleMoveFolder}
                 apiFetch={apiFetch}
               />
 

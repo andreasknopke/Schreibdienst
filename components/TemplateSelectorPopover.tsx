@@ -358,6 +358,22 @@ export default function TemplateSelectorPopover({
     } catch { /* silent */ }
   }, [apiFetch, loadFolders, onTemplatesChanged]);
 
+  // Ordner per Drag & Drop verschieben (newParentId null = oberste Ebene)
+  const handleMoveFolder = useCallback(async (folderId: number, newParentId: number | null) => {
+    if (!apiFetch) return;
+    try {
+      const res = await apiFetch('/api/templates/folders', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: folderId, parentId: newParentId }),
+      });
+      if (res.ok) {
+        await loadFolders();
+        await onTemplatesChanged?.();
+      }
+    } catch { /* silent */ }
+  }, [apiFetch, loadFolders, onTemplatesChanged]);
+
   // Nach Ordner gefilterte Templates
   const folderFilteredTemplates = useMemo(() => {
     if (selectedFolderId === null) return null;
@@ -602,6 +618,17 @@ export default function TemplateSelectorPopover({
                   onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
                   onDrop={(e) => {
                     e.preventDefault();
+                    // Ordner → wieder auf oberste Ebene (persönliche Ordner)
+                    const folderRaw = e.dataTransfer.getData('text/x-folder');
+                    if (folderRaw) {
+                      try {
+                        const { folderId, treeId } = JSON.parse(folderRaw);
+                        if (treeId === undefined || treeId === 'personal') {
+                          handleMoveFolder(folderId, null);
+                        }
+                      } catch {}
+                      return;
+                    }
                     const raw = e.dataTransfer.getData('text/x-template');
                     if (!raw) return;
                     try {
@@ -625,6 +652,8 @@ export default function TemplateSelectorPopover({
                   onRenameFolder={handleRenameFolder}
                   onDeleteFolder={handleDeleteFolder}
                   onDropOnFolder={handleDropOnFolder}
+                  onMoveFolder={handleMoveFolder}
+                  treeId="personal"
                   apiFetch={apiFetch}
                 />
 
@@ -677,6 +706,8 @@ export default function TemplateSelectorPopover({
                       onRenameFolder={handleRenameFolder}
                       onDeleteFolder={handleDeleteFolder}
                       onDropOnFolder={handleDropOnFolder}
+                      onMoveFolder={handleMoveFolder}
+                      treeId={`group-${gf.groupId}`}
                       apiFetch={apiFetch}
                     />
                   </div>

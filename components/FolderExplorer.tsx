@@ -30,6 +30,10 @@ interface FolderExplorerProps {
   folderOpenIcon?: string;
   /** Wird aufgerufen wenn ein Baustein per Drag & Drop auf einen Ordner gezogen wird */
   onDropOnFolder?: (folderId: number, templateId: number, scope: string) => void;
+  /** Wird aufgerufen wenn ein Ordner per Drag & Drop verschoben wird (newParentId null = oberste Ebene) */
+  onMoveFolder?: (folderId: number, newParentId: number | null) => void | Promise<void>;
+  /** Baum-Kennung (z. B. 'personal' oder 'group-<id>') – verhindert Verschieben zwischen Bäumen */
+  treeId?: string;
   /** API-Fetch für Vorschau der Baustein-Anzahl vor dem Löschen */
   apiFetch?: (url: string, options?: RequestInit) => Promise<Response>;
 }
@@ -46,6 +50,8 @@ export default function FolderExplorer({
   folderOpenIcon = '📂',
   onDropOnFolder,
   apiFetch,
+  onMoveFolder,
+  treeId = 'personal',
 }: FolderExplorerProps) {
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [creating, setCreating] = useState<{ parentId: number | null } | null>(null);
@@ -55,6 +61,8 @@ export default function FolderExplorer({
   const [dragOverFolderId, setDragOverFolderId] = useState<number | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ id: number; name: string; templateCount: number } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  // Gerade gezogener Ordner (für Selbst-Drop-Schutz)
+  const [draggingFolderId, setDraggingFolderId] = useState<number | null>(null);
 
   const toggle = useCallback((id: number) => {
     setExpanded((prev) => {
@@ -120,22 +128,34 @@ export default function FolderExplorer({
 
     const isDragOver = dragOverFolderId === folder.id;
 
+    const handleDragStart = (e: React.DragEvent) => {
+      if (!onMoveFolder || renaming === folder.id) return;
+      e.dataTransfer.setData('text/x-folder', JSON.stringify({ folderId: folder.id, treeId }));
+      e.dataTransfer.effectAllowed = 'move';
+      setDraggingFolderId(folder.id);
+    };
+
+    const handleDragEnd = () => setDraggingFolderId(null);
+
     const handleDragOver = (e: React.DragEvent) => {
-      if (!onDropOnFolder) return;
+      if (!onDropOnFolder && !onMoveFolder) return;
+      // Ordner nicht auf sich selbst droppen
+      if (draggingFolderId === folder.id) return;
       e.preventDefault();
       e.stopPropagation();
       e.dataTransfer.dropEffect = 'move';
     };
 
     const handleDragEnter = (e: React.DragEvent) => {
-      if (!onDropOnFolder) return;
+      if (!onDropOnFolder && !onMoveFolder) return;
+      if (draggingFolderId === folder.id) return;
       e.preventDefault();
       e.stopPropagation();
       setDragOverFolderId(folder.id);
     };
 
     const handleDragLeave = (e: React.DragEvent) => {
-      if (!onDropOnFolder) return;
+      if (!onDropOnFolder && !onMoveFolder) return;
       e.stopPropagation();
       // Nur zurücksetzen wenn wir das Element wirklich verlassen
       const related = e.relatedTarget as Node | null;
@@ -145,15 +165,26 @@ export default function FolderExplorer({
     };
 
     const handleDrop = (e: React.DragEvent) => {
-      if (!onDropOnFolder) return;
+      if (!onDropOnFolder && !onMoveFolder) return;
       e.preventDefault();
       e.stopPropagation();
       setDragOverFolderId(null);
+      // Ordner → als Unterordner des Ziel-Ordners verschieben
+      const folderRaw = e.dataTransfer.getData('text/x-folder');
+      if (folderRaw) {
+        try {
+          const { folderId, treeId: draggedTree } = JSON.parse(folderRaw);
+          if (onMoveFolder && (draggedTree === undefined || draggedTree === treeId)) {
+            onMoveFolder(folderId, folder.id);
+          }
+        } catch { /* invalid payload */ }
+        return;
+      }
       const raw = e.dataTransfer.getData('text/x-template');
       if (!raw) return;
       try {
         const { templateId, scope } = JSON.parse(raw);
-        onDropOnFolder(folder.id, templateId, scope);
+        onDropOnFolder?.(folder.id, templateId, scope);
       } catch { /* invalid payload */ }
     };
 
@@ -168,6 +199,9 @@ export default function FolderExplorer({
                 : 'hover:bg-gray-100 dark:hover:bg-gray-800/60 text-gray-700 dark:text-gray-300'
           }`}
           style={{ paddingLeft: `${depth * 14 + 4}px` }}
+          draggable={!!onMoveFolder && renaming !== folder.id}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
           onDragOver={handleDragOver}
           onDragEnter={handleDragEnter}
           onDragLeave={handleDragLeave}
@@ -289,15 +323,30 @@ export default function FolderExplorer({
             : 'hover:bg-gray-100 dark:hover:bg-gray-800/60 text-gray-700 dark:text-gray-300'
         }`}
         onClick={() => onSelectFolder(null)}
-        onDragOver={(e) => { if (onDropOnFolder) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } }}
-        onDrop={(e) => {
-          if (!onDropOnFolder) return;
+        onDragOver={(e) => {
+          if (!onDropOnFolder && !onMoveFolder) return;
           e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+        }}
+        onDrop={(e) => {
+          if (!onDropOnFolder && !onMoveFolder) return;
+          e.preventDefault();
+          // Ordner → wieder auf oberste Ebene
+          const folderRaw = e.dataTransfer.getData('text/x-folder');
+          if (folderRaw) {
+            try {
+              const { folderId, treeId: draggedTree } = JSON.parse(folderRaw);
+              if (onMoveFolder && (draggedTree === undefined || draggedTree === treeId)) {
+                onMoveFolder(folderId, null);
+              }
+            } catch {}
+            return;
+          }
           const raw = e.dataTransfer.getData('text/x-template');
           if (!raw) return;
           try {
             const { templateId, scope } = JSON.parse(raw);
-            onDropOnFolder(-1, templateId, scope);
+            onDropOnFolder?.(-1, templateId, scope);
           } catch {}
         }}
       >

@@ -40,7 +40,8 @@ export async function authenticateUser(username: string, password: string): Prom
       return { success: false, error: 'Root-Passwort nicht konfiguriert' };
     }
     if (password === rootPassword) {
-      return { success: true, user: { username: 'root', isAdmin: true, canViewAllDictations: true, autoCorrect: true, defaultMode: 'befund' } };
+      // TEMPORÄR (Debug): root auf arztbrief umgestellt, damit der Cursor-Sprung-Bug im Einzelfeld reproduziert werden kann. Zurück auf 'befund' nach Debug-Ende!
+      return { success: true, user: { username: 'root', isAdmin: true, canViewAllDictations: true, autoCorrect: true, defaultMode: 'arztbrief' } };
     }
     return { success: false, error: 'Falsches Passwort' };
   }
@@ -247,7 +248,8 @@ export async function authenticateUserWithRequest(
       return { success: false, error: 'Root-Passwort nicht konfiguriert' };
     }
     if (password === rootPassword) {
-      return { success: true, user: { username: 'root', isAdmin: true, canViewAllDictations: true, autoCorrect: true, defaultMode: 'befund' } };
+      // TEMPORÄR (Debug): root auf arztbrief umgestellt, damit der Cursor-Sprung-Bug im Einzelfeld reproduziert werden kann. Zurück auf 'befund' nach Debug-Ende!
+      return { success: true, user: { username: 'root', isAdmin: true, canViewAllDictations: true, autoCorrect: true, defaultMode: 'arztbrief' } };
     }
     return { success: false, error: 'Falsches Passwort' };
   }
@@ -311,7 +313,8 @@ export async function getUserSettingsWithRequest(
 
   // Root user always has autoCorrect enabled
   if (username.toLowerCase() === 'root') {
-    return { autoCorrect: true, defaultMode: 'befund', dictionarySet: 'medical', disabledFormattings: [], disabledAbbreviations: [], customFormattings: configCustomFormattings || {} };
+    // TEMPORÄR (Debug): root auf arztbrief umgestellt, damit der Cursor-Sprung-Bug im Einzelfeld reproduziert werden kann. Zurück auf 'befund' nach Debug-Ende!
+    return { autoCorrect: true, defaultMode: 'arztbrief', dictionarySet: 'medical', disabledFormattings: [], disabledAbbreviations: [], customFormattings: configCustomFormattings || {} };
   }
 
   try {

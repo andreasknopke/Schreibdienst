@@ -4,6 +4,7 @@ import { getRuntimeConfigWithRequest } from '@/lib/configDb';
 import { formatGroupPromptInsertSection, getPromptInsertsForUserGroupsWithRequest, loadGroupDictionaryForUser } from '@/lib/groupDictionaryDb';
 import { calculateChangeScore } from '@/lib/changeScore';
 import { preprocessTranscriptionDetailed, removeMarkdownFormatting } from '@/lib/textFormatting';
+import { ABBREVIATIONS } from '@/formattings/abbreviations';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { addLlmPromptLog, updateLlmPromptLog } from '@/lib/llmPromptLog';
 import { CHUNK_SYSTEM_PROMPT } from '@/prompts/correct/chunk-system-prompt';
@@ -967,7 +968,26 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
     
     // Note: Dictionary is now applied programmatically above, so we don't need it in the prompt
     // for deterministic corrections. The LLM section above is for catching similar words.
-    const promptSuffix = (dictionaryPromptSection + patientNamePromptSection + groupPromptInsertSection + (promptAddition ? `\n\n=== OVERRULE - DIESE ANWEISUNGEN HABEN VORRANG ===\n${promptAddition}` : '')).trim();
+
+    // Deaktivierte Abkürzungen auch dem LLM mitteilen: Die deterministische
+    // Vorverarbeitung lässt sie aus, aber das LLM würde sie laut System-Prompt
+    // ("Maßeinheiten abkürzen: 'acht Millimeter' → '8 mm'") trotzdem wieder
+    // abkürzen. Dieser Abschnitt verhindert das für genau die Einträge, die
+    // der User im Formatierungen-Tab ausgeschaltet hat.
+    let abbreviationPromptSection = '';
+    if (disabledAbbreviationIds && disabledAbbreviationIds.size > 0) {
+      const disabledEntries = ABBREVIATIONS.filter((entry) => disabledAbbreviationIds.has(entry.id));
+      if (disabledEntries.length > 0) {
+        const lines = disabledEntries.map((entry) => {
+          const spoken = entry.commands.join(' / ');
+          return `- "${spoken}" → NICHT zu "${entry.replacement}" abkürzen`;
+        });
+        abbreviationPromptSection = `\n\nWICHTIG - DEAKTIVIERTE ABKÜRZUNGEN BEIBEHALTEN:\nDer Nutzer hat die folgenden Abkürzungen bewusst deaktiviert. Schreibe diese Wörter AUS, kürze sie auf keinen Fall ab (auch nicht nach den Maßeinheiten-Regeln oben):\n${lines.join('\n')}`;
+        console.log(`[Correct] ${disabledEntries.length} deaktivierte Abkuerzungen an LLM-Prompt uebergeben`);
+      }
+    }
+
+    const promptSuffix = (dictionaryPromptSection + patientNamePromptSection + abbreviationPromptSection + groupPromptInsertSection + (promptAddition ? `\n\n=== OVERRULE - DIESE ANWEISUNGEN HABEN VORRANG ===\n${promptAddition}` : '')).trim();
     
     // Combine system prompt with dictionary and custom additions
     const effectiveSystem = await getEffectivePrompt(req, 'correct/system-prompt', SYSTEM_PROMPT);

@@ -49,6 +49,10 @@ import {
 import { buildFolderTreeFromFlat, buildFolderPathMap, assembleBlocksWithFolderHeadings } from '@/lib/complexBriefFolders';
 
 const DICTIONARY_CHANGED_EVENT = 'schreibdienst:dictionary-changed';
+// Wird ausgelöst, wenn der User im Formatierungen-/Abkürzungen-Tab Einstellungen
+// ändert. Die Seite lädt die Settings dann neu, damit Live-Diktat und
+// Rechtschreibkorrektur die Änderung SOFORT übernehmen (ohne Neustart/Reload).
+const SETTINGS_CHANGED_EVENT = 'schreibdienst:settings-changed';
 const UNRECOGNIZED_UTTERANCE_PLACEHOLDER = '[nicht verstanden]';
 const LIVE_EDITOR_WIDTH_STORAGE_KEY = 'schreibdienst:live-editor-width';
 const LIVE_EDITOR_WIDTH_CHANGED_EVENT = 'schreibdienst:live-editor-width-changed';
@@ -2121,7 +2125,7 @@ export default function HomePage() {
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
   // Lade disabledAbbreviations aus der DB (für applyAbbreviations)
-  useEffect(() => {
+  const reloadSettings = useCallback(() => {
     if (!username) return;
     fetch('/api/users/settings', {
       headers: { 'Authorization': getAuthHeader(), ...getDbTokenHeader() },
@@ -2134,6 +2138,18 @@ export default function HomePage() {
       })
       .catch(() => {});
   }, [username, getAuthHeader, getDbTokenHeader]);
+
+  useEffect(() => {
+    reloadSettings();
+  }, [reloadSettings]);
+
+  // Settings-Änderungen aus dem Formatierungen-/Abkürzungen-Tab SOFORT übernehmen:
+  // Ohne diesen Listener bliebe der alte Stand bis zum nächsten Neuladen aktiv
+  // (Bug: deaktivierte Abkürzung taucht im Live-Diktat weiterhin auf).
+  useEffect(() => {
+    window.addEventListener(SETTINGS_CHANGED_EVENT, reloadSettings);
+    return () => window.removeEventListener(SETTINGS_CHANGED_EVENT, reloadSettings);
+  }, [reloadSettings]);
 
   // Benutzer-Gruppe für WordActionPopup (Abteilungswörterbuch-Checkbox)
   useEffect(() => {

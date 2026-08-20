@@ -859,12 +859,13 @@ export async function POST(req: NextRequest) {
     // Aufteilen in private+group (für LLM-Prompt) und alle (für deterministische Vorverarbeitung)
     const dictionaryEntries = activeEntries; // wird in der Vorverarbeitung verwendet
 
-    // Load user's custom formatting overrides
+    // Load user's custom formatting overrides + deaktivierte Abkürzungen
     let customFormattings: { controlWords?: Record<string, string> } | undefined;
+    let disabledAbbreviationIds: Set<string> | undefined;
     if (username) {
       try {
         const settings = await getUserSettingsWithRequest(req, username);
-        console.log(`[Correct] Settings geladen fuer ${username}: customFormattings =`, settings?.customFormattings ? `vorhanden (${Object.keys(settings.customFormattings).length} Eintraege)` : 'KEINE');
+        console.log(`[Correct] Settings geladen fuer ${username}: customFormattings =`, settings?.customFormattings ? `vorhanden (${Object.keys(settings.customFormattings).length} Eintraege)` : 'KEINE', `| disabledAbbreviations =`, settings?.disabledAbbreviations?.length ? `${settings.disabledAbbreviations.length} Eintraege` : 'KEINE');
         if (settings?.customFormattings) {
           const controlWords: Record<string, string> = {};
           for (const [id, ov] of Object.entries(settings.customFormattings)) {
@@ -874,6 +875,13 @@ export async function POST(req: NextRequest) {
             customFormattings = { controlWords };
             console.log(`[Correct] ${Object.keys(controlWords).length} custom overrides geladen:`, JSON.stringify(controlWords));
           }
+        }
+        // Deaktivierte Abkürzungen aus dem Formatierungen-Tab respektieren:
+        // Ohne diese Übergabe würde applyAbbreviations in der Vorverarbeitung
+        // ALLE Abkürzungen ersetzen, egal was der User ausgeschaltet hat.
+        if (Array.isArray(settings?.disabledAbbreviations) && settings.disabledAbbreviations.length > 0) {
+          disabledAbbreviationIds = new Set(settings.disabledAbbreviations);
+          console.log(`[Correct] ${disabledAbbreviationIds.size} deaktivierte Abkuerzungen geladen:`, JSON.stringify(Array.from(disabledAbbreviationIds)));
         }
       } catch (e: any) {
         console.warn('[Correct] Fehler beim Laden customFormattings:', e?.message);
@@ -889,7 +897,7 @@ export async function POST(req: NextRequest) {
       if (!raw) return raw;
       if (dictionarySet !== 'medical') return raw;
       const before = raw;
-      const detailed = preprocessTranscriptionDetailed(raw, activeEntries, [], { targetUsername: username }, undefined, customFormattings);
+      const detailed = preprocessTranscriptionDetailed(raw, activeEntries, [], { targetUsername: username }, disabledAbbreviationIds, customFormattings);
       if (detailed.operations.length > 0) {
         console.log(
           `[Correct] Preprocess applied ${detailed.operations.length} dictionary ` +

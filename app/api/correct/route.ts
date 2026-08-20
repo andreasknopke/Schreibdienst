@@ -969,22 +969,43 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
     // Note: Dictionary is now applied programmatically above, so we don't need it in the prompt
     // for deterministic corrections. The LLM section above is for catching similar words.
 
-    // Deaktivierte Abkürzungen auch dem LLM mitteilen: Die deterministische
-    // Vorverarbeitung lässt sie aus, aber das LLM würde sie laut System-Prompt
-    // ("Maßeinheiten abkürzen: 'acht Millimeter' → '8 mm'") trotzdem wieder
-    // abkürzen. Dieser Abschnitt verhindert das für genau die Einträge, die
-    // der User im Formatierungen-Tab ausgeschaltet hat.
+    // Hilfsfunktion: Gesprochene Formen eines Abkürzungs-Eintrags extrahieren
+    // (Klammer-Kommentare entfernen, reine Abkürzungs-Formen = replacement selbst raus).
+    // Beispiel: ['li.', 'links (Seitenangabe)'] → ['links']
+    const getSpokenForms = (entry: { commands: string[]; replacement: string }): string[] => {
+      return entry.commands
+        .map((command) => command.replace(/\s*\([^)]*\)\s*$/, '').trim())
+        .filter((command) => command && command !== entry.replacement);
+    };
+
+    // Deaktivierte UND aktivierte Abkürzungen dem LLM mitteilen:
+    // - Deaktiviert: Die deterministische Vorverarbeitung lässt sie aus, aber das
+    //   LLM würde sie laut System-Prompt ("Maßeinheiten abkürzen: 'acht Millimeter'
+    //   → '8 mm'") trotzdem wieder abkürzen → explizit NICHT abkürzen.
+    // - Aktiviert: Das LLM schreibt z.B. "re."/"li." ohne explizite Regel wieder
+    //   zu "rechts"/"links" aus (nur Einheiten kürzt es laut Prompt). Daher die
+    //   aktiven Einträge explizit nennen, damit es sie abkürzt bzw. nicht expandiert.
     let abbreviationPromptSection = '';
-    if (disabledAbbreviationIds && disabledAbbreviationIds.size > 0) {
-      const disabledEntries = ABBREVIATIONS.filter((entry) => disabledAbbreviationIds.has(entry.id));
-      if (disabledEntries.length > 0) {
-        const lines = disabledEntries.map((entry) => {
-          const spoken = entry.commands.join(' / ');
-          return `- "${spoken}" → NICHT zu "${entry.replacement}" abkürzen`;
-        });
-        abbreviationPromptSection = `\n\nWICHTIG - DEAKTIVIERTE ABKÜRZUNGEN BEIBEHALTEN:\nDer Nutzer hat die folgenden Abkürzungen bewusst deaktiviert. Schreibe diese Wörter AUS, kürze sie auf keinen Fall ab (auch nicht nach den Maßeinheiten-Regeln oben):\n${lines.join('\n')}`;
-        console.log(`[Correct] ${disabledEntries.length} deaktivierte Abkuerzungen an LLM-Prompt uebergeben`);
-      }
+    const disabledAbbreviationSet = disabledAbbreviationIds ?? new Set<string>();
+    const disabledEntries = ABBREVIATIONS.filter((entry) => disabledAbbreviationSet.has(entry.id));
+    const enabledEntries = ABBREVIATIONS.filter((entry) => !disabledAbbreviationSet.has(entry.id) && getSpokenForms(entry).length > 0);
+
+    if (disabledEntries.length > 0) {
+      const lines = disabledEntries.map((entry) => {
+        const spoken = getSpokenForms(entry).join(' / ') || entry.commands.join(' / ');
+        return `- "${spoken}" → NICHT zu "${entry.replacement}" abkürzen`;
+      });
+      abbreviationPromptSection += `\n\nWICHTIG - DEAKTIVIERTE ABKÜRZUNGEN BEIBEHALTEN:\nDer Nutzer hat die folgenden Abkürzungen bewusst deaktiviert. Schreibe diese Wörter AUS, kürze sie auf keinen Fall ab (auch nicht nach den Maßeinheiten-Regeln oben):\n${lines.join('\n')}`;
+      console.log(`[Correct] ${disabledEntries.length} deaktivierte Abkuerzungen an LLM-Prompt uebergeben`);
+    }
+
+    if (enabledEntries.length > 0) {
+      const lines = enabledEntries.map((entry) => {
+        const spoken = getSpokenForms(entry).join(' / ');
+        return `- "${spoken}" → "${entry.replacement}"`;
+      });
+      abbreviationPromptSection += `\n\nWICHTIG - AKTIVE ABKÜRZUNGEN ANWENDEN UND BEIBEHALTEN:\nDer Nutzer hat die folgenden Abkürzungen aktiviert. Kürze diese Begriffe entsprechend ab und schreibe die abgekürzte Form auf keinen Fall wieder aus (z.B. "links" bleibt "li.", nicht "links"):\n${lines.join('\n')}`;
+      console.log(`[Correct] ${enabledEntries.length} aktive Abkuerzungen an LLM-Prompt uebergeben`);
     }
 
     const promptSuffix = (dictionaryPromptSection + patientNamePromptSection + abbreviationPromptSection + groupPromptInsertSection + (promptAddition ? `\n\n=== OVERRULE - DIESE ANWEISUNGEN HABEN VORRANG ===\n${promptAddition}` : '')).trim();

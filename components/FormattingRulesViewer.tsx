@@ -51,6 +51,13 @@ export default function FormattingRulesViewer() {
     'Content-Type': 'application/json',
   }), [getAuthHeader, getDbTokenHeader]);
 
+  // Benachrichtigt die Hauptseite, dass sich die Settings geändert haben –
+  // sie lädt disabledAbbreviations dann neu, damit das Live-Diktat die Änderung
+  // sofort übernimmt (ohne App-Neustart).
+  const notifySettingsChanged = useCallback(() => {
+    window.dispatchEvent(new CustomEvent('schreibdienst:settings-changed'));
+  }, []);
+
   const loadData = useCallback(() => {
     setLoading(true);
     Promise.all([
@@ -100,13 +107,15 @@ export default function FormattingRulesViewer() {
       });
       if (!res.ok) {
         setIds(ids); // rollback
+      } else {
+        notifySettingsChanged();
       }
     } catch {
       setIds(ids); // rollback
     } finally {
       setSavingId(null);
     }
-  }, [ids, setIds, settingKey, headers]);
+  }, [ids, setIds, settingKey, headers, notifySettingsChanged]);
 
   const broadcastSettings = useCallback(async () => {
     setBroadcasting(true);

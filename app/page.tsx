@@ -1131,6 +1131,13 @@ export default function HomePage() {
   const transcriptTextareaRef = useRef<HTMLDivElement | null>(null);
   const [, setTextSelections] = useState<Partial<Record<TextInsertionTarget, CaretSelection>>>({});
   const textSelectionsRef = useRef<Partial<Record<TextInsertionTarget, CaretSelection>>>({});
+  // Textlänge zum Zeitpunkt der letzten gespeicherten Selection pro Feld.
+  // Erlaubt zu erkennen, ob eine gespeicherte Einfügeposition noch zum aktuellen
+  // Text passt. Ist die Länge veraltet (z.B. weil derselbe Text über das
+  // Feld-Alias 'befund'/'transcript' beschrieben wurde oder durch Vollersetzung/
+  // Korrektur geändert wurde), wird Diktat-Text ans Feldende angehängt statt
+  // an der veralteten Position eingefügt (Bug „Cursor springt bei Diktaten“).
+  const selectionTextLengthRef = useRef<Partial<Record<TextInsertionTarget, number>>>({});
   const [richTextFormats, setRichTextFormats] = useState<RichTextState>(EMPTY_RICH_TEXT_RANGES);
   const [richTextToggles, setRichTextToggles] = useState<RichTextToggleState>(EMPTY_RICH_TEXT_TOGGLES);
   const richTextTogglesRef = useRef<RichTextToggleState>(EMPTY_RICH_TEXT_TOGGLES);
@@ -1348,11 +1355,12 @@ export default function HomePage() {
    * Position gesetzt hat – damit lässt sich nachvollziehen, WER den Cursor wann
    * wohin verschoben hat (Debugging: „Cursor springt bei längeren Diktaten“).
    */
-  const logSelectionChange = useCallback((field: TextInsertionTarget, who: string, previous: CaretSelection | undefined, next: CaretSelection) => {
+  const logSelectionChange = useCallback((field: TextInsertionTarget, who: string, previous: CaretSelection | undefined, next: CaretSelection, textLength?: number) => {
+    const lengthSuffix = textLength !== undefined ? ` (Text ${textLength})` : '';
     appendAdminConsoleEntry(
       'selection',
       `Cursor ${field}: ${who}`,
-      `von ${formatCaretSelection(previous)} nach ${formatCaretSelection(next)}`,
+      `von ${formatCaretSelection(previous)} nach ${formatCaretSelection(next)}${lengthSuffix}`,
     );
   }, [appendAdminConsoleEntry]);
 
@@ -1471,13 +1479,19 @@ export default function HomePage() {
   } | null>(null);
   const [userGroupId, setUserGroupId] = useState<number | undefined>(undefined);
 
-  const syncSelectionState = useCallback((field: TextInsertionTarget, nextSelection: CaretSelection, who = 'unbekannt') => {
+  const syncSelectionState = useCallback((field: TextInsertionTarget, nextSelection: CaretSelection, who = 'unbekannt', textLength?: number) => {
     const previous = textSelectionsRef.current[field];
     textSelectionsRef.current = {
       ...textSelectionsRef.current,
       [field]: nextSelection,
     };
-    logSelectionChange(field, who, previous, nextSelection);
+    if (textLength !== undefined) {
+      selectionTextLengthRef.current = {
+        ...selectionTextLengthRef.current,
+        [field]: textLength,
+      };
+    }
+    logSelectionChange(field, who, previous, nextSelection, textLength);
 
     setTextSelections((prev) => {
       const current = prev[field];
@@ -1497,13 +1511,19 @@ export default function HomePage() {
     });
   }, [logSelectionChange]);
 
-  const syncSelectionRef = useCallback((field: TextInsertionTarget, nextSelection: CaretSelection, who = 'unbekannt') => {
+  const syncSelectionRef = useCallback((field: TextInsertionTarget, nextSelection: CaretSelection, who = 'unbekannt', textLength?: number) => {
     const previous = textSelectionsRef.current[field];
     textSelectionsRef.current = {
       ...textSelectionsRef.current,
       [field]: nextSelection,
     };
-    logSelectionChange(field, who, previous, nextSelection);
+    if (textLength !== undefined) {
+      selectionTextLengthRef.current = {
+        ...selectionTextLengthRef.current,
+        [field]: textLength,
+      };
+    }
+    logSelectionChange(field, who, previous, nextSelection, textLength);
   }, [logSelectionChange]);
 
   const syncTextSelection = useCallback((field: TextInsertionTarget, textarea: HTMLTextAreaElement) => {
@@ -1513,16 +1533,22 @@ export default function HomePage() {
       direction: textarea.selectionDirection ?? 'none',
     };
 
-    syncSelectionState(field, nextSelection, 'syncTextSelection');
+    syncSelectionState(field, nextSelection, 'syncTextSelection', textarea.value.length);
   }, [syncSelectionState]);
 
-  const setStoredSelection = useCallback((field: TextInsertionTarget, selection: CaretSelection, who = 'unbekannt') => {
+  const setStoredSelection = useCallback((field: TextInsertionTarget, selection: CaretSelection, who = 'unbekannt', textLength?: number) => {
     const previous = textSelectionsRef.current[field];
     textSelectionsRef.current = {
       ...textSelectionsRef.current,
       [field]: selection,
     };
-    logSelectionChange(field, who, previous, selection);
+    if (textLength !== undefined) {
+      selectionTextLengthRef.current = {
+        ...selectionTextLengthRef.current,
+        [field]: textLength,
+      };
+    }
+    logSelectionChange(field, who, previous, selection, textLength);
 
     setTextSelections((prev) => ({
       ...prev,
@@ -1624,7 +1650,7 @@ export default function HomePage() {
         ...current,
         [stateKey]: setFormatForSelection(current[stateKey], existing.length, selection.start, selection.end, relativeFormattingCommand.key, true),
       }));
-      setStoredSelection(field, { start: selection.end, end: selection.end, direction: 'none' }, 'combineTextForField:relativeFormatting');
+      setStoredSelection(field, { start: selection.end, end: selection.end, direction: 'none' }, 'combineTextForField:relativeFormatting', existing.length);
       setError(null);
       return existing;
     }
@@ -1644,7 +1670,7 @@ export default function HomePage() {
     if (hasOnlineCommand(parsedFormatting.text)) {
       const resultText = applyOnlineUtteranceToText(existing, parsedFormatting.text);
       appendAdminConsoleEntry('pipeline', `combineTextForField (${field}) Löschbefehl`, formatPipelineDetails({ result: resultText, resultLänge: resultText.length }));
-      setStoredSelection(field, { start: resultText.length, end: resultText.length, direction: 'none' }, 'combineTextForField:loeschbefehl');
+      setStoredSelection(field, { start: resultText.length, end: resultText.length, direction: 'none' }, 'combineTextForField:loeschbefehl', resultText.length);
       setRichTextFormats((current) => ({
         ...current,
         [stateKey]: remapRichTextRanges(existing, resultText, current[stateKey]),
@@ -1653,7 +1679,22 @@ export default function HomePage() {
       return resultText;
     }
 
-    const selection = getStoredSelection(field, existing);
+    let selection = getStoredSelection(field, existing);
+    // STALE-CHECK: Die gespeicherte Einfügeposition gehört nur dann zum aktuellen
+    // Text, wenn sich die Textlänge seit der letzten Selection-Speicherung nicht
+    // geändert hat. Ist sie veraltet (z.B. weil derselbe Text über das Feld-Alias
+    // 'befund'/'transcript' beschrieben wurde, durch Vollersetzung oder nach einer
+    // Korrektur), wird Diktat-Text ans Feldende angehängt statt an der veralteten
+    // Position eingefügt – sonst landet neuer Text mitten im Dokument.
+    const storedTextLength = selectionTextLengthRef.current[field];
+    if (storedTextLength !== undefined && storedTextLength !== existing.length) {
+      appendAdminConsoleEntry(
+        'selection',
+        `Cursor ${field}: Einfügepunkt veraltet (Text ${storedTextLength} → ${existing.length})`,
+        `von ${formatCaretSelection(selection)} nach @${existing.length}`,
+      );
+      selection = getDefaultSelection(existing);
+    }
     appendAdminConsoleEntry('selection', `Cursor ${field}: Einfügepunkt (combineTextForField)`, formatCaretSelection(selection));
     const rawResult = insertTextAtSelection(existing, parsedFormatting.text, selection);
     // Sicherstellen, dass nach Doppelpunkten vor Ziffern kein Leerzeichen steht (Uhrzeit-Korrektur)
@@ -1665,7 +1706,7 @@ export default function HomePage() {
       insertedEnd: rawResult.insertedEnd,
     };
     appendAdminConsoleEntry('pipeline', `combineTextForField (${field}) AUSGANG`, formatPipelineDetails({ resultText: result.text, resultLänge: result.text.length, insertedStart: result.insertedStart, insertedEnd: result.insertedEnd }));
-    setStoredSelection(field, result.selection, 'combineTextForField:insert');
+    setStoredSelection(field, result.selection, 'combineTextForField:insert', result.text.length);
 
     if (parsedFormatting.text) {
       setRichTextFormats((current) => {
@@ -1985,7 +2026,7 @@ export default function HomePage() {
 
       if (fullText !== currentText) {
         appendAdminConsoleEntry('pipeline', `replaceTextAtEndOrInsertDelta (${field}) Vollersetzung`, formatPipelineDetails({ vorher: currentText.slice(0, 300), nachher: fullText.slice(0, 300) }));
-        setStoredSelection(field, { start: fullText.length, end: fullText.length, direction: 'none' }, 'replaceTextAtEndOrInsertDelta:Vollersetzung');
+        setStoredSelection(field, { start: fullText.length, end: fullText.length, direction: 'none' }, 'replaceTextAtEndOrInsertDelta:Vollersetzung', fullText.length);
         setRichTextFormats((current) => ({
           ...current,
           [stateKey]: remapRichTextRanges(currentText, fullText, current[stateKey]),
@@ -2433,7 +2474,7 @@ export default function HomePage() {
     }
 
     setFieldTextWithFormats(template.field, nextText, nextFormats);
-    setStoredSelection(template.field, getDefaultSelection(nextText), 'templateInsert');
+    setStoredSelection(template.field, getDefaultSelection(nextText), 'templateInsert', nextText.length);
     setPendingCorrection(false);
     const updatedTemplate: Template = { ...template, content: nextText, formatRanges: nextFormats };
     activeTemplateContextRef.current = updatedTemplate;
@@ -3176,7 +3217,7 @@ export default function HomePage() {
     markRichTextHandledForNextTextChange(stateKey);
     setter(value);
     setPendingCorrection(true);
-    syncSelectionState(field, nextSelection, 'handleManualTextChange');
+    syncSelectionState(field, nextSelection, 'handleManualTextChange', value.length);
     const toggleState = richTextTogglesRef.current[stateKey];
     setRichTextFormats((current) => {
       if (explicitFormats) {
@@ -3233,7 +3274,7 @@ export default function HomePage() {
       return;
     }
     const nextSelection = liveSelection ?? getDefaultSelection(getFieldTextValue(field));
-    syncSelectionRef(field, nextSelection, who);
+    syncSelectionRef(field, nextSelection, who, getFieldTextValue(field).length);
   }, [appendAdminConsoleEntry, getFieldTextValue, syncSelectionRef]);
 
   const handleRichTextEditorChange = useCallback((

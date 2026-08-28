@@ -1124,7 +1124,7 @@ export default function HomePage() {
   const vadInFlightCountRef = useRef<number>(0);       // Anzahl laufender Requests
   const vadSessionIdRef = useRef<number>(0);           // Trennt alte von neuen Aufnahme-Sessions
   // Ergebnisse, die auf vorherige Seq warten müssen, bevor sie committet werden können
-  const vadPendingResultsRef = useRef<Map<number, { text: string; failed: boolean; blob: Blob }>>(new Map());
+  const vadPendingResultsRef = useRef<Map<number, { text: string; failed: boolean; blob: Blob; isContinuation: boolean }>>(new Map());
   // Audio-Blobs deren Transkription dauerhaft fehlgeschlagen ist (für manuelle Wiederholung)
   const [vadFailedUtterances, setVadFailedUtterances] = useState<Array<{ seq: number; blob: Blob; error: string }>>([]);
   
@@ -3754,10 +3754,21 @@ export default function HomePage() {
         .replace(/[.,;:!?\s]*\bneue\s+zeile\b[.,;:!?\s]*/gi, '\n')
         .replace(/[.,;:!?\s]*\bnächste\s+zeile\b[.,;:!?\s]*/gi, '\n');
       const preprocessedText = cmdText;
+      // Fortsetzung: Der vorherige Satz wurde per Stop-Flush mitten im Sprechen
+      // beendet und bekam ein Satzzeichen. Wird nahtlos weitergesprochen, soll der
+      // neue Text ohne Punkt/Großschreibung direkt an den laufenden Satz anknüpfen.
+      let baseText = combinedCommittedText;
+      let utteranceToApply = preprocessedText;
+      if (entry.isContinuation && baseText.trim()) {
+        baseText = baseText.replace(/[.,;:!?…]+[\s]*$/, '');
+        const trimmed = utteranceToApply.replace(/^\s+/, '');
+        utteranceToApply = trimmed.charAt(0).toLowerCase() + trimmed.slice(1);
+        console.log(`[VAD] Commit utterance #${seq}: continuation – removed trailing punctuation, lowercased start`);
+      }
       appendAdminConsoleEntry('pipeline', `VAD #${seq}: Rohtext`, formatPipelineDetails({ original: entry.text, preprocessed: preprocessedText }));
-      appendAdminConsoleEntry('pipeline', `VAD #${seq}: Eingabe`, formatPipelineDetails({ combinedText: combinedCommittedText }));
+      appendAdminConsoleEntry('pipeline', `VAD #${seq}: Eingabe`, formatPipelineDetails({ combinedText: baseText }));
       const debugSteps: OnlineUtteranceApplicationDebugStep[] = [];
-      const nextCombinedText = applyOnlineUtteranceToText(combinedCommittedText, preprocessedText, step => {
+      const nextCombinedText = applyOnlineUtteranceToText(baseText, utteranceToApply, step => {
         debugSteps.push(step);
       });
       if (nextCombinedText !== combinedCommittedText) {
@@ -3871,7 +3882,7 @@ export default function HomePage() {
   // VAD Utterance Handler: Reiht Utterance reihenfolgetreu ein, retried bei Fehlern.
   // GARANTIE: Eine Utterance geht NIE verloren – bei permanentem Fehler wird ein
   // sichtbarer Platzhalter eingefügt und der Audio-Blob für manuelle Wiederholung gespeichert.
-  const handleVadUtterance = useCallback(async (wavBlob: Blob) => {
+  const handleVadUtterance = useCallback(async (wavBlob: Blob, isContinuation: boolean = false) => {
     const sessionId = vadSessionIdRef.current;
     // Sequenznummer SOFORT vergeben, damit die Reihenfolge der eingehenden
     // Utterances erhalten bleibt, auch wenn Transkriptionen unterschiedlich lange dauern.
@@ -3909,7 +3920,7 @@ export default function HomePage() {
         return;
       }
 
-      vadPendingResultsRef.current.set(seq, { text, failed, blob: wavBlob });
+      vadPendingResultsRef.current.set(seq, { text, failed, blob: wavBlob, isContinuation });
       vadInFlightCountRef.current = Math.max(0, vadInFlightCountRef.current - 1);
       drainVadCommitQueue();
       if (vadInFlightCountRef.current === 0 && vadPendingResultsRef.current.size === 0) {

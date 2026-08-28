@@ -11,14 +11,16 @@ import { useMicrophone } from '@/lib/MicrophoneContext';
  * 
  * Während gesprochen wird, zeigt "tentative" den noch nicht abgeschlossenen
  * Audio-Abschnitt an (wird bei jeder Pause finalisiert).
- * 
- * Auto-Chunk: Nach MAX_UTTERANCE_SECONDS wird auch ohne Pause automatisch
- * ein Chunk abgeschlossen und transkribiert, damit bei schnellem Sprechen
- * keine langen Wartezeiten entstehen.
+ *
+ * Hinweis Auto-Chunk: Ein zeitbasierter Auto-Chunk (z. B. alle 8s) wurde
+ * bewusst NICHT aktiviert. vad-web liefert bei onSpeechEnd stets den
+ * kompletten internen Audio-Buffer; ein vorzeitiges Finalisieren würde den
+ * bereits transkribierten Teil beim echten Satzende erneut senden
+ * (Duplikate). Zudem erzeugt ein Auto-Chunk zusätzliche Schnitte/Punkte –
+ * genau das Verhalten, das bei langen Sätzen stört. Segmentiert wird daher
+ * ausschließlich über echte Sprachpausen (redemptionMs).
  */
 
-// Max. Dauer einer Utterance bevor Auto-Chunk greift (Sekunden)
-const MAX_UTTERANCE_SECONDS = 8;
 const PRE_SPEECH_PAD_FRAMES = 30; // ~900ms (30ms/Frame) – schützt das erste Wort
 const WAV_HEADER_BYTES = 44;
 const WAV_BYTES_PER_SECOND = 16000 * 2;
@@ -41,8 +43,11 @@ async function loadVad() {
 }
 
 export interface UseVadChunkingOptions {
-  /** Aufgerufen wenn eine Utterance finalisiert ist (nach Pause). Audio als WAV-Blob. */
-  onUtterance: (wavBlob: Blob) => void;
+  /** Aufgerufen wenn eine Utterance finalisiert ist (nach Pause). Audio als WAV-Blob.
+   *  isContinuation=true bedeutet: Diese Utterance setzt den vorherigen (per
+   *  Stop-Flush beendetem) Satz nahtlos fort – sie sollte ohne neuen Satzbeginn
+   *  (kein Großbuchstabe/Punkt) an den bestehenden Text angehängt werden. */
+  onUtterance: (wavBlob: Blob, isContinuation: boolean) => void;
   /** Aufgerufen wenn Sprache beginnt (für tentative-Anzeige) */
   onSpeechStart?: () => void;
   /** Audio-Level Callback (0-100) */
@@ -105,7 +110,13 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
   const preSpeechFramesRef = useRef<Float32Array[]>([]);
   const speechStartTimeRef = useRef<number>(0);
   const isSpeechActiveRef = useRef(false);
-  const autoChunkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Zeitpunkt des letzten Stop-Flush und offenes Fortsetzungs-Fenster. Spricht der
+  // Nutzer kurz nach dem Stop nahtlos weiter, zaehlt die naechste Utterance als
+  // Fortsetzung des vorherigen (geflusheten) Satzes.
+  const CONTINUATION_WINDOW_MS = 2000;
+  const stopFlushAtRef = useRef(0);
+  const pendingContinuationRef = useRef(false);
+  const activeContinuationRef = useRef(false);
   const utilsRef = useRef<any>(null);
   const samplesAlreadySentRef = useRef<number>(0);
   // Hält das von prewarm() erstellte MicVAD während der Pause (vor dem
@@ -139,11 +150,17 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
       startOnLoad: false,
       positiveSpeechThreshold: vadThresholdRef.current,
       negativeSpeechThreshold: Math.max(0.1, vadThresholdRef.current - 0.07),
-      redemptionFrames: 10, minSpeechFrames: 4, preSpeechPadFrames: 30,
+      // WICHTIG: vad-web v0.0.30 liest ausschliesslich die Millisekunden-Keys
+      // (redemptionMs/minSpeechMs/preSpeechPadMs). Die framenbasierten Keys
+      // (redemptionFrames etc.) werden ignoriert und waren frueher wirkungslos.
+      // redemptionMs bewusst hoch: eine echte Pause muss lange genug anhalten,
+      // bevor ein Satz abgeschlossen wird – das verhindert voreiliges Setzen
+      // von Punkten waehrend eines fluessig gesprochenen langen Satzes.
+      redemptionMs: 1200, minSpeechMs: 400, preSpeechPadMs: 900,
 
-      onSpeechStart: () => { if (isPausedRef.current) return; setIsSpeaking(true); isSpeechActiveRef.current = true; speechFramesRef.current = preSpeechFramesRef.current.map(f => new Float32Array(f)); speechStartTimeRef.current = Date.now(); samplesAlreadySentRef.current = 0; onSpeechStart?.(); },
-      onSpeechEnd: (audio: Float32Array) => { if (isPausedRef.current) return; setIsSpeaking(false); isSpeechActiveRef.current = false; speechFramesRef.current = []; preSpeechFramesRef.current = []; speechStartTimeRef.current = 0; if (autoChunkTimerRef.current) { clearTimeout(autoChunkTimerRef.current); autoChunkTimerRef.current = null; } const padSamples = Math.round(0.45 * 16000); const padded = new Float32Array(audio.length + padSamples); padded.set(audio, 0); const blob = new Blob([utils.encodeWAV(padded)], { type: 'audio/wav' }); console.log(`[VAD] Speech end -> utterance ${estimateWavDurationSeconds(blob.size).toFixed(2)}s, ${blob.size} bytes`); onUtterance(blob); },
-      onVADMisfire: () => { if (isPausedRef.current) return; setIsSpeaking(false); isSpeechActiveRef.current = false; speechFramesRef.current = []; preSpeechFramesRef.current = []; speechStartTimeRef.current = 0; samplesAlreadySentRef.current = 0; if (autoChunkTimerRef.current) { clearTimeout(autoChunkTimerRef.current); autoChunkTimerRef.current = null; } console.warn('[VAD] Misfire - discarded'); },
+      onSpeechStart: () => { if (isPausedRef.current) return; const isCont = pendingContinuationRef.current && (Date.now() - stopFlushAtRef.current <= CONTINUATION_WINDOW_MS); pendingContinuationRef.current = false; activeContinuationRef.current = isCont; if (isCont) console.log('[VAD] Speech start treated as continuation of flushed sentence'); setIsSpeaking(true); isSpeechActiveRef.current = true; speechFramesRef.current = preSpeechFramesRef.current.map(f => new Float32Array(f)); speechStartTimeRef.current = Date.now(); samplesAlreadySentRef.current = 0; onSpeechStart?.(); },
+      onSpeechEnd: (audio: Float32Array) => { if (isPausedRef.current) return; setIsSpeaking(false); isSpeechActiveRef.current = false; speechFramesRef.current = []; preSpeechFramesRef.current = []; speechStartTimeRef.current = 0; const padSamples = Math.round(0.45 * 16000); const padded = new Float32Array(audio.length + padSamples); padded.set(audio, 0); const blob = new Blob([utils.encodeWAV(padded)], { type: 'audio/wav' }); const cont = activeContinuationRef.current; activeContinuationRef.current = false; console.log(`[VAD] Speech end -> utterance ${estimateWavDurationSeconds(blob.size).toFixed(2)}s, ${blob.size} bytes${cont ? ' (continuation)' : ''}`); onUtterance(blob, cont); },
+      onVADMisfire: () => { if (isPausedRef.current) return; setIsSpeaking(false); isSpeechActiveRef.current = false; speechFramesRef.current = []; preSpeechFramesRef.current = []; speechStartTimeRef.current = 0; samplesAlreadySentRef.current = 0; console.warn('[VAD] Misfire - discarded'); },
       onFrameProcessed: (_probs: any, frame: Float32Array) => { if (isPausedRef.current) return; const frameCopy = new Float32Array(frame); preSpeechFramesRef.current.push(frameCopy); if (preSpeechFramesRef.current.length > PRE_SPEECH_PAD_FRAMES) { preSpeechFramesRef.current.shift(); } if (isSpeechActiveRef.current && speechStartTimeRef.current > 0) { speechFramesRef.current.push(frameCopy); } if (analyserRef.current && onAudioLevel) { const dataArray = new Uint8Array(analyserRef.current.frequencyBinCount); analyserRef.current.getByteFrequencyData(dataArray); const average = dataArray.reduce((a: number, b: number) => a + b) / dataArray.length; onAudioLevel(Math.min(100, (average / 128) * 100)); } },
     });
 
@@ -220,8 +237,6 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     isPausedRef.current = true;
     sessionIdRef.current += 1;
 
-    if (autoChunkTimerRef.current) { clearTimeout(autoChunkTimerRef.current); autoChunkTimerRef.current = null; }
-
     // Letzte gesammelte Frames als Utterance senden
     if (isSpeechActiveRef.current && speechFramesRef.current.length > 0 && utilsRef.current) {
       const frames = speechFramesRef.current;
@@ -236,7 +251,12 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
         const wavBuffer = utilsRef.current.encodeWAV(padded);
         const blob = new Blob([wavBuffer], { type: 'audio/wav' });
         console.log(`[VAD] Stop flush -> utterance ${estimateWavDurationSeconds(blob.size).toFixed(2)}s, ${blob.size} bytes`);
-        onUtterance(blob);
+        onUtterance(blob, false);
+        // Der Flush hat den Satz mitten im Sprechen beendet. Merken, damit ein
+        // nahtlos fortgesetzter Satz beim naechsten Start als Fortsetzung (ohne
+        // neuen Punkt / Großbuchstaben) behandelt wird.
+        stopFlushAtRef.current = Date.now();
+        pendingContinuationRef.current = true;
       }
     }
     speechFramesRef.current = [];

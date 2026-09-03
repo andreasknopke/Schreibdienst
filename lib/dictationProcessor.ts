@@ -28,9 +28,7 @@ import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { DICTATION_PROCESSOR_PROMPT } from '@/prompts/worker/dictation-processor-prompt';
 import { DICTATION_PROCESSOR_CHUNK_PROMPT } from '@/prompts/worker/dictation-processor-chunk-prompt';
 import { getEffectivePrompt } from '@/lib/promptOverrides';
-
-// LM-Studio Max Token Limit (aus Umgebungsvariable oder Standard 10000)
-const LM_STUDIO_MAX_TOKENS = parseInt(process.env.LLM_STUDIO_TOKEN || '10000', 10);
+import { chat, resolveConfig } from '@/lib/llmClient';
 
 /**
  * Parst eine Gradio SSE-Antwort und extrahiert Daten oder Fehler
@@ -411,9 +409,6 @@ async function doublePrecisionMerge(
   const merged = mergeTranscriptionsWithMarkers(result1, result2);
   
   // Always log Double Precision step, even when no differences found
-  const runtimeConfig = await getRuntimeConfigWithRequest(request);
-  const llmProvider = runtimeConfig.llmProvider;
-  
   if (!merged.hasDifferences) {
     const sourceText = merged.mergedTextWithMarkers;
     console.log(
@@ -461,107 +456,27 @@ async function doublePrecisionMerge(
   let modelName: string;
   let modelProvider: string;
   
-  if (llmProvider === 'openai') {
-    const apiKey = process.env.OPENAI_API_KEY;
-    if (!apiKey) throw new Error('OPENAI_API_KEY not configured');
-    
-    modelName = runtimeConfig.openaiModel || 'gpt-4o-mini';
-    modelProvider = 'openai';
-    
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: modelName,
-        messages: [
-          { role: 'system', content: mergePrompt },
-          { role: 'user', content: 'Erstelle den finalen Text.' }
-        ],
-        temperature: 0.1,
-      }),
-    });
-    
-    if (!res.ok) throw new Error(`OpenAI API error: ${res.status}`);
-    const data = await res.json();
-    finalText = data.choices?.[0]?.message?.content?.trim() || result1.text;
-  } else if (llmProvider === 'mistral') {
-    const apiKey = process.env.MISTRAL_API_KEY;
-    if (!apiKey) throw new Error('MISTRAL_API_KEY not configured');
-    
-    modelName = runtimeConfig.mistralModel || 'mistral-large-latest';
-    modelProvider = 'mistral';
-    
-    const res = await fetch('https://api.mistral.ai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: modelName,
-        messages: [
-          { role: 'system', content: mergePrompt },
-          { role: 'user', content: 'Erstelle den finalen Text.' }
-        ],
-        temperature: 0.1,
-      }),
-    });
-    
-    if (!res.ok) throw new Error(`Mistral API error: ${res.status}`);
-    const data = await res.json();
-    finalText = data.choices?.[0]?.message?.content?.trim() || result1.text;
-  } else if (llmProvider === 'lmstudio') {
-    // LM Studio support for merge
-    const lmStudioUrl = process.env.LLM_STUDIO_URL || 'http://localhost:1234';
-    // Use session override if available
-    modelName = runtimeConfig.lmStudioModelOverride || process.env.LLM_STUDIO_MODEL || 'local-model';
-    modelProvider = 'lmstudio';
-    
-    // LM Studio uses fixed max tokens
-    const temperature = 0.1;
-    const maxTokens = LM_STUDIO_MAX_TOKENS;
-    
-    console.log(`[Worker DoublePrecision] Using LM Studio for merge: ${lmStudioUrl}, model: ${modelName}`);
-    
-    try {
-      const res = await fetch(`${lmStudioUrl}/v1/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: modelName,
-          messages: [
-            { role: 'system', content: mergePrompt },
-            { role: 'user', content: 'Erstelle den finalen Text.' }
-          ],
-          temperature,
-          max_tokens: maxTokens,
-        }),
-      });
-      
-      if (!res.ok) {
-        const errorText = await res.text();
-        console.error(`[Worker DoublePrecision] LM Studio API error: ${res.status} - ${errorText.substring(0, 200)}`);
-        throw new Error(`LM Studio API error: ${res.status}`);
-      }
-      
-      const data = await res.json();
-      finalText = data.choices?.[0]?.message?.content?.trim() || result1.text;
-      console.log(`[Worker DoublePrecision] ✓ LM Studio merge complete`);
-    } catch (lmError: any) {
-      console.error(`[Worker DoublePrecision] LM Studio merge failed: ${lmError.message}, falling back to first transcription`);
+  const llmConfig = await resolveConfig(request);
+  modelName = llmConfig.model;
+  modelProvider = llmConfig.provider;
+
+  const mergeMessages = [
+    { role: 'system', content: mergePrompt },
+    { role: 'user', content: 'Erstelle den finalen Text.' },
+  ];
+
+  try {
+    const { content } = await chat(llmConfig, mergeMessages, { temperature: 0.1 });
+    finalText = content || result1.text;
+  } catch (mergeError: any) {
+    // LM Studio: bei Fehlern auf die erste Transkription zurückfallen.
+    // Cloud-Provider (openai/mistral): Fehler wie zuvor weiterreichen.
+    if (llmConfig.provider === 'lmstudio') {
+      console.error(`[Worker DoublePrecision] LM Studio merge failed: ${mergeError.message}, falling back to first transcription`);
       finalText = result1.text;
+    } else {
+      throw mergeError;
     }
-  } else {
-    // Unknown provider - fallback
-    console.warn(`[Worker DoublePrecision] Unknown LLM provider "${llmProvider}", using first transcription`);
-    modelName = 'fallback';
-    modelProvider = 'none';
-    finalText = result1.text;
   }
   
   // Remove any Markdown formatting that the LLM may have added despite instructions
@@ -1711,33 +1626,7 @@ ${promptSuffix}` : ''}`;
 
 // LLM helper
 async function getLLMConfig(request: NextRequest) {
-  const runtimeConfig = await getRuntimeConfigWithRequest(request);
-  const provider = runtimeConfig.llmProvider;
-  
-  if (provider === 'lmstudio') {
-    return {
-      provider: 'lmstudio' as const,
-      baseUrl: process.env.LLM_STUDIO_URL || 'http://localhost:1234',
-      apiKey: 'lm-studio',
-      model: runtimeConfig.lmStudioModelOverride || process.env.LLM_STUDIO_MODEL || 'local-model'
-    };
-  }
-  
-  if (provider === 'mistral') {
-    return {
-      provider: 'mistral' as const,
-      baseUrl: 'https://api.mistral.ai',
-      apiKey: process.env.MISTRAL_API_KEY || '',
-      model: runtimeConfig.mistralModel || process.env.MISTRAL_MODEL || 'mistral-large-latest'
-    };
-  }
-  
-  return {
-    provider: 'openai' as const,
-    baseUrl: 'https://api.openai.com',
-    apiKey: process.env.OPENAI_API_KEY || '',
-    model: runtimeConfig.openaiModel || process.env.OPENAI_MODEL || 'gpt-4o-mini'
-  };
+  return resolveConfig(request);
 }
 
 // Function to clean LLM output from prompt artifacts
@@ -1954,91 +1843,18 @@ function splitTextIntoChunksByCharLimit(text: string, maxChars: number = CLOUD_L
 }
 
 async function callLLM(
-  config: { provider: string; baseUrl: string; apiKey: string; model: string },
+  config: Awaited<ReturnType<typeof resolveConfig>>,
   messages: { role: string; content: string }[],
   options: { jsonMode?: boolean } = {}
 ): Promise<string> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  
-  // Set authorization header based on provider
-  if (config.provider === 'openai' || config.provider === 'mistral') {
-    headers['Authorization'] = `Bearer ${config.apiKey}`;
-  }
-  
-  // LM-Studio uses fixed max tokens, API providers use default
-  const isLMStudio = config.provider === 'lmstudio';
-  
-  const body: any = {
-    model: config.model,
-    messages,
-    temperature: 0.1,
-  };
-  
-  // Only send max_tokens for LM-Studio (local models need explicit limit)
-  // Cloud providers (OpenAI, Mistral) use their model's default maximum - sending max_tokens can cause truncation
-  if (isLMStudio) {
-    body.max_tokens = LM_STUDIO_MAX_TOKENS;
-  }
-  
-  if (options.jsonMode && config.provider === 'openai') {
-    body.response_format = { type: 'json_object' };
-  }
-  
-  const fullUrl = `${config.baseUrl}/v1/chat/completions`;
+  // Timeout: 5 Minuten für sehr lange Texte, 2 Minuten für normale.
   const totalInputChars = messages.reduce((sum, m) => sum + m.content.length, 0);
-  console.log(`[Worker LLM] Calling ${config.provider} at ${fullUrl}, model: ${config.model}, input: ${totalInputChars} chars`);
-  
-  // Add timeout - 5 minutes for very long texts, 2 minutes for normal
   const timeoutMs = totalInputChars > 20000 ? 300000 : 120000;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => {
-    controller.abort();
-    console.error(`[Worker LLM] Request TIMEOUT after ${timeoutMs / 1000}s for ${config.provider}`);
-  }, timeoutMs);
-  
-  try {
-    const startTime = Date.now();
-    const res = await fetch(fullUrl, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    
-    clearTimeout(timeoutId);
-    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-    
-    if (!res.ok) {
-      const errorText = await res.text();
-      console.error(`[Worker LLM] API error (${res.status}) after ${elapsed}s: ${errorText.substring(0, 200)}`);
-      throw new Error(`LLM API error (${res.status}): ${errorText.substring(0, 100)}`);
-    }
-    
-    const data = await res.json();
-    const finishReason = data.choices?.[0]?.finish_reason;
-    const tokens = data.usage ? `in=${data.usage.prompt_tokens}, out=${data.usage.completion_tokens}` : 'unknown';
-    console.log(`[Worker LLM] Response OK in ${elapsed}s, tokens: ${tokens}, finish_reason: ${finishReason}`);
-    if (finishReason === 'length') {
-      console.error(`[Worker LLM] ⚠️ TRUNCATION DETECTED: Model stopped due to max_tokens limit! Output was cut off.`);
-    }
-    const content = data.choices?.[0]?.message?.content;
-    // Ensure content is a string before calling .trim()
-    if (typeof content === 'string') {
-      return content.trim();
-    }
-    // If content is an array (some LLM APIs return this), join it
-    if (Array.isArray(content)) {
-      return content.map(c => typeof c === 'string' ? c : JSON.stringify(c)).join('').trim();
-    }
-    // Fallback: convert to string if possible
-    return content ? String(content).trim() : '';
-  } catch (error: any) {
-    clearTimeout(timeoutId);
-    if (error.name === 'AbortError') {
-      throw new Error(`LLM request timeout after ${timeoutMs / 1000}s (provider: ${config.provider}, input: ${totalInputChars} chars)`);
-    }
-    console.error(`[Worker LLM] Fetch error for ${config.provider} at ${fullUrl}: ${error.message}`);
-    throw error;
-  }
+  const { content } = await chat(
+    config,
+    messages as { role: 'system' | 'user' | 'assistant'; content: string }[],
+    { temperature: 0.1, jsonMode: options.jsonMode, timeoutMs },
+  );
+  return content;
 }
 

@@ -6,57 +6,23 @@ import { calculateChangeScore } from '@/lib/changeScore';
 import { preprocessTranscriptionDetailed, removeMarkdownFormatting } from '@/lib/textFormatting';
 import { ABBREVIATIONS } from '@/formattings/abbreviations';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
-import { addLlmPromptLog, updateLlmPromptLog } from '@/lib/llmPromptLog';
 import { CHUNK_SYSTEM_PROMPT } from '@/prompts/correct/chunk-system-prompt';
 import { SYSTEM_PROMPT } from '@/prompts/correct/system-prompt';
 import { BEFUND_SYSTEM_PROMPT } from '@/prompts/correct/befund-system-prompt';
 import { BEURTEILUNG_SUGGEST_PROMPT } from '@/prompts/correct/beurteilung-suggest-prompt';
 import { getEffectivePrompt } from '@/lib/promptOverrides';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
+import { chat, resolveConfig } from '@/lib/llmClient';
 
 export const runtime = 'nodejs';
 
 type DictionarySet = 'alltag' | 'medical';
 
-// LM-Studio Max Token Limit (aus Umgebungsvariable oder Standard 10000)
-const LM_STUDIO_MAX_TOKENS = parseInt(process.env.LLM_STUDIO_TOKEN || '10000', 10);
-
 // LLM Provider configuration
 type LLMProvider = 'openai' | 'lmstudio' | 'mistral';
 
-async function getLLMConfig(req: NextRequest): Promise<{ provider: LLMProvider; baseUrl: string; apiKey: string; model: string; useApiMode: boolean }> {
-  const runtimeConfig = await getRuntimeConfigWithRequest(req);
-  const provider = runtimeConfig.llmProvider;
-  
-  if (provider === 'lmstudio') {
-    // Use session override if set, otherwise fall back to env
-    const model = runtimeConfig.lmStudioModelOverride || process.env.LLM_STUDIO_MODEL || 'meta-llama-3.1-8b-instruct';
-    return {
-      provider: 'lmstudio',
-      baseUrl: process.env.LLM_STUDIO_URL || 'http://localhost:1234',
-      apiKey: 'lm-studio', // LM Studio doesn't require a real API key
-      model,
-      useApiMode: runtimeConfig.lmStudioUseApiMode || false
-    };
-  }
-  
-  if (provider === 'mistral') {
-    return {
-      provider: 'mistral',
-      baseUrl: 'https://api.mistral.ai',
-      apiKey: process.env.MISTRAL_API_KEY || '',
-      model: runtimeConfig.mistralModel || process.env.MISTRAL_MODEL || 'mistral-large-latest',
-      useApiMode: true
-    };
-  }
-  
-  return {
-    provider: 'openai',
-    baseUrl: 'https://api.openai.com',
-    apiKey: process.env.OPENAI_API_KEY || '',
-    model: runtimeConfig.openaiModel || process.env.OPENAI_MODEL || 'gpt-4o-mini',
-    useApiMode: true
-  };
+async function getLLMConfig(req: NextRequest): Promise<Awaited<ReturnType<typeof resolveConfig>>> {
+  return resolveConfig(req);
 }
 
 // Split text into chunks of sentences for smaller models (LM Studio)
@@ -564,173 +530,20 @@ async function callLLM(
   options: { temperature?: number; maxTokens?: number; jsonMode?: boolean } = {},
   meta?: LlmCallMeta,
 ): Promise<{ content: string; tokens?: { input: number; output: number } }> {
-  // LM-Studio uses 10000 max tokens, API providers use provided value or default
-  const isLMStudio = config.provider === 'lmstudio';
-  const temperature = options.temperature ?? 0.1;
-  const maxTokens = isLMStudio ? LM_STUDIO_MAX_TOKENS : (options.maxTokens ?? 2000);
-  const jsonMode = options.jsonMode ?? false;
-  
-  const fullUrl = `${config.baseUrl}/v1/chat/completions`;
-  
-  console.log(`[LLM] ========== LLM REQUEST START ==========`);
-  console.log(`[LLM] Provider: ${config.provider}`);
-  console.log(`[LLM] Base URL: ${config.baseUrl}`);
-  console.log(`[LLM] Full URL: ${fullUrl}`);
-  console.log(`[LLM] Model: ${config.model}${isLMStudio ? ` (LM-Studio, API-Mode: ${config.useApiMode || false})` : ''}`);
-  console.log(`[LLM] Environment LLM_STUDIO_URL: ${process.env.LLM_STUDIO_URL || '(not set)'}`);
-  console.log(`[LLM] Temperature: ${temperature}, MaxTokens: ${maxTokens}`);
-  
-  // Parse URL to check for hostname/port issues
-  try {
-    const urlObj = new URL(config.baseUrl);
-    console.log(`[LLM] Parsed URL - Protocol: ${urlObj.protocol}, Host: ${urlObj.host}, Hostname: ${urlObj.hostname}, Port: ${urlObj.port || '(default)'}`);
-  } catch (urlError: any) {
-    console.error(`[LLM] URL PARSE ERROR: ${urlError.message}`);
-  }
-  
-  if (config.provider === 'openai' && !config.apiKey) {
-    throw new Error('OPENAI_API_KEY not configured');
-  }
-  
-  if (config.provider === 'mistral' && !config.apiKey) {
-    throw new Error('MISTRAL_API_KEY not configured');
-  }
-  
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  
-  // Add Authorization header for OpenAI and Mistral (LM Studio doesn't need it)
-  if (config.provider === 'openai' || config.provider === 'mistral') {
-    headers['Authorization'] = `Bearer ${config.apiKey}`;
-  }
-  
-  const body: any = {
-    model: config.model,
+  // Hinweis: options.maxTokens wird bewusst NICHT an chat durchgereicht.
+  // Wie zuvor sendet correct max_tokens nur an LM-Studio (LM_STUDIO_MAX_TOKENS);
+  // Cloud-Provider nutzen ihr Modell-Default, um Truncation zu vermeiden.
+  return chat(
+    config,
     messages,
-    temperature,
-  };
-  
-  // Only send max_tokens for LM-Studio (local models need explicit limit)
-  // Cloud providers (OpenAI, Mistral) use their model's default maximum - sending max_tokens can cause truncation
-  if (isLMStudio) {
-    body.max_tokens = maxTokens;
-  }
-  
-  // JSON mode only for OpenAI (LM Studio and Mistral may not support it)
-  if (jsonMode && config.provider === 'openai') {
-    body.response_format = { type: 'json_object' };
-  }
-  
-  console.log(`[LLM] Request Headers: ${JSON.stringify(Object.keys(headers))}`);
-  console.log(`[LLM] Request Body Size: ${JSON.stringify(body).length} bytes`);
-  
-  // Log the exact prompt being sent (truncated for large prompts)
-  console.log(`[LLM] === PROMPT START ===`);
-  for (const msg of messages) {
-    const truncatedContent = msg.content.length > 500 
-      ? msg.content.substring(0, 500) + `... [truncated, total ${msg.content.length} chars]`
-      : msg.content;
-    console.log(`[LLM] [${msg.role.toUpperCase()}]: ${truncatedContent}`);
-  }
-  console.log(`[LLM] === PROMPT END ===`);
-
-  // Prompt-Log erfassen (für Admin-Konsole)
-  const systemPrompt = messages.find((m) => m.role === 'system')?.content || '';
-  const userMessage = messages.find((m) => m.role === 'user')?.content || '';
-  const logId = addLlmPromptLog(
-    meta?.endpoint || 'correct',
-    meta?.username || 'unknown',
-    config.provider,
-    config.model,
-    systemPrompt,
-    userMessage,
+    {
+      temperature: options.temperature,
+      jsonMode: options.jsonMode,
+      timeoutMs: 60000,
+      transform: trimHorizontalWhitespace,
+      meta: { endpoint: meta?.endpoint || 'correct', username: meta?.username },
+    },
   );
-  
-  const startTime = Date.now();
-  
-  try {
-    console.log(`[LLM] Initiating fetch to ${fullUrl}...`);
-    
-    // Add timeout with AbortController for better error diagnosis
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => {
-      controller.abort();
-      console.error(`[LLM] Request TIMEOUT after 60 seconds`);
-    }, 60000); // 60 second timeout
-    
-    const res = await fetch(fullUrl, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    
-    clearTimeout(timeoutId);
-    const elapsed = Date.now() - startTime;
-    
-    console.log(`[LLM] Response received in ${elapsed}ms`);
-    console.log(`[LLM] Response Status: ${res.status} ${res.statusText}`);
-    console.log(`[LLM] Response Headers: content-type=${res.headers.get('content-type')}, content-length=${res.headers.get('content-length')}`);
-    
-    if (!res.ok) {
-      const errorText = await res.text();
-      console.error(`[LLM] ERROR Response Body: ${errorText.substring(0, 1000)}`);
-      console.error(`[LLM] ========== LLM REQUEST FAILED ==========`);
-      throw new Error(`${config.provider} API error (${res.status}): ${errorText}`);
-    }
-    
-    const data = await res.json();
-    const content = trimHorizontalWhitespace(data.choices?.[0]?.message?.content ?? '') || '';
-    const finishReason = data.choices?.[0]?.finish_reason;
-    const tokens = data.usage ? { input: data.usage.prompt_tokens, output: data.usage.completion_tokens } : undefined;
-    
-    console.log(`[LLM] Response OK, content length: ${content.length} chars, finish_reason: ${finishReason}`);
-    if (finishReason === 'length') {
-      console.error(`[LLM] ⚠️ TRUNCATION DETECTED: Model stopped due to max_tokens limit! Output was cut off.`);
-      console.error(`[LLM] Output tokens used: ${tokens?.output || 'unknown'}. Consider increasing token limit or not sending max_tokens.`);
-    }
-    if (tokens) {
-      console.log(`[LLM] Tokens used: input=${tokens.input}, output=${tokens.output}`);
-    }
-    console.log(`[LLM] ========== LLM REQUEST SUCCESS (${elapsed}ms) ==========`);
-    updateLlmPromptLog(logId, content, elapsed, 'success');
-    return { content, tokens };
-  } catch (error: any) {
-    const elapsed = Date.now() - startTime;
-    console.error(`[LLM] ========== LLM REQUEST ERROR ==========`);
-    console.error(`[LLM] Error after ${elapsed}ms`);
-    console.error(`[LLM] Error Type: ${error.name}`);
-    console.error(`[LLM] Error Message: ${error.message}`);
-    console.error(`[LLM] Error Code: ${error.code || '(none)'}`);
-    console.error(`[LLM] Error Cause: ${error.cause ? JSON.stringify(error.cause) : '(none)'}`);
-    
-    // Specific error diagnosis
-    if (error.name === 'AbortError') {
-      console.error(`[LLM] DIAGNOSIS: Request was aborted (timeout or cancelled)`);
-    } else if (error.code === 'ECONNREFUSED') {
-      console.error(`[LLM] DIAGNOSIS: Connection refused - LM Studio may not be running or port is wrong`);
-    } else if (error.code === 'ENOTFOUND') {
-      console.error(`[LLM] DIAGNOSIS: DNS lookup failed - hostname could not be resolved`);
-    } else if (error.code === 'ETIMEDOUT' || error.code === 'ENETUNREACH') {
-      console.error(`[LLM] DIAGNOSIS: Network timeout/unreachable - firewall or routing issue`);
-    } else if (error.code === 'ECONNRESET') {
-      console.error(`[LLM] DIAGNOSIS: Connection reset by peer`);
-    } else if (error.message?.includes('IPv6')) {
-      console.error(`[LLM] DIAGNOSIS: IPv6 related issue - try using IPv4 address or hostname`);
-    } else if (error.message?.includes('certificate') || error.message?.includes('SSL') || error.message?.includes('TLS')) {
-      console.error(`[LLM] DIAGNOSIS: SSL/TLS certificate issue`);
-    }
-    
-    // Log full error stack
-    if (error.stack) {
-      console.error(`[LLM] Stack: ${error.stack}`);
-    }
-    
-    console.error(`[LLM] ========== END ERROR ==========`);
-    updateLlmPromptLog(logId, '', elapsed, 'error', error.message);
-    throw error;
-  }
 }
 
 // Prompt definitions moved to prompts/correct/system-prompt.ts

@@ -36,7 +36,8 @@ import { useVadChunking } from '@/lib/useVadChunking';
 import { checkInjectorAvailability, injectToActiveWindow, registerGlobalHotkeys, reportInjectorRecordingState, configureTargetWindow, setFrontendMode } from '@/lib/injectClient';
 import { replaceAllInText } from '@/lib/replaceText';
 import { useMicrophone } from '@/lib/MicrophoneContext';
-import { normalizeRichTextRanges, remapRichTextRanges, buildRichTextHtml, type RichTextFormatRange } from '@/lib/richTextFormatting';
+import { normalizeRichTextRanges, remapRichTextRanges, remapRichTextRangesFast, buildRichTextHtml, type RichTextFormatRange } from '@/lib/richTextFormatting';
+import { getDefaultSelection, insertTextAtSelection, isInsertionSelectionStale, type CaretSelection } from '@/lib/textInsertion';
 import {
   initializeBlocksFromText,
   createBausteinBlock,
@@ -104,84 +105,6 @@ function printRichText(text: string, html: string, title: string): void {
   printWindow.print();
 }
 
-/**
- * Performante Alternative zu `remapRichTextRanges` für einzelne,
- * zusammenhängende Edit-Vorgänge (Tippen, Backspace/Delete, Einfügen,
- * Ersetzen, Rückgängig).
- *
- * Die diff-basierte Variante führt pro Aufruf `diffChars` über das GESAMTE
- * Dokument aus (mit Array-Allokationen) – dadurch wird die Texteingabe
- * spürbar langsamer, je mehr Text bereits im Feld steht. Diese Variante
- * ermittelt den Edit-Bereich stattdessen über das gemeinsame Präfix/Suffix
- * der beiden Texte (einfacher charCodeAt-Vergleich ohne Allokationen) und
- * ist für Single-Region-Edits exakt äquivalent zur diff-basierten Zuordnung
- * (inkl. der Randfall-Semantik am Einfügepunkt).
- */
-function remapRichTextRangesLocal(
-  previousText: string,
-  nextText: string,
-  ranges: RichTextFormatRange[],
-): RichTextFormatRange[] {
-  if (ranges.length === 0 || previousText === nextText) {
-    return ranges;
-  }
-
-  const prevLength = previousText.length;
-  const nextLength = nextText.length;
-
-  // Gemeinsames Präfix (Anfang bis zur ersten Abweichung)
-  let prefix = 0;
-  const maxPrefix = Math.min(prevLength, nextLength);
-  while (prefix < maxPrefix && previousText.charCodeAt(prefix) === nextText.charCodeAt(prefix)) {
-    prefix += 1;
-  }
-
-  // Gemeinsames Suffix (vom Ende rückwärts), ohne Überlappung mit dem Präfix
-  let suffix = 0;
-  const maxSuffix = Math.min(prevLength, nextLength) - prefix;
-  while (
-    suffix < maxSuffix
-    && previousText.charCodeAt(prevLength - 1 - suffix) === nextText.charCodeAt(nextLength - 1 - suffix)
-  ) {
-    suffix += 1;
-  }
-
-  const replacedLength = prevLength - prefix - suffix;
-  const insertedLength = nextLength - prefix - suffix;
-  const delta = insertedLength - replacedLength;
-  const editEnd = prefix + replacedLength;
-
-  const remapped = ranges.map((range) => {
-    const remapOffset = (pos: number): number => {
-      if (pos < prefix) {
-        // Vor dem Edit-Bereich: unverändert
-        return pos;
-      }
-      if (pos <= editEnd) {
-        // Im ersetzten Bereich (bzw. am Rand): auf den Einfügepunkt kollabieren.
-        // Sonderfall: reine Einfügung am Dokumentanfang – dort liegt der
-        // Einfügepunkt im diff NACH dem eingefügten Text.
-        if (prefix === 0 && replacedLength === 0) {
-          return insertedLength;
-        }
-        return prefix;
-      }
-      // Nach dem Edit-Bereich: um die Längendifferenz verschieben
-      return pos + delta;
-    };
-
-    const start = remapOffset(range.start);
-    const end = remapOffset(range.end);
-    return {
-      ...range,
-      start: Math.min(start, end),
-      end: Math.max(start, end),
-    };
-  });
-
-  return normalizeRichTextRanges(remapped, nextLength);
-}
-
 // Intervall für kontinuierliche Transkription (in ms)
 // 2 Sekunden für schnelle Rückmeldung
 const TRANSCRIPTION_INTERVAL = 2000;
@@ -222,12 +145,6 @@ interface ManualWordChange {
   newWord: string;
 }
 
-interface CaretSelection {
-  start: number;
-  end: number;
-  direction: 'forward' | 'backward' | 'none';
-}
-
 type RichTextFormatKey = 'bold' | 'italic' | 'underline';
 
 type RichTextState = Record<TextStateKey, RichTextFormatRange[]>;
@@ -249,13 +166,6 @@ interface CaretOverlayPosition {
   left: number;
   height: number;
   visible: boolean;
-}
-
-interface TextInsertionResult {
-  text: string;
-  selection: CaretSelection;
-  insertedStart: number;
-  insertedEnd: number;
 }
 
 type VoiceFormattingState = Record<RichTextFormatKey, boolean>;
@@ -426,14 +336,6 @@ function createTextHistorySnapshot(
   };
 }
 
-function getDefaultSelection(text: string): CaretSelection {
-  return {
-    start: text.length,
-    end: text.length,
-    direction: 'none',
-  };
-}
-
 function normalizeChunkLeadingWhitespace(text: string): string {
   return text.replace(/^[^\S\n]+/, '');
 }
@@ -559,65 +461,6 @@ function formatKeyboardConsoleDetails(event: KeyboardEvent): string {
 }
 
 const LIVE_INJECT_DUPLICATE_WINDOW_MS = 3000;
-
-function insertTextAtSelection(existing: string, incomingText: string, selection?: CaretSelection | null): TextInsertionResult {
-  // Führende horizontale Leerzeichen entfernen, aber Zeilenumbrüche bewahren
-  const normalizedIncomingText = incomingText.replace(/^[^\S\n]+/, '');
-  const baseSelection = selection ?? getDefaultSelection(existing);
-  const start = Math.max(0, Math.min(baseSelection.start, existing.length));
-  const end = Math.max(start, Math.min(baseSelection.end, existing.length));
-
-  if (!normalizedIncomingText) {
-    return {
-      text: existing,
-      selection: baseSelection,
-      insertedStart: start,
-      insertedEnd: end,
-    };
-  }
-
-  const before = existing.slice(0, start);
-  const after = existing.slice(end);
-  const needsPrefixSeparator = before.length > 0
-    && !before.endsWith('\n')
-    && !before.endsWith(' ')
-    && !normalizedIncomingText.startsWith('\n');
-  const prefix = needsPrefixSeparator ? ' ' : '';
-  const inserted = `${before}${prefix}${normalizedIncomingText}`;
-  const insertedStart = before.length + prefix.length;
-  const insertedEnd = insertedStart + normalizedIncomingText.length;
-  const caretIndex = inserted.length;
-
-  if (!after) {
-    return {
-      text: inserted,
-      selection: {
-        start: caretIndex,
-        end: caretIndex,
-        direction: 'none',
-      },
-      insertedStart,
-      insertedEnd,
-    };
-  }
-
-  const needsSuffixSeparator = !inserted.endsWith('\n')
-    && !inserted.endsWith(' ')
-    && !after.startsWith('\n')
-    && !after.startsWith(' ')
-    && !/^[,.;:!?)]/.test(after);
-
-  return {
-    text: `${inserted}${needsSuffixSeparator ? ' ' : ''}${after}`,
-    selection: {
-      start: caretIndex,
-      end: caretIndex,
-      direction: 'none',
-    },
-    insertedStart,
-    insertedEnd,
-  };
-}
 
 function cloneVoiceFormattingState(state: VoiceFormattingState): VoiceFormattingState {
   return {
@@ -1691,7 +1534,7 @@ export default function HomePage() {
     // Korrektur), wird Diktat-Text ans Feldende angehängt statt an der veralteten
     // Position eingefügt – sonst landet neuer Text mitten im Dokument.
     const storedTextLength = selectionTextLengthRef.current[field];
-    if (storedTextLength !== undefined && storedTextLength !== existing.length) {
+    if (isInsertionSelectionStale(storedTextLength, existing)) {
       appendAdminConsoleEntry(
         'selection',
         `Cursor ${field}: Einfügepunkt veraltet (Text ${storedTextLength} → ${existing.length})`,
@@ -3243,7 +3086,7 @@ export default function HomePage() {
         };
       }
 
-      let nextRanges = remapRichTextRangesLocal(previousText, value, current[stateKey]);
+      let nextRanges = remapRichTextRangesFast(previousText, value, current[stateKey]);
       if (insertedEnd > insertedStart) {
         (Object.keys(toggleState) as RichTextFormatKey[]).forEach((key) => {
           if (!toggleState[key]) return;

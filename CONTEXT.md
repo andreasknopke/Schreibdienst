@@ -39,6 +39,29 @@ Alle vier ehemaligen Duplikate (correct, dictationProcessor, contradiction-check
 Double-Precision-Merge) rufen jetzt `chat`/`resolveConfig` auf. Tests:
 [`__tests__/llmClient.test.ts`](__tests__/llmClient.test.ts) (`npm test`, Jest via `next/jest`).
 
+## Text-Einfügung & Cursor (Nahtstelle)
+
+Die Cursor-/Einfüge-Logik lag verteilt über `page.tsx`, den Rich-Text-Editor und
+`richTextFormatting.ts`. Sie ist jetzt in zwei tiefen Modulen gebündelt:
+
+- [`lib/textInsertion.ts`](lib/textInsertion.ts):
+  - `insertTextAtSelection(existing, incoming, selection?)` — fügt Text an einer Position ein
+    und liefert `{ text, selection, insertedStart, insertedEnd }` (reine Funktion, keine React-Abhängigkeit).
+  - `isInsertionSelectionStale(storedLength, currentText)` — die Invariante „gespeicherte
+    Einfügeposition gehört nur dann zum Text, wenn sich die Länge nicht geändert hat"
+    (Stale-Check), vorher vom Caller selbst geprüft.
+- [`lib/richTextFormatting.ts`](lib/richTextFormatting.ts):
+  - `remapRichTextRangesFast(...)` — performante Präfix/Suffix-Variante neben der
+    diff-basierten `remapRichTextRanges`; beide sind Adapter auf dieselbe Invariante
+    (vor Edit unverändert, ersetzter Bereich kollabiert, dahinter verschiebt sich).
+- [`lib/domTextOffsets.ts`](lib/domTextOffsets.ts):
+  - `getLogicalNodeLength`, `getNodeOffset`, `findTextPosition` — die DOM-Offset-Invariante
+    (logische Textoffsets ↔ DOM-(node, offset), `<br>` = Länge 1), vorher dupliziert in
+    Editor und `richTextFormatting`.
+
+Tests: `__tests__/textInsertion.test.ts`, `__tests__/remapRichTextRanges.test.ts`,
+`__tests__/domTextOffsets.test.ts` (letztere mit jsdom-Testumgebung).
+
 ## Hinweise
 
 - API-Keys kommen ausschließlich aus Umgebungsvariablen (`OPENAI_API_KEY`,

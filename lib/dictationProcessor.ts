@@ -29,6 +29,12 @@ import { DICTATION_PROCESSOR_PROMPT } from '@/prompts/worker/dictation-processor
 import { DICTATION_PROCESSOR_CHUNK_PROMPT } from '@/prompts/worker/dictation-processor-chunk-prompt';
 import { getEffectivePrompt } from '@/lib/promptOverrides';
 import { chat, resolveConfig } from '@/lib/llmClient';
+import {
+  correctInChunks,
+  splitTextIntoChunks,
+  splitTextIntoChunksByCharLimit,
+  CLOUD_LLM_MAX_CHARS,
+} from '@/lib/textStructure';
 
 /**
  * Parst eine Gradio SSE-Antwort und extrahiert Daten oder Fehler
@@ -1505,31 +1511,21 @@ ${promptSuffix}` : ''}`;
     if (chunks.length > 1) {
       console.log(`[Worker] LM Studio: Processing ${chunks.length} chunks of max ${LM_STUDIO_MAX_SENTENCES} sentences`);
       
-      const correctedChunks: string[] = [];
-      
-      for (let i = 0; i < chunks.length; i++) {
-        const chunk = chunks[i];
-        console.log(`[Worker] Chunk ${i + 1}/${chunks.length}: ${chunk.length} chars`);
-        
-        const chunkResult = await callLLM(llmConfig, [
-          { role: 'system', content: chunkSystemPrompt },
-          { role: 'user', content: `<<<DIKTAT_START>>>${chunk}<<<DIKTAT_ENDE>>>` }
-        ]);
-        
-        // Use robust cleanup function
-        let cleanedChunk = cleanLLMOutput(chunkResult);
-        
-        // If cleanup resulted in empty string, use original chunk
-        if (!cleanedChunk.trim()) {
-          console.log(`[Worker] Chunk ${i + 1}: Warning - Empty result, using original`);
-          cleanedChunk = chunk;
-        }
-        
-        correctedChunks.push(cleanedChunk);
-      }
-      
-      // Join chunks - preserve paragraph breaks, normalize other whitespace
-      result = joinCorrectedChunks(correctedChunks);
+      result = await correctInChunks(text, {
+        maxSentences: LM_STUDIO_MAX_SENTENCES,
+        dedupeAdjacentSentences: true,
+        correctChunk: async (chunk) => {
+          const chunkResult = await callLLM(llmConfig, [
+            { role: 'system', content: chunkSystemPrompt },
+            { role: 'user', content: `<<<DIKTAT_START>>>${chunk}<<<DIKTAT_ENDE>>>` }
+          ]);
+          const cleanedChunk = cleanLLMOutput(chunkResult);
+          if (!cleanedChunk.trim()) {
+            return null;
+          }
+          return cleanedChunk;
+        },
+      });
     } else {
       // Single chunk
       result = await callLLM(llmConfig, [
@@ -1545,31 +1541,21 @@ ${promptSuffix}` : ''}`;
       const chunks = splitTextIntoChunksByCharLimit(text, CLOUD_LLM_MAX_CHARS);
       console.log(`[Worker] Cloud LLM (${llmConfig.provider}): Text too long (${text.length} chars), splitting into ${chunks.length} chunks of max ${CLOUD_LLM_MAX_CHARS} chars`);
       
-      const correctedChunks: string[] = [];
-      
-      for (let i = 0; i < chunks.length; i++) {
-        const chunk = chunks[i];
-        console.log(`[Worker] Cloud chunk ${i + 1}/${chunks.length}: ${chunk.length} chars`);
-        
-        const chunkResult = await callLLM(llmConfig, [
-          { role: 'system', content: chunkSystemPrompt },
-          { role: 'user', content: `<<<DIKTAT_START>>>${chunk}<<<DIKTAT_ENDE>>>` }
-        ]);
-        
-        // Use robust cleanup function
-        let cleanedChunk = cleanLLMOutput(chunkResult);
-        
-        // If cleanup resulted in empty string, use original chunk
-        if (!cleanedChunk.trim()) {
-          console.log(`[Worker] Cloud chunk ${i + 1}: Warning - Empty result, using original`);
-          cleanedChunk = chunk;
-        }
-        
-        correctedChunks.push(cleanedChunk);
-      }
-      
-      // Join chunks - preserve paragraph breaks, normalize other whitespace
-      result = joinCorrectedChunks(correctedChunks);
+      result = await correctInChunks(text, {
+        maxChars: CLOUD_LLM_MAX_CHARS,
+        dedupeAdjacentSentences: true,
+        correctChunk: async (chunk) => {
+          const chunkResult = await callLLM(llmConfig, [
+            { role: 'system', content: chunkSystemPrompt },
+            { role: 'user', content: `<<<DIKTAT_START>>>${chunk}<<<DIKTAT_ENDE>>>` }
+          ]);
+          const cleanedChunk = cleanLLMOutput(chunkResult);
+          if (!cleanedChunk.trim()) {
+            return null;
+          }
+          return cleanedChunk;
+        },
+      });
     } else {
       // Text fits in a single request
       result = await callLLM(llmConfig, [
@@ -1691,156 +1677,6 @@ function cleanLLMOutput(text: string): string {
 
 // Split text into chunks of sentences for smaller models (LM Studio)
 const LM_STUDIO_MAX_SENTENCES = 25;
-
-// Max characters per chunk for cloud LLMs (Mistral, OpenAI) to avoid timeouts
-const CLOUD_LLM_MAX_CHARS = 40000;
-
-function splitTextIntoSentenceUnits(text: string): string[] {
-  const sentenceRegex = /([^.!?]*[.!?]+[\s"')\]]*)/g;
-  const sentences: string[] = [];
-  let match;
-  let lastIndex = 0;
-
-  while ((match = sentenceRegex.exec(text)) !== null) {
-    sentences.push(match[1]);
-    lastIndex = sentenceRegex.lastIndex;
-  }
-
-  if (lastIndex < text.length) {
-    const remaining = text.slice(lastIndex).trim();
-    if (remaining) {
-      sentences.push(remaining);
-    }
-  }
-
-  return sentences;
-}
-
-function normalizeSentenceForDedup(sentence: string): string {
-  return sentence
-    .replace(/\s+/g, ' ')
-    .replace(/[.!?]+$/g, '')
-    .trim()
-    .toLowerCase();
-}
-
-function removeAdjacentDuplicateSentences(text: string): string {
-  const sentences = splitTextIntoSentenceUnits(text);
-  if (sentences.length < 2) {
-    return text;
-  }
-
-  const deduped: string[] = [];
-  let previousNormalized = '';
-
-  for (const sentence of sentences) {
-    const normalized = normalizeSentenceForDedup(sentence);
-    if (!normalized) {
-      deduped.push(sentence);
-      previousNormalized = '';
-      continue;
-    }
-
-    if (normalized === previousNormalized) {
-      console.log(`[Worker] Removed duplicate sentence at chunk boundary: ${normalized.slice(0, 80)}`);
-      continue;
-    }
-
-    deduped.push(sentence);
-    previousNormalized = normalized;
-  }
-
-  return deduped.join('').trim();
-}
-
-function joinCorrectedChunks(chunks: string[]): string {
-  const joined = chunks
-    .join('\n\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .replace(/[^\S\n]+/g, ' ')
-    .trim();
-
-  return removeAdjacentDuplicateSentences(joined);
-}
-
-function splitTextIntoChunks(text: string, maxSentences: number = LM_STUDIO_MAX_SENTENCES): string[] {
-  if (!text || text.trim().length === 0) return [''];
-  
-  const sentences = splitTextIntoSentenceUnits(text);
-  
-  // If no sentences were found, return the original text as one chunk
-  if (sentences.length === 0) {
-    return [text];
-  }
-  
-  // Group sentences into chunks
-  const chunks: string[] = [];
-  for (let i = 0; i < sentences.length; i += maxSentences) {
-    const chunk = sentences.slice(i, i + maxSentences).join('');
-    if (chunk.trim()) {
-      chunks.push(chunk.trim());
-    }
-  }
-  
-  return chunks.length > 0 ? chunks : [text];
-}
-
-// Split text into chunks by character limit, breaking at sentence boundaries
-function splitTextIntoChunksByCharLimit(text: string, maxChars: number = CLOUD_LLM_MAX_CHARS): string[] {
-  if (!text || text.trim().length === 0) return [''];
-  if (text.length <= maxChars) return [text];
-
-  const sentences = splitTextIntoSentenceUnits(text);
-
-  // If no sentences were found, do a hard split at maxChars on whitespace
-  if (sentences.length === 0) {
-    const chunks: string[] = [];
-    let pos = 0;
-    while (pos < text.length) {
-      if (pos + maxChars >= text.length) {
-        chunks.push(text.slice(pos).trim());
-        break;
-      }
-      // Find last whitespace within maxChars
-      let splitAt = text.lastIndexOf(' ', pos + maxChars);
-      if (splitAt <= pos) splitAt = pos + maxChars;
-      chunks.push(text.slice(pos, splitAt).trim());
-      pos = splitAt;
-    }
-    return chunks.filter(c => c.length > 0);
-  }
-
-  // Group sentences into chunks respecting character limit
-  const chunks: string[] = [];
-  let currentChunk = '';
-
-  for (const sentence of sentences) {
-    // If a single sentence is longer than maxChars, add it as its own chunk
-    if (sentence.length > maxChars) {
-      if (currentChunk.trim()) {
-        chunks.push(currentChunk.trim());
-        currentChunk = '';
-      }
-      chunks.push(sentence.trim());
-      continue;
-    }
-
-    // If adding this sentence would exceed the limit, start a new chunk
-    if (currentChunk.length + sentence.length > maxChars && currentChunk.trim()) {
-      chunks.push(currentChunk.trim());
-      currentChunk = '';
-    }
-
-    currentChunk += sentence;
-  }
-
-  // Don't forget the last chunk
-  if (currentChunk.trim()) {
-    chunks.push(currentChunk.trim());
-  }
-
-  return chunks.length > 0 ? chunks : [text];
-}
 
 async function callLLM(
   config: Awaited<ReturnType<typeof resolveConfig>>,

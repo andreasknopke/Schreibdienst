@@ -23,6 +23,7 @@ import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { mergeTranscriptionsWithMarkers, createMergePrompt, stripNovelWordsFromMergeOutput, restoreMissingMedicalCodes, TranscriptionResult, MergeContext } from '@/lib/doublePrecision';
 import { RECORRECT_BASE_PROMPT } from '@/prompts/offline/recorrect-system-prompt';
 import { getEffectivePrompt } from '@/lib/promptOverrides';
+import { correctInChunks, splitTextIntoChunksByCharLimit, CLOUD_LLM_MAX_CHARS } from '@/lib/textStructure';
 
 export const runtime = 'nodejs';
 export const maxDuration = 120; // 2 minutes max
@@ -33,76 +34,6 @@ interface CorrectionLogMetadata {
 
 // LM-Studio Max Token Limit (aus Umgebungsvariable oder Standard 10000)
 const LM_STUDIO_MAX_TOKENS = parseInt(process.env.LLM_STUDIO_TOKEN || '10000', 10);
-
-// Max characters per chunk for cloud LLMs (Mistral, OpenAI) to avoid timeouts
-const CLOUD_LLM_MAX_CHARS = 40000;
-
-// Split text into chunks by character limit, breaking at sentence boundaries
-function splitTextIntoChunksByCharLimit(text: string, maxChars: number = CLOUD_LLM_MAX_CHARS): string[] {
-  if (!text || text.trim().length === 0) return [''];
-  if (text.length <= maxChars) return [text];
-
-  const sentences: string[] = [];
-  let currentSentence = '';
-  let i = 0;
-
-  while (i < text.length) {
-    const char = text[i];
-    currentSentence += char;
-
-    if (char === '.' || char === '!' || char === '?') {
-      const nextChar = text[i + 1] || '';
-      const prevChars = currentSentence.slice(-4, -1);
-      const isDate = /\d$/.test(prevChars) || /^\d/.test(nextChar);
-      const isAbbreviation = /\b(Dr|Mr|Fr|Hr|Prof|bzw|z\.B|u\.a|d\.h|etc|ca|vs|Nr|Tel|Str|inkl|ggf|evtl|usw)\.$/.test(currentSentence);
-
-      if (!isDate && !isAbbreviation) {
-        while (i + 1 < text.length && /[\s"')\]]/.test(text[i + 1])) {
-          i++;
-          currentSentence += text[i];
-        }
-        if (currentSentence.trim()) {
-          sentences.push(currentSentence);
-        }
-        currentSentence = '';
-      }
-    }
-    i++;
-  }
-
-  if (currentSentence.trim()) {
-    sentences.push(currentSentence);
-  }
-
-  if (sentences.length === 0) return [text];
-
-  const chunks: string[] = [];
-  let currentChunk = '';
-
-  for (const sentence of sentences) {
-    if (sentence.length > maxChars) {
-      if (currentChunk.trim()) {
-        chunks.push(currentChunk.trim());
-        currentChunk = '';
-      }
-      chunks.push(sentence.trim());
-      continue;
-    }
-
-    if (currentChunk.length + sentence.length > maxChars && currentChunk.trim()) {
-      chunks.push(currentChunk.trim());
-      currentChunk = '';
-    }
-
-    currentChunk += sentence;
-  }
-
-  if (currentChunk.trim()) {
-    chunks.push(currentChunk.trim());
-  }
-
-  return chunks.length > 0 ? chunks : [text];
-}
 
 /**
  * Parse Double Precision log to extract both transcriptions
@@ -529,20 +460,10 @@ ${promptAddition}` : ''}`;
       const chunks = splitTextIntoChunksByCharLimit(text, CLOUD_LLM_MAX_CHARS);
       console.log(`[ReCorrect] Cloud LLM (${llmConfig.provider}): Text too long (${text.length} chars), splitting into ${chunks.length} chunks of max ${CLOUD_LLM_MAX_CHARS} chars`);
       
-      const correctedChunks: string[] = [];
-      
-      for (let i = 0; i < chunks.length; i++) {
-        const chunk = chunks[i];
-        console.log(`[ReCorrect] Cloud chunk ${i + 1}/${chunks.length}: ${chunk.length} chars`);
-        const result = await callCloudLLM(systemPrompt, chunk);
-        correctedChunks.push(result);
-      }
-      
-      correctedText = correctedChunks
-        .join('\n\n')
-        .replace(/\n{3,}/g, '\n\n')
-        .replace(/[^\S\n]+/g, ' ')
-        .trim();
+      correctedText = await correctInChunks(text, {
+        maxChars: CLOUD_LLM_MAX_CHARS,
+        correctChunk: async (chunk) => await callCloudLLM(systemPrompt, chunk),
+      });
     } else {
       correctedText = await callCloudLLM(systemPrompt, text);
     }

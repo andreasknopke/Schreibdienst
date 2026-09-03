@@ -62,6 +62,30 @@ Die Cursor-/Einfüge-Logik lag verteilt über `page.tsx`, den Rich-Text-Editor u
 Tests: `__tests__/textInsertion.test.ts`, `__tests__/remapRichTextRanges.test.ts`,
 `__tests__/domTextOffsets.test.ts` (letztere mit jsdom-Testumgebung).
 
+## Chunking & Absatz-Erhaltung (Nahtstelle)
+
+Das Chunking (langer Text → LLM-taugliche Chunks → korrigiert → mit erhaltener
+Absatzstruktur wieder zusammenfügen) lag dreimal kopiert und divergent in
+`correct`-Route, `dictationProcessor` und `recorrect`-Route (u. a. fehlte die
+Absatz-Rekonstruktion in zweien, `recorrect` zerstörte `\n\n` per `.trim()`).
+Es ist jetzt in einem tiefen Modul gebündelt:
+
+- [`lib/textStructure.ts`](lib/textStructure.ts):
+  - `correctInChunks(text, { maxSentences?, maxChars?, correctChunk, dedupeAdjacentSentences? })`
+    — der einzige Aufruf. Der LLM-Schritt wird als Callback `correctChunk: (chunk) => Promise<string | null>`
+    injiziert; bei `null` **oder** Wurf ersetzt das Modul den Chunk durch dessen Original-Ausschnitt
+    („ein Chunk fällt aus, Rest wird trotzdem korrigiert"). Strategie aus Parametern abgeleitet:
+    `maxSentences` → satz-basiert (kleine Modelle), `maxChars` → Zeichen-Limit (Cloud).
+  - Interne Seams: kanonischer Satz-Splitter (Char-Scan mit Datum-/Abkürzungs-Guards),
+    `restoreLineBreaks` (Absatz-Rekonstruktion pro Chunk), `joinCorrectedChunks`
+    (fugen-getreues Zusammenfügen), `trimHorizontalWhitespace` (erhält `\n`),
+    `removeAdjacentDuplicateSentences` (Chunk-Grenz-Duplikate, via `dedupeAdjacentSentences`).
+  - Die `maxSentences`-Divergenz bleibt als Caller-Parameter erhalten: `correct` = 8,
+    `dictationProcessor` = 25.
+
+Tests: `__tests__/textStructure.test.ts` (table-driven mit Fake-`correctChunk`:
+`\n\n`-Positionen bleiben über Chunk-Fugen erhalten; Fehlerpfad `null`/Wurf → Original-Chunk).
+
 ## Hinweise
 
 - API-Keys kommen ausschließlich aus Umgebungsvariablen (`OPENAI_API_KEY`,

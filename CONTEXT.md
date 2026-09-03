@@ -39,6 +39,53 @@ Alle vier ehemaligen Duplikate (correct, dictationProcessor, contradiction-check
 Double-Precision-Merge) rufen jetzt `chat`/`resolveConfig` auf. Tests:
 [`__tests__/llmClient.test.ts`](__tests__/llmClient.test.ts) (`npm test`, Jest via `next/jest`).
 
+## Text-Einfügung & Cursor (Nahtstelle)
+
+Die Cursor-/Einfüge-Logik lag verteilt über `page.tsx`, den Rich-Text-Editor und
+`richTextFormatting.ts`. Sie ist jetzt in zwei tiefen Modulen gebündelt:
+
+- [`lib/textInsertion.ts`](lib/textInsertion.ts):
+  - `insertTextAtSelection(existing, incoming, selection?)` — fügt Text an einer Position ein
+    und liefert `{ text, selection, insertedStart, insertedEnd }` (reine Funktion, keine React-Abhängigkeit).
+  - `isInsertionSelectionStale(storedLength, currentText)` — die Invariante „gespeicherte
+    Einfügeposition gehört nur dann zum Text, wenn sich die Länge nicht geändert hat"
+    (Stale-Check), vorher vom Caller selbst geprüft.
+- [`lib/richTextFormatting.ts`](lib/richTextFormatting.ts):
+  - `remapRichTextRangesFast(...)` — performante Präfix/Suffix-Variante neben der
+    diff-basierten `remapRichTextRanges`; beide sind Adapter auf dieselbe Invariante
+    (vor Edit unverändert, ersetzter Bereich kollabiert, dahinter verschiebt sich).
+- [`lib/domTextOffsets.ts`](lib/domTextOffsets.ts):
+  - `getLogicalNodeLength`, `getNodeOffset`, `findTextPosition` — die DOM-Offset-Invariante
+    (logische Textoffsets ↔ DOM-(node, offset), `<br>` = Länge 1), vorher dupliziert in
+    Editor und `richTextFormatting`.
+
+Tests: `__tests__/textInsertion.test.ts`, `__tests__/remapRichTextRanges.test.ts`,
+`__tests__/domTextOffsets.test.ts` (letztere mit jsdom-Testumgebung).
+
+## Chunking & Absatz-Erhaltung (Nahtstelle)
+
+Das Chunking (langer Text → LLM-taugliche Chunks → korrigiert → mit erhaltener
+Absatzstruktur wieder zusammenfügen) lag dreimal kopiert und divergent in
+`correct`-Route, `dictationProcessor` und `recorrect`-Route (u. a. fehlte die
+Absatz-Rekonstruktion in zweien, `recorrect` zerstörte `\n\n` per `.trim()`).
+Es ist jetzt in einem tiefen Modul gebündelt:
+
+- [`lib/textStructure.ts`](lib/textStructure.ts):
+  - `correctInChunks(text, { maxSentences?, maxChars?, correctChunk, dedupeAdjacentSentences? })`
+    — der einzige Aufruf. Der LLM-Schritt wird als Callback `correctChunk: (chunk) => Promise<string | null>`
+    injiziert; bei `null` **oder** Wurf ersetzt das Modul den Chunk durch dessen Original-Ausschnitt
+    („ein Chunk fällt aus, Rest wird trotzdem korrigiert"). Strategie aus Parametern abgeleitet:
+    `maxSentences` → satz-basiert (kleine Modelle), `maxChars` → Zeichen-Limit (Cloud).
+  - Interne Seams: kanonischer Satz-Splitter (Char-Scan mit Datum-/Abkürzungs-Guards),
+    `restoreLineBreaks` (Absatz-Rekonstruktion pro Chunk), `joinCorrectedChunks`
+    (fugen-getreues Zusammenfügen), `trimHorizontalWhitespace` (erhält `\n`),
+    `removeAdjacentDuplicateSentences` (Chunk-Grenz-Duplikate, via `dedupeAdjacentSentences`).
+  - Die `maxSentences`-Divergenz bleibt als Caller-Parameter erhalten: `correct` = 8,
+    `dictationProcessor` = 25.
+
+Tests: `__tests__/textStructure.test.ts` (table-driven mit Fake-`correctChunk`:
+`\n\n`-Positionen bleiben über Chunk-Fugen erhalten; Fehlerpfad `null`/Wurf → Original-Chunk).
+
 ## Hinweise
 
 - API-Keys kommen ausschließlich aus Umgebungsvariablen (`OPENAI_API_KEY`,

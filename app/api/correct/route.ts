@@ -13,6 +13,14 @@ import { BEURTEILUNG_SUGGEST_PROMPT } from '@/prompts/correct/beurteilung-sugges
 import { getEffectivePrompt } from '@/lib/promptOverrides';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
 import { chat, resolveConfig } from '@/lib/llmClient';
+import {
+  correctInChunks,
+  restoreLineBreaks,
+  trimHorizontalWhitespace,
+  splitTextIntoChunks,
+  splitTextIntoChunksByCharLimit,
+  CLOUD_LLM_MAX_CHARS,
+} from '@/lib/textStructure';
 
 export const runtime = 'nodejs';
 
@@ -25,149 +33,8 @@ async function getLLMConfig(req: NextRequest): Promise<Awaited<ReturnType<typeof
   return resolveConfig(req);
 }
 
-// Split text into chunks of sentences for smaller models (LM Studio)
-// Returns array of text chunks, each containing up to maxSentences sentences
-function splitTextIntoChunks(text: string, maxSentences: number = 5): string[] {
-  if (!text || text.trim().length === 0) return [''];
-  
-  // Better sentence splitting that doesn't break on dates like "18.09.2025"
-  // or abbreviations like "Dr." or "z.B."
-  const sentences: string[] = [];
-  let currentSentence = '';
-  let i = 0;
-  
-  while (i < text.length) {
-    const char = text[i];
-    currentSentence += char;
-    
-    // Check if this might be end of sentence
-    if (char === '.' || char === '!' || char === '?') {
-      // Look ahead to see if this is actually end of sentence
-      const nextChar = text[i + 1] || '';
-      const prevChars = currentSentence.slice(-4, -1); // 3 chars before the punctuation
-      
-      // NOT end of sentence if:
-      // 1. Followed by a digit (date like "18.09" or "18.09.2025")
-      // 2. Previous chars are digits (part of date)
-      // 3. It's a common abbreviation
-      const isDate = /\d$/.test(prevChars) || /^\d/.test(nextChar);
-      const isAbbreviation = /\b(Dr|Mr|Fr|Hr|Prof|bzw|z\.B|u\.a|d\.h|etc|ca|vs|Nr|Tel|Str|inkl|ggf|evtl|usw|etc)\.$/.test(currentSentence);
-      
-      if (!isDate && !isAbbreviation) {
-        // Include trailing whitespace/quotes in the sentence
-        while (i + 1 < text.length && /[\s"')\]]/.test(text[i + 1])) {
-          i++;
-          currentSentence += text[i];
-        }
-        
-        // This is end of sentence
-        if (currentSentence.trim()) {
-          sentences.push(currentSentence);
-        }
-        currentSentence = '';
-      }
-    }
-    i++;
-  }
-  
-  // Add any remaining text
-  if (currentSentence.trim()) {
-    sentences.push(currentSentence);
-  }
-  
-  // If no sentences were found, return the original text as one chunk
-  if (sentences.length === 0) {
-    return [text];
-  }
-  
-  // Group sentences into chunks
-  const chunks: string[] = [];
-  for (let i = 0; i < sentences.length; i += maxSentences) {
-    const chunk = sentences.slice(i, i + maxSentences).join('');
-    if (chunk.trim()) {
-      chunks.push(trimHorizontalWhitespace(chunk));
-    }
-  }
-  
-  return chunks.length > 0 ? chunks : [text];
-}
-
 // Configuration for chunked processing
 const LM_STUDIO_MAX_SENTENCES = 8; // Process max 7-8 sentences at a time for small models
-
-// Max characters per chunk for cloud LLMs (Mistral, OpenAI) to avoid timeouts
-const CLOUD_LLM_MAX_CHARS = 40000;
-
-// Split text into chunks by character limit, breaking at sentence boundaries
-function splitTextIntoChunksByCharLimit(text: string, maxChars: number = CLOUD_LLM_MAX_CHARS): string[] {
-  if (!text || text.trim().length === 0) return [''];
-  if (text.length <= maxChars) return [text];
-
-  // Use same smart sentence splitting as splitTextIntoChunks
-  const sentences: string[] = [];
-  let currentSentence = '';
-  let i = 0;
-
-  while (i < text.length) {
-    const char = text[i];
-    currentSentence += char;
-
-    if (char === '.' || char === '!' || char === '?') {
-      const nextChar = text[i + 1] || '';
-      const prevChars = currentSentence.slice(-4, -1);
-      const isDate = /\d$/.test(prevChars) || /^\d/.test(nextChar);
-      const isAbbreviation = /\b(Dr|Mr|Fr|Hr|Prof|bzw|z\.B|u\.a|d\.h|etc|ca|vs|Nr|Tel|Str|inkl|ggf|evtl|usw|etc)\.$/.test(currentSentence);
-
-      if (!isDate && !isAbbreviation) {
-        while (i + 1 < text.length && /[\s"')\]]/.test(text[i + 1])) {
-          i++;
-          currentSentence += text[i];
-        }
-        if (currentSentence.trim()) {
-          sentences.push(currentSentence);
-        }
-        currentSentence = '';
-      }
-    }
-    i++;
-  }
-
-  if (currentSentence.trim()) {
-    sentences.push(currentSentence);
-  }
-
-  if (sentences.length === 0) {
-    return [text];
-  }
-
-  // Group sentences into chunks respecting character limit
-  const chunks: string[] = [];
-  let currentChunk = '';
-
-  for (const sentence of sentences) {
-    if (sentence.length > maxChars) {
-      if (currentChunk.trim()) {
-        chunks.push(trimHorizontalWhitespace(currentChunk));
-        currentChunk = '';
-      }
-      chunks.push(trimHorizontalWhitespace(sentence));
-      continue;
-    }
-
-    if (currentChunk.length + sentence.length > maxChars && currentChunk.trim()) {
-      chunks.push(trimHorizontalWhitespace(currentChunk));
-      currentChunk = '';
-    }
-
-    currentChunk += sentence;
-  }
-
-  if (currentChunk.trim()) {
-    chunks.push(trimHorizontalWhitespace(currentChunk));
-  }
-
-  return chunks.length > 0 ? chunks : [text];
-}
 
 // Prompt definitions moved to prompts/correct/chunk-system-prompt.ts
 
@@ -190,122 +57,6 @@ function safeReplace(text: string, pattern: RegExp, replacement: string, origina
     return text; // Keep the text unchanged, the pattern was in the original dictation
   }
   return text.replace(pattern, replacement);
-}
-
-/**
- * Entfernt NUR horizontale Whitespace (Leerzeichen, Tabs) an den Rändern,
- * erhält aber Zeilenumbrüche (\n) – damit gehen beim Korrigieren keine
- * Absätze am Textanfang/-ende verloren.
- */
-function trimHorizontalWhitespace(text: string): string {
-  return text.replace(/^[^\S\n]+/, '').replace(/[^\S\n]+$/, '');
-}
-
-/**
- * Stellt die Zeilenumbruch-/Absatzstruktur des Originals im korrigierten
- * Text wieder her. Die KI-Korrektur darf nur einzelne Wörter ersetzen,
- * aber nie die Reihenfolge oder die Absatzstruktur verändern. Falls das
- * LLM Absätze (leere Zeilen, \n\n) oder Zeilenumbrüche (\n) entfernt hat,
- * werden sie anhand der Wortfolge rekonstruiert.
- */
-function restoreLineBreaks(original: string, corrected: string): string {
-  if (!original || !corrected || original === corrected) return corrected;
-
-  const origWords = original.match(/\S+/g) ?? [];
-  const corrWords = corrected.match(/\S+/g) ?? [];
-  if (origWords.length === 0 || corrWords.length === 0) return corrected;
-
-  // Umbruch, der im Original VOR jedem Wort steht ("" | "\n" | "\n\n")
-  const origBreaks: string[] = [];
-  let cursor = 0;
-  for (const word of origWords) {
-    const pos = original.indexOf(word, cursor);
-    if (pos === -1) {
-      origBreaks.push('');
-      continue;
-    }
-    const gap = original.slice(cursor, pos);
-    const br = gap.match(/\n+$/)?.[0] ?? '';
-    origBreaks.push(br.length >= 2 ? '\n\n' : br.length === 1 ? '\n' : '');
-    cursor = pos + word.length;
-  }
-
-  // Normalisierung für den Wortvergleich: Satzzeichen am Rand ignorieren
-  const norm = (w: string): string =>
-    w
-      .toLowerCase()
-      .replace(/[.,;:!?()"'„“«»]+$/g, '')
-      .replace(/^[.,;:!?()"'„“«»]+/g, '');
-
-  // Korrigierte Wörter den Original-Positionen zuordnen und die Umbrüche übernehmen
-  const pieces: { br: string; word: string }[] = [];
-  let o = 0;
-  for (let c = 0; c < corrWords.length; c++) {
-    let br = '';
-    if (o < origWords.length) {
-      if (norm(corrWords[c]) === norm(origWords[o])) {
-        br = origBreaks[o];
-        o++;
-      } else {
-        // Wort wurde ersetzt/korrigiert: nächste passende Original-Position suchen
-        let found = -1;
-        const maxLookahead = Math.min(origWords.length, o + 4);
-        for (let j = o; j < maxLookahead; j++) {
-          if (norm(corrWords[c]) === norm(origWords[j])) {
-            found = j;
-            break;
-          }
-        }
-        if (found !== -1) {
-          br = origBreaks[found];
-          o = found + 1;
-        } else {
-          br = origBreaks[o];
-          o = Math.min(o + 1, origWords.length);
-        }
-      }
-    }
-    pieces.push({ br, word: corrWords[c] });
-  }
-
-  // Text zusammensetzen – Umbrüche einfügen, Leerzeichen nur zwischen Wörtern
-  let out = '';
-  for (const { br, word } of pieces) {
-    if (br) {
-      out = out.replace(/[ \t]+$/, '');
-      out += br + word;
-    } else {
-      out += (out ? ' ' : '') + word;
-    }
-  }
-
-  // Führenden und abschließenden Umbruch des Originals wiederherstellen
-  const origLeading = original.match(/^\n+/)?.[0] ?? '';
-  if (origLeading && !out.startsWith('\n')) {
-    out = (origLeading.length >= 2 ? '\n\n' : '\n') + out;
-  }
-  const origTrailing = original.match(/\n+$/)?.[0] ?? '';
-  if (origTrailing && !out.endsWith('\n')) {
-    out += origTrailing.length >= 2 ? '\n\n' : '\n';
-  }
-
-  return out;
-}
-
-/**
- * Verbindet korrigierte Chunks so, dass an den Fugen exakt der Umbruch
- * steht, der im Original zwischen den Chunks vorhanden war – statt immer
- * einen Absatz einzufügen.
- */
-function joinCorrectedChunks(originalChunks: string[], correctedChunks: string[]): string {
-  let result = correctedChunks[0] ?? '';
-  for (let i = 1; i < correctedChunks.length; i++) {
-    const prev = originalChunks[i - 1] ?? '';
-    const gap = prev.match(/\n+$/)?.[0] ?? '';
-    const separator = gap.length >= 2 ? '\n\n' : gap.length === 1 ? '\n' : ' ';
-    result += separator + correctedChunks[i].replace(/^[ \t]+/, '');
-  }
-  return result;
 }
 
 // Function to clean LLM output from prompt artifacts
@@ -933,39 +684,27 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
               return cleaned;
             }
 
-            // Multiple chunks
+            // Multiple chunks – Chunking/Absatz-Erhaltung im Modul
             console.log(`[${fieldName}] Processing ${chunks.length} chunks`);
-            const correctedChunks: string[] = [];
-
-            for (let i = 0; i < chunks.length; i++) {
-              const chunk = chunks[i];
-              console.log(`[${fieldName} Chunk ${i + 1}/${chunks.length}] ${chunk.length} chars`);
-
-              const result = await callLLM(llmConfig,
-                [
-                  { role: 'system', content: enhancedSystemPrompt },
-                  { role: 'user', content: `Korrigiere den folgenden diktierten Text:\n<<<DIKTAT_START>>>${chunk}<<<DIKTAT_ENDE>>>` }
-                ],
-                { temperature: 0.1, maxTokens: 1000 },
-                { endpoint: `correct/${fieldName}/chunk`, username }
-              );
-
-              // Use robust cleanup function
-              let correctedChunk = cleanLLMOutput(result.content || chunk, chunk);
-              if (correctedChunk === null || !correctedChunk.trim()) {
-                correctedChunk = chunk;
-              }
-              correctedChunk = restoreLineBreaks(chunk, correctedChunk);
-              logLLMCorrections(`Befund/${fieldName}/Chunk${i + 1}`, chunk, correctedChunk, dictionarySet);
-              correctedChunks.push(correctedChunk);
-            }
-
-            // Join corrected chunks – Absätze und Zeilenumbrüche der Chunks erhalten
-            return trimHorizontalWhitespace(
-              joinCorrectedChunks(chunks, correctedChunks)
-                .replace(/\n{3,}/g, '\n\n')
-                .replace(/[^\S\n]+/g, ' '),
-            );
+            return correctInChunks(fieldText, {
+              maxSentences: LM_STUDIO_MAX_SENTENCES,
+              correctChunk: async (chunk) => {
+                const result = await callLLM(llmConfig,
+                  [
+                    { role: 'system', content: enhancedSystemPrompt },
+                    { role: 'user', content: `Korrigiere den folgenden diktierten Text:\n<<<DIKTAT_START>>>${chunk}<<<DIKTAT_ENDE>>>` }
+                  ],
+                  { temperature: 0.1, maxTokens: 1000 },
+                  { endpoint: `correct/${fieldName}/chunk`, username }
+                );
+                let correctedChunk = cleanLLMOutput(result.content || chunk, chunk);
+                if (correctedChunk === null || !correctedChunk.trim()) {
+                  return null;
+                }
+                logLLMCorrections(`Befund/${fieldName}`, chunk, correctedChunk, dictionarySet);
+                return correctedChunk;
+              },
+            });
           };
           
           // Process each field - USE PREPROCESSED VERSIONS
@@ -1144,49 +883,36 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
             ? `${effectiveChunk.text}\n\n${promptSuffix}`
             : effectiveChunk.text;
           
-          const correctedChunks: string[] = [];
           let totalInputTokens = 0;
           let totalOutputTokens = 0;
           
-          for (let i = 0; i < chunks.length; i++) {
-            const chunk = chunks[i];
-            console.log(`[Chunk ${i + 1}/${chunks.length}] Processing ${chunk.length} chars`);
-            
-            const chunkMessage = `<<<DIKTAT_START>>>${chunk}<<<DIKTAT_ENDE>>>`;
-            
-            const chunkResult = await callLLM(llmConfig,
-              [
-                { role: 'system', content: chunkSystemPrompt },
-                { role: 'user', content: chunkMessage }
-              ],
-              { temperature: 0.1, maxTokens: 1000 },
-              { endpoint: 'correct/lmstudio-chunk', username }
-            );
+          const correctedText = await correctInChunks(preprocessedText, {
+            maxSentences: LM_STUDIO_MAX_SENTENCES,
+            correctChunk: async (chunk) => {
+              const chunkMessage = `<<<DIKTAT_START>>>${chunk}<<<DIKTAT_ENDE>>>`;
+              
+              const chunkResult = await callLLM(llmConfig,
+                [
+                  { role: 'system', content: chunkSystemPrompt },
+                  { role: 'user', content: chunkMessage }
+                ],
+                { temperature: 0.1, maxTokens: 1000 },
+                { endpoint: 'correct/lmstudio-chunk', username }
+              );
 
-            // Use robust cleanup function
-            let correctedChunk = cleanLLMOutput(chunkResult.content || chunk, chunk);
+              if (chunkResult.tokens) {
+                totalInputTokens += chunkResult.tokens.input;
+                totalOutputTokens += chunkResult.tokens.output;
+              }
 
-            // If cleanup returned null (LLM malfunction) or empty string, use original chunk
-            if (correctedChunk === null || !correctedChunk.trim()) {
-              console.log(`[Chunk ${i + 1}] Warning: LLM malfunction or empty result, using original`);
-              correctedChunk = chunk;
-            }
-            correctedChunk = restoreLineBreaks(chunk, correctedChunk);
-            logLLMCorrections(`Standard/Chunk${i + 1}`, chunk, correctedChunk, dictionarySet);
-            correctedChunks.push(correctedChunk);
-            
-            if (chunkResult.tokens) {
-              totalInputTokens += chunkResult.tokens.input;
-              totalOutputTokens += chunkResult.tokens.output;
-            }
-          }
-          
-          // Join corrected chunks - preserve paragraph breaks, normalize other whitespace
-          const correctedText = trimHorizontalWhitespace(
-            joinCorrectedChunks(chunks, correctedChunks)
-              .replace(/\n{3,}/g, '\n\n')  // Max 2 newlines (1 empty line)
-              .replace(/[^\S\n]+/g, ' '),  // Normalize spaces but keep newlines
-          );
+              let correctedChunk = cleanLLMOutput(chunkResult.content || chunk, chunk);
+              if (correctedChunk === null || !correctedChunk.trim()) {
+                return null;
+              }
+              logLLMCorrections(`Standard`, chunk, correctedChunk, dictionarySet);
+              return correctedChunk;
+            },
+          });
           
           // Berechne Änderungsscore für Ampelsystem (compare with original text, not preprocessed)
           const changeScore = calculateChangeScore(text || '', correctedText);
@@ -1214,50 +940,40 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
           ? `${effectiveCloudChunk.text}\n\n${promptSuffix}`
           : effectiveCloudChunk.text;
         
-        const correctedChunks: string[] = [];
         let totalInputTokens = 0;
         let totalOutputTokens = 0;
         
-        for (let i = 0; i < cloudChunks.length; i++) {
-          const chunk = cloudChunks[i];
-          console.log(`[Cloud Chunk ${i + 1}/${cloudChunks.length}] Processing ${chunk.length} chars`);
-          
-          const chunkMessage = `<<<DIKTAT_START>>>${chunk}<<<DIKTAT_ENDE>>>`;
-          
-          // Calculate maxTokens for this chunk
-          const chunkEstimatedTokens = Math.ceil(chunk.length / 4);
-          const chunkMaxTokens = Math.min(16000, Math.max(2000, Math.ceil(chunkEstimatedTokens * 1.5)));
-          
-          const chunkResult = await callLLM(llmConfig,
-            [
-              { role: 'system', content: cloudChunkSystemPrompt },
-              { role: 'user', content: chunkMessage }
-            ],
-            { temperature: 0.1, maxTokens: chunkMaxTokens },
-            { endpoint: 'correct/cloud-chunk', username }
-          );
+        const correctedText = await correctInChunks(preprocessedText, {
+          maxChars: CLOUD_LLM_MAX_CHARS,
+          correctChunk: async (chunk) => {
+            const chunkMessage = `<<<DIKTAT_START>>>${chunk}<<<DIKTAT_ENDE>>>`;
+            
+            // Calculate maxTokens for this chunk
+            const chunkEstimatedTokens = Math.ceil(chunk.length / 4);
+            const chunkMaxTokens = Math.min(16000, Math.max(2000, Math.ceil(chunkEstimatedTokens * 1.5)));
+            
+            const chunkResult = await callLLM(llmConfig,
+              [
+                { role: 'system', content: cloudChunkSystemPrompt },
+                { role: 'user', content: chunkMessage }
+              ],
+              { temperature: 0.1, maxTokens: chunkMaxTokens },
+              { endpoint: 'correct/cloud-chunk', username }
+            );
 
-          let correctedChunk = cleanLLMOutput(chunkResult.content || chunk, chunk);
+            if (chunkResult.tokens) {
+              totalInputTokens += chunkResult.tokens.input;
+              totalOutputTokens += chunkResult.tokens.output;
+            }
 
-          if (correctedChunk === null || !correctedChunk.trim()) {
-            console.log(`[Cloud Chunk ${i + 1}] Warning: Empty result, using original`);
-            correctedChunk = chunk;
-          }
-          correctedChunk = restoreLineBreaks(chunk, correctedChunk);
-          logLLMCorrections(`Standard/CloudChunk${i + 1}`, chunk, correctedChunk, dictionarySet);
-          correctedChunks.push(correctedChunk);
-          
-          if (chunkResult.tokens) {
-            totalInputTokens += chunkResult.tokens.input;
-            totalOutputTokens += chunkResult.tokens.output;
-          }
-        }
-        
-        const correctedText = trimHorizontalWhitespace(
-          joinCorrectedChunks(cloudChunks, correctedChunks)
-            .replace(/\n{3,}/g, '\n\n')
-            .replace(/[^\S\n]+/g, ' '),
-        );
+            let correctedChunk = cleanLLMOutput(chunkResult.content || chunk, chunk);
+            if (correctedChunk === null || !correctedChunk.trim()) {
+              return null;
+            }
+            logLLMCorrections(`Standard`, chunk, correctedChunk, dictionarySet);
+            return correctedChunk;
+          },
+        });
         
         const changeScore = calculateChangeScore(text || '', correctedText);
         

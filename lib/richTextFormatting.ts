@@ -317,6 +317,88 @@ export function remapRichTextRanges(
 }
 
 /**
+ * Performante Alternative zu `remapRichTextRanges` für einzelne,
+ * zusammenhängende Edit-Vorgänge (Tippen, Backspace/Delete, Einfügen,
+ * Ersetzen, Rückgängig).
+ *
+ * Die diff-basierte Variante führt pro Aufruf `diffChars` über das GESAMTE
+ * Dokument aus (mit Array-Allokationen) – dadurch wird die Texteingabe
+ * spürbar langsamer, je mehr Text bereits im Feld steht. Diese Variante
+ * ermittelt den Edit-Bereich stattdessen über das gemeinsame Präfix/Suffix
+ * der beiden Texte (einfacher charCodeAt-Vergleich ohne Allokationen) und
+ * ist für Single-Region-Edits exakt äquivalent zur diff-basierten Zuordnung
+ * (inkl. der Randfall-Semantik am Einfügepunkt).
+ *
+ * Beide Funktionen sind Adapter auf dieselbe Invariante: Positionen vor dem
+ * Edit bleiben, ersetzte Bereiche kollabieren auf den Einfügepunkt, Positionen
+ * dahinter verschieben sich um die Längendifferenz.
+ */
+export function remapRichTextRangesFast(
+  previousText: string,
+  nextText: string,
+  ranges: RichTextFormatRange[],
+): RichTextFormatRange[] {
+  if (ranges.length === 0 || previousText === nextText) {
+    return ranges;
+  }
+
+  const prevLength = previousText.length;
+  const nextLength = nextText.length;
+
+  // Gemeinsames Präfix (Anfang bis zur ersten Abweichung)
+  let prefix = 0;
+  const maxPrefix = Math.min(prevLength, nextLength);
+  while (prefix < maxPrefix && previousText.charCodeAt(prefix) === nextText.charCodeAt(prefix)) {
+    prefix += 1;
+  }
+
+  // Gemeinsames Suffix (vom Ende rückwärts), ohne Überlappung mit dem Präfix
+  let suffix = 0;
+  const maxSuffix = Math.min(prevLength, nextLength) - prefix;
+  while (
+    suffix < maxSuffix
+    && previousText.charCodeAt(prevLength - 1 - suffix) === nextText.charCodeAt(nextLength - 1 - suffix)
+  ) {
+    suffix += 1;
+  }
+
+  const replacedLength = prevLength - prefix - suffix;
+  const insertedLength = nextLength - prefix - suffix;
+  const delta = insertedLength - replacedLength;
+  const editEnd = prefix + replacedLength;
+
+  const remapped = ranges.map((range) => {
+    const remapOffset = (pos: number): number => {
+      if (pos < prefix) {
+        // Vor dem Edit-Bereich: unverändert
+        return pos;
+      }
+      if (pos <= editEnd) {
+        // Im ersetzten Bereich (bzw. am Rand): auf den Einfügepunkt kollabieren.
+        // Sonderfall: reine Einfügung am Dokumentanfang – dort liegt der
+        // Einfügepunkt im diff NACH dem eingefügten Text.
+        if (prefix === 0 && replacedLength === 0) {
+          return insertedLength;
+        }
+        return prefix;
+      }
+      // Nach dem Edit-Bereich: um die Längendifferenz verschieben
+      return pos + delta;
+    };
+
+    const start = remapOffset(range.start);
+    const end = remapOffset(range.end);
+    return {
+      ...range,
+      start: Math.min(start, end),
+      end: Math.max(start, end),
+    };
+  });
+
+  return normalizeRichTextRanges(remapped, nextLength);
+}
+
+/**
  * Generiert Suchvarianten für ein Text-Segment, das Template-Optionen
  * in der Form `[Option1/Option2]` enthalten kann.
  *

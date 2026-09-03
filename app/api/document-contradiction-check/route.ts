@@ -1,6 +1,5 @@
 import { NextRequest } from 'next/server';
-import { getRuntimeConfigWithRequest } from '@/lib/configDb';
-import { addLlmPromptLog, updateLlmPromptLog } from '@/lib/llmPromptLog';
+import { chat, resolveConfig } from '@/lib/llmClient';
 import { getEffectivePrompt } from '@/lib/promptOverrides';
 import { DOCUMENT_CONTRADICTION_ANALYZE } from '@/prompts/document-contradiction/analyze';
 import { DOCUMENT_CONTRADICTION_CHECK } from '@/prompts/document-contradiction/check';
@@ -14,94 +13,32 @@ import {
 
 export const runtime = 'nodejs';
 
-type LLMProvider = 'openai' | 'lmstudio' | 'mistral';
-
 /** Wie viele Elemente pro LLM-Call in einer Kategorie geprüft werden. */
 const BATCH_SIZE = 4;
 
-function hasUsableApiKey(value: string | undefined): value is string {
-  if (!value) return false;
-  const normalized = value.trim().toLowerCase();
-  return normalized !== '' && normalized !== 'not set' && normalized !== '(not set)' && normalized !== 'undefined' && normalized !== 'null';
-}
-
-async function getLLMConfig(req: NextRequest): Promise<{ provider: LLMProvider; baseUrl: string; apiKey: string; model: string }> {
-  const runtimeConfig = await getRuntimeConfigWithRequest(req);
-
-  if (runtimeConfig.llmProvider === 'lmstudio') {
-    return {
-      provider: 'lmstudio',
-      baseUrl: process.env.LLM_STUDIO_URL || 'http://localhost:1234',
-      apiKey: 'lm-studio',
-      model: runtimeConfig.lmStudioModelOverride || process.env.LLM_STUDIO_MODEL || 'meta-llama-3.1-8b-instruct',
-    };
-  }
-
-  if (runtimeConfig.llmProvider === 'mistral') {
-    return {
-      provider: 'mistral',
-      baseUrl: 'https://api.mistral.ai',
-      apiKey: process.env.MISTRAL_API_KEY || '',
-      model: runtimeConfig.mistralModel || process.env.MISTRAL_MODEL || 'mistral-large-latest',
-    };
-  }
-
-  return {
-    provider: 'openai',
-    baseUrl: 'https://api.openai.com',
-    apiKey: process.env.OPENAI_API_KEY || '',
-    model: process.env.TEMPLATE_OPENAI_MODEL || runtimeConfig.openaiModel || process.env.OPENAI_MODEL || 'gpt-4o',
-  };
-}
-
+/**
+ * Dünner Wrapper über llmClient.chat: die Prüfung ist deterministisch
+ * (temperatur 0) und sendet max_tokens=1200 an alle Provider.
+ */
 async function callLLM(
-  config: { provider: LLMProvider; baseUrl: string; apiKey: string; model: string },
+  config: Awaited<ReturnType<typeof resolveConfig>>,
   systemPrompt: string,
   userMessage: string,
   meta?: { username?: string },
-) {
-  const logId = addLlmPromptLog('document-contradiction-check', meta?.username || 'unknown', config.provider, config.model, systemPrompt, userMessage);
-
-  try {
-    if ((config.provider === 'openai' || config.provider === 'mistral') && !hasUsableApiKey(config.apiKey)) {
-      throw new Error('API-Key nicht konfiguriert');
-    }
-
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (config.provider === 'openai' || config.provider === 'mistral') {
-      headers.Authorization = `Bearer ${config.apiKey}`;
-    }
-
-    const body: Record<string, unknown> = {
-      model: config.model,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userMessage },
-      ],
-      // Deterministische Ausgabe – die Prüfung liefert textliche Befunde, keine generativen Texte.
+): Promise<string> {
+  const { content } = await chat(
+    config,
+    [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userMessage },
+    ],
+    {
       temperature: 0,
-      max_tokens: 1200,
-    };
-
-    const startTime = Date.now();
-    const endpoint = `${config.baseUrl.replace(/\/+$/, '')}/v1/chat/completions`;
-    const response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body) });
-    const elapsed = Date.now() - startTime;
-
-    if (!response.ok) {
-      const error = await response.text();
-      updateLlmPromptLog(logId, '', elapsed, 'error', `LLM API error: ${response.status} - ${error}`);
-      throw new Error(`LLM API error: ${response.status} - ${error}`);
-    }
-
-    const data = await response.json();
-    const content = data.choices[0]?.message?.content || '';
-    updateLlmPromptLog(logId, content, elapsed, 'success');
-    return content;
-  } catch (error) {
-    console.error('[DocumentContradiction] LLM call error:', error);
-    throw error;
-  }
+      maxTokens: 1200,
+      meta: { endpoint: 'document-contradiction-check', username: meta?.username },
+    },
+  );
+  return content;
 }
 
 /** Entfernt Markdown-Codeblock-Fences und trimmt. */
@@ -258,7 +195,7 @@ export async function POST(req: NextRequest) {
           return;
         }
 
-        const llmConfig = await getLLMConfig(req);
+        const llmConfig = await resolveConfig(req);
         const analyzePrompt = (await getEffectivePrompt(req, 'document-contradiction/analyze', DOCUMENT_CONTRADICTION_ANALYZE)).text;
         const checkPrompt = (await getEffectivePrompt(req, 'document-contradiction/check', DOCUMENT_CONTRADICTION_CHECK)).text;
 

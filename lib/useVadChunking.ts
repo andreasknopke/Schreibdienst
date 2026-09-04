@@ -147,6 +147,14 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     const vad = await MicVAD.new({
       baseAssetPath: '/', onnxWASMBasePath: '/', model: 'v5',
       getStream: () => getMicStream({ channelCount: 1, echoCancellation: true, autoGainControl: true, noiseSuppression: true }),
+      // WICHTIG: vad-web nutzt beim Resume (pause -> start) standardmaessig
+      // eine EIGENE resumeStream, die navigator.mediaDevices.getUserMedia direkt
+      // aufruft – NICHT unser getStream. Ohne diese Override waere der Stream
+      // nach dem ersten Prewarm-Pause ein ROHER Stream ohne Software-Gain,
+      // wodurch der Verstaerkungs-Regler wirkungslos bleibt. Deshalb holen wir
+      // den Stream auch beim Resume ueber getMicStream (mit Gain-Kette).
+      resumeStream: async () => getMicStream({ channelCount: 1, echoCancellation: true, autoGainControl: true, noiseSuppression: true }),
+      pauseStream: async (stream: MediaStream) => { stream.getTracks().forEach(t => t.stop()); },
       startOnLoad: false,
       positiveSpeechThreshold: vadThresholdRef.current,
       negativeSpeechThreshold: Math.max(0.1, vadThresholdRef.current - 0.07),

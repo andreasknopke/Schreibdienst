@@ -5,6 +5,12 @@ FROM base AS deps
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
 
+# npm-Version an das Lockfile anpinnen, damit "npm ci" deterministisch bleibt.
+# Das package-lock.json wird mit npm 10.x erzeugt; abweichende npm-Hauptversionen
+# (z. B. npm 11) validieren das Lockfile anders und lassen "npm ci" fehlschlagen.
+ARG NPM_VERSION=10.8.2
+RUN npm install -g "npm@${NPM_VERSION}"
+
 COPY package.json package-lock.json* ./
 RUN npm ci
 

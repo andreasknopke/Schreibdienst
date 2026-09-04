@@ -4828,12 +4828,12 @@ export default function HomePage() {
             analyserRef.current = analyser;
             
             // Audio Level Monitor
-            const dataArray = new Uint8Array(analyser.frequencyBinCount);
-            const updateLevel = () => {
-              if (!analyserRef.current || !voxtralWsRefftSize);
+            const dataArray = new Uint8Array(analyser.fftSize);
             const updateLevel = () => {
               if (!analyserRef.current || !voxtralWsRef.current) return;
-              setAudioLevel(computeMicLevel(analyserRef.current, dataArray
+              setAudioLevel(computeMicLevel(analyserRef.current, dataArray));
+              animationFrameRef.current = requestAnimationFrame(updateLevel);
+            };
             updateLevel();
             
             // ScriptProcessorNode für Audio-Chunks

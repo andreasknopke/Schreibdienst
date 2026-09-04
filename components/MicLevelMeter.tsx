@@ -23,6 +23,8 @@ interface MicLevelMeterProps {
   active: boolean;
   /** Anzahl der Segmente (Standard: 16). */
   segments?: number;
+  /** Optionales Element (z.B. Boost-Button), das direkt an die Balken anschließt. */
+  children?: React.ReactNode;
 }
 
 // Schwellen (in Prozent des Pegels) für die Farbzonen und den Status.
@@ -39,7 +41,7 @@ function zoneColor(index: number, total: number): string {
   return "bg-green-500";
 }
 
-export default function MicLevelMeter({ level, active, segments = 16 }: MicLevelMeterProps) {
+export default function MicLevelMeter({ level, active, segments = 16, children }: MicLevelMeterProps) {
   // Geglätteter Peak für den Status-Text: steigt sofort, fällt langsam ab.
   const [peak, setPeak] = useState(0);
   const peakRef = useRef(0);
@@ -109,6 +111,7 @@ export default function MicLevelMeter({ level, active, segments = 16 }: MicLevel
           />
         ))}
       </div>
+      {children}
       <span className={`w-[5.5rem] text-[11px] font-medium tabular-nums ${statusClass}`}>{statusText}</span>
     </div>
   );

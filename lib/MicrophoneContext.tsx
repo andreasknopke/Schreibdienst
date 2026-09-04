@@ -28,6 +28,15 @@ interface MicrophoneContextValue {
    * Ein Prewarm verhindert, dass das erste gesprochene Wort abgeschnitten wird.
    */
   prewarmMic: () => Promise<void>;
+  /**
+   * Aktueller Software-Verstärkungsfaktor (Gain) für das Mikrofon.
+   * 1 = unverändert. Hilft bei Mikrofonen, die systemseitig sehr leise
+   * aufnehmen und bei denen sich in den Betriebssystem-Einstellungen nichts
+   * mehr erhöhen lässt. Wirkt in allen Aufnahmemodi und im Pegel-Meter.
+   */
+  micGain: number;
+  /** Software-Verstärkung setzen (1..4). Wird dauerhaft gespeichert. */
+  setMicGain: (gain: number) => void;
 }
 
 const MicrophoneContext = createContext<MicrophoneContextValue>({
@@ -40,6 +49,8 @@ const MicrophoneContext = createContext<MicrophoneContextValue>({
   favoriteDeviceId: null,
   setFavoriteDeviceId: () => {},
   prewarmMic: async () => {},
+  micGain: 1,
+  setMicGain: () => {},
 });
 
 export function MicrophoneProvider({ children }: { children: React.ReactNode }) {
@@ -47,9 +58,17 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
   const [deviceLabel, setDeviceLabel] = useState('Standard-Mikrofon');
   const [available, setAvailable] = useState<MediaDeviceInfo[]>([]);
   const [favoriteDeviceId, setFavoriteDeviceIdState] = useState<string | null>(null);
+  const [micGain, setMicGainState] = useState(1);
   const hasRequestedPermission = useRef(false);
   const deviceIdRef = useRef<string | null>(null);
   const favoriteDeviceIdRef = useRef<string | null>(null);
+  const micGainRef = useRef(1);
+  // Gemeinsamer AudioContext + aktive Verstärker-Ketten (source -> gain -> dest),
+  // damit der Gain live auf alle laufenden Aufnahmen wirken kann.
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const activeChainsRef = useRef<Set<{ raw: MediaStream; source: MediaStreamAudioSourceNode; gain: GainNode; dest: MediaStreamAudioDestinationNode }>>(new Set());
+
+  micGainRef.current = micGain;
 
   // Refs immer aktuell halten für devicechange-Handler
   deviceIdRef.current = deviceId;
@@ -115,7 +134,30 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
     } catch { /* ignore */ }
   }, []);
 
-  // Stream mit dem ausgewählten Gerät erzeugen
+  // Verstärkung live auf alle aktiven Ketten anwenden
+  const applyGainToChains = useCallback((gain: number) => {
+    activeChainsRef.current.forEach(chain => {
+      try { chain.gain.gain.value = gain; } catch { /* ignore */ }
+    });
+  }, []);
+
+  const setMicGain = useCallback((gain: number) => {
+    const clamped = Math.max(1, Math.min(4, gain));
+    setMicGainState(clamped);
+    micGainRef.current = clamped;
+    applyGainToChains(clamped);
+    try {
+      if (clamped > 1) localStorage.setItem('schreibdienst:micGain', String(clamped));
+      else localStorage.removeItem('schreibdienst:micGain');
+    } catch { /* ignore */ }
+  }, [applyGainToChains]);
+
+  // Stream mit dem ausgewählten Gerät erzeugen.
+  // Bei aktiver Software-Verstärkung (micGain > 1) wird der Roh-Stream durch
+  // eine GainNode geschleift und der verstärkte Stream zurückgegeben. So wirkt
+  // der Boost in allen Aufnahmemodi (VAD, MediaRecorder, WebSocket) und im
+  // Pegel-Meter. Bei micGain === 1 wird der Roh-Stream direkt zurückgegeben
+  // (keine Extra-Audio-Pipeline, kein Risiko).
   const getStream = useCallback(async (extraConstraints?: MediaTrackConstraints): Promise<MediaStream> => {
     const constraints: MediaTrackConstraints = {
       ...(extraConstraints || {}),
@@ -123,7 +165,44 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
     if (deviceId) {
       constraints.deviceId = { exact: deviceId };
     }
-    return navigator.mediaDevices.getUserMedia({ audio: constraints });
+    const raw = await navigator.mediaDevices.getUserMedia({ audio: constraints });
+
+    const gain = micGainRef.current;
+    // Safety-Valve: ohne Verstärkung Roh-Stream zurückgeben.
+    if (gain <= 1) return raw;
+
+    try {
+      const Ctor = window.AudioContext || (window as any).webkitAudioContext;
+      if (!audioCtxRef.current) audioCtxRef.current = new Ctor();
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') { try { await ctx.resume(); } catch { /* ignore */ } }
+
+      const source = ctx.createMediaStreamSource(raw);
+      const gainNode = ctx.createGain();
+      gainNode.gain.value = gain;
+      const dest = ctx.createMediaStreamDestination();
+      source.connect(gainNode);
+      gainNode.connect(dest);
+
+      const chain = { raw, source, gain: gainNode, dest };
+      activeChainsRef.current.add(chain);
+
+      // Wenn der Konsument den verstärkten Stream stoppt (track.stop() -> 'ended'),
+      // die Kette abbauen und den Roh-Mikrofon-Track freigeben.
+      const boostedTrack = dest.stream.getAudioTracks()[0];
+      if (boostedTrack) {
+        boostedTrack.addEventListener('ended', () => {
+          try { source.disconnect(); gainNode.disconnect(); } catch { /* ignore */ }
+          raw.getTracks().forEach(t => t.stop());
+          activeChainsRef.current.delete(chain);
+        });
+      }
+
+      return dest.stream;
+    } catch {
+      // Bei Problemen (z.B. AudioContext nicht verfügbar) auf den Roh-Stream zurückfallen.
+      return raw;
+    }
   }, [deviceId]);
 
   // Mikrofon-Prewarm: Stream kurz öffnen und halten, damit USB-Treiber
@@ -154,6 +233,12 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
       try {
         savedDeviceId = localStorage.getItem('schreibdienst:micDeviceId');
         savedFavoriteId = localStorage.getItem('schreibdienst:micFavoriteDeviceId');
+        const savedGain = parseFloat(localStorage.getItem('schreibdienst:micGain') || '');
+        if (!Number.isNaN(savedGain) && savedGain > 1) {
+          const clamped = Math.max(1, Math.min(4, savedGain));
+          setMicGainState(clamped);
+          micGainRef.current = clamped;
+        }
       } catch { /* ignore */ }
 
       const devices = await refreshDevices();
@@ -228,6 +313,8 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
       favoriteDeviceId,
       setFavoriteDeviceId,
       prewarmMic,
+      micGain,
+      setMicGain,
     }}>
       {children}
     </MicrophoneContext.Provider>

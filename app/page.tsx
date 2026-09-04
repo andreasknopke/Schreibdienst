@@ -892,7 +892,7 @@ function getTextareaCaretOverlay(
 
 export default function HomePage() {
   const { username, isAdmin, autoCorrect, defaultMode, getAuthHeader, getDbTokenHeader } = useAuth();
-  const { getStream: getMicStream } = useMicrophone();
+  const { getStream: getMicStream, micGain, setMicGain } = useMicrophone();
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [correcting, setCorrecting] = useState(false);
@@ -5991,6 +5991,26 @@ export default function HomePage() {
         />
         <span className="text-gray-400 w-10 text-right tabular-nums">{roomNoiseThreshold.toFixed(2)}</span>
       </div>
+
+      {/* Mikrofon-Verstärkung (Software-Boost für sehr leise Mikrofone) */}
+      <div className="flex items-center gap-3 text-xs">
+        <span className="text-gray-500 dark:text-gray-400 whitespace-nowrap select-none" title="Erhöht die Aufnahme-Lautstärke per Software. Hilft bei sehr leisen Mikrofonen, wenn sich im Betriebssystem nichts mehr einstellen lässt. Wirkt ab der nächsten Aufnahme.">
+          🔊 Verstärkung
+        </span>
+        <input
+          type="range"
+          min="1"
+          max="4"
+          step="0.1"
+          value={micGain}
+          onChange={(e) => {
+            setMicGain(parseFloat(e.target.value));
+          }}
+          className="flex-1 h-1.5 accent-blue-600 cursor-pointer"
+          title="Software-Verstärkung des Mikrofons (1x = aus). Wirkt ab der nächsten Aufnahme."
+        />
+        <span className="text-gray-400 w-10 text-right tabular-nums">{micGain.toFixed(1)}×</span>
+      </div>
       
       {/* Hinweis zu Sprachbefehlen */}
       {recording && (
@@ -6476,6 +6496,25 @@ export default function HomePage() {
                   <span className="text-[10px] text-gray-400 leading-none">Raumlautstärke</span>
                 </div>
               )}
+              <div className="flex h-9 flex-col items-center justify-center gap-0 text-xs border border-gray-200 dark:border-gray-700 rounded-lg px-2 py-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-gray-500 select-none" title="Software-Verstärkung für sehr leise Mikrofone. Wirkt ab der nächsten Aufnahme.">🔊</span>
+                  <input
+                    type="range"
+                    min="1"
+                    max="4"
+                    step="0.1"
+                    value={micGain}
+                    onChange={(e) => {
+                      setMicGain(parseFloat(e.target.value));
+                    }}
+                    className="w-16 h-1 accent-blue-600 cursor-pointer"
+                    title={`Mikrofon-Verstärkung: ${micGain.toFixed(1)}× (wirkt ab der nächsten Aufnahme)`}
+                  />
+                  <span className="text-gray-400 w-8 tabular-nums">{micGain.toFixed(1)}×</span>
+                </div>
+                <span className="text-[10px] text-gray-400 leading-none">Verstärkung</span>
+              </div>
             </div>
 
             {/* Mitte: Änderungen anzeigen */}

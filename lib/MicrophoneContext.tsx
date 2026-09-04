@@ -146,18 +146,39 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
     setMicGainState(clamped);
     micGainRef.current = clamped;
     applyGainToChains(clamped);
+    // Regler-Bedienung ist eine Nutzerinteraktion → AudioContext aufwecken,
+    // damit die Verstärker-Kette sofort Audio durchlässt.
+    if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+      audioCtxRef.current.resume().catch(() => { /* ignore */ });
+    }
     try {
       if (clamped > 1) localStorage.setItem('schreibdienst:micGain', String(clamped));
       else localStorage.removeItem('schreibdienst:micGain');
     } catch { /* ignore */ }
   }, [applyGainToChains]);
 
+  // AudioContext bei jeder Nutzerinteraktion aufwecken. Der Record-Start ist
+  // immer ein Klick oder Hotkey (F9), also eine Geste – so ist der Context
+  // garantiert running, bevor Audio durch die Verstärker-Kette fließen muss.
+  useEffect(() => {
+    const resume = () => {
+      const ctx = audioCtxRef.current;
+      if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => { /* ignore */ });
+    };
+    window.addEventListener('pointerdown', resume);
+    window.addEventListener('keydown', resume);
+    return () => {
+      window.removeEventListener('pointerdown', resume);
+      window.removeEventListener('keydown', resume);
+    };
+  }, []);
+
   // Stream mit dem ausgewählten Gerät erzeugen.
-  // Bei aktiver Software-Verstärkung (micGain > 1) wird der Roh-Stream durch
-  // eine GainNode geschleift und der verstärkte Stream zurückgegeben. So wirkt
-  // der Boost in allen Aufnahmemodi (VAD, MediaRecorder, WebSocket) und im
-  // Pegel-Meter. Bei micGain === 1 wird der Roh-Stream direkt zurückgegeben
-  // (keine Extra-Audio-Pipeline, kein Risiko).
+  // Der Roh-Stream wird immer durch eine GainNode geschleift, damit die
+  // Software-Verstärkung (micGain) live auf alle laufenden Aufnahmen wirken
+  // kann – auch wenn der Stream bereits vor dem Ändern des Reglers geholt
+  // wurde (z.B. VAD-Prewarm). Bei micGain === 1 ist die Kette transparent
+  // (gain = 1) und damit akustisch unverändert.
   const getStream = useCallback(async (extraConstraints?: MediaTrackConstraints): Promise<MediaStream> => {
     const constraints: MediaTrackConstraints = {
       ...(extraConstraints || {}),
@@ -167,19 +188,19 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
     }
     const raw = await navigator.mediaDevices.getUserMedia({ audio: constraints });
 
-    const gain = micGainRef.current;
-    // Safety-Valve: ohne Verstärkung Roh-Stream zurückgeben.
-    if (gain <= 1) return raw;
-
     try {
       const Ctor = window.AudioContext || (window as any).webkitAudioContext;
       if (!audioCtxRef.current) audioCtxRef.current = new Ctor();
       const ctx = audioCtxRef.current;
-      if (ctx.state === 'suspended') { try { await ctx.resume(); } catch { /* ignore */ } }
+      if (ctx.state === 'suspended') { try { void ctx.resume(); } catch { /* ignore */ } }
+      // Hinweis: Die Kette wird auch bei suspendiertem Context aufgebaut. Der
+      // Record-Start ist immer eine Nutzerinteraktion (Klick/F9), die den
+      // Context über den pointerdown/keydown-Handler aufweckt – spätestens dann
+      // fließt Audio durch die Kette mit dem aktuell eingestellten Gain.
 
       const source = ctx.createMediaStreamSource(raw);
       const gainNode = ctx.createGain();
-      gainNode.gain.value = gain;
+      gainNode.gain.value = micGainRef.current;
       const dest = ctx.createMediaStreamDestination();
       source.connect(gainNode);
       gainNode.connect(dest);

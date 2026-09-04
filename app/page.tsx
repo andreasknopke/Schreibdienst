@@ -5,6 +5,7 @@ import { Tabs } from '@/components/Tabs';
 import { exportDocx } from '@/lib/formatMedical';
 import Spinner from '@/components/Spinner';
 import MicLevelMeter from '@/components/MicLevelMeter';
+import { computeMicLevel } from '@/lib/micLevel';
 import { useAuth } from '@/components/AuthProvider';
 import { fetchWithDbToken } from '@/lib/fetchWithDbToken';
 import { ChangeIndicator, ChangeWarningBanner } from '@/components/ChangeIndicator';
@@ -4666,12 +4667,10 @@ export default function HomePage() {
             analyserRef.current = analyser;
             
             // Audio Level Monitor
-            const dataArray = new Uint8Array(analyser.frequencyBinCount);
+            const dataArray = new Uint8Array(analyser.fftSize);
             const updateLevel = () => {
               if (!analyserRef.current || !fastWhisperWsRef.current) return;
-              analyserRef.current.getByteFrequencyData(dataArray);
-              const average = dataArray.reduce((a, b) => a + b) / dataArray.length;
-              setAudioLevel(Math.min(100, (average / 128) * 100));
+              setAudioLevel(computeMicLevel(analyserRef.current, dataArray));
               animationFrameRef.current = requestAnimationFrame(updateLevel);
             };
             updateLevel();
@@ -4831,12 +4830,10 @@ export default function HomePage() {
             // Audio Level Monitor
             const dataArray = new Uint8Array(analyser.frequencyBinCount);
             const updateLevel = () => {
+              if (!analyserRef.current || !voxtralWsRefftSize);
+            const updateLevel = () => {
               if (!analyserRef.current || !voxtralWsRef.current) return;
-              analyserRef.current.getByteFrequencyData(dataArray);
-              const average = dataArray.reduce((a, b) => a + b) / dataArray.length;
-              setAudioLevel(Math.min(100, (average / 128) * 100));
-              animationFrameRef.current = requestAnimationFrame(updateLevel);
-            };
+              setAudioLevel(computeMicLevel(analyserRef.current, dataArray
             updateLevel();
             
             // ScriptProcessorNode für Audio-Chunks
@@ -5022,13 +5019,11 @@ export default function HomePage() {
     audioContextRef.current = audioContext;
     analyserRef.current = analyser;
     
-    const dataArray = new Uint8Array(analyser.frequencyBinCount);
+    const dataArray = new Uint8Array(analyser.fftSize);
     
     const updateLevel = () => {
       if (!analyserRef.current) return;
-      analyserRef.current.getByteFrequencyData(dataArray);
-      const average = dataArray.reduce((a, b) => a + b) / dataArray.length;
-      setAudioLevel(Math.min(100, (average / 128) * 100));
+      setAudioLevel(computeMicLevel(analyserRef.current, dataArray));
       animationFrameRef.current = requestAnimationFrame(updateLevel);
     };
     updateLevel();

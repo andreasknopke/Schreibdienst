@@ -4,6 +4,7 @@ import { diffWordsWithSpace } from 'diff';
 import { Tabs } from '@/components/Tabs';
 import { exportDocx } from '@/lib/formatMedical';
 import Spinner from '@/components/Spinner';
+import MicLevelMeter from '@/components/MicLevelMeter';
 import { useAuth } from '@/components/AuthProvider';
 import { fetchWithDbToken } from '@/lib/fetchWithDbToken';
 import { ChangeIndicator, ChangeWarningBanner } from '@/components/ChangeIndicator';
@@ -892,7 +893,6 @@ export default function HomePage() {
   const { username, isAdmin, autoCorrect, defaultMode, getAuthHeader, getDbTokenHeader } = useAuth();
   const { getStream: getMicStream } = useMicrophone();
   const [recording, setRecording] = useState(false);
-  const [idleAnimFrame, setIdleAnimFrame] = useState(0);
   const [transcribing, setTranscribing] = useState(false);
   const [correcting, setCorrecting] = useState(false);
   const [dictionarySet, setDictionarySet] = useState<DictionarySet>('medical');
@@ -999,16 +999,6 @@ export default function HomePage() {
     beurteilung: hiddenCaretOverlay(),
   });
   const [mode, setMode] = useState<'arztbrief' | 'befund'>('befund');
-  const IDLE_BASE = '၊،၊،၊،၊၊၊၊၊၊';
-  const REC_BASE = '၊||၊|။|||||။|';
-  const IDLE_ANIM_FRAMES = Array.from({ length: 13 }, (_, i) =>
-    '•' + IDLE_BASE.slice(0, 12 - i) + '|' + IDLE_BASE.slice(12 - i) + '•'
-  );
-  const REC_DOUBLED = REC_BASE + REC_BASE;
-  const REC_ANIM_FRAMES = Array.from({ length: 13 }, (_, i) =>
-    '•' + REC_DOUBLED.substring(i, i + 13) + '•'
-  );
-  const [recordingAnimFrame, setRecordingAnimFrame] = useState(0);
 
   const [liveEditorWidth, setLiveEditorWidth] = useState<LiveEditorWidth>('small');
   const modeRef = useRef<'arztbrief' | 'befund'>('befund');
@@ -2910,19 +2900,6 @@ export default function HomePage() {
     const timer = setTimeout(warmupWhisper, 500);
     return () => clearTimeout(timer);
   }, []);
-
-  // Animation der Zeichenfolge – Idle (Mikro aus): großer Strich wandert rechts→links
-  // Recording: Schallmuster wandert rechts→links
-  useEffect(() => {
-    const timer = setInterval(() => {
-      if (recording) {
-        setRecordingAnimFrame(prev => (prev + 1) % 13);
-      } else {
-        setIdleAnimFrame(prev => (prev + 1) % 13);
-      }
-    }, 200);
-    return () => clearInterval(timer);
-  }, [recording]);
 
   // Templates beim Start laden
   useEffect(() => {
@@ -6364,9 +6341,7 @@ export default function HomePage() {
               <div className="flex flex-col items-center gap-1">
                 {RecordButton}
               </div>
-              <span className="inline-flex items-center justify-center w-[9ch] text-[10px] text-gray-400 dark:text-gray-500 select-none">
-                {recording ? REC_ANIM_FRAMES[recordingAnimFrame] : IDLE_ANIM_FRAMES[idleAnimFrame]}
-              </span>
+              <MicLevelMeter level={audioLevel} active={recording} />
               <button
                 className={`btn h-9 min-w-[80px] px-1.5 text-[11px] font-medium relative overflow-hidden ${liveInjectEnabled ? 'btn-success' : 'btn-outline'} ${autoIntegrateTemplateAudio ? 'opacity-50 cursor-not-allowed' : ''}`}
                 onClick={() => {

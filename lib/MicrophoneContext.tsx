@@ -29,14 +29,15 @@ interface MicrophoneContextValue {
    */
   prewarmMic: () => Promise<void>;
   /**
-   * Aktueller Software-Verstärkungsfaktor (Gain) für das Mikrofon.
-   * 1 = unverändert. Hilft bei Mikrofonen, die systemseitig sehr leise
-   * aufnehmen und bei denen sich in den Betriebssystem-Einstellungen nichts
-   * mehr erhöhen lässt. Wirkt in allen Aufnahmemodi und im Pegel-Meter.
+   * Software-Boost aktiv? Wenn ja, wird das Mikrofon um BOOST_GAIN (2×)
+   * verstärkt. Hilft bei Mikrofonen, die systemseitig sehr leise aufnehmen
+   * und bei denen sich in den Betriebssystem-Einstellungen nichts mehr
+   * erhöhen lässt. Wirkt in allen Aufnahmemodi und im Pegel-Meter.
+   * Die Einstellung wird pro Mikrofon-Gerät (arbeitsplatzspezifisch) gemerkt.
    */
-  micGain: number;
-  /** Software-Verstärkung setzen (1..4). Wird dauerhaft gespeichert. */
-  setMicGain: (gain: number) => void;
+  micBoost: boolean;
+  /** Boost ein-/ausschalten. Wird pro Gerät dauerhaft gespeichert. */
+  setMicBoost: (enabled: boolean) => void;
 }
 
 const MicrophoneContext = createContext<MicrophoneContextValue>({
@@ -49,8 +50,8 @@ const MicrophoneContext = createContext<MicrophoneContextValue>({
   favoriteDeviceId: null,
   setFavoriteDeviceId: () => {},
   prewarmMic: async () => {},
-  micGain: 1,
-  setMicGain: () => {},
+  micBoost: false,
+  setMicBoost: () => {},
 });
 
 export function MicrophoneProvider({ children }: { children: React.ReactNode }) {
@@ -58,11 +59,11 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
   const [deviceLabel, setDeviceLabel] = useState('Standard-Mikrofon');
   const [available, setAvailable] = useState<MediaDeviceInfo[]>([]);
   const [favoriteDeviceId, setFavoriteDeviceIdState] = useState<string | null>(null);
-  const [micGain, setMicGainState] = useState(1);
+  const [micBoost, setMicBoostState] = useState(false);
   const hasRequestedPermission = useRef(false);
   const deviceIdRef = useRef<string | null>(null);
   const favoriteDeviceIdRef = useRef<string | null>(null);
-  const micGainRef = useRef(1);
+  const micBoostRef = useRef(false);
   // Gemeinsamer AudioContext + aktive Verstärker-Ketten
   // (source -> gain -> limiter -> dest), damit der Gain live auf alle
   // laufenden Aufnahmen wirken kann. Der Limiter (DynamicsCompressor) verhindert
@@ -74,7 +75,7 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const activeChainsRef = useRef<Set<{ raw: MediaStream; source: MediaStreamAudioSourceNode; gain: GainNode; limiter: DynamicsCompressorNode; dest: MediaStreamAudioDestinationNode }>>(new Set());
 
-  micGainRef.current = micGain;
+  micBoostRef.current = micBoost;
 
   // Refs immer aktuell halten für devicechange-Handler
   deviceIdRef.current = deviceId;
@@ -140,6 +141,15 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
     } catch { /* ignore */ }
   }, []);
 
+  // Feste Verstärkung, wenn der Boost aktiv ist.
+  const BOOST_GAIN = 2;
+  const gainForBoost = (enabled: boolean) => (enabled ? BOOST_GAIN : 1);
+
+  // localStorage-Key pro Gerät (arbeitsplatzspezifisch). Standard-Gerät (null)
+  // nutzt einen eigenen Key.
+  const boostKeyFor = (id: string | null) =>
+    `schreibdienst:micBoost:${id ?? '__default__'}`;
+
   // Verstärkung live auf alle aktiven Ketten anwenden
   const applyGainToChains = useCallback((gain: number) => {
     activeChainsRef.current.forEach(chain => {
@@ -147,21 +157,33 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
     });
   }, []);
 
-  const setMicGain = useCallback((gain: number) => {
-    const clamped = Math.max(1, Math.min(4, gain));
-    setMicGainState(clamped);
-    micGainRef.current = clamped;
-    applyGainToChains(clamped);
+  const setMicBoost = useCallback((enabled: boolean) => {
+    setMicBoostState(enabled);
+    micBoostRef.current = enabled;
+    applyGainToChains(gainForBoost(enabled));
     // Regler-Bedienung ist eine Nutzerinteraktion → AudioContext aufwecken,
     // damit die Verstärker-Kette sofort Audio durchlässt.
     if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
       audioCtxRef.current.resume().catch(() => { /* ignore */ });
     }
     try {
-      if (clamped > 1) localStorage.setItem('schreibdienst:micGain', String(clamped));
-      else localStorage.removeItem('schreibdienst:micGain');
+      if (enabled) localStorage.setItem(boostKeyFor(deviceIdRef.current), '1');
+      else localStorage.removeItem(boostKeyFor(deviceIdRef.current));
     } catch { /* ignore */ }
   }, [applyGainToChains]);
+
+  // Beim Wechsel des Mikrofons den für dieses Gerät gespeicherten Boost laden
+  // und auf laufende Ketten anwenden. Speichert selbst nichts (sonst würde ein
+  // Ladevorgang den alten Wert überschreiben).
+  useEffect(() => {
+    let enabled = false;
+    try {
+      enabled = localStorage.getItem(boostKeyFor(deviceId)) === '1';
+    } catch { /* ignore */ }
+    setMicBoostState(enabled);
+    micBoostRef.current = enabled;
+    applyGainToChains(gainForBoost(enabled));
+  }, [deviceId, applyGainToChains]);
 
   // AudioContext bei jeder Nutzerinteraktion aufwecken. Der Record-Start ist
   // immer ein Klick oder Hotkey (F9), also eine Geste – so ist der Context
@@ -181,9 +203,9 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
 
   // Stream mit dem ausgewählten Gerät erzeugen.
   // Der Roh-Stream wird immer durch eine GainNode geschleift, damit die
-  // Software-Verstärkung (micGain) live auf alle laufenden Aufnahmen wirken
+  // Software-Verstärkung (micBoost) live auf alle laufenden Aufnahmen wirken
   // kann – auch wenn der Stream bereits vor dem Ändern des Reglers geholt
-  // wurde (z.B. VAD-Prewarm). Bei micGain === 1 ist die Kette transparent
+  // wurde (z.B. VAD-Prewarm). Bei deaktiviertem Boost ist die Kette transparent
   // (gain = 1) und damit akustisch unverändert.
   const getStream = useCallback(async (extraConstraints?: MediaTrackConstraints): Promise<MediaStream> => {
     const constraints: MediaTrackConstraints = {
@@ -206,7 +228,7 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
 
       const source = ctx.createMediaStreamSource(raw);
       const gainNode = ctx.createGain();
-      gainNode.gain.value = micGainRef.current;
+      gainNode.gain.value = gainForBoost(micBoostRef.current);
       // Limiter: begrenzt die Ausgabe auf ~0 dBFS, damit die Verstärkung nicht
       // clippt. threshold knapp unter der vollen Skala, knee flach, ratio hoch,
       // attack/release kurz – hebt leise Sprache an, fängt laute Spitzen ab.
@@ -270,12 +292,6 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
       try {
         savedDeviceId = localStorage.getItem('schreibdienst:micDeviceId');
         savedFavoriteId = localStorage.getItem('schreibdienst:micFavoriteDeviceId');
-        const savedGain = parseFloat(localStorage.getItem('schreibdienst:micGain') || '');
-        if (!Number.isNaN(savedGain) && savedGain > 1) {
-          const clamped = Math.max(1, Math.min(4, savedGain));
-          setMicGainState(clamped);
-          micGainRef.current = clamped;
-        }
       } catch { /* ignore */ }
 
       const devices = await refreshDevices();
@@ -350,8 +366,8 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
       favoriteDeviceId,
       setFavoriteDeviceId,
       prewarmMic,
-      micGain,
-      setMicGain,
+      micBoost,
+      setMicBoost,
     }}>
       {children}
     </MicrophoneContext.Provider>

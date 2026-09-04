@@ -63,10 +63,16 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
   const deviceIdRef = useRef<string | null>(null);
   const favoriteDeviceIdRef = useRef<string | null>(null);
   const micGainRef = useRef(1);
-  // Gemeinsamer AudioContext + aktive Verstärker-Ketten (source -> gain -> dest),
-  // damit der Gain live auf alle laufenden Aufnahmen wirken kann.
+  // Gemeinsamer AudioContext + aktive Verstärker-Ketten
+  // (source -> gain -> limiter -> dest), damit der Gain live auf alle
+  // laufenden Aufnahmen wirken kann. Der Limiter (DynamicsCompressor) verhindert
+  // Clipping: ohne ihn multipliziert der Gain die Samples unbegrenzt, laute
+  // Anteile laufen über [-1,1] hinaus und werden beim Encoding hart abgeschnitten
+  // -> Verzerrung -> Whisper halluziniert (z.B. russische Texte / "[nicht
+  // verstanden]"). Der Limiter hebt leise Sprache an, ohne die Spitzen clippen zu
+  // lassen.
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const activeChainsRef = useRef<Set<{ raw: MediaStream; source: MediaStreamAudioSourceNode; gain: GainNode; dest: MediaStreamAudioDestinationNode }>>(new Set());
+  const activeChainsRef = useRef<Set<{ raw: MediaStream; source: MediaStreamAudioSourceNode; gain: GainNode; limiter: DynamicsCompressorNode; dest: MediaStreamAudioDestinationNode }>>(new Set());
 
   micGainRef.current = micGain;
 
@@ -201,11 +207,21 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
       const source = ctx.createMediaStreamSource(raw);
       const gainNode = ctx.createGain();
       gainNode.gain.value = micGainRef.current;
+      // Limiter: begrenzt die Ausgabe auf ~0 dBFS, damit die Verstärkung nicht
+      // clippt. threshold knapp unter der vollen Skala, knee flach, ratio hoch,
+      // attack/release kurz – hebt leise Sprache an, fängt laute Spitzen ab.
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -3;   // dBFS – greift kurz vor Clipping
+      limiter.knee.value = 6;         // weicher Übergang in die Begrenzung
+      limiter.ratio.value = 20;       // starke Kompression oberhalb threshold
+      limiter.attack.value = 0.003;   // 3 ms – schnell genug gegen Peaks
+      limiter.release.value = 0.1;    // 100 ms
       const dest = ctx.createMediaStreamDestination();
       source.connect(gainNode);
-      gainNode.connect(dest);
+      gainNode.connect(limiter);
+      limiter.connect(dest);
 
-      const chain = { raw, source, gain: gainNode, dest };
+      const chain = { raw, source, gain: gainNode, limiter, dest };
       activeChainsRef.current.add(chain);
 
       // Wenn der Konsument den verstärkten Stream stoppt (track.stop() -> 'ended'),
@@ -213,7 +229,7 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
       const boostedTrack = dest.stream.getAudioTracks()[0];
       if (boostedTrack) {
         boostedTrack.addEventListener('ended', () => {
-          try { source.disconnect(); gainNode.disconnect(); } catch { /* ignore */ }
+          try { source.disconnect(); gainNode.disconnect(); limiter.disconnect(); } catch { /* ignore */ }
           raw.getTracks().forEach(t => t.stop());
           activeChainsRef.current.delete(chain);
         });

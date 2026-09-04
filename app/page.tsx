@@ -6338,13 +6338,13 @@ export default function HomePage() {
               </div>
               <MicLevelMeter level={audioLevel} active={recording} />
               <button
-                className={`btn h-9 px-2 text-[11px] font-medium ${micBoost ? 'btn-success' : 'btn-outline'}`}
+                className={`-ml-1 inline-flex h-6 items-center rounded px-1.5 text-[10px] font-medium transition-colors ${micBoost ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'}`}
                 onClick={() => setMicBoost(!micBoost)}
                 title="Mikrofon-Boost (2× Verstärkung) für sehr leise Mikrofone. Wird pro Mikrofon gemerkt."
                 aria-label="Mikrofon-Boost"
                 aria-pressed={micBoost}
               >
-                🔊 Boost 2×
+                boost
               </button>
               <button
                 className={`btn h-9 min-w-[80px] px-1.5 text-[11px] font-medium relative overflow-hidden ${liveInjectEnabled ? 'btn-success' : 'btn-outline'} ${autoIntegrateTemplateAudio ? 'opacity-50 cursor-not-allowed' : ''}`}

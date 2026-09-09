@@ -20,6 +20,8 @@ import { calculateChangeScore } from '@/lib/changeScore';
 import { preprocessTranscriptionDetailed, removeMarkdownFormatting } from '@/lib/textFormatting';
 import { applyLLMPhoneticGuard, buildProtectedWordsFromOperations } from '@/lib/phoneticMatch';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
+import { getUserSettingsWithRequest } from '@/lib/usersDb';
+import { enforceAbbreviations } from '@/lib/abbreviationGuard';
 import { mergeTranscriptionsWithMarkers, createMergePrompt, stripNovelWordsFromMergeOutput, restoreMissingMedicalCodes, TranscriptionResult, MergeContext } from '@/lib/doublePrecision';
 import { RECORRECT_BASE_PROMPT } from '@/prompts/offline/recorrect-system-prompt';
 import { getEffectivePrompt } from '@/lib/promptOverrides';
@@ -351,7 +353,9 @@ async function correctText(
   patientName?: string,
   patientDob?: string,
   dictionaryEntries?: DictionaryEntry[],
-  protectedWords?: Set<string>
+  protectedWords?: Set<string>,
+  disabledAbbreviationIds?: Set<string>,
+  customAbbreviationReplacements?: Record<string, string>
 ): Promise<string> {
   const runtimeConfig = await getRuntimeConfigWithRequest(request);
   const llmConfig = await getLLMConfig(request);
@@ -515,8 +519,22 @@ ${promptAddition}` : ''}`;
       `(checked: ${phoneticGuardResult.checkedWordReplacements})`
     );
   }
+
+  // Deterministische, modellunabhängige Durchsetzung der Abkürzungen NACH dem LLM.
+  const abbreviationGuardResult = enforceAbbreviations(
+    text,
+    phoneticGuardResult.text,
+    disabledAbbreviationIds,
+    customAbbreviationReplacements,
+  );
+  if (abbreviationGuardResult.restoredAbbreviations > 0 || abbreviationGuardResult.restoredSpokenForms > 0) {
+    console.log(
+      `[ReCorrect] Abbreviation guard: ${abbreviationGuardResult.restoredAbbreviations} Kürzel wiederhergestellt, ` +
+      `${abbreviationGuardResult.restoredSpokenForms} gesprochene Form(en) wiederhergestellt (modellunabhängig)`
+    );
+  }
   
-  return phoneticGuardResult.text;
+  return abbreviationGuardResult.text;
 }
 
 /**
@@ -587,6 +605,32 @@ export async function POST(req: NextRequest) {
     // Load standard dictionary from DB
     const standardEntries = await getStandardDictEntries(req);
     console.log(`[ReCorrect] Standard dictionary loaded: ${standardEntries.length} entries`);
+
+    // Benutzereinstellungen laden: deaktivierte Abkürzungen + Custom-Overrides.
+    // Ohne diese würden bei der Nachkorrektur ALLE Abkürzungen angewendet.
+    let disabledAbbreviationIds: Set<string> | undefined;
+    let customFormattings: { controlWords?: Record<string, string> } | undefined;
+    if (dictation.username) {
+      try {
+        const settings = await getUserSettingsWithRequest(req, dictation.username);
+        if (settings?.disabledAbbreviations && settings.disabledAbbreviations.length > 0) {
+          disabledAbbreviationIds = new Set(settings.disabledAbbreviations);
+        }
+        if (settings?.customFormattings) {
+          const replacements: Record<string, string> = {};
+          for (const [id, ov] of Object.entries(settings.customFormattings)) {
+            if (ov.replacement) replacements[id] = ov.replacement;
+          }
+          if (Object.keys(replacements).length > 0) customFormattings = { controlWords: replacements };
+        }
+        console.log(
+          `[ReCorrect] Settings: disabledAbbreviations=${disabledAbbreviationIds?.size ?? 0}, ` +
+          `customReplacements=${customFormattings?.controlWords ? Object.keys(customFormattings.controlWords).length : 0}`
+        );
+      } catch (e: any) {
+        console.warn('[ReCorrect] Fehler beim Laden der User-Settings:', e?.message);
+      }
+    }
     
     // Extract doctor name
     const doctorName = dictation.username ? extractDoctorName(dictation.username) : undefined;
@@ -614,7 +658,9 @@ export async function POST(req: NextRequest) {
           parsed.text1,
           dictionaryEntries,
           standardEntries,
-          { targetUsername: dictation.username }
+          { targetUsername: dictation.username },
+          disabledAbbreviationIds,
+          customFormattings
         );
 
         // Log preprocessing (inkl. phonetischem Matching) für Transkription A
@@ -645,7 +691,9 @@ export async function POST(req: NextRequest) {
           parsed.text2,
           dictionaryEntries,
           standardEntries,
-          { targetUsername: dictation.username }
+          { targetUsername: dictation.username },
+          disabledAbbreviationIds,
+          customFormattings
         );
 
         // Log preprocessing (inkl. phonetischem Matching) für Transkription B
@@ -722,7 +770,9 @@ export async function POST(req: NextRequest) {
       textForCorrection,
       dictionaryEntries,
       standardEntries,
-      { targetUsername: dictation.username }
+      { targetUsername: dictation.username },
+      disabledAbbreviationIds,
+      customFormattings
     );
     const preprocessedText = preprocessingResult.text;
     
@@ -760,7 +810,9 @@ export async function POST(req: NextRequest) {
       patientName,
       patientDob,
       dictionaryEntries,
-      protectedWords
+      protectedWords,
+      disabledAbbreviationIds,
+      customFormattings?.controlWords
     );
     
     // Log LLM correction if changed

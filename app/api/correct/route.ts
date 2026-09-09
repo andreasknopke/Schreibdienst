@@ -4,7 +4,7 @@ import { getRuntimeConfigWithRequest } from '@/lib/configDb';
 import { formatGroupPromptInsertSection, getPromptInsertsForUserGroupsWithRequest, loadGroupDictionaryForUser } from '@/lib/groupDictionaryDb';
 import { calculateChangeScore } from '@/lib/changeScore';
 import { preprocessTranscriptionDetailed, removeMarkdownFormatting } from '@/lib/textFormatting';
-import { ABBREVIATIONS } from '@/formattings/abbreviations';
+import { enforceAbbreviations } from '@/lib/abbreviationGuard';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { CHUNK_SYSTEM_PROMPT } from '@/prompts/correct/chunk-system-prompt';
 import { SYSTEM_PROMPT } from '@/prompts/correct/system-prompt';
@@ -427,6 +427,8 @@ export async function POST(req: NextRequest) {
     // Load user's custom formatting overrides + deaktivierte Abkürzungen
     let customFormattings: { controlWords?: Record<string, string> } | undefined;
     let disabledAbbreviationIds: Set<string> | undefined;
+    // Benutzerdefinierte Ersetzungen pro Eintrags-ID (für den Abkürzungs-Guard).
+    let customAbbreviationReplacements: Record<string, string> | undefined;
     if (username) {
       try {
         const settings = await getUserSettingsWithRequest(req, username);
@@ -438,6 +440,7 @@ export async function POST(req: NextRequest) {
           }
           if (Object.keys(controlWords).length > 0) {
             customFormattings = { controlWords };
+            customAbbreviationReplacements = controlWords;
             console.log(`[Correct] ${Object.keys(controlWords).length} custom overrides geladen:`, JSON.stringify(controlWords));
           }
         }
@@ -483,6 +486,21 @@ export async function POST(req: NextRequest) {
         console.log(`[Correct] Preprocess: 0 deterministic dictionary corrections (text unchanged)`);
       }
       return detailed.text;
+    };
+
+    // Erzwingt den Abkürzungszustand NACH dem LLM deterministisch und
+    // modellunabhängig: Aktive Kürzel bleiben Kürzel, deaktivierte Einträge
+    // bleiben ausgeschrieben. Verankert am LLM-Input (siehe lib/abbreviationGuard).
+    const enforceAbbreviationsFor = (input: string | undefined, output: string | undefined): string | undefined => {
+      if (!input || !output) return output;
+      const result = enforceAbbreviations(input, output, disabledAbbreviationIds, customAbbreviationReplacements);
+      if (result.restoredAbbreviations > 0 || result.restoredSpokenForms > 0) {
+        console.log(
+          `[Correct] Abbreviation guard: ${result.restoredAbbreviations} Kürzel wiederhergestellt, ` +
+          `${result.restoredSpokenForms} gesprochene Form(en) wiederhergestellt (modellunabhängig)`
+        );
+      }
+      return result.text;
     };
 
     const preprocessedText = preprocess(text);
@@ -533,46 +551,12 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
     // Note: Dictionary is now applied programmatically above, so we don't need it in the prompt
     // for deterministic corrections. The LLM section above is for catching similar words.
 
-    // Hilfsfunktion: Gesprochene Formen eines Abkürzungs-Eintrags extrahieren
-    // (Klammer-Kommentare entfernen, reine Abkürzungs-Formen = replacement selbst raus).
-    // Beispiel: ['li.', 'links (Seitenangabe)'] → ['links']
-    const getSpokenForms = (entry: { commands: string[]; replacement: string }): string[] => {
-      return entry.commands
-        .map((command) => command.replace(/\s*\([^)]*\)\s*$/, '').trim())
-        .filter((command) => command && command !== entry.replacement);
-    };
+    // Abkürzungen werden NICHT per Prompt-Anweisung erzwungen (das ist modellabhängig
+    // und bläht den Prompt auf). Stattdessen erzwingt `enforceAbbreviations` den
+    // Abkürzungszustand NACH dem LLM rein deterministisch – siehe unten nach dem
+    // jeweiligen LLM-Call. Die Anweisungen sind damit aus dem Prompt entfernt.
 
-    // Deaktivierte UND aktivierte Abkürzungen dem LLM mitteilen:
-    // - Deaktiviert: Die deterministische Vorverarbeitung lässt sie aus, aber das
-    //   LLM würde sie laut System-Prompt ("Maßeinheiten abkürzen: 'acht Millimeter'
-    //   → '8 mm'") trotzdem wieder abkürzen → explizit NICHT abkürzen.
-    // - Aktiviert: Das LLM schreibt z.B. "re."/"li." ohne explizite Regel wieder
-    //   zu "rechts"/"links" aus (nur Einheiten kürzt es laut Prompt). Daher die
-    //   aktiven Einträge explizit nennen, damit es sie abkürzt bzw. nicht expandiert.
-    let abbreviationPromptSection = '';
-    const disabledAbbreviationSet = disabledAbbreviationIds ?? new Set<string>();
-    const disabledEntries = ABBREVIATIONS.filter((entry) => disabledAbbreviationSet.has(entry.id));
-    const enabledEntries = ABBREVIATIONS.filter((entry) => !disabledAbbreviationSet.has(entry.id) && getSpokenForms(entry).length > 0);
-
-    if (disabledEntries.length > 0) {
-      const lines = disabledEntries.map((entry) => {
-        const spoken = getSpokenForms(entry).join(' / ') || entry.commands.join(' / ');
-        return `- "${spoken}" → NICHT zu "${entry.replacement}" abkürzen`;
-      });
-      abbreviationPromptSection += `\n\nWICHTIG - DEAKTIVIERTE ABKÜRZUNGEN BEIBEHALTEN:\nDer Nutzer hat die folgenden Abkürzungen bewusst deaktiviert. Schreibe diese Wörter AUS, kürze sie auf keinen Fall ab (auch nicht nach den Maßeinheiten-Regeln oben):\n${lines.join('\n')}`;
-      console.log(`[Correct] ${disabledEntries.length} deaktivierte Abkuerzungen an LLM-Prompt uebergeben`);
-    }
-
-    if (enabledEntries.length > 0) {
-      const lines = enabledEntries.map((entry) => {
-        const spoken = getSpokenForms(entry).join(' / ');
-        return `- "${spoken}" → "${entry.replacement}"`;
-      });
-      abbreviationPromptSection += `\n\nWICHTIG - AKTIVE ABKÜRZUNGEN ANWENDEN UND BEIBEHALTEN:\nDer Nutzer hat die folgenden Abkürzungen aktiviert. Kürze diese Begriffe entsprechend ab und schreibe die abgekürzte Form auf keinen Fall wieder aus (z.B. "links" bleibt "li.", nicht "links"):\n${lines.join('\n')}`;
-      console.log(`[Correct] ${enabledEntries.length} aktive Abkuerzungen an LLM-Prompt uebergeben`);
-    }
-
-    const promptSuffix = (dictionaryPromptSection + patientNamePromptSection + abbreviationPromptSection + groupPromptInsertSection + (promptAddition ? `\n\n=== OVERRULE - DIESE ANWEISUNGEN HABEN VORRANG ===\n${promptAddition}` : '')).trim();
+    const promptSuffix = (dictionaryPromptSection + patientNamePromptSection + groupPromptInsertSection + (promptAddition ? `\n\n=== OVERRULE - DIESE ANWEISUNGEN HABEN VORRANG ===\n${promptAddition}` : '')).trim();
     
     // Combine system prompt with dictionary and custom additions
     const effectiveSystem = await getEffectivePrompt(req, 'correct/system-prompt', SYSTEM_PROMPT);
@@ -680,6 +664,7 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
                 cleaned = fieldText;
               }
               cleaned = restoreLineBreaks(fieldText, cleaned);
+              cleaned = enforceAbbreviationsFor(fieldText, cleaned) ?? cleaned;
               logLLMCorrections(`Befund/${fieldName}`, fieldText, cleaned, dictionarySet);
               return cleaned;
             }
@@ -701,6 +686,7 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
                 if (correctedChunk === null || !correctedChunk.trim()) {
                   return null;
                 }
+                correctedChunk = enforceAbbreviationsFor(chunk, correctedChunk) ?? correctedChunk;
                 logLLMCorrections(`Befund/${fieldName}`, chunk, correctedChunk, dictionarySet);
                 return correctedChunk;
               },
@@ -797,12 +783,15 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
           // Absätze und Zeilenumbrüche der Felder wiederherstellen, falls das LLM sie entfernt hat
           if (hasMethodik && preprocessedBefundFields?.methodik) {
             correctedFields.methodik = restoreLineBreaks(preprocessedBefundFields.methodik, correctedFields.methodik);
+            correctedFields.methodik = enforceAbbreviationsFor(preprocessedBefundFields.methodik, correctedFields.methodik) ?? correctedFields.methodik;
           }
           if (hasBefund && preprocessedBefundFields?.befund) {
             correctedFields.befund = restoreLineBreaks(preprocessedBefundFields.befund, correctedFields.befund);
+            correctedFields.befund = enforceAbbreviationsFor(preprocessedBefundFields.befund, correctedFields.befund) ?? correctedFields.befund;
           }
           if (hasBeurteilung && preprocessedBefundFields?.beurteilung) {
             correctedFields.beurteilung = restoreLineBreaks(preprocessedBefundFields.beurteilung, correctedFields.beurteilung);
+            correctedFields.beurteilung = enforceAbbreviationsFor(preprocessedBefundFields.beurteilung, correctedFields.beurteilung) ?? correctedFields.beurteilung;
           }
 
           if (hasMethodik) logLLMCorrections('Befund/Methodik', preprocessedBefundFields?.methodik || '', correctedFields.methodik, dictionarySet);
@@ -909,6 +898,7 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
               if (correctedChunk === null || !correctedChunk.trim()) {
                 return null;
               }
+              correctedChunk = enforceAbbreviationsFor(chunk, correctedChunk) ?? correctedChunk;
               logLLMCorrections(`Standard`, chunk, correctedChunk, dictionarySet);
               return correctedChunk;
             },
@@ -970,6 +960,7 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
             if (correctedChunk === null || !correctedChunk.trim()) {
               return null;
             }
+            correctedChunk = enforceAbbreviationsFor(chunk, correctedChunk) ?? correctedChunk;
             logLLMCorrections(`Standard`, chunk, correctedChunk, dictionarySet);
             return correctedChunk;
           },
@@ -1019,6 +1010,7 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
       }
       // Absätze und Zeilenumbrüche des Originals wiederherstellen, falls das LLM sie entfernt hat
       correctedText = restoreLineBreaks(preprocessedText, correctedText);
+      correctedText = enforceAbbreviationsFor(preprocessedText, correctedText) ?? correctedText;
       logLLMCorrections('Standard/Single', preprocessedText, correctedText, dictionarySet);
 
       // Warn if output is significantly shorter than input (potential truncation)

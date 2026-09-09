@@ -22,6 +22,7 @@ import { formatGroupPromptInsertSection, getPromptInsertsForUserGroupsWithReques
 import { calculateChangeScore } from '@/lib/changeScore';
 import { preprocessTranscriptionDetailed, removeMarkdownFormatting } from '@/lib/textFormatting';
 import { applyLLMPhoneticGuard, PHONETIC_DEBUG_LOGGING, buildProtectedWordsFromOperations } from '@/lib/phoneticMatch';
+import { enforceAbbreviations } from '@/lib/abbreviationGuard';
 import { compressAudioForSpeech, normalizeAudioForWhisper } from '@/lib/audioCompression';
 import { mergeTranscriptionsWithMarkers, createMergePrompt, stripNovelWordsFromMergeOutput, restoreMissingMedicalCodes, TranscriptionResult, MergeContext } from '@/lib/doublePrecision';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
@@ -292,7 +293,9 @@ export async function processDictation(request: NextRequest, dictationId: number
       dictation.patient_name, 
       dictation.patient_dob,
       dictionaryEntries,
-      protectedWords
+      protectedWords,
+      disabledAbbreviationIds,
+      customFormattings?.controlWords
     );
     
     // Log LLM correction
@@ -1448,7 +1451,9 @@ async function correctText(
   patientName?: string, 
   patientDob?: string,
   dictionaryEntries?: DictionaryEntry[],
-  protectedWords?: Set<string>
+  protectedWords?: Set<string>,
+  disabledAbbreviationIds?: Set<string>,
+  customAbbreviationReplacements?: Record<string, string>
 ): Promise<string> {
   const llmConfig = await getLLMConfig(request);
   
@@ -1597,6 +1602,21 @@ ${promptSuffix}` : ''}`;
     );
   }
 
+  // Deterministische, modellunabhängige Durchsetzung der Abkürzungen NACH dem LLM.
+  // Verankert am Input (text enthält die bereits angewendeten Abkürzungen).
+  const abbreviationGuardResult = enforceAbbreviations(
+    text,
+    phoneticGuardResult.text,
+    disabledAbbreviationIds,
+    customAbbreviationReplacements,
+  );
+  if (abbreviationGuardResult.restoredAbbreviations > 0 || abbreviationGuardResult.restoredSpokenForms > 0) {
+    console.log(
+      `[Worker] Abbreviation guard: ${abbreviationGuardResult.restoredAbbreviations} Kürzel wiederhergestellt, ` +
+      `${abbreviationGuardResult.restoredSpokenForms} gesprochene Form(en) wiederhergestellt (modellunabhängig)`
+    );
+  }
+
   // DEBUG: After guard, check which suspicious words are present
   if (PHONETIC_DEBUG_LOGGING && allSuspicious.size > 0) {
     for (const w of allSuspicious) {
@@ -1607,7 +1627,7 @@ ${promptSuffix}` : ''}`;
 
   // Note: Dictionary corrections are already applied in preprocessTranscription()
   // No need for cleanupText here anymore
-  return phoneticGuardResult.text;
+  return abbreviationGuardResult.text;
 }
 
 // LLM helper

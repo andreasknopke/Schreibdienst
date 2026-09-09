@@ -10,6 +10,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { fetchWithDbToken } from '@/lib/fetchWithDbToken';
 import { ChangeIndicator, ChangeWarningBanner } from '@/components/ChangeIndicator';
 import { applyDeleteCommands, applyFormattingControlWords, applyAbbreviations, applyOnlineDictationControlWords, applyOnlineUtteranceToText, combineFormattedText, fixConcatenatedPunkt, preprocessTranscription, type OnlineUtteranceApplicationDebugStep } from '@/lib/textFormatting';
+import { enforceAbbreviations } from '@/lib/abbreviationGuard';
 import { buildPhoneticIndex, applyPhoneticCorrections, applyPhoneticCorrectionsDetailed, areWordsPhoneticallySimilar, type PhoneticReplacementOperation } from '@/lib/phoneticMatch';
 import { mergeWithStandardDictionary } from '@/lib/standardDictionary';
 import CustomActionButtons from '@/components/CustomActionButtons';
@@ -4606,13 +4607,21 @@ export default function HomePage() {
     
     // LLM-Korrektur im Hintergrund abwarten und dann ersetzen
     const llmCorrected = await llmCorrectedPromise;
-    if (llmCorrected !== correctedText) {
+    // Deterministische, modellunabhängige Durchsetzung der Abkürzungen NACH dem LLM.
+    // Verankert am Input (correctedText enthält die bereits angewendeten Abkürzungen),
+    // damit kurze Kürzel wie "m"/"g" nicht in normalen Text eingreifen.
+    const enforced = enforceAbbreviations(
+      correctedText,
+      llmCorrected,
+      disabledAbbreviationIdsRef.current,
+    ).text;
+    if (enforced !== correctedText) {
       // Ersetze NUR das letzte Vorkommen von correctedText im finalRef
       // (split/join war fehlerhaft wenn correctedText mehrfach vorkommt → Duplikation)
       const current = finalRef.current;
       const lastIdx = current.lastIndexOf(correctedText);
       if (lastIdx !== -1) {
-        finalRef.current = current.slice(0, lastIdx) + llmCorrected + current.slice(lastIdx + correctedText.length);
+        finalRef.current = current.slice(0, lastIdx) + enforced + current.slice(lastIdx + correctedText.length);
       }
       updateDisplay();
     }

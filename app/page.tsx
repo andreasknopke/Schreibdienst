@@ -971,7 +971,14 @@ export default function HomePage() {
   const vadPendingResultsRef = useRef<Map<number, { text: string; failed: boolean; blob: Blob; isContinuation: boolean }>>(new Map());
   // Audio-Blobs deren Transkription dauerhaft fehlgeschlagen ist (für manuelle Wiederholung)
   const [vadFailedUtterances, setVadFailedUtterances] = useState<Array<{ seq: number; blob: Blob; error: string }>>([]);
-  
+  // Der zuletzt aufgenommene Audio-Chunk (Online-/VAD-Modus). Wird dezent
+  // gespeichert, damit der Nutzer den letzten Abschnitt zur Fehleranalyse
+  // (Clipping, Rauschen etc.) noch einmal abspielen kann.
+  const [lastAudioChunk, setLastAudioChunk] = useState<Blob | null>(null);
+  const lastAudioChunkUrlRef = useRef<string | null>(null);
+  const audioReplayRef = useRef<HTMLAudioElement | null>(null);
+  const [audioReplaying, setAudioReplaying] = useState(false);
+
   const [transcript, setTranscriptState] = useState("");
   const methodikTextareaRef = useRef<HTMLDivElement | null>(null);
   const befundTextareaRef = useRef<HTMLDivElement | null>(null);
@@ -3711,6 +3718,9 @@ export default function HomePage() {
     const promptContext = vadPromptContextRef.current;
     const approxDurationSeconds = estimateWavDurationSeconds(wavBlob);
 
+    // Letzten Audio-Chunk für optionale Fehleranalyse-Wiedergabe merken.
+    setLastAudioChunk(wavBlob);
+
     console.log(`[VAD] Queue utterance #${seq}: ${approxDurationSeconds.toFixed(2)}s, ${wavBlob.size} bytes, promptContext=${promptContext.length} chars`);
 
     vadInFlightCountRef.current += 1;
@@ -3759,6 +3769,39 @@ export default function HomePage() {
   const handleVadAudioLevel = useCallback((level: number) => {
     setAudioLevel(level);
   }, []);
+
+  // Object-URL für den letzten Audio-Chunk verwalten (für die Replay-Funktion).
+  useEffect(() => {
+    if (lastAudioChunkUrlRef.current) {
+      URL.revokeObjectURL(lastAudioChunkUrlRef.current);
+      lastAudioChunkUrlRef.current = null;
+    }
+    if (lastAudioChunk) {
+      lastAudioChunkUrlRef.current = URL.createObjectURL(lastAudioChunk);
+    }
+    return () => {
+      if (lastAudioChunkUrlRef.current) {
+        URL.revokeObjectURL(lastAudioChunkUrlRef.current);
+        lastAudioChunkUrlRef.current = null;
+      }
+    };
+  }, [lastAudioChunk]);
+
+  // Letzten Audio-Chunk abspielen/pausieren, um Gründe für Falschverstehen
+  // (Clipping, Rauschen etc.) zu identifizieren.
+  const handleReplayLastChunk = useCallback(() => {
+    const url = lastAudioChunkUrlRef.current;
+    if (!url) return;
+    const audio = audioReplayRef.current;
+    if (!audio) return;
+    if (audioReplaying) {
+      audio.pause();
+      return;
+    }
+    audio.src = url;
+    audio.currentTime = 0;
+    void audio.play().then(() => setAudioReplaying(true)).catch(() => setAudioReplaying(false));
+  }, [audioReplaying]);
 
   // VAD Hook instanziieren
   const vad = useVadChunking({
@@ -6008,7 +6051,7 @@ export default function HomePage() {
         </div>
       )}
       
-      <div className="flex gap-2 items-center">
+      <div className="flex gap-2 items-center group">
         {!recording ? (
           <button 
             className="w-16 h-16 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shadow-lg transition-all hover:scale-105" 
@@ -6036,6 +6079,35 @@ export default function HomePage() {
             )}
           </button>
         )}
+        {/* Dezenter Replay-Button: spielt den letzten Audio-Chunk ab, um Gründe
+            für Falschverstehen (Clipping, Rauschen) zu erkennen. Erst beim
+            Hover sichtbar, um das Design nicht zu stören. */}
+        {lastAudioChunk && (
+          <button
+            type="button"
+            onClick={handleReplayLastChunk}
+            title="Letzten Audio-Abschnitt abspielen (zur Fehleranalyse)"
+            aria-label="Letzten Audio-Abschnitt abspielen"
+            className="h-7 w-7 shrink-0 rounded-full border border-gray-200 bg-white text-gray-400 opacity-0 transition-opacity duration-200 hover:text-blue-600 hover:border-blue-300 focus:opacity-100 group-hover:opacity-100 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-500 dark:hover:text-blue-400"
+          >
+            {audioReplaying ? (
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" className="mx-auto">
+                <rect x="6" y="5" width="4" height="14" rx="1" />
+                <rect x="14" y="5" width="4" height="14" rx="1" />
+              </svg>
+            ) : (
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" className="mx-auto">
+                <path d="M8 5v14l11-7z" />
+              </svg>
+            )}
+          </button>
+        )}
+        <audio
+          ref={audioReplayRef}
+          onEnded={() => setAudioReplaying(false)}
+          onPause={() => setAudioReplaying(false)}
+          className="hidden"
+        />
         <button
           className={`btn text-sm py-2 ${liveInjectEnabled ? 'btn-success' : 'btn-outline'}`}
           onClick={() => setLiveInjectEnabled((enabled) => !enabled)}

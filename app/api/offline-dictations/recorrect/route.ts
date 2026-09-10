@@ -194,7 +194,8 @@ async function doublePrecisionMerge(
 
     const logId = addLlmPromptLog('recorrect/double-precision', username || 'unknown', modelProvider, modelName, mergePrompt, 'Erstelle den finalen Text.');
     
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com').replace(/\/+$/, '');
+    const res = await fetch(`${baseUrl}/v1/chat/completions`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${apiKey}`,
@@ -396,7 +397,8 @@ ${promptAddition}` : ''}`;
     if (llmConfig.provider === 'openai') {
       const apiKey = process.env.OPENAI_API_KEY;
       if (!apiKey) return chunkText;
-      url = 'https://api.openai.com/v1/chat/completions';
+      const openaiBaseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com').replace(/\/+$/, '');
+      url = `${openaiBaseUrl}/v1/chat/completions`;
       headers['Authorization'] = `Bearer ${apiKey}`;
     } else if (llmConfig.provider === 'mistral') {
       const apiKey = process.env.MISTRAL_API_KEY;

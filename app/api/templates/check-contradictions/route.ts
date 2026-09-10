@@ -37,7 +37,7 @@ async function getLLMConfig(req: NextRequest): Promise<{ provider: LLMProvider; 
 
   return {
     provider: 'openai',
-    baseUrl: 'https://api.openai.com',
+    baseUrl: process.env.OPENAI_BASE_URL || 'https://api.openai.com',
     apiKey: process.env.OPENAI_API_KEY || '',
     model: process.env.TEMPLATE_OPENAI_MODEL || runtimeConfig.openaiModel || process.env.OPENAI_MODEL || 'gpt-4o',
   };

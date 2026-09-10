@@ -115,7 +115,7 @@ export async function resolveConfig(req: NextRequest): Promise<LLMConfig> {
 
   return {
     provider: 'openai',
-    baseUrl: 'https://api.openai.com',
+    baseUrl: process.env.OPENAI_BASE_URL || 'https://api.openai.com',
     apiKey: process.env.OPENAI_API_KEY || '',
     model:
       process.env.TEMPLATE_OPENAI_MODEL ||

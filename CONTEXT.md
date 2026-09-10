@@ -90,5 +90,7 @@ Tests: `__tests__/textStructure.test.ts` (table-driven mit Fake-`correctChunk`:
 
 - API-Keys kommen ausschließlich aus Umgebungsvariablen (`OPENAI_API_KEY`,
   `MISTRAL_API_KEY`); `lmstudio` braucht keinen echten Key.
+- Die OpenAI-Base-URL ist über `OPENAI_BASE_URL` konfigurierbar (Default
+  `https://api.openai.com`); Modellname über `OPENAI_MODEL`.
 - `useApiMode` (in `LLMConfig`) steuert nur das Chunking in `correct`/`dictationProcessor`
   und wird von `chat` ignoriert.

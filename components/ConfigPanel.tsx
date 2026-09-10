@@ -52,6 +52,8 @@ interface EnvInfo {
   whisperServiceUrl: string;
   lmStudioUrl: string;
   fastWhisperWsUrl: string;
+  openaiModel?: string;
+  mistralModel?: string;
 }
 
 interface MigrationStatus {
@@ -439,17 +441,25 @@ export default function ConfigPanel() {
           <div className="ml-6 mt-2">
             <label className="text-xs text-gray-500 block mb-1">OpenAI-Modell</label>
             <select
-              value={config.openaiModel || 'gpt-4o-mini'}
+              value={envInfo?.openaiModel || config.openaiModel || 'gpt-4o-mini'}
               onChange={(e) => updateConfig({ openaiModel: e.target.value })}
-              disabled={!isRoot || saving}
-              className="input text-sm w-full max-w-xs"
+              disabled={!isRoot || saving || !!envInfo?.openaiModel}
+              className="input text-sm w-full max-w-xs disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {openaiModels.map((model) => (
                 <option key={model.id} value={model.id}>
                   {model.name}
                 </option>
               ))}
+              {envInfo?.openaiModel && !openaiModels.some((m) => m.id === envInfo.openaiModel) && (
+                <option value={envInfo.openaiModel}>{envInfo.openaiModel} (aus ENV)</option>
+              )}
             </select>
+            {envInfo?.openaiModel && (
+              <p className="text-xs text-amber-600 mt-1">
+                Durch ENV-Variable OPENAI_MODEL vorgegeben: {envInfo.openaiModel}
+              </p>
+            )}
           </div>
         )}
 

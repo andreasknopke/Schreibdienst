@@ -300,6 +300,16 @@ export async function getRuntimeConfig(): Promise<RuntimeConfig> {
       config.doublePrecisionService = buildServiceId(config.doublePrecisionSecondProvider as TranscriptionProvider, config.doublePrecisionWhisperModel);
     }
     
+    // ENV-Override: Ein in der Umgebung gesetztes Modell hat Vorrang vor dem
+    // in der DB gespeicherten (Admin-Panel) Wert. So bleibt die ENV-Vorgabe
+    // maßgeblich, und das Admin-Panel-Dropdown wird in diesem Fall deaktiviert.
+    if (process.env.OPENAI_MODEL) {
+      config.openaiModel = process.env.OPENAI_MODEL;
+    }
+    if (process.env.MISTRAL_MODEL) {
+      config.mistralModel = process.env.MISTRAL_MODEL;
+    }
+    
     return config;
   } catch (error) {
     console.error('[Config] Get config error:', error);
@@ -439,6 +449,16 @@ export async function getRuntimeConfigWithRequest(request: NextRequest): Promise
     }
     if (!config.doublePrecisionService && config.doublePrecisionSecondProvider) {
       config.doublePrecisionService = buildServiceId(config.doublePrecisionSecondProvider as TranscriptionProvider, config.doublePrecisionWhisperModel);
+    }
+    
+    // ENV-Override: Ein in der Umgebung gesetztes Modell hat Vorrang vor dem
+    // in der DB gespeicherten (Admin-Panel) Wert. So bleibt die ENV-Vorgabe
+    // maßgeblich, und das Admin-Panel-Dropdown wird in diesem Fall deaktiviert.
+    if (process.env.OPENAI_MODEL) {
+      config.openaiModel = process.env.OPENAI_MODEL;
+    }
+    if (process.env.MISTRAL_MODEL) {
+      config.mistralModel = process.env.MISTRAL_MODEL;
     }
     
     return config;

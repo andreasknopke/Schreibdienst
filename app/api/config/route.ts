@@ -45,6 +45,8 @@ export async function GET(request: NextRequest) {
     lmStudioUrl: process.env.LLM_STUDIO_URL || 'http://localhost:1234',
     fastWhisperWsUrl: process.env.FAST_WHISPER_WS_URL || 'ws://localhost:5001',
     voxtralLocalUrl: process.env.VOXTRAL_LOCAL_URL || 'http://localhost:8000',
+    openaiModel: process.env.OPENAI_MODEL || '',
+    mistralModel: process.env.MISTRAL_MODEL || '',
   };
   
   return NextResponse.json({ 

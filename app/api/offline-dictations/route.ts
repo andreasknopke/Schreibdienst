@@ -12,6 +12,11 @@ import {
   initOfflineDictationTableWithRequest,
   getQueueStatsWithRequest,
   getDictationUsersWithRequest,
+  findActiveDictationByOrderNumberWithRequest,
+  claimEditingWithRequest,
+  heartbeatEditingWithRequest,
+  releaseEditingWithRequest,
+  getEditingLockStateWithRequest,
   DictationPriority,
   DictationStatus,
 } from '@/lib/offlineDictationDb';
@@ -141,7 +146,22 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    
+
+    // Duplikatsschutz: ablehnen, wenn für diese Auftrags-ID bereits ein
+    // aktiver (pending/processing) Eintrag existiert.
+    const existing = await findActiveDictationByOrderNumberWithRequest(req, orderNumber);
+    if (existing) {
+      console.warn(`[Offline Dictations] Duplicate upload rejected for order ${orderNumber} (existing #${existing.id}, status ${existing.status})`);
+      return NextResponse.json(
+        {
+          error: 'Für diese Auftrags-ID existiert bereits ein Diktat in der Warteschlange.',
+          existingDictationId: existing.id,
+          existingStatus: existing.status,
+        },
+        { status: 409 }
+      );
+    }
+
     // Convert file to buffer
     const arrayBuffer = await audioFile.arrayBuffer();
     let audioBuffer: Buffer = Buffer.from(arrayBuffer);
@@ -198,6 +218,14 @@ export async function POST(req: NextRequest) {
     
     return NextResponse.json({ id, message: 'Dictation queued for processing' });
   } catch (error: any) {
+    // UNIQUE-Index uniq_active_order: Race-Condition zweier gleichzeitiger Uploads
+    if (error?.code === 'ER_DUP_ENTRY') {
+      console.warn('[Offline Dictations] Duplicate upload rejected (unique index)');
+      return NextResponse.json(
+        { error: 'Für diese Auftrags-ID existiert bereits ein Diktat in der Warteschlange.' },
+        { status: 409 }
+      );
+    }
     console.error('[Offline Dictations] POST error:', error);
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
@@ -239,12 +267,55 @@ export async function PATCH(req: NextRequest) {
     await initOfflineDictationTableWithRequest(req);
     await initCorrectionLogTableWithRequest(req);
     
-    const { id, action, correctedText, changeScore } = await req.json();
+    const { id, action, correctedText, changeScore, force } = await req.json();
     
     if (!id) {
       return NextResponse.json({ error: 'ID required' }, { status: 400 });
     }
-    
+
+    // Get username from request (for logging and editing lock)
+    const { searchParams } = new URL(req.url);
+    const username = searchParams.get('username');
+
+    // ── Bearbeitungssperre: Claim / Heartbeat / Release ──
+    if (action === 'claim' || action === 'heartbeat' || action === 'release') {
+      if (!username) {
+        return NextResponse.json({ error: 'username required for editing lock' }, { status: 400 });
+      }
+
+      if (action === 'claim') {
+        const claim = await claimEditingWithRequest(req, id, username);
+        if (claim.result === 'not_found') {
+          return NextResponse.json({ error: 'Dictation not found' }, { status: 404 });
+        }
+        if (claim.result === 'locked') {
+          return NextResponse.json(
+            { error: 'Bereits in Bearbeitung', lockedBy: claim.lockedBy },
+            { status: 409 }
+          );
+        }
+        return NextResponse.json({ message: 'Editing lock acquired', lockedBy: username });
+      }
+
+      if (action === 'heartbeat') {
+        const beat = await heartbeatEditingWithRequest(req, id, username);
+        if (beat.result === 'not_found') {
+          return NextResponse.json({ error: 'Dictation not found' }, { status: 404 });
+        }
+        if (beat.result === 'lost') {
+          return NextResponse.json(
+            { error: 'Bearbeitungssperre nicht mehr gültig', lockedBy: beat.lockedBy },
+            { status: 409 }
+          );
+        }
+        return NextResponse.json({ message: 'Editing lock renewed' });
+      }
+
+      // release: force nur mit explizitem force-Flag (Secretariat, clientseitig geprüft)
+      await releaseEditingWithRequest(req, id, username, force === true);
+      return NextResponse.json({ message: 'Editing lock released' });
+    }
+
     if (action === 'retry') {
       await retryDictationWithRequest(req, id);
       console.log(`[Offline Dictations] Retry queued for dictation #${id}`);
@@ -255,11 +326,18 @@ export async function PATCH(req: NextRequest) {
       if (correctedText === undefined) {
         return NextResponse.json({ error: 'correctedText required for save action' }, { status: 400 });
       }
-      
-      // Get username from request for logging
-      const { searchParams } = new URL(req.url);
-      const username = searchParams.get('username');
-      
+
+      // Bearbeitungssperre prüfen: nur der Inhaber eines gültigen Claims darf speichern.
+      if (username) {
+        const lock = await getEditingLockStateWithRequest(req, id);
+        if (lock?.isLocked && lock.lockedBy !== username) {
+          return NextResponse.json(
+            { error: 'Bereits in Bearbeitung durch eine andere Person', lockedBy: lock.lockedBy },
+            { status: 409 }
+          );
+        }
+      }
+
       // Get the dictation to compare texts
       const dictation = await getDictationByIdWithRequest(req, id);
       if (dictation && username) {
@@ -286,6 +364,10 @@ export async function PATCH(req: NextRequest) {
       }
       
       await updateCorrectedTextWithRequest(req, id, correctedText, changeScore);
+      // Nach dem Speichern gibt der Inhaber die Sperre automatisch frei.
+      if (username) {
+        await releaseEditingWithRequest(req, id, username);
+      }
       console.log(`[Offline Dictations] Saved corrected text for dictation #${id}`);
       return NextResponse.json({ message: 'Corrected text saved' });
     }

@@ -6411,15 +6411,15 @@ export default function HomePage() {
         <span className="absolute top-1 right-2 text-[10px] text-gray-300 dark:text-gray-600 select-none">Schreibdienst Dashboard</span>
         <div className="card-body py-3 space-y-2">
           {/* Erste Zeile: Record+Bereit+Live-Ü | Medizinische Fachwörter/Alltagssprache | Undo Redo New */}
-          <div className="flex items-stretch gap-3">
+          <div className="toolbar-row">
             {/* Links: Record + Bereit + Live-Übertragung */}
-            <div className="flex-1 flex items-center justify-start gap-2">
+            <div className="flex-1 flex items-center justify-start gap-2 min-w-0">
               <div className="flex flex-col items-center gap-1">
                 {RecordButton}
               </div>
-              <MicLevelMeter level={audioLevel} active={recording}>
+              <MicLevelMeter level={audioLevel} active={recording} compact={liveEditorWidth === 'small'}>
                 <button
-                  className={`-ml-1 inline-flex h-6 items-center rounded px-1.5 text-[10px] font-medium transition-colors ${micBoost ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'}`}
+                  className={`-ml-1 inline-flex h-6 items-center rounded px-1.5 text-[10px] font-medium transition-colors shrink-0 ${micBoost ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'}`}
                   onClick={() => setMicBoost(!micBoost)}
                   title="Mikrofon-Boost (2× Verstärkung) für sehr leise Mikrofone. Wird pro Mikrofon gemerkt."
                   aria-label="Mikrofon-Boost"
@@ -6452,9 +6452,9 @@ export default function HomePage() {
             </div>
 
             {/* Mitte: Medizinische Fachwörter / Alltagssprache + Textbreite */}
-            <div className="flex-1 flex items-center justify-center gap-3">
+            <div className="flex-1 flex items-center justify-center gap-3 min-w-0">
               <select
-                className="h-9 rounded-md border border-gray-200 bg-white px-2 text-[11px] font-medium text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 cursor-pointer"
+                className="h-9 shrink-0 rounded-md border border-gray-200 bg-white px-2 text-[11px] font-medium text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 cursor-pointer"
                 value={liveEditorWidth}
                 onChange={(e) => {
                   const value = e.target.value as LiveEditorWidth;
@@ -6473,7 +6473,9 @@ export default function HomePage() {
                 ))}
               </select>
               <button
-                className={`inline-flex h-9 min-w-[11rem] items-center justify-center gap-1.5 px-3 text-xs font-medium rounded-md border transition-colors ${
+                className={`inline-flex h-9 items-center justify-center gap-1.5 px-3 text-xs font-medium rounded-md border transition-colors ${
+                  liveEditorWidth === 'small' ? 'min-w-0' : 'min-w-[11rem]'
+                } ${
                   dictionarySet === 'medical'
                     ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-700'
                     : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700'
@@ -6498,8 +6500,8 @@ export default function HomePage() {
             </div>
 
             {/* Rechts: Undo, Redo, New */}
-            <div className="flex-1 flex items-center justify-end">
-              <div className="flex items-center gap-2">
+            <div className="flex-1 flex items-center justify-end min-w-0">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   className="btn btn-outline h-9 w-9 p-0"
                   onClick={handleUndoTextHistory}
@@ -6541,9 +6543,9 @@ export default function HomePage() {
           </div>
 
           {/* Zweite Zeile: Raumlautstärke, Korrektur-Aktionen, Bausteine — links, mitte, rechts */}
-          <div className="flex items-stretch gap-3">
+          <div className="toolbar-row">
             {/* Links: Raumlautstärke */}
-            <div className="flex-1 flex items-center justify-start">
+            <div className="flex-1 flex items-center justify-start min-w-0">
               {(!recording || !runtimeConfig || runtimeConfig.transcriptionProvider === 'voxtral_local' || runtimeConfig.transcriptionProvider === 'whisperx' || runtimeConfig.transcriptionProvider === 'mistral') && (
                 <div className="flex h-9 flex-col items-center justify-center gap-0 text-xs border border-gray-200 dark:border-gray-700 rounded-lg px-2 py-1">
                   <div className="flex items-center gap-1.5">
@@ -6570,7 +6572,7 @@ export default function HomePage() {
             </div>
 
             {/* Mitte: Änderungen anzeigen */}
-            <div className="flex-1 flex items-center justify-center gap-2 flex-wrap">
+            <div className="flex-1 flex items-center justify-center gap-2 flex-wrap min-w-0">
               {canRevert && preCorrectionState && (
                 <button
                   className={`btn h-9 text-sm px-3 ${showDiffView ? 'btn-primary' : 'btn-outline'}`}
@@ -6584,7 +6586,7 @@ export default function HomePage() {
             </div>
 
             {/* Rechts: Bausteine — breit genug zum Lesen */}
-            <div className="flex-1 flex items-center justify-end">
+            <div className="flex-1 flex items-center justify-end min-w-0">
               <div className="flex items-center gap-1">
                 <TemplateSelectorPopover
                   templates={templates}

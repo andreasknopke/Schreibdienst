@@ -6420,8 +6420,10 @@ export default function HomePage() {
         <div className="card-body py-3 space-y-2">
           {/* Erste Zeile: Record+Bereit+Live-Ü | Medizinische Fachwörter/Alltagssprache | Undo Redo New */}
           <div className="toolbar-row">
-            {/* Links: Record + Bereit + Live-Übertragung */}
-            <div className="flex-1 flex items-center justify-start gap-2 min-w-0 flex-wrap">
+            {/* Links: Record + Bereit + Live-Übertragung — natürliche Breite,
+                damit der Ziel-App-Button in "Schmal" nicht unter die Record-
+                Taste bricht; die mittlere Gruppe nimmt den Rest auf. */}
+            <div className="flex-none flex items-center justify-start gap-2 min-w-0 flex-wrap">
               <div className="flex flex-col items-center gap-1">
                 {RecordButton}
               </div>
@@ -6508,7 +6510,7 @@ export default function HomePage() {
             </div>
 
             {/* Rechts: Undo, Redo, New */}
-            <div className="flex-1 flex items-center justify-end min-w-0">
+            <div className="flex-none flex items-center justify-end shrink-0 min-w-0">
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   className="btn btn-outline h-9 w-9 p-0"

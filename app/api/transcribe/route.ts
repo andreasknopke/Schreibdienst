@@ -698,13 +698,12 @@ async function transcribeWithVoxtralLocal(file: Blob, filename: string, promptCo
   formData.append('response_format', 'json');
   formData.append('temperature', '0.0');
   
-  // Wörterbuch-Begriffe: Bei Voxtral Mini 3B verursacht das prompt-Feld
-  // Halluzinationen und Kommentare. Das 3B-Modell interpretiert die Wortliste
-  // als Gesprächskontext statt als Vokabular-Priming.
+  // Wörterbuch-Begriffe werden bewusst NICHT gesendet: Bei Voxtral Mini 3B
+  // verursacht das prompt-Feld Halluzinationen und Kommentare. Das 3B-Modell
+  // interpretiert die Wortliste als Gesprächskontext statt als Vokabular-Priming.
   // Für größere Voxtral-Modelle (>7B) könnte man das wieder aktivieren.
-  if (dictionaryTerms) {
-    console.log(`[Voxtral-Local] Dictionary terms available but NOT sent (3B model too small for reliable prompt priming): "${dictionaryTerms.substring(0, 80)}..."`);
-  }
+  // (dictionaryTerms bleibt hier ungenutzt.)
+  void dictionaryTerms;
 
   const res = await fetch(`${baseUrl}/v1/audio/transcriptions`, {
     method: 'POST',

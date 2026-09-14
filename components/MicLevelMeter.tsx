@@ -25,6 +25,8 @@ interface MicLevelMeterProps {
   segments?: number;
   /** Optionales Element (z.B. Boost-Button), das direkt an die Balken anschließt. */
   children?: React.ReactNode;
+  /** Kompakte Darstellung für schmale Viewports – weniger Segmente, kein Status-Text. */
+  compact?: boolean;
 }
 
 // Schwellen (in Prozent des Pegels) für die Farbzonen und den Status.
@@ -41,7 +43,7 @@ function zoneColor(index: number, total: number): string {
   return "bg-green-500";
 }
 
-export default function MicLevelMeter({ level, active, segments = 16, children }: MicLevelMeterProps) {
+export default function MicLevelMeter({ level, active, segments = 16, children, compact = false }: MicLevelMeterProps) {
   // Geglätteter Peak für den Status-Text: steigt sofort, fällt langsam ab.
   const [peak, setPeak] = useState(0);
   const peakRef = useRef(0);
@@ -69,7 +71,8 @@ export default function MicLevelMeter({ level, active, segments = 16, children }
     return () => cancelAnimationFrame(raf);
   }, [active, level]);
 
-  const litCount = active ? Math.round((Math.min(100, level) / 100) * segments) : 0;
+  const displaySegments = compact ? Math.min(segments, 8) : segments;
+  const litCount = active ? Math.round((Math.min(100, level) / 100) * displaySegments) : 0;
 
   let status: LevelStatus = "ok";
   if (active) {
@@ -86,11 +89,11 @@ export default function MicLevelMeter({ level, active, segments = 16, children }
         : "text-green-600 dark:text-green-400";
 
   return (
-    <div className="flex items-center gap-2" title="Mikrofonpegel – grün ok, gelb Warnbereich, rot übersteuert">
+    <div className="flex items-center gap-2 min-w-0" title="Mikrofonpegel – grün ok, gelb Warnbereich, rot übersteuert">
       <svg
         xmlns="http://www.w3.org/2000/svg"
-        width="16"
-        height="16"
+        width={compact ? 14 : 16}
+        height={compact ? 14 : 16}
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
@@ -101,18 +104,20 @@ export default function MicLevelMeter({ level, active, segments = 16, children }
         <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
         <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
       </svg>
-      <div className="flex items-center gap-[2px]" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(level)} aria-label="Mikrofonpegel">
-        {Array.from({ length: segments }, (_, i) => (
+      <div className="flex items-center gap-[2px] shrink-0" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(level)} aria-label="Mikrofonpegel">
+        {Array.from({ length: displaySegments }, (_, i) => (
           <span
             key={i}
             className={`h-3 w-[5px] rounded-[1px] transition-colors duration-75 ${
-              i < litCount ? zoneColor(i, segments) : "bg-gray-200 dark:bg-gray-700"
+              i < litCount ? zoneColor(i, displaySegments) : "bg-gray-200 dark:bg-gray-700"
             }`}
           />
         ))}
       </div>
       {children}
-      <span className={`w-[5.5rem] text-[11px] font-medium tabular-nums ${statusClass}`}>{statusText}</span>
+      {!compact && (
+        <span className={`w-[5.5rem] text-[11px] font-medium tabular-nums ${statusClass}`}>{statusText}</span>
+      )}
     </div>
   );
 }

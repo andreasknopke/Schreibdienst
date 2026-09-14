@@ -129,6 +129,18 @@ body {
   .btn-success { @apply bg-green-600 text-white border-transparent hover:bg-green-700; }
   .btn-warning { @apply bg-amber-500 text-white border-transparent hover:bg-amber-600; }
 
+  /**
+   * Toolbar row: responsive row for control bars.
+   * Children are allowed to wrap and must respect min-width so that
+   * adding new buttons never clips the container on narrow viewports.
+   */
+  .toolbar-row {
+    @apply flex flex-wrap items-stretch gap-3;
+  }
+  .toolbar-row > * {
+    @apply min-w-0;
+  }
+
   .input, .select, .textarea {
     background: rgb(var(--card));
     @apply w-full rounded-lg border border-[rgb(var(--border))] px-3 py-2 text-sm text-gray-900 placeholder:text-gray-400 shadow-sm focus:ring-2 focus:ring-[rgb(var(--ring))] focus:border-transparent;

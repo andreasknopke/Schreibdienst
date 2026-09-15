@@ -60,7 +60,10 @@ jobs:
           if ($installer) {
             Copy-Item -LiteralPath $installer.FullName -Destination (Join-Path $env:GITHUB_WORKSPACE 'dist\') -Force
           }
-          Compress-Archive -Path (Join-Path $env:GITHUB_WORKSPACE 'dist\*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'schreibdienst-injector-windows.zip')
+          # -Force: Ein bereits vorhandenes Archiv muss überschrieben werden.
+          # Ohne -Force bricht Compress-Archive ab, sobald die Zieldatei existiert
+          # (z. B. durch ein eingechecktes Artefakt oder einen erneuten Lauf).
+          Compress-Archive -Path (Join-Path $env:GITHUB_WORKSPACE 'dist\*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'schreibdienst-injector-windows.zip') -Force
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -79,4 +82,7 @@ jobs:
             schreibdienst-injector-windows.zip
             dist/schreibdienst-injector.exe
             dist/schreibdienst-injector-setup-*.exe
-          generate_release_notes: true
+          # Kein generate_release_notes: Der Release-Text wird bewusst auf Deutsch
+          # und nutzerverständlich von Hand gepflegt. Automatisch generierte Notes
+          # würden ihn bei jedem Lauf (auch bei Re-Runs) durch englische
+          # Commit-Meldungen ersetzen.

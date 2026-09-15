@@ -21,6 +21,9 @@ import HelpPanel from '@/components/HelpPanel';
 import WordActionPopup, { type WordCorrectionInfo } from '@/components/WordActionPopup';
 import UpdatePanel from '@/components/UpdatePanel';
 import InjectorDownloadDialog from '@/components/InjectorDownloadDialog';
+import DesktopModeToggle from '@/components/DesktopModeToggle';
+import MiniControlPanel from '@/components/MiniControlPanel';
+import { isDesktopShell } from '@/lib/desktopBridge';
 import RichTextDictationEditor, { getRichTextSelection } from '@/components/RichTextDictationEditor';
 import TemplateRichTextEditor from '@/components/TemplateRichTextEditor';
 import { parseSpeaKINGXml, readFileAsText, SpeaKINGMetadata } from '@/lib/audio';
@@ -895,6 +898,9 @@ export default function HomePage() {
   const { username, isAdmin, autoCorrect, defaultMode, getAuthHeader, getDbTokenHeader } = useAuth();
   const { getStream: getMicStream, micBoost, setMicBoost } = useMicrophone();
   const [recording, setRecording] = useState(false);
+  // Desktop-Shell-Modus: 'full' = Voll-UI, 'mini' = kompaktes Always-on-Top-Panel.
+  // Nur in der Tauri-Shell relevant; im Browser bleibt der Wert wirkungslos.
+  const [desktopMode, setDesktopModeState] = useState<'full' | 'mini'>('full');
   const [transcribing, setTranscribing] = useState(false);
   const [correcting, setCorrecting] = useState(false);
   const [dictionarySet, setDictionarySet] = useState<DictionarySet>('medical');
@@ -6412,6 +6418,23 @@ export default function HomePage() {
       ? 'max-w-5xl'
       : 'max-w-2xl';
 
+  // Desktop-Shell: Kompaktes Always-on-Top-Panel statt Voll-UI. Alle Hooks
+  // liegen oberhalb, daher ist dieses Early-Return regelkonform. Die
+  // Aufnahme-/Transkript-Logik laeuft unveraendert weiter.
+  if (isDesktopShell() && desktopMode === 'mini') {
+    return (
+      <MiniControlPanel
+        recording={recording}
+        busy={busy}
+        audioLevel={audioLevel}
+        transcript={transcript}
+        onStart={startRecording}
+        onStop={stopRecording}
+        onExpand={() => setDesktopModeState('full')}
+      />
+    );
+  }
+
   return (
     <div className="space-y-3 min-h-[calc(100vh-120px)]" onContextMenu={handleContextMenu}>
       {/* Kompakte Steuerleiste */}
@@ -6427,6 +6450,7 @@ export default function HomePage() {
               <div className="flex flex-col items-center gap-1">
                 {RecordButton}
               </div>
+              <DesktopModeToggle mode={desktopMode} onChange={setDesktopModeState} />
               <MicLevelMeter level={audioLevel} active={recording} compact={isCompactWidth}>
                 <button
                   className={`-ml-1 inline-flex h-6 items-center rounded px-1.5 text-[10px] font-medium transition-colors shrink-0 ${micBoost ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'}`}

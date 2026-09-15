@@ -11,6 +11,7 @@ import GroupTemplateManager from './GroupTemplateManager';
 import GroupAdminView from './GroupAdminView';
 import BugReportForm from './BugReportForm';
 import FormattingRulesViewer from './FormattingRulesViewer';
+import ChangePasswordDialog from './ChangePasswordDialog';
 import {
   connectDictationMicrophone,
   getHidMediaControlStatus,
@@ -30,6 +31,8 @@ export default function UserMenu() {
   const [showBugReport, setShowBugReport] = useState(false);
   const [showDictionaryMenu, setShowDictionaryMenu] = useState(false);
   const [showFormattingRules, setShowFormattingRules] = useState(false);
+  const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const [showChangePassword, setShowChangePassword] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [hidSupported, setHidSupported] = useState(false);
   const [hidConnected, setHidConnected] = useState(false);
@@ -40,6 +43,7 @@ export default function UserMenu() {
   const [hidPromptDismissed, setHidPromptDismissed] = useState(false);
   const [dictionaryInitialWord, setDictionaryInitialWord] = useState('');
   const dictionaryMenuRef = useRef<HTMLDivElement | null>(null);
+  const settingsMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Nur im Browser rendern
   useEffect(() => {
@@ -112,6 +116,32 @@ export default function UserMenu() {
       document.removeEventListener('keydown', handleEscape);
     };
   }, [showDictionaryMenu]);
+
+  useEffect(() => {
+    if (!showSettingsMenu) {
+      return;
+    }
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!settingsMenuRef.current?.contains(event.target as Node)) {
+        setShowSettingsMenu(false);
+      }
+    };
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowSettingsMenu(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleEscape);
+
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [showSettingsMenu]);
 
   const handleConnectDictationMic = useCallback(async () => {
     // Native-Host-HID benötigt keinen WebHID-Dialog
@@ -527,13 +557,56 @@ export default function UserMenu() {
             Benutzer
           </button>
         )}
-        <button
-          onClick={logout}
-          className="text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
-          title="Abmelden"
-        >
-          Abmelden
-        </button>
+        <div ref={settingsMenuRef} className="relative">
+          <button
+            type="button"
+            onClick={() => setShowSettingsMenu((current) => !current)}
+            className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-gray-50/80 px-2 py-1 text-xs text-gray-600 transition-colors hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-300 dark:hover:bg-gray-800"
+            title="Einstellungen"
+            aria-haspopup="menu"
+            aria-expanded={showSettingsMenu}
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+              <circle cx="12" cy="12" r="3"/>
+            </svg>
+            <span className="hidden sm:inline">Einstellungen</span>
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="m6 9 6 6 6-6"/>
+            </svg>
+          </button>
+          {showSettingsMenu && (
+            <div
+              className="absolute right-0 top-full z-30 mt-2 w-56 rounded-xl border border-gray-200 bg-white p-1.5 shadow-lg dark:border-gray-700 dark:bg-gray-900"
+              role="menu"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSettingsMenu(false);
+                  setShowChangePassword(true);
+                }}
+                className={`${dictionaryMenuItemClass} text-blue-700 dark:text-blue-400`}
+                role="menuitem"
+              >
+                <span aria-hidden="true">🔑</span>
+                <span>Passwort ändern</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSettingsMenu(false);
+                  logout();
+                }}
+                className={`${dictionaryMenuItemClass} text-gray-700 dark:text-gray-300`}
+                role="menuitem"
+              >
+                <span aria-hidden="true">🚪</span>
+                <span>Abmelden</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {dictionaryModal}
@@ -543,6 +616,7 @@ export default function UserMenu() {
       {groupDictModal}
       {formattingModal}
       {hidConnectPrompt}
+      <ChangePasswordDialog open={showChangePassword} onClose={() => setShowChangePassword(false)} />
       <BugReportForm open={showBugReport} onClose={() => setShowBugReport(false)} />
     </>
   );

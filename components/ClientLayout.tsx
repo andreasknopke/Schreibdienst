@@ -29,6 +29,27 @@ function getLiveEditorWidthClass(width: LiveEditorWidth): string {
   }
 }
 
+function Footer() {
+  const pathname = usePathname();
+  return (
+    <footer className="mt-auto border-t bg-white/80 dark:bg-zinc-900/80">
+      <div className="max-w-2xl mx-auto px-3 py-4 flex items-center justify-center gap-4 text-xs text-gray-500 dark:text-gray-400">
+        <span>© {new Date().getFullYear()} Klinikum Südstadt Rostock</span>
+        <Link
+          href="/impressum"
+          className={
+            pathname === '/impressum'
+              ? 'text-blue-600 dark:text-blue-400'
+              : 'hover:text-gray-900 dark:hover:text-gray-200'
+          }
+        >
+          Impressum
+        </Link>
+      </div>
+    </footer>
+  );
+}
+
 function LayoutContent({ children }: { children: ReactNode }) {
   const { isLoggedIn, canViewAllDictations, username, isAdmin } = useAuth();
   const pathname = usePathname();
@@ -90,8 +111,9 @@ function LayoutContent({ children }: { children: ReactNode }) {
           </div>
         </header>
         <main className="max-w-2xl mx-auto px-3 py-4">
-          <LoginForm />
+          {pathname === '/impressum' ? children : <LoginForm />}
         </main>
+        <Footer />
       </>
     );
   }
@@ -173,6 +195,7 @@ function LayoutContent({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main className={`${pageWidthClass} mx-auto px-3 py-4`}>{children}</main>
+      <Footer />
     </>
   );
 }

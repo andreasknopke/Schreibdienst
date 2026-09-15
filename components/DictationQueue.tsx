@@ -41,6 +41,8 @@ interface Dictation {
   corrected_text?: string;
   change_score?: number; // Änderungsscore für Ampelsystem
   error_message?: string;
+  editing_by?: string; // User, der das Diktat gerade bearbeitet (Bearbeitungssperre)
+  editing_at?: string; // Zeitpunkt des letzten Heartbeats der Bearbeitungssperre
   created_at: string;
   completed_at?: string;
 }
@@ -341,6 +343,12 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
   const [isReTranscribing, setIsReTranscribing] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [applyFormatting, setApplyFormatting] = useState(false); // Formatierung auf unkorrigierten Text anwenden
+
+  // Bearbeitungssperre (Editing-Lock): wer bearbeitet, wer hat gesperrt, Claim aktiv?
+  const [editingLockedBy, setEditingLockedBy] = useState<string | null>(null);
+  const [editingLockLost, setEditingLockLost] = useState(false);
+  const editingClaimedRef = useRef(false);
+  const heartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   
   // Diff view state - show differences between formatted raw and LLM corrected
   const [showDiffView, setShowDiffView] = useState(false);
@@ -613,7 +621,166 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
       setDetailsLoading(false);
     }
   }, []);
-  
+
+  // ── Bearbeitungssperre: Claim / Heartbeat / Release ──
+  const HEARTBEAT_INTERVAL_MS = 30000;
+
+  const stopHeartbeat = useCallback(() => {
+    if (heartbeatTimerRef.current) {
+      clearInterval(heartbeatTimerRef.current);
+      heartbeatTimerRef.current = null;
+    }
+  }, []);
+
+  // Secretariat: fremde Bearbeitungssperre aufheben und selbst übernehmen.
+  const forceReleaseAndClaim = useCallback(async (id: number) => {
+    try {
+      const rel = await fetchWithDbToken(
+        `/api/offline-dictations?username=${encodeURIComponent(username)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, action: 'release', force: true }),
+        },
+      );
+      if (!rel.ok) {
+        setError('Sperre konnte nicht aufgehoben werden.');
+        return;
+      }
+      const claim = await fetchWithDbToken(
+        `/api/offline-dictations?username=${encodeURIComponent(username)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, action: 'claim' }),
+        },
+      );
+      if (claim.ok) {
+        editingClaimedRef.current = true;
+        setEditingLockedBy(null);
+        setEditingLockLost(false);
+        loadDictationDetails(id);
+      }
+    } catch {
+      setError('Fehler beim Aufheben der Sperre.');
+    }
+  }, [username, loadDictationDetails]);
+
+  // Claim + Heartbeat, sobald ein bearbeitbares Diktat geladen ist.
+  useEffect(() => {
+    const details = selectedDictationDetails;
+    if (!details || details.id !== selectedId) return;
+
+    const canEdit = details.status === 'completed' && (isSecretariat || details.username === username);
+
+    // Fremde, aktive Sperre aus den geladenen Details erkennen (Anzeige/Lese-Modus).
+    const lockFresh = details.editing_at &&
+      (Date.now() - new Date(details.editing_at).getTime()) < 120000;
+    const foreignLock = details.editing_by && details.editing_by !== username && lockFresh
+      ? details.editing_by : null;
+
+    if (!canEdit) {
+      setEditingLockedBy(foreignLock);
+      setEditingLockLost(false);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetchWithDbToken(
+          `/api/offline-dictations?username=${encodeURIComponent(username)}`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: details.id, action: 'claim' }),
+          },
+        );
+        if (cancelled) return;
+        if (res.status === 409) {
+          const data = await res.json().catch(() => ({}));
+          setEditingLockedBy(data.lockedBy || foreignLock);
+          editingClaimedRef.current = false;
+          return;
+        }
+        if (res.ok) {
+          editingClaimedRef.current = true;
+          setEditingLockedBy(null);
+          setEditingLockLost(false);
+          stopHeartbeat();
+          heartbeatTimerRef.current = setInterval(async () => {
+            try {
+              const beat = await fetchWithDbToken(
+                `/api/offline-dictations?username=${encodeURIComponent(username)}`,
+                {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ id: details.id, action: 'heartbeat' }),
+                },
+              );
+              if (!beat.ok) {
+                // Sperre verloren (z.B. Secretariat hat aufgehoben) → Read-only
+                stopHeartbeat();
+                editingClaimedRef.current = false;
+                setEditingLockLost(true);
+                const data = await beat.json().catch(() => ({}));
+                setEditingLockedBy(data.lockedBy || null);
+              }
+            } catch {
+              /* Netzwerkfehler: Heartbeat beim nächsten Intervall erneut versuchen */
+            }
+          }, HEARTBEAT_INTERVAL_MS);
+        }
+      } catch {
+        /* Claim fehlgeschlagen: Bearbeiten bleibt erlaubt, Save wird serverseitig geprüft */
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, selectedDictationDetails, username, isSecretariat, stopHeartbeat]);
+
+  // Sperre freigeben, wenn die Auswahl wechselt oder die Komponente entmountet.
+  useEffect(() => {
+    return () => {
+      if (editingClaimedRef.current && selectedId) {
+        const id = selectedId;
+        editingClaimedRef.current = false;
+        if (heartbeatTimerRef.current) clearInterval(heartbeatTimerRef.current);
+        // keepalive, damit die Anfrage auch beim Schließen rausgeht
+        fetchWithDbToken(
+          `/api/offline-dictations?username=${encodeURIComponent(username)}`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id, action: 'release' }),
+          },
+        ).catch(() => {});
+      }
+    };
+  }, [selectedId, username]);
+
+  // Sperre beim Schließen des Tabs/Fensters freigeben.
+  useEffect(() => {
+    const handler = () => {
+      if (editingClaimedRef.current && selectedId) {
+        const id = selectedId;
+        editingClaimedRef.current = false;
+        fetchWithDbToken(
+          `/api/offline-dictations?username=${encodeURIComponent(username)}`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id, action: 'release' }),
+          },
+        ).catch(() => {});
+      }
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [selectedId, username]);
+
   // Audio control functions
   const togglePlayPause = () => {
     if (!audioRef.current) return;
@@ -1168,18 +1335,31 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
         }),
       });
       
+      if (res.status === 409) {
+        const data = await res.json().catch(() => ({}));
+        setEditingLockLost(true);
+        setEditingLockedBy(data.lockedBy || null);
+        setError(data.error || 'Das Diktat wird gerade von einer anderen Person bearbeitet.');
+        return;
+      }
+
       if (res.ok) {
         setHasUnsavedChanges(false);
         setSavedText(editedTexts.corrected_text); // Update saved state after successful save
-        // Reload to get updated data
+        // Speichern hat die Sperre serverseitig aufgehoben. Der aktive Editor
+        // übernimmt sie sofort wieder, indem die Details neu geladen werden
+        // (der Claim-Effekt claimt dann erneut).
+        stopHeartbeat();
+        editingClaimedRef.current = false;
         loadDictations();
+        loadDictationDetails(selected.id);
       } else {
         throw new Error('Speichern fehlgeschlagen');
       }
     } catch (err: any) {
       setError(err.message || 'Fehler beim Speichern');
     }
-  }, [selectedId, dictations, editedTexts.corrected_text, loadDictations, username]);
+  }, [selectedId, dictations, editedTexts.corrected_text, loadDictations, loadDictationDetails, username, stopHeartbeat]);
 
   // Get combined text for a dictation - always Arztbrief mode now
   const getCombinedText = (d: Dictation): string => {
@@ -1222,6 +1402,12 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
   };
 
   // Status badge
+  // Prüft, ob ein Diktat aktiv (Claim innerhalb des Timeouts) von jemandem bearbeitet wird.
+  const isActivelyEdited = (d: Dictation): boolean => {
+    if (!d.editing_by || !d.editing_at) return false;
+    return (Date.now() - new Date(d.editing_at).getTime()) < 120000;
+  };
+
   const StatusBadge = ({ status }: { status: string }) => {
     const colors = {
       pending: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
@@ -1321,6 +1507,8 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
   const selectedDictationFromList = dictations.find(d => d.id === selectedId);
   // Use details (with TEXT fields) when loaded, fallback to list data for basic info
   const selectedDictation = selectedDictationDetails || selectedDictationFromList;
+  // Fremde, aktive Bearbeitungssperre → Editor nur lesbar.
+  const isLockedByOther = !!editingLockedBy && editingLockedBy !== username;
   const pendingCount = dictations.filter(d => d.status === 'pending').length;
   const processingCount = dictations.filter(d => d.status === 'processing').length;
 
@@ -1568,7 +1756,19 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                         {d.username}
                       </span>
                     </td>
-                    <td className="px-3 py-2"><StatusBadge status={d.status} /></td>
+                    <td className="px-3 py-2">
+                      <div className="flex items-center gap-1">
+                        <StatusBadge status={d.status} />
+                        {isActivelyEdited(d) && (
+                          <span
+                            className="px-2 py-0.5 rounded-full text-xs bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+                            title={`In Bearbeitung von ${d.editing_by}`}
+                          >
+                            ✏️ {d.editing_by}
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="px-3 py-2"><PriorityBadge priority={d.priority} /></td>
                     <td className="px-3 py-2">{d.fachabteilung || '-'}</td>
                     <td className="px-3 py-2">
@@ -1887,6 +2087,27 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                   </div>
                   
                   {/* Text Content - using same EditableTextWithMitlesen as normal user view */}
+                  {isLockedByOther && (
+                    <div className="mb-2 rounded-lg border border-orange-300 bg-orange-50 px-3 py-2 text-sm text-orange-800 dark:border-orange-700 dark:bg-orange-900/30 dark:text-orange-200">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span>✏️ Wird gerade von <strong>{editingLockedBy}</strong> bearbeitet – schreibgeschützt.</span>
+                        {isSecretariat && (
+                          <button
+                            className="btn btn-sm btn-outline"
+                            onClick={() => forceReleaseAndClaim(selectedDictation.id)}
+                            title="Fremde Sperre aufheben und selbst bearbeiten"
+                          >
+                            Sperre aufheben
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {editingLockLost && !isLockedByOther && (
+                    <div className="mb-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-700 dark:bg-red-900/30 dark:text-red-200">
+                      ⚠️ Deine Bearbeitungssperre wurde aufgehoben. Änderungen können nicht mehr gespeichert werden.
+                    </div>
+                  )}
                   <EditableTextWithMitlesen
                     key={selectedDictation.id}
                     text={editedTexts.corrected_text}
@@ -1902,6 +2123,7 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                       setEditedTexts(prev => ({ ...prev, corrected_text: newText }));
                       setHasUnsavedChanges(true);
                     }}
+                    disabled={isLockedByOther}
                     className="min-h-[60vh]"
                   />
                 </div>
@@ -1955,7 +2177,7 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                     >
                       {copyFeedback === selectedDictation.id ? '✓ Kopiert!' : '📋 In Zwischenablage'}
                     </button>
-                    {hasUnsavedChanges && (
+                    {hasUnsavedChanges && !isLockedByOther && (
                       <button className="btn btn-sm btn-warning" onClick={handleSave} title="Änderungen speichern">
                         💾 Speichern
                       </button>
@@ -2452,6 +2674,27 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                     {/* EditableTextWithMitlesen - single panel with Mitlesen, Diff, and editing */}
                     <div className="flex gap-2">
                       <div className="flex-1">
+                        {isLockedByOther && (
+                          <div className="mb-2 rounded-lg border border-orange-300 bg-orange-50 px-3 py-2 text-sm text-orange-800 dark:border-orange-700 dark:bg-orange-900/30 dark:text-orange-200">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span>✏️ Wird gerade von <strong>{editingLockedBy}</strong> bearbeitet – schreibgeschützt.</span>
+                              {isSecretariat && (
+                                <button
+                                  className="btn btn-sm btn-outline"
+                                  onClick={() => forceReleaseAndClaim(selectedDictation.id)}
+                                  title="Fremde Sperre aufheben und selbst bearbeiten"
+                                >
+                                  Sperre aufheben
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                        {editingLockLost && !isLockedByOther && (
+                          <div className="mb-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-700 dark:bg-red-900/30 dark:text-red-200">
+                            ⚠️ Deine Bearbeitungssperre wurde aufgehoben. Änderungen können nicht mehr gespeichert werden.
+                          </div>
+                        )}
                         <EditableTextWithMitlesen
                           key={selectedDictation.id}
                           text={editedTexts.corrected_text}
@@ -2467,6 +2710,7 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                             setEditedTexts(prev => ({ ...prev, corrected_text: newText }));
                             setHasUnsavedChanges(true);
                           }}
+                          disabled={isLockedByOther}
                           className={`${isFullscreen ? 'min-h-[60vh]' : 'min-h-[200px]'} ${
                             isReverted 
                               ? 'bg-orange-50 dark:bg-orange-900/20 border-orange-200 dark:border-orange-800' 
@@ -2547,7 +2791,7 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                       >
                         {copyFeedback === selectedDictation.id ? '✓ Kopiert!' : '📋 In Zwischenablage'}
                       </button>
-                      {hasUnsavedChanges && (
+                      {hasUnsavedChanges && !isLockedByOther && (
                         <button
                           className="btn btn-sm btn-warning"
                           onClick={handleSave}

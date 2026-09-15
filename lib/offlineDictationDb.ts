@@ -4,6 +4,10 @@ import mysql from 'mysql2/promise';
 
 const CORRECTION_TYPE_ENUM = "ENUM('textFormatting', 'dictionary', 'standardDictionary', 'privateDictionary', 'llm', 'doublePrecision', 'manual')";
 
+// Bearbeitungssperre: ein Claim gilt als verwaist, wenn er länger als diese
+// Zeit nicht per Heartbeat erneuert wurde. Client erneuert alle ~30s.
+export const EDITING_LOCK_TIMEOUT_SECONDS = 120;
+
 // ============================================================
 // Types
 // ============================================================
@@ -35,6 +39,8 @@ export interface DictationSummary {
   archived?: boolean;
   archived_at?: Date;
   archived_by?: string;
+  editing_by?: string;
+  editing_at?: Date;
   created_at: Date;
   processing_started_at?: Date;
   completed_at?: Date;
@@ -65,6 +71,7 @@ const SUMMARY_COLUMNS = `
   bemerkung, termin, fachabteilung, berechtigte,
   change_score, error_message,
   archived, archived_at, archived_by,
+  editing_by, editing_at,
   created_at, processing_started_at, completed_at
 `.replace(/\n/g, ' ').trim();
 
@@ -76,6 +83,7 @@ const DETAIL_COLUMNS = `
   d.raw_transcript, d.transcript, d.methodik, d.befund, d.beurteilung,
   d.corrected_text, d.change_score, d.error_message,
   d.archived, d.archived_at, d.archived_by,
+  d.editing_by, d.editing_at,
   d.created_at, d.processing_started_at, d.completed_at,
   s.segments
 `.replace(/\n/g, ' ').trim();
@@ -152,12 +160,20 @@ async function _doInitTables(db: mysql.Pool, poolKey: string): Promise<void> {
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       processing_started_at TIMESTAMP NULL,
       completed_at TIMESTAMP NULL,
+      editing_by VARCHAR(255) DEFAULT NULL,
+      editing_at TIMESTAMP NULL,
+      active_order_key VARCHAR(255) GENERATED ALWAYS AS (
+        CASE WHEN status IN ('pending', 'processing')
+                  AND (archived IS NULL OR archived = FALSE)
+             THEN order_number ELSE NULL END
+      ) STORED,
       INDEX idx_username (username),
       INDEX idx_status (status),
       INDEX idx_priority (priority),
       INDEX idx_created_at (created_at),
       INDEX idx_archived (archived),
-      INDEX idx_fachabteilung (fachabteilung)
+      INDEX idx_fachabteilung (fachabteilung),
+      UNIQUE INDEX uniq_active_order (active_order_key)
     )
   `);
 
@@ -284,6 +300,8 @@ async function _doInitTables(db: mysql.Pool, poolKey: string): Promise<void> {
     { column: 'termin', sql: 'ADD COLUMN termin DATETIME NULL' },
     { column: 'fachabteilung', sql: 'ADD COLUMN fachabteilung VARCHAR(255)' },
     { column: 'berechtigte', sql: 'ADD COLUMN berechtigte TEXT' },
+    { column: 'editing_by', sql: 'ADD COLUMN editing_by VARCHAR(255) DEFAULT NULL' },
+    { column: 'editing_at', sql: 'ADD COLUMN editing_at TIMESTAMP NULL' },
   ];
 
   for (const { column, sql } of requiredColumns) {
@@ -293,6 +311,61 @@ async function _doInitTables(db: mysql.Pool, poolKey: string): Promise<void> {
         console.log(`[DB] ✓ Added ${column} (${poolKey})`);
       } catch { /* ignore */ }
     }
+  }
+
+  // ── Duplicate guard: generated column + unique index on active order_number ──
+  // active_order_key is non-NULL only while a dictation is pending/processing and
+  // not archived. The UNIQUE index therefore allows unlimited completed/archived
+  // rows per order number but blocks a second active upload of the same order.
+  try {
+    const [genCol] = await db.execute(`
+      SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'offline_dictations' AND COLUMN_NAME = 'active_order_key'
+    `) as any;
+    if (!genCol || genCol.length === 0) {
+      await db.execute(`
+        ALTER TABLE offline_dictations ADD COLUMN active_order_key VARCHAR(255) GENERATED ALWAYS AS (
+          CASE WHEN status IN ('pending', 'processing')
+                    AND (archived IS NULL OR archived = FALSE)
+               THEN order_number ELSE NULL END
+        ) STORED
+      `);
+      console.log(`[DB] ✓ Added active_order_key generated column (${poolKey})`);
+    }
+  } catch (e: any) {
+    console.warn(`[DB] Could not add active_order_key column: ${e.message}`);
+  }
+
+  try {
+    const [idxRows] = await db.execute(`
+      SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'offline_dictations' AND INDEX_NAME = 'uniq_active_order'
+    `) as any;
+    if (!idxRows || idxRows.length === 0) {
+      // Pre-existing active duplicates would block the unique index. Keep the most
+      // recent active row per order number and move older duplicates to 'error' so
+      // their generated key becomes NULL.
+      await db.execute(`
+        UPDATE offline_dictations d
+        JOIN (
+          SELECT order_number, MAX(id) AS keep_id
+          FROM offline_dictations
+          WHERE status IN ('pending', 'processing')
+            AND (archived IS NULL OR archived = FALSE)
+          GROUP BY order_number
+          HAVING COUNT(*) > 1
+        ) dup ON d.order_number = dup.order_number
+        SET d.status = 'error',
+            d.error_message = 'Duplikat beim Duplikatsschutz-Migration automatisch als Fehler markiert.'
+        WHERE d.status IN ('pending', 'processing')
+          AND (d.archived IS NULL OR d.archived = FALSE)
+          AND d.id <> dup.keep_id
+      `);
+      await db.execute(`ALTER TABLE offline_dictations ADD UNIQUE INDEX uniq_active_order (active_order_key)`);
+      console.log(`[DB] ✓ Added uniq_active_order index (${poolKey})`);
+    }
+  } catch (e: any) {
+    console.warn(`[DB] Could not add uniq_active_order index: ${e.message}`);
   }
 
   console.log(`[DB] ✓ All tables ready (${poolKey})`);
@@ -342,6 +415,23 @@ async function _createDictation(
   );
 
   return id;
+}
+
+// Prüft, ob für eine Auftrags-ID bereits ein aktiver (pending/processing)
+// Eintrag existiert. Verhindert doppelte Audio-Uploads desselben Auftrags.
+async function _findActiveDictationByOrderNumber(
+  db: mysql.Pool, orderNumber: string
+): Promise<{ id: number; status: DictationStatus } | null> {
+  const [rows] = await db.execute(
+    `SELECT id, status FROM offline_dictations
+     WHERE order_number = ? AND status IN ('pending', 'processing')
+       AND (archived IS NULL OR archived = FALSE)
+     ORDER BY created_at DESC LIMIT 1`,
+    [orderNumber]
+  );
+  const row = (rows as any[])[0];
+  if (!row) return null;
+  return { id: row.id, status: row.status as DictationStatus };
 }
 
 async function _getUserDictations(
@@ -471,6 +561,102 @@ async function _updateCorrectedText(db: mysql.Pool, id: number, correctedText: s
     `UPDATE offline_dictations SET corrected_text = ?, change_score = ? WHERE id = ?`,
     [correctedText, changeScore ?? null, id]
   );
+}
+
+// ── Bearbeitungssperre (Claim / Heartbeat / Release) ──
+//
+// editing_by + editing_at markieren, wer ein Diktat gerade korrigiert.
+// Ein Claim ist gültig, solange editing_at innerhalb des Timeouts liegt.
+// Verwaiste Claims (Timeout abgelaufen) können übernommen werden.
+
+export interface EditingLockState {
+  lockedBy: string | null;
+  editingAt: Date | null;
+  isLocked: boolean;
+  isStale: boolean;
+}
+
+async function _getEditingLockState(db: mysql.Pool, id: number): Promise<EditingLockState | null> {
+  const [rows] = await db.execute<any[]>(
+    `SELECT editing_by, editing_at,
+            editing_at IS NOT NULL AND editing_at > DATE_SUB(NOW(), INTERVAL ? SECOND) AS fresh
+     FROM offline_dictations WHERE id = ?`,
+    [EDITING_LOCK_TIMEOUT_SECONDS, id]
+  );
+  const row = rows[0];
+  if (!row) return null;
+  const lockedBy = row.editing_by ?? null;
+  const isStale = !!lockedBy && !Number(row.fresh);
+  const isLocked = !!lockedBy && !!Number(row.fresh);
+  return { lockedBy, editingAt: row.editing_at ?? null, isLocked, isStale };
+}
+
+/**
+ * Versucht, die Bearbeitungssperre zu setzen.
+ * - 'claimed': erfolgreich gesetzt/gehalten (inkl. Heartbeat des eigenen Claims)
+ * - 'locked': von einem anderen User aktiv gesperrt
+ * - 'not_found': Diktat existiert nicht
+ */
+async function _claimEditing(
+  db: mysql.Pool, id: number, username: string
+): Promise<{ result: 'claimed' | 'locked' | 'not_found'; lockedBy: string | null }> {
+  // Atomar setzen, wenn noch kein gültiger Claim eines anderen Users existiert.
+  const [res] = await db.execute(
+    `UPDATE offline_dictations
+     SET editing_by = ?, editing_at = NOW()
+     WHERE id = ?
+       AND (
+         editing_by IS NULL
+         OR editing_by = ?
+         OR editing_at IS NULL
+         OR editing_at <= DATE_SUB(NOW(), INTERVAL ? SECOND)
+       )`,
+    [username, id, username, EDITING_LOCK_TIMEOUT_SECONDS]
+  );
+  if ((res as any).affectedRows > 0) return { result: 'claimed', lockedBy: username };
+
+  const state = await _getEditingLockState(db, id);
+  if (!state) return { result: 'not_found', lockedBy: null };
+  return { result: 'locked', lockedBy: state.lockedBy };
+}
+
+/**
+ * Erneuert einen bestehenden Claim (Heartbeat). Schlägt fehl, wenn der Claim
+ * nicht (mehr) dem User gehört.
+ */
+async function _heartbeatEditing(
+  db: mysql.Pool, id: number, username: string
+): Promise<{ result: 'ok' | 'lost' | 'not_found'; lockedBy: string | null }> {
+  const [res] = await db.execute(
+    `UPDATE offline_dictations SET editing_at = NOW()
+     WHERE id = ? AND editing_by = ?
+       AND editing_at > DATE_SUB(NOW(), INTERVAL ? SECOND)`,
+    [id, username, EDITING_LOCK_TIMEOUT_SECONDS]
+  );
+  if ((res as any).affectedRows > 0) return { result: 'ok', lockedBy: username };
+
+  const state = await _getEditingLockState(db, id);
+  if (!state) return { result: 'not_found', lockedBy: null };
+  return { result: 'lost', lockedBy: state.lockedBy };
+}
+
+/**
+ * Gibt die Bearbeitungssperre frei. Nur der Inhaber (oder force=true, z.B.
+ * Secretariat) kann aufheben.
+ */
+async function _releaseEditing(
+  db: mysql.Pool, id: number, username: string, force = false
+): Promise<void> {
+  if (force) {
+    await db.execute(
+      `UPDATE offline_dictations SET editing_by = NULL, editing_at = NULL WHERE id = ?`, [id]
+    );
+  } else {
+    await db.execute(
+      `UPDATE offline_dictations SET editing_by = NULL, editing_at = NULL WHERE id = ? AND editing_by = ?`,
+      [id, username]
+    );
+  }
 }
 
 async function _deleteDictation(db: mysql.Pool, id: number): Promise<void> {
@@ -658,6 +844,36 @@ export async function initOfflineDictationTableWithRequest(req: NextRequest): Pr
 
 export async function createOfflineDictationWithRequest(req: NextRequest, data: Parameters<typeof _createDictation>[1]): Promise<number> {
   return _createDictation(await getPoolForRequest(req), data);
+}
+
+export async function findActiveDictationByOrderNumberWithRequest(
+  req: NextRequest, orderNumber: string
+): Promise<{ id: number; status: DictationStatus } | null> {
+  return _findActiveDictationByOrderNumber(await getPoolForRequest(req), orderNumber);
+}
+
+export async function getEditingLockStateWithRequest(
+  req: NextRequest, id: number
+): Promise<EditingLockState | null> {
+  return _getEditingLockState(await getPoolForRequest(req), id);
+}
+
+export async function claimEditingWithRequest(
+  req: NextRequest, id: number, username: string
+): Promise<{ result: 'claimed' | 'locked' | 'not_found'; lockedBy: string | null }> {
+  return _claimEditing(await getPoolForRequest(req), id, username);
+}
+
+export async function heartbeatEditingWithRequest(
+  req: NextRequest, id: number, username: string
+): Promise<{ result: 'ok' | 'lost' | 'not_found'; lockedBy: string | null }> {
+  return _heartbeatEditing(await getPoolForRequest(req), id, username);
+}
+
+export async function releaseEditingWithRequest(
+  req: NextRequest, id: number, username: string, force = false
+): Promise<void> {
+  return _releaseEditing(await getPoolForRequest(req), id, username, force);
 }
 
 export async function getUserDictationsWithRequest(req: NextRequest, username: string, includeArchived = false): Promise<DictationSummary[]> {

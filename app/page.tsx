@@ -6330,13 +6330,21 @@ export default function HomePage() {
     }
   }, [handleReset]);
 
+  // Kompakte Größen für die Steuerleiste: in "Schmal" am kleinsten, in "A4"
+  // leicht verkleinert, in "Breit" volle Größe. Verhindert Überlappen von
+  // Pegel-Meter, Boost- und Ziel-App-Button in der linken Gruppe.
+  const isNarrowWidth = liveEditorWidth === 'small';
+  const isCompactWidth = liveEditorWidth === 'small' || liveEditorWidth === 'a4';
+  const recordButtonSizeClass = isNarrowWidth ? 'w-10 h-10' : isCompactWidth ? 'w-11 h-11' : 'w-12 h-12';
+  const toolbarControlHeightClass = isNarrowWidth ? 'h-8' : 'h-9';
+
   // Kompakter Aufnahme-Button für Header-Bereich
   const RecordButton = (
     <div className="group flex items-center gap-3">
       {!recording ? (
         <button 
           ref={recordButtonRef}
-          className="w-12 h-12 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shadow-md transition-all hover:scale-105" 
+          className={`${recordButtonSizeClass} rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shadow-md transition-all hover:scale-105`} 
           onClick={startRecording}
           title="Aufnahme starten"
         >
@@ -6348,7 +6356,7 @@ export default function HomePage() {
       ) : (
         <button 
           ref={recordButtonRef}
-          className="w-12 h-12 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center shadow-md transition-all hover:scale-105 animate-pulse" 
+          className={`${recordButtonSizeClass} rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center shadow-md transition-all hover:scale-105 animate-pulse`} 
           onClick={stopRecording} 
           disabled={busy}
           title="Aufnahme stoppen"
@@ -6412,12 +6420,14 @@ export default function HomePage() {
         <div className="card-body py-3 space-y-2">
           {/* Erste Zeile: Record+Bereit+Live-Ü | Medizinische Fachwörter/Alltagssprache | Undo Redo New */}
           <div className="toolbar-row">
-            {/* Links: Record + Bereit + Live-Übertragung */}
-            <div className="flex-1 flex items-center justify-start gap-2 min-w-0">
+            {/* Links: Record + Bereit + Live-Übertragung — natürliche Breite,
+                damit der Ziel-App-Button in "Schmal" nicht unter die Record-
+                Taste bricht; die mittlere Gruppe nimmt den Rest auf. */}
+            <div className="flex-none flex items-center justify-start gap-2 min-w-0 flex-wrap">
               <div className="flex flex-col items-center gap-1">
                 {RecordButton}
               </div>
-              <MicLevelMeter level={audioLevel} active={recording} compact={liveEditorWidth === 'small'}>
+              <MicLevelMeter level={audioLevel} active={recording} compact={isCompactWidth}>
                 <button
                   className={`-ml-1 inline-flex h-6 items-center rounded px-1.5 text-[10px] font-medium transition-colors shrink-0 ${micBoost ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'}`}
                   onClick={() => setMicBoost(!micBoost)}
@@ -6429,7 +6439,7 @@ export default function HomePage() {
                 </button>
               </MicLevelMeter>
               <button
-                className={`btn h-9 min-w-[80px] px-1.5 text-[11px] font-medium relative overflow-hidden ${liveInjectEnabled ? 'btn-success' : 'btn-outline'} ${autoIntegrateTemplateAudio ? 'opacity-50 cursor-not-allowed' : ''}`}
+                className={`btn ${toolbarControlHeightClass} min-w-[80px] px-1.5 text-[11px] font-medium relative overflow-hidden ${liveInjectEnabled ? 'btn-success' : 'btn-outline'} ${autoIntegrateTemplateAudio ? 'opacity-50 cursor-not-allowed' : ''}`}
                 onClick={() => {
                   void handleToggleLiveInject();
                 }}
@@ -6454,7 +6464,7 @@ export default function HomePage() {
             {/* Mitte: Medizinische Fachwörter / Alltagssprache + Textbreite */}
             <div className="flex-1 flex items-center justify-center gap-3 min-w-0">
               <select
-                className="h-9 shrink-0 rounded-md border border-gray-200 bg-white px-2 text-[11px] font-medium text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 cursor-pointer"
+                className={`${toolbarControlHeightClass} shrink-0 rounded-md border border-gray-200 bg-white px-2 text-[11px] font-medium text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 cursor-pointer`}
                 value={liveEditorWidth}
                 onChange={(e) => {
                   const value = e.target.value as LiveEditorWidth;
@@ -6473,8 +6483,8 @@ export default function HomePage() {
                 ))}
               </select>
               <button
-                className={`inline-flex h-9 items-center justify-center gap-1.5 px-3 text-xs font-medium rounded-md border transition-colors ${
-                  liveEditorWidth === 'small' ? 'min-w-0' : 'min-w-[11rem]'
+                className={`inline-flex ${toolbarControlHeightClass} items-center justify-center gap-1.5 px-3 text-xs font-medium rounded-md border transition-colors ${
+                  isNarrowWidth ? 'min-w-0' : isCompactWidth ? 'min-w-[8rem]' : 'min-w-[11rem]'
                 } ${
                   dictionarySet === 'medical'
                     ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-700'
@@ -6500,7 +6510,7 @@ export default function HomePage() {
             </div>
 
             {/* Rechts: Undo, Redo, New */}
-            <div className="flex-1 flex items-center justify-end min-w-0">
+            <div className="flex-none flex items-center justify-end shrink-0 min-w-0">
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   className="btn btn-outline h-9 w-9 p-0"

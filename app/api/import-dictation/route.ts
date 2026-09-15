@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createOfflineDictationWithRequest } from '@/lib/offlineDictationDb';
+import { createOfflineDictationWithRequest, findActiveDictationByOrderNumberWithRequest } from '@/lib/offlineDictationDb';
 import { compressAudioForSpeech, getAudioDuration } from '@/lib/audioCompression';
 import { XMLParser } from 'fast-xml-parser';
 import { processDictation } from '@/lib/dictationProcessor';
@@ -169,7 +169,24 @@ export async function POST(request: NextRequest) {
       expectedAudio: metadata.audioFilename,
       actualAudio: audioFile.name,
     });
-    
+
+    // Duplikatsschutz: ablehnen, wenn für diese Auftrags-ID bereits ein
+    // aktiver (pending/processing) Eintrag existiert.
+    if (metadata.orderNumber) {
+      const existing = await findActiveDictationByOrderNumberWithRequest(request, metadata.orderNumber);
+      if (existing) {
+        console.warn(`[Import] Duplicate upload rejected for order ${metadata.orderNumber} (existing #${existing.id}, status ${existing.status})`);
+        return NextResponse.json(
+          {
+            error: 'Für diese Auftrags-ID existiert bereits ein Diktat in der Warteschlange.',
+            existingDictationId: existing.id,
+            existingStatus: existing.status,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     // Read audio file
     const audioBuffer = Buffer.from(await audioFile.arrayBuffer());
     const audioMimeType = audioFile.type || 'audio/wav';
@@ -255,6 +272,13 @@ export async function POST(request: NextRequest) {
     });
     
   } catch (error: any) {
+    if (error?.code === 'ER_DUP_ENTRY') {
+      console.warn('[Import] Duplicate upload rejected (unique index)');
+      return NextResponse.json(
+        { error: 'Für diese Auftrags-ID existiert bereits ein Diktat in der Warteschlange.' },
+        { status: 409 }
+      );
+    }
     console.error(`[Import] Error: ${error.message}`);
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

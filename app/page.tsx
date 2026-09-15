@@ -6405,7 +6405,7 @@ export default function HomePage() {
       : 'max-w-2xl';
 
   return (
-    <div className="space-y-3 min-h-[calc(100vh-120px)]" onContextMenu={handleContextMenu}>
+    <div className="space-y-3 min-h-[calc(100vh-170px)]" onContextMenu={handleContextMenu}>
       {/* Kompakte Steuerleiste */}
       <div className="card relative">
         <span className="absolute top-1 right-2 text-[10px] text-gray-300 dark:text-gray-600 select-none">Schreibdienst Dashboard</span>

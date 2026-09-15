@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { NextRequest } from 'next/server';
 import { query, execute, getPoolForRequest } from './db';
 import { getCustomFormattingsForUser, saveCustomFormattingsForUser } from './promptOverrides';
+import { getPasswordPolicyError } from './passwordPolicy';
 
 export interface User {
   username: string;
@@ -80,8 +81,9 @@ export async function createUser(username: string, password: string, isAdmin: bo
     return { success: false, error: 'Benutzername "root" ist reserviert' };
   }
 
-  if (password.length < 4) {
-    return { success: false, error: 'Passwort muss mindestens 4 Zeichen haben' };
+  const passwordError = getPasswordPolicyError(password);
+  if (passwordError) {
+    return { success: false, error: passwordError };
   }
 
   try {
@@ -145,8 +147,9 @@ export async function changePassword(username: string, newPassword: string): Pro
     return { success: false, error: 'Root-Passwort kann nur über Umgebungsvariable geändert werden' };
   }
 
-  if (newPassword.length < 4) {
-    return { success: false, error: 'Passwort muss mindestens 4 Zeichen haben' };
+  const passwordError = getPasswordPolicyError(newPassword);
+  if (passwordError) {
+    return { success: false, error: passwordError };
   }
 
   try {
@@ -507,8 +510,9 @@ export async function createUserWithRequest(
     return { success: false, error: 'Benutzername "root" ist reserviert' };
   }
 
-  if (password.length < 4) {
-    return { success: false, error: 'Passwort muss mindestens 4 Zeichen haben' };
+  const passwordError = getPasswordPolicyError(password);
+  if (passwordError) {
+    return { success: false, error: passwordError };
   }
 
   try {
@@ -576,8 +580,9 @@ export async function changePasswordWithRequest(request: NextRequest, username: 
     return { success: false, error: 'Root-Passwort kann nur über Umgebungsvariable geändert werden' };
   }
 
-  if (newPassword.length < 4) {
-    return { success: false, error: 'Passwort muss mindestens 4 Zeichen haben' };
+  const passwordError = getPasswordPolicyError(newPassword);
+  if (passwordError) {
+    return { success: false, error: passwordError };
   }
 
   try {

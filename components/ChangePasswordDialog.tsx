@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuth } from './AuthProvider';
+import PasswordRequirements from './PasswordRequirements';
+import { isPasswordValid } from '@/lib/passwordPolicy';
 
 interface ChangePasswordDialogProps {
   open: boolean;
@@ -54,8 +56,8 @@ export default function ChangePasswordDialog({ open, onClose }: ChangePasswordDi
       setError('Bitte aktuelles Passwort eingeben.');
       return;
     }
-    if (newPassword.length < 4) {
-      setError('Das neue Passwort muss mindestens 4 Zeichen haben.');
+    if (!isPasswordValid(newPassword)) {
+      setError('Das neue Passwort erfüllt nicht alle Anforderungen.');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -163,6 +165,7 @@ export default function ChangePasswordDialog({ open, onClose }: ChangePasswordDi
                 autoComplete="new-password"
                 className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-200 dark:border-gray-700 dark:bg-gray-950 dark:text-gray-100 dark:focus:ring-blue-900"
               />
+              <PasswordRequirements password={newPassword} />
             </label>
 
             <label className="block space-y-1.5">

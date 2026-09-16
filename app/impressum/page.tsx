@@ -1,18 +1,11 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
+import { LegalSection as Section, LegalLink } from '@/components/LegalSection';
 
 export const metadata: Metadata = {
   title: 'Impressum – Schreibdienst',
   description: 'Impressum und rechtliche Angaben zum Schreibdienst.',
 };
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="space-y-2">
-      <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">{title}</h2>
-      <div className="space-y-1 text-sm leading-relaxed text-gray-700 dark:text-gray-300">{children}</div>
-    </section>
-  );
-}
 
 export default function ImpressumPage() {
   return (
@@ -35,12 +28,7 @@ export default function ImpressumPage() {
         <p>18209 Bad Doberan</p>
         <p>
           Ansprechpartner: Christian Knopke ·{' '}
-          <a
-            href="mailto:christian.knopke@opnwork.de"
-            className="text-blue-600 underline dark:text-blue-400"
-          >
-            christian.knopke@opnwork.de
-          </a>
+          <LegalLink href="mailto:christian.knopke@opnwork.de">christian.knopke@opnwork.de</LegalLink>
         </p>
       </Section>
 
@@ -59,6 +47,14 @@ export default function ImpressumPage() {
           Trotz sorgfältiger inhaltlicher Kontrolle übernehmen wir keine Haftung für die Inhalte
           externer Links. Für den Inhalt der verlinkten Seiten sind ausschließlich deren Betreiber
           verantwortlich.
+        </p>
+      </Section>
+
+      <Section title="Weitere Informationen">
+        <p>
+          <Link href="/datenschutz" className="text-blue-600 underline dark:text-blue-400">
+            Datenschutzerklärung
+          </Link>
         </p>
       </Section>
     </div>

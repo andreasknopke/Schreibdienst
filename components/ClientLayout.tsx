@@ -17,6 +17,9 @@ const LIVE_EDITOR_WIDTH_STORAGE_KEY = 'schreibdienst:live-editor-width';
 
 type LiveEditorWidth = 'small' | 'a4' | 'full';
 
+// Rechtliche Seiten, die auch ohne Anmeldung erreichbar sein müssen.
+const PUBLIC_LEGAL_PAGES = ['/impressum', '/datenschutz'];
+
 function getLiveEditorWidthClass(width: LiveEditorWidth): string {
   switch (width) {
     case 'full':
@@ -31,19 +34,19 @@ function getLiveEditorWidthClass(width: LiveEditorWidth): string {
 
 function Footer() {
   const pathname = usePathname();
+  const linkClass = (href: string) =>
+    pathname === href
+      ? 'text-blue-600 dark:text-blue-400'
+      : 'hover:text-gray-900 dark:hover:text-gray-200';
   return (
     <footer className="mt-auto border-t bg-white/80 dark:bg-zinc-900/80">
-      <div className="max-w-2xl mx-auto px-3 py-4 flex items-center justify-center gap-4 text-xs text-gray-500 dark:text-gray-400">
+      <div className="max-w-2xl mx-auto px-3 py-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
         <span>© {new Date().getFullYear()} Klinikum Südstadt Rostock</span>
-        <Link
-          href="/impressum"
-          className={
-            pathname === '/impressum'
-              ? 'text-blue-600 dark:text-blue-400'
-              : 'hover:text-gray-900 dark:hover:text-gray-200'
-          }
-        >
+        <Link href="/impressum" className={linkClass('/impressum')}>
           Impressum
+        </Link>
+        <Link href="/datenschutz" className={linkClass('/datenschutz')}>
+          Datenschutz
         </Link>
       </div>
     </footer>
@@ -111,7 +114,7 @@ function LayoutContent({ children }: { children: ReactNode }) {
           </div>
         </header>
         <main className="max-w-2xl mx-auto px-3 py-4">
-          {pathname === '/impressum' ? children : <LoginForm />}
+          {PUBLIC_LEGAL_PAGES.includes(pathname) ? children : <LoginForm />}
         </main>
         <Footer />
       </>

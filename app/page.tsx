@@ -52,6 +52,7 @@ import {
   type EditorBlocksByField,
 } from '@/lib/editorBlocks';
 import { buildFolderTreeFromFlat, buildFolderPathMap, assembleBlocksWithFolderHeadings } from '@/lib/complexBriefFolders';
+import { type DictionarySet, readDictionarySet, DICTIONARY_SET_CHANGED_EVENT } from '@/lib/dictionarySet';
 
 const DICTIONARY_CHANGED_EVENT = 'schreibdienst:dictionary-changed';
 // Wird ausgelöst, wenn der User im Formatierungen-/Abkürzungen-Tab Einstellungen
@@ -139,7 +140,6 @@ interface RuntimeConfig {
 }
 
 type TextInsertionTarget = 'transcript' | BefundField;
-type DictionarySet = 'alltag' | 'medical';
 type TextStateKey = 'transcript' | 'methodik' | 'beurteilung';
 
 interface ManualWordChange {
@@ -912,6 +912,14 @@ export default function HomePage() {
   const [transcribing, setTranscribing] = useState(false);
   const [correcting, setCorrecting] = useState(false);
   const [dictionarySet, setDictionarySet] = useState<DictionarySet>('medical');
+
+  // Der Wörterbuch-Modus wird im Wörterbuch-Dialog umgeschaltet; hier nur mithören.
+  useEffect(() => {
+    setDictionarySet(readDictionarySet());
+    const handleChange = () => setDictionarySet(readDictionarySet());
+    window.addEventListener(DICTIONARY_SET_CHANGED_EVENT, handleChange);
+    return () => window.removeEventListener(DICTIONARY_SET_CHANGED_EVENT, handleChange);
+  }, []);
   // Nutzer-einstellbare Abkürzungen (re./li./mg etc.) – aus DB geladen
   const [disabledAbbreviationIds, setDisabledAbbreviationIds] = useState<Set<string>>(new Set());
   const disabledAbbreviationIdsRef = useRef(disabledAbbreviationIds);
@@ -2827,13 +2835,6 @@ export default function HomePage() {
       setMode(defaultMode);
     }
   }, [defaultMode]);
-
-  // Dictionary-Set: immer mit Medical starten, Umschalten nur session-lokal.
-  // Kein Laden aus der DB und kein Persistieren – vermeidet Zustandsverwirrung
-  // durch veraltete DB-Werte und Browser-Caches.
-  const toggleDictionarySet = useCallback(() => {
-    setDictionarySet((prev) => (prev === 'medical' ? 'alltag' : 'medical'));
-  }, []);
 
   // Runtime Config laden (für Fast Whisper WebSocket URL)
   useEffect(() => {
@@ -6334,7 +6335,6 @@ export default function HomePage() {
 
   // Steuerleisten-Größen: immer volle Größe, da die Inhaltsboxen jetzt immer
   // auf voller Breite dargestellt werden.
-  const isNarrowWidth = false;
   const isCompactWidth = false;
   const recordButtonSizeClass = 'w-12 h-12';
   const toolbarControlHeightClass = 'h-9';
@@ -6527,34 +6527,8 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* Mitte: Medizinische Fachwörter / Alltagssprache */}
-            <div className="flex-1 flex items-center justify-center gap-3 min-w-0">
-              <button
-                className={`inline-flex ${toolbarControlHeightClass} items-center justify-center gap-1.5 px-3 text-xs font-medium rounded-md border transition-colors ${
-                  isNarrowWidth ? 'min-w-0' : isCompactWidth ? 'min-w-[8rem]' : 'min-w-[11rem]'
-                } ${
-                  dictionarySet === 'medical'
-                    ? 'bg-blue-600 text-white border-blue-600 hover:bg-blue-700'
-                    : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700'
-                }`}
-                onClick={toggleDictionarySet}
-                title={
-                  dictionarySet === 'medical'
-                    ? 'Medizinische Fachwörter: alle phonetischen Wörterbücher (Standard, Abteilung, persönlich) sind aktiv. Klicken zum Umschalten auf Alltagssprache.'
-                    : 'Alltagssprache: alle Wörterbücher sind aus. Klicken zum Umschalten auf Medizinische Fachwörter.'
-                }
-                aria-pressed={dictionarySet === 'medical'}
-                aria-label={dictionarySet === 'medical' ? 'Wörterbuch-Modus: Medizinische Fachwörter (an)' : 'Wörterbuch-Modus: Alltagssprache (aus)'}
-              >
-                <span
-                  className={`inline-block w-2 h-2 rounded-full ${
-                    dictionarySet === 'medical' ? 'bg-white' : 'bg-gray-400'
-                  }`}
-                  aria-hidden="true"
-                />
-                {dictionarySet === 'medical' ? 'Medizinisch' : 'Alltagssprache'}
-              </button>
-            </div>
+            {/* Mitte: freigehalten, damit die linke Gruppe ihre Position behält */}
+            <div className="flex-1 min-w-0" />
           </div>
 
           {/* Korrektur-Aktionen: Änderungen anzeigen (nur sichtbar, wenn relevant) */}

@@ -6451,6 +6451,38 @@ export default function HomePage() {
   // Keine Breitenbegrenzung – wie die Diktat-Felder, die jetzt immer volle Breite haben.
   const templateEditorWidthClass = '';
 
+  // Rechtschreibkorrektur und Widerspruchsprüfung sitzen im KI-Assistenten und
+  // richten sich je Modus auf das gesamte Dokument.
+  const handleCorrectionAction = mode === 'befund' ? handleFormatBefund : handleManualCorrect;
+  const contradictionCheckText = mode === 'befund'
+    ? [
+        showMultiBausteinMode
+          ? (editorBlocksByField.methodik ?? []).map((b) => b.currentText).filter(Boolean).join('\n\n')
+          : methodik,
+        showMultiBausteinMode
+          ? assembleComplexBriefBlocks(editorBlocksByField.befund ?? []).text
+          : transcript,
+        showMultiBausteinMode
+          ? (editorBlocksByField.beurteilung ?? []).map((b) => b.currentText).filter(Boolean).join('\n\n')
+          : beurteilung,
+      ].filter(Boolean).join('\n\n')
+    : getDocumentFullText();
+
+  // KI-Assistent-Aktionen wirken auf das gerade aktive Feld (Befund-Modus) bzw. den Brief.
+  const customActionField = mode === 'befund' ? activeField : 'transcript';
+  const customActionText = mode === 'befund'
+    ? (activeField === 'methodik' ? methodik : activeField === 'beurteilung' ? beurteilung : transcript)
+    : getDocumentFullText();
+  const handleCustomActionResult = (result: string) => {
+    if (mode === 'befund' && activeField === 'methodik') {
+      setMethodik(result);
+    } else if (mode === 'befund' && activeField === 'beurteilung') {
+      setBeurteilung(result);
+    } else {
+      setTranscript(result);
+    }
+  };
+
   return (
     <div className="space-y-3 min-h-[calc(100vh-170px)]" onContextMenu={handleContextMenu}>
       {/* Kompakte Steuerleiste */}
@@ -6870,50 +6902,6 @@ export default function HomePage() {
                     )}
                     <span className="text-xs text-gray-400">{methodik ? `${methodik.length}` : ''}</span>
                     {renderRichTextToolbar('methodik')}
-                    <button 
-                      className="text-base text-gray-500 hover:text-gray-700 px-3 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800" 
-                      onClick={() => {
-                        if (showMultiBausteinMode) {
-                          const blocks = editorBlocksByField.methodik;
-                          const t = blocks.map((b) => b.currentText).filter(Boolean).join('\n\n');
-                          const h = blocks.map((b) => buildRichTextHtml(b.currentText, b.formatRanges)).filter(Boolean).join('<br/><br/>');
-                          copyRichTextToClipboard(t, h);
-                        } else {
-                          copyRichTextToClipboard(methodik, buildRichTextHtml(methodik, getFieldRichTextFormats('methodik')));
-                        }
-                        showToast('✅ Kopiert!');
-                      }}
-                      disabled={!methodik && !showMultiBausteinMode}
-                      title="Kopieren"
-                    >
-                      📋 Kopieren
-                    </button>
-                    <button 
-                      className="text-sm text-gray-500 hover:text-gray-700 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800" 
-                      onClick={() => {
-                        if (showMultiBausteinMode) {
-                          const blocks = editorBlocksByField.methodik;
-                          const t = blocks.map((b) => b.currentText).filter(Boolean).join('\n\n');
-                          const h = blocks.map((b) => buildRichTextHtml(b.currentText, b.formatRanges)).filter(Boolean).join('<br/><br/>');
-                          printRichText(t, h, 'Methodik');
-                        } else {
-                          printRichText(methodik, buildRichTextHtml(methodik, getFieldRichTextFormats('methodik')), 'Methodik');
-                        }
-                      }}
-                      disabled={!methodik && !showMultiBausteinMode}
-                      title="Drucken"
-                    >
-                      🖨️
-                    </button>
-                    <CustomActionButtons
-                      currentField="methodik"
-                      getText={() => methodik}
-                      getAllTexts={() => ({ methodik, befund: transcript, beurteilung })}
-                      onResult={(result) => setMethodik(result)}
-                      disabled={isProcessing}
-                      onManageClick={() => setShowCustomActionsManager(true)}
-                      layout="horizontal"
-                    />
                   </div>
                 </div>
                 {/* Diff View für Methodik */}
@@ -6985,47 +6973,6 @@ export default function HomePage() {
                     )}
                     <span className="text-xs text-gray-400">{transcript ? `${transcript.length}` : ''}</span>
                     {renderRichTextToolbar('befund')}
-                    <button 
-                      className="text-base text-gray-500 hover:text-gray-700 px-3 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800" 
-                      onClick={() => {
-                        if (showMultiBausteinMode) {
-                          const combined = assembleComplexBriefBlocks(editorBlocksByField.befund);
-                          copyRichTextToClipboard(combined.text, combined.html);
-                        } else {
-                          copyRichTextToClipboard(transcript, buildRichTextHtml(transcript, getFieldRichTextFormats('befund')));
-                        }
-                        showToast('✅ Kopiert!');
-                      }}
-                      disabled={!transcript && !showMultiBausteinMode}
-                      title="Kopieren"
-                    >
-                      📋 Kopieren
-                    </button>
-                    <button 
-                      className="text-sm text-gray-500 hover:text-gray-700 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800" 
-                      onClick={() => {
-                        if (showMultiBausteinMode) {
-                          const combined = assembleComplexBriefBlocks(editorBlocksByField.befund);
-                          printRichText(combined.text, combined.html, 'Befund');
-                        } else {
-                          printRichText(transcript, buildRichTextHtml(transcript, getFieldRichTextFormats('befund')), 'Befund');
-                        }
-                      }}
-                      disabled={!transcript && !showMultiBausteinMode}
-                      title="Drucken"
-                    >
-                      🖨️
-                    </button>
-
-                    <CustomActionButtons
-                      currentField="befund"
-                      getText={() => transcript}
-                      getAllTexts={() => ({ methodik, befund: transcript, beurteilung })}
-                      onResult={(result) => setTranscript(result)}
-                      disabled={isProcessing}
-                      onManageClick={() => setShowCustomActionsManager(true)}
-                      layout="horizontal"
-                    />
                   </div>
                 </div>
                 {/* Diff View für Befund */}
@@ -7113,50 +7060,6 @@ export default function HomePage() {
                     )}
                     <span className="text-xs text-gray-400">{beurteilung ? `${beurteilung.length}` : ''}</span>
                     {renderRichTextToolbar('beurteilung')}
-                    <button 
-                      className="text-base text-gray-500 hover:text-gray-700 px-3 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800" 
-                      onClick={() => {
-                        if (showMultiBausteinMode) {
-                          const blocks = editorBlocksByField.beurteilung;
-                          const t = blocks.map((b) => b.currentText).filter(Boolean).join('\n\n');
-                          const h = blocks.map((b) => buildRichTextHtml(b.currentText, b.formatRanges)).filter(Boolean).join('<br/><br/>');
-                          copyRichTextToClipboard(t, h);
-                        } else {
-                          copyRichTextToClipboard(beurteilung, buildRichTextHtml(beurteilung, getFieldRichTextFormats('beurteilung')));
-                        }
-                        showToast('✅ Kopiert!');
-                      }}
-                      disabled={!beurteilung && !showMultiBausteinMode}
-                      title="Kopieren"
-                    >
-                      📋 Kopieren
-                    </button>
-                    <button 
-                      className="text-sm text-gray-500 hover:text-gray-700 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800" 
-                      onClick={() => {
-                        if (showMultiBausteinMode) {
-                          const blocks = editorBlocksByField.beurteilung;
-                          const t = blocks.map((b) => b.currentText).filter(Boolean).join('\n\n');
-                          const h = blocks.map((b) => buildRichTextHtml(b.currentText, b.formatRanges)).filter(Boolean).join('<br/><br/>');
-                          printRichText(t, h, 'Zusammenfassung');
-                        } else {
-                          printRichText(beurteilung, buildRichTextHtml(beurteilung, getFieldRichTextFormats('beurteilung')), 'Zusammenfassung');
-                        }
-                      }}
-                      disabled={!beurteilung && !showMultiBausteinMode}
-                      title="Drucken"
-                    >
-                      🖨️
-                    </button>
-                    <CustomActionButtons
-                      currentField="beurteilung"
-                      getText={() => beurteilung}
-                      getAllTexts={() => ({ methodik, befund: transcript, beurteilung })}
-                      onResult={(result) => setBeurteilung(result)}
-                      disabled={isProcessing}
-                      onManageClick={() => setShowCustomActionsManager(true)}
-                      layout="horizontal"
-                    />
                   </div>
                 </div>
                 {/* Diff View für Beurteilung */}
@@ -7254,35 +7157,7 @@ export default function HomePage() {
             </p>
           </div>
         )}
-        {/* Rechtschreibkorrektur + Textliche Konsistenzprüfung über das gesamte Befund-Dokument */}
-        <div className="mt-2 flex gap-2">
-          <button
-            className={`btn text-xs py-2 w-[40%] shrink-0 flex items-center justify-center gap-1.5 ${pendingCorrection && !correctionButtonDisabled ? 'btn-primary animate-pulse' : 'btn-outline'}`}
-            onClick={handleFormatBefund}
-            title={hasCorrectionText ? 'Erkannte Diktatfehler korrigieren (Rechtschreibung, Verhörer, Zahlen). Inhalt und Formulierung bleiben unverändert.' : 'Text eingeben, um die Rechtschreibkorrektur zu aktivieren'}
-            disabled={correctionButtonDisabled}
-          >
-            {correcting ? <Spinner size={13} /> : '✏️ Rechtschreibkorrektur'}
-          </button>
-          <DocumentContradictionCheck
-            className="flex-1"
-            text={[
-              showMultiBausteinMode
-                ? (editorBlocksByField.methodik ?? []).map((b) => b.currentText).filter(Boolean).join('\n\n')
-                : methodik,
-              showMultiBausteinMode
-                ? assembleComplexBriefBlocks(editorBlocksByField.befund ?? []).text
-                : transcript,
-              showMultiBausteinMode
-                ? (editorBlocksByField.beurteilung ?? []).map((b) => b.currentText).filter(Boolean).join('\n\n')
-                : beurteilung,
-            ].filter(Boolean).join('\n\n')}
-            username={username}
-            getAuthHeader={getAuthHeader}
-            getDbTokenHeader={getDbTokenHeader}
-            disabled={isProcessing}
-          />
-        </div>
+        {/* Rechtschreibkorrektur und Widerspruchsprüfung sind in den KI-Assistenten umgezogen */}
         </div>
       ) : (
         /* Arztbrief-Modus: Ein einzelnes Feld */
@@ -7302,38 +7177,6 @@ export default function HomePage() {
                 )}
                 <span className="text-xs text-gray-400">{transcript ? `${transcript.length}` : ''}</span>
                 {renderRichTextToolbar('transcript')}
-                <button 
-                  className="text-base text-gray-500 hover:text-gray-700 px-3 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800" 
-                  onClick={handleCopy}
-                  disabled={!transcript && !showMultiBausteinMode}
-                  title="Kopieren"
-                >
-                  📋 Kopieren
-                </button>
-                <button 
-                  className="text-sm text-gray-500 hover:text-gray-700 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800" 
-                  onClick={() => {
-                    if (showMultiBausteinMode) {
-                      const combined = assembleComplexBriefBlocks(editorBlocksByField.befund);
-                      printRichText(combined.text, combined.html, 'Arztbrief');
-                    } else {
-                      printRichText(transcript, buildRichTextHtml(transcript, getFieldRichTextFormats('transcript')), 'Arztbrief');
-                    }
-                  }}
-                  disabled={!transcript && !showMultiBausteinMode}
-                  title="Drucken"
-                >
-                  🖨️
-                </button>
-
-                <CustomActionButtons
-                  currentField="transcript"
-                  getText={() => transcript}
-                  onResult={(result) => setTranscript(result)}
-                  disabled={isProcessing}
-                  onManageClick={() => setShowCustomActionsManager(true)}
-                  layout="horizontal"
-                />
               </div>
             </div>
             
@@ -7430,25 +7273,6 @@ export default function HomePage() {
                     {vad.isSpeaking ? '🎙️ Sprache erkannt...' : '⏳ Transkribiere...'}
                   </div>
                 )}
-                <div className="mt-2 flex gap-2">
-                  <DocumentContradictionCheck
-                    className="w-[30%] shrink-0"
-                    text={getDocumentFullText()}
-                    username={username}
-                    getAuthHeader={getAuthHeader}
-                    getDbTokenHeader={getDbTokenHeader}
-                    disabled={isProcessing}
-                  />
-                  <button className="btn btn-outline text-sm py-2 flex-1" onClick={handleExportDocx} disabled={!getDocumentFullText() && !showMultiBausteinMode}>💾 als .doc speichern</button>
-                  <button
-                    className={`btn text-xs py-2 flex-1 flex items-center justify-center gap-1.5 ${pendingCorrection && !correctionButtonDisabled ? 'btn-primary animate-pulse' : 'btn-outline'}`}
-                    onClick={handleManualCorrect}
-                    title={hasCorrectionText ? 'Erkannte Diktatfehler korrigieren (Rechtschreibung, Verhörer, Zahlen). Inhalt und Formulierung bleiben unverändert.' : 'Text eingeben, um die Rechtschreibkorrektur zu aktivieren'}
-                    disabled={correctionButtonDisabled}
-                  >
-                    {correcting ? <Spinner size={13} /> : '✏️ Rechtschreibkorrektur'}
-                  </button>
-                </div>
               </div>
             </div>
           </div>
@@ -7473,6 +7297,13 @@ export default function HomePage() {
               disabled={!getDocumentFullText() && !showMultiBausteinMode}
             >
               📄 Als Word exportieren
+            </button>
+            <button
+              className="btn btn-outline text-sm py-2 flex-1 min-w-[9rem]"
+              onClick={handlePrintDocument}
+              disabled={!getDocumentFullText() && !showMultiBausteinMode}
+            >
+              🖨️ Drucken
             </button>
             <button
               className="btn btn-outline text-sm py-2 flex-1 min-w-[9rem]"
@@ -7672,14 +7503,32 @@ export default function HomePage() {
               <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100">
                 ✨ KI-Assistent
               </h3>
-              <CustomActionButtons
-                currentField={mode === 'befund' ? activeField : 'transcript'}
-                getText={getDocumentFullText}
-                onResult={(result) => setTranscript(result)}
-                disabled={isProcessing}
-                onManageClick={() => setShowCustomActionsManager(true)}
-                layout="vertical"
-              />
+              <div className="flex flex-col gap-2">
+                <CustomActionButtons
+                  currentField={customActionField}
+                  getText={() => customActionText}
+                  getAllTexts={() => ({ methodik, befund: transcript, beurteilung })}
+                  onResult={handleCustomActionResult}
+                  disabled={isProcessing}
+                  onManageClick={() => setShowCustomActionsManager(true)}
+                  layout="vertical"
+                />
+                <button
+                  className={`btn text-xs py-2 flex items-center justify-center gap-1.5 ${pendingCorrection && !correctionButtonDisabled ? 'btn-primary animate-pulse' : 'btn-outline'}`}
+                  onClick={handleCorrectionAction}
+                  title={hasCorrectionText ? 'Erkannte Diktatfehler korrigieren (Rechtschreibung, Verhörer, Zahlen). Inhalt und Formulierung bleiben unverändert.' : 'Text eingeben, um die Rechtschreibkorrektur zu aktivieren'}
+                  disabled={correctionButtonDisabled}
+                >
+                  {correcting ? <Spinner size={13} /> : '✏️ Rechtschreibkorrektur'}
+                </button>
+                <DocumentContradictionCheck
+                  text={contradictionCheckText}
+                  username={username}
+                  getAuthHeader={getAuthHeader}
+                  getDbTokenHeader={getDbTokenHeader}
+                  disabled={isProcessing}
+                />
+              </div>
             </div>
           </div>
           <div className="card">

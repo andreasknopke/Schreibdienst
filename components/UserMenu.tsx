@@ -30,7 +30,6 @@ export default function UserMenu() {
   const [showGroupDict, setShowGroupDict] = useState(false);
   const [groupDictTab, setGroupDictTab] = useState<'groups' | 'dictionary' | 'templates'>('groups');
   const [showBugReport, setShowBugReport] = useState(false);
-  const [showDictionaryMenu, setShowDictionaryMenu] = useState(false);
   const [showFormattingRules, setShowFormattingRules] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [showChangePassword, setShowChangePassword] = useState(false);
@@ -43,7 +42,6 @@ export default function UserMenu() {
   const [showHidConnectPrompt, setShowHidConnectPrompt] = useState(false);
   const [hidPromptDismissed, setHidPromptDismissed] = useState(false);
   const [dictionaryInitialWord, setDictionaryInitialWord] = useState('');
-  const dictionaryMenuRef = useRef<HTMLDivElement | null>(null);
   const settingsMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Nur im Browser rendern
@@ -91,32 +89,6 @@ export default function UserMenu() {
       setShowHidConnectPrompt(false);
     }
   }, [hidSource]);
-
-  useEffect(() => {
-    if (!showDictionaryMenu) {
-      return;
-    }
-
-    const handlePointerDown = (event: MouseEvent) => {
-      if (!dictionaryMenuRef.current?.contains(event.target as Node)) {
-        setShowDictionaryMenu(false);
-      }
-    };
-
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setShowDictionaryMenu(false);
-      }
-    };
-
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleEscape);
-
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleEscape);
-    };
-  }, [showDictionaryMenu]);
 
   useEffect(() => {
     if (!showSettingsMenu) {
@@ -169,7 +141,6 @@ export default function UserMenu() {
     const selection = window.getSelection();
     const selectedText = selection?.toString().trim() || '';
     setDictionaryInitialWord(selectedText);
-    setShowDictionaryMenu(false);
     setShowDictionary(true);
   }, []);
 
@@ -189,6 +160,16 @@ export default function UserMenu() {
       window.removeEventListener(OPEN_DICTIONARY_EVENT, openDictionary);
       window.removeEventListener(OPEN_SETTINGS_MENU_EVENT, openSettingsMenu);
     };
+  }, [handleOpenDictionary]);
+
+  const openSettingsDictionary = useCallback((tab?: 'groups' | 'dictionary' | 'templates') => {
+    setShowSettingsMenu(false);
+    if (tab) {
+      setGroupDictTab(tab);
+      setShowGroupDict(true);
+    } else {
+      handleOpenDictionary();
+    }
   }, [handleOpenDictionary]);
 
   const formattingModal = showFormattingRules && mounted ? createPortal(
@@ -466,91 +447,7 @@ export default function UserMenu() {
 
   return (
     <>
-      <div className="flex flex-1 flex-wrap items-center justify-end gap-1 sm:gap-2 min-w-0 max-w-full">
-        <button
-          onClick={() => setShowBugReport(true)}
-          className="text-xs text-red-600 hover:text-red-700 px-1.5 sm:px-2 py-1 rounded hover:bg-red-50 dark:hover:bg-red-900/20"
-          title="Bug oder Feature melden"
-        >
-          🐞<span className="hidden sm:inline"> Melden</span>
-        </button>
-        {isAdmin ? (
-          <div ref={dictionaryMenuRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setShowDictionaryMenu((current) => !current)}
-              className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-gray-50/80 px-2 py-1 text-xs text-green-700 transition-colors hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-800/60 dark:text-green-400 dark:hover:bg-gray-800"
-              title="Wörterbücher öffnen"
-              aria-haspopup="menu"
-              aria-expanded={showDictionaryMenu}
-            >
-              <span aria-hidden="true">📖</span>
-              <span className="hidden sm:inline">Wörterbücher</span>
-              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="m6 9 6 6 6-6"/>
-              </svg>
-            </button>
-            {showDictionaryMenu && (
-              <div
-                className="absolute right-0 top-full z-30 mt-2 w-56 rounded-xl border border-gray-200 bg-white p-1.5 shadow-lg dark:border-gray-700 dark:bg-gray-900"
-                role="menu"
-              >
-                <button
-                  type="button"
-                  onClick={handleOpenDictionary}
-                  className={`${dictionaryMenuItemClass} text-green-700 dark:text-green-400`}
-                  title="Mein Wörterbuch (markierter Text wird übernommen)"
-                  role="menuitem"
-                >
-                  <span aria-hidden="true">📖</span>
-                  <span>Mein Wörterbuch</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowDictionaryMenu(false);
-                    setGroupDictTab('groups');
-                    setShowGroupDict(true);
-                  }}
-                  className={`${dictionaryMenuItemClass} text-cyan-700 dark:text-cyan-400`}
-                  title="Gruppen, Wörterbücher und Bausteine verwalten"
-                  role="menuitem"
-                >
-                  <span aria-hidden="true">👥</span>
-                  <span>Gruppen</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowDictionaryMenu(false);
-                    setShowStandardDict(true);
-                  }}
-                  className={`${dictionaryMenuItemClass} text-teal-700 dark:text-teal-400`}
-                  title="Standard-Wörterbuch verwalten (für alle Benutzer)"
-                  role="menuitem"
-                >
-                  <span aria-hidden="true">📚</span>
-                  <span>Standard-Wörterbuch</span>
-                </button>
-              </div>
-            )}
-          </div>
-        ) : (
-          <button
-            onClick={handleOpenDictionary}
-            className="text-xs text-green-600 hover:text-green-700 px-1.5 sm:px-2 py-1 rounded hover:bg-green-50 dark:hover:bg-green-900/20"
-            title="Mein Wörterbuch (markierter Text wird übernommen)"
-          >
-            📖<span className="hidden sm:inline"> Wörterbuch</span>
-          </button>
-        )}
-        <button
-          onClick={() => setShowFormattingRules(true)}
-          className="text-xs text-indigo-600 hover:text-indigo-700 px-1.5 sm:px-2 py-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
-          title="Aktive Formatierungsregeln anzeigen"
-        >
-          🔣<span className="hidden sm:inline"> Formatierungen</span>
-        </button>
+      <div className="flex items-center justify-end gap-1 sm:gap-2 min-w-0 max-w-full">
         {/* Config only visible for root user */}
         {username?.toLowerCase() === 'root' && (
           <button
@@ -590,9 +487,73 @@ export default function UserMenu() {
           </button>
           {showSettingsMenu && (
             <div
-              className="absolute right-0 top-full z-30 mt-2 w-56 rounded-xl border border-gray-200 bg-white p-1.5 shadow-lg dark:border-gray-700 dark:bg-gray-900"
+              className="absolute right-0 top-full z-30 mt-2 w-60 rounded-xl border border-gray-200 bg-white p-1.5 shadow-lg dark:border-gray-700 dark:bg-gray-900"
               role="menu"
             >
+              <button
+                type="button"
+                onClick={() => openSettingsDictionary()}
+                className={`${dictionaryMenuItemClass} text-green-700 dark:text-green-400`}
+                title="Mein Wörterbuch (markierter Text wird übernommen)"
+                role="menuitem"
+              >
+                <span aria-hidden="true">📖</span>
+                <span>Mein Wörterbuch</span>
+              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => openSettingsDictionary('groups')}
+                  className={`${dictionaryMenuItemClass} text-cyan-700 dark:text-cyan-400`}
+                  title="Gruppen, Wörterbücher und Bausteine verwalten"
+                  role="menuitem"
+                >
+                  <span aria-hidden="true">👥</span>
+                  <span>Gruppen</span>
+                </button>
+              )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSettingsMenu(false);
+                    setShowStandardDict(true);
+                  }}
+                  className={`${dictionaryMenuItemClass} text-teal-700 dark:text-teal-400`}
+                  title="Standard-Wörterbuch verwalten (für alle Benutzer)"
+                  role="menuitem"
+                >
+                  <span aria-hidden="true">📚</span>
+                  <span>Standard-Wörterbuch</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSettingsMenu(false);
+                  setShowFormattingRules(true);
+                }}
+                className={`${dictionaryMenuItemClass} text-indigo-700 dark:text-indigo-400`}
+                title="Aktive Formatierungsregeln anzeigen"
+                role="menuitem"
+              >
+                <span aria-hidden="true">🔣</span>
+                <span>Formatierungen</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSettingsMenu(false);
+                  setShowBugReport(true);
+                }}
+                className={`${dictionaryMenuItemClass} text-red-700 dark:text-red-400`}
+                title="Bug oder Feature melden"
+                role="menuitem"
+              >
+                <span aria-hidden="true">🐞</span>
+                <span>Melden</span>
+              </button>
+              <div className="my-1 border-t border-gray-200 dark:border-gray-700" role="separator" />
               <button
                 type="button"
                 onClick={() => {

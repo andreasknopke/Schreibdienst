@@ -33,6 +33,7 @@ import DocumentContradictionCheck from '@/components/DocumentContradictionCheck'
 import MultiBlockEditor from '@/components/MultiBlockEditor';
 import BracketHighlight from '@/components/BracketHighlight';
 import FolderSelect from '@/components/FolderSelect';
+import MicrophoneSelector from '@/components/MicrophoneSelector';
 import { OPEN_PANEL_NOW_EVENT } from '@/components/SidebarNav';
 import { createPortal } from 'react-dom';
 import { HID_MEDIA_CONTROL_EVENT, type HidMediaControlEventDetail } from '@/lib/hidMediaControls';
@@ -6497,6 +6498,7 @@ export default function HomePage() {
 
             {/* Mitte: Medizinische Fachwörter / Alltagssprache + Textbreite */}
             <div className="flex-1 flex items-center justify-center gap-3 min-w-0">
+              <MicrophoneSelector />
               <select
                 className={`${toolbarControlHeightClass} shrink-0 rounded-md border border-gray-200 bg-white px-2 text-[11px] font-medium text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 cursor-pointer`}
                 value={liveEditorWidth}

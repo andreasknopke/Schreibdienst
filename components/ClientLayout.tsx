@@ -9,7 +9,6 @@ import UserMenu from '@/components/UserMenu';
 import LoginForm from '@/components/LoginForm';
 import SidebarNav from '@/components/SidebarNav';
 import { MicrophoneProvider } from '@/lib/MicrophoneContext';
-import MicrophoneSelector from '@/components/MicrophoneSelector';
 import { startHidMediaControls, stopHidMediaControls } from '@/lib/hidMediaControls';
 import { applyBracketColorsToDocument } from '@/lib/bracketColors';
 
@@ -122,42 +121,43 @@ function LayoutContent({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden">
-      <SidebarNav pathname={pathname} />
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="sticky top-0 z-40 border-b bg-white/80 backdrop-blur supports-[backdrop-filter]:bg-white/60 dark:bg-zinc-900/80">
-          <div className="flex items-center justify-between gap-2 px-4 py-2">
-            <div className="flex min-w-0 items-center gap-2 md:hidden">
-              <div className="h-7 w-7 rounded-lg bg-[rgb(var(--primary-600))] flex items-center justify-center">
-                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="white">
-                  <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
-                  <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
-                </svg>
-              </div>
-              <h1 className="truncate text-base font-semibold">Schreibdienst</h1>
+    <div className="flex h-screen flex-col overflow-hidden">
+      <header className="z-40 shrink-0 border-b bg-white/80 backdrop-blur supports-[backdrop-filter]:bg-white/60 dark:bg-zinc-900/80">
+        <div className="flex items-center justify-between gap-2 px-4 py-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="h-7 w-7 shrink-0 rounded-lg bg-[rgb(var(--primary-600))] flex items-center justify-center">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="white">
+                <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
+                <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
+              </svg>
             </div>
-            <nav className="flex flex-1 min-w-0 items-center justify-end gap-2 text-sm text-gray-600">
-              <UserMenu />
-              <VoiceAgentButton />
-              <MicrophoneSelector />
-              <ThemeToggle />
-            </nav>
+            <h1 className="truncate text-base font-semibold">Schreibdienst</h1>
           </div>
-        </header>
-        <main className="flex-1 overflow-y-auto">
-          {pathname === '/' ? (
-            <div className="flex items-start gap-4 px-3 py-4">
-              <div className={`${pageWidthClass} mx-auto min-w-0 flex-1`}>{children}</div>
-              <aside
-                id="ki-tools-panel-slot"
-                className="sticky top-4 hidden w-72 shrink-0 flex-col gap-4 xl:flex"
-              />
-            </div>
-          ) : (
-            <div className={`${pageWidthClass} mx-auto px-3 py-4`}>{children}</div>
-          )}
-        </main>
-        <Footer />
+          <nav className="flex min-w-0 flex-1 items-center justify-end gap-2 text-sm text-gray-600">
+            <UserMenu />
+            <VoiceAgentButton />
+            <ThemeToggle />
+          </nav>
+        </div>
+      </header>
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <SidebarNav pathname={pathname} />
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <main className="flex-1 overflow-y-auto">
+            {pathname === '/' ? (
+              <div className="flex items-start gap-4 px-3 py-4">
+                <div className={`${pageWidthClass} mx-auto min-w-0 flex-1`}>{children}</div>
+                <aside
+                  id="ki-tools-panel-slot"
+                  className="sticky top-4 hidden w-72 shrink-0 flex-col gap-4 xl:flex"
+                />
+              </div>
+            ) : (
+              <div className={`${pageWidthClass} mx-auto px-3 py-4`}>{children}</div>
+            )}
+          </main>
+          <Footer />
+        </div>
       </div>
     </div>
   );

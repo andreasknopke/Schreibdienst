@@ -33,6 +33,7 @@ import DocumentContradictionCheck from '@/components/DocumentContradictionCheck'
 import MultiBlockEditor from '@/components/MultiBlockEditor';
 import BracketHighlight from '@/components/BracketHighlight';
 import FolderSelect from '@/components/FolderSelect';
+import { OPEN_PANEL_NOW_EVENT } from '@/components/SidebarNav';
 import { createPortal } from 'react-dom';
 import { HID_MEDIA_CONTROL_EVENT, type HidMediaControlEventDetail } from '@/lib/hidMediaControls';
 import { useVadChunking } from '@/lib/useVadChunking';
@@ -2013,6 +2014,25 @@ export default function HomePage() {
 
   const [showTemplatesManager, setShowTemplatesManager] = useState(false);
   const [templateManagerMode, setTemplateManagerMode] = useState<'create' | 'manage'>('create');
+  // Erlaubt der linken Navigation (SidebarNav), "Vorlagen"/"KI-Assistent" von jeder Seite aus zu öffnen:
+  // Beim Navigieren wird der gewünschte Panel-Name in sessionStorage abgelegt (Mount-Check unten),
+  // ist man bereits auf "/", wird stattdessen sofort ein Event gefeuert.
+  useEffect(() => {
+    const openPendingPanel = () => {
+      let panel: string | null = null;
+      try {
+        panel = window.sessionStorage.getItem('schreibdienst:open-panel');
+        if (panel) window.sessionStorage.removeItem('schreibdienst:open-panel');
+      } catch {
+        // sessionStorage nicht verfügbar
+      }
+      if (panel === 'templates') setShowTemplatesManager(true);
+      else if (panel === 'ki-assistent') setShowCustomActionsManager(true);
+    };
+    openPendingPanel();
+    window.addEventListener(OPEN_PANEL_NOW_EVENT, openPendingPanel);
+    return () => window.removeEventListener(OPEN_PANEL_NOW_EVENT, openPendingPanel);
+  }, []);
   const [pendingEditTemplateId, setPendingEditTemplateId] = useState<number | null>(null);
   const [pendingEditComplexId, setPendingEditComplexId] = useState<number | null>(null);
   // Refs für den VAD-/Online-Diktatpfad: Die VAD-Callbacks werden beim Start der

@@ -12,6 +12,7 @@ import GroupAdminView from './GroupAdminView';
 import BugReportForm from './BugReportForm';
 import FormattingRulesViewer from './FormattingRulesViewer';
 import ChangePasswordDialog from './ChangePasswordDialog';
+import { OPEN_DICTIONARY_EVENT, OPEN_SETTINGS_MENU_EVENT } from './SidebarNav';
 import {
   connectDictationMicrophone,
   getHidMediaControlStatus,
@@ -177,6 +178,18 @@ export default function UserMenu() {
     setShowDictionary(false);
     setDictionaryInitialWord('');
   }, []);
+
+  // Erlaubt der linken Navigation (SidebarNav), Wörterbuch/Einstellungen von außen zu öffnen
+  useEffect(() => {
+    const openDictionary = () => handleOpenDictionary();
+    const openSettingsMenu = () => setShowSettingsMenu(true);
+    window.addEventListener(OPEN_DICTIONARY_EVENT, openDictionary);
+    window.addEventListener(OPEN_SETTINGS_MENU_EVENT, openSettingsMenu);
+    return () => {
+      window.removeEventListener(OPEN_DICTIONARY_EVENT, openDictionary);
+      window.removeEventListener(OPEN_SETTINGS_MENU_EVENT, openSettingsMenu);
+    };
+  }, [handleOpenDictionary]);
 
   const formattingModal = showFormattingRules && mounted ? createPortal(
     <div className="fixed inset-0 bg-black/50 flex items-start sm:items-center justify-center z-50 p-4 overflow-y-auto">

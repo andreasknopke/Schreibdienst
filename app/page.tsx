@@ -59,8 +59,6 @@ const DICTIONARY_CHANGED_EVENT = 'schreibdienst:dictionary-changed';
 // Rechtschreibkorrektur die Änderung SOFORT übernehmen (ohne Neustart/Reload).
 const SETTINGS_CHANGED_EVENT = 'schreibdienst:settings-changed';
 const UNRECOGNIZED_UTTERANCE_PLACEHOLDER = '[nicht verstanden]';
-const LIVE_EDITOR_WIDTH_STORAGE_KEY = 'schreibdienst:live-editor-width';
-const LIVE_EDITOR_WIDTH_CHANGED_EVENT = 'schreibdienst:live-editor-width-changed';
 type GlobalHotkeyAction = 'toggle-recording' | 'stop-recording' | 'transfer-text' | 'cancel-recording';
 type LiveEditorWidth = 'small' | 'a4' | 'full';
 
@@ -190,12 +188,6 @@ interface TextHistorySnapshot {
   activeBlockId: string | null;
   showMultiBausteinMode: boolean;
 }
-
-const LIVE_EDITOR_WIDTH_OPTIONS: Array<{ value: LiveEditorWidth; label: string }> = [
-  { value: 'small', label: 'Schmal' },
-  { value: 'a4', label: 'A4' },
-  { value: 'full', label: 'Breit' },
-];
 
 const EMPTY_MANUAL_WORD_CHANGES: Record<TextInsertionTarget, ManualWordChange | null> = {
   transcript: null,
@@ -1031,7 +1023,8 @@ export default function HomePage() {
   });
   const [mode, setMode] = useState<'arztbrief' | 'befund'>('befund');
 
-  const [liveEditorWidth, setLiveEditorWidth] = useState<LiveEditorWidth>('small');
+  // Die mittleren Inhaltsboxen sind immer auf volle Breite (flush mit den Seitenleisten).
+  const liveEditorWidth: LiveEditorWidth = 'full';
   const modeRef = useRef<'arztbrief' | 'befund'>('befund');
   useEffect(() => { modeRef.current = mode; }, [mode]);
   const [busy, setBusy] = useState(false);
@@ -1639,17 +1632,6 @@ export default function HomePage() {
       }
     } catch {
       // localStorage nicht verfügbar (z. B. SSR)
-    }
-  }, []);
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(LIVE_EDITOR_WIDTH_STORAGE_KEY);
-      if (saved === 'small' || saved === 'a4' || saved === 'full') {
-        setLiveEditorWidth(saved);
-      }
-    } catch {
-      // localStorage nicht verfügbar
     }
   }, []);
 
@@ -6014,36 +5996,6 @@ export default function HomePage() {
 
   const Aufnahme = (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800/40">
-        <div>
-          <div className="text-xs font-medium text-gray-700 dark:text-gray-200">Textfeld-Breite</div>
-          <div className="text-[11px] text-gray-500 dark:text-gray-400">Nur fuer den Live-Modus</div>
-        </div>
-        <div className="inline-flex rounded-lg border border-gray-200 bg-white p-1 shadow-sm dark:border-gray-700 dark:bg-gray-900">
-          {LIVE_EDITOR_WIDTH_OPTIONS.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                liveEditorWidth === option.value
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'
-              }`}
-              onClick={() => {
-                setLiveEditorWidth(option.value);
-                try {
-                  localStorage.setItem(LIVE_EDITOR_WIDTH_STORAGE_KEY, option.value);
-                } catch {}
-                window.dispatchEvent(new Event(LIVE_EDITOR_WIDTH_CHANGED_EVENT));
-              }}
-              aria-pressed={liveEditorWidth === option.value}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
       <div className="flex items-center gap-3">
         {recording ? (
           <div className="flex items-center gap-3 flex-1">
@@ -6380,13 +6332,12 @@ export default function HomePage() {
     }
   }, [handleReset]);
 
-  // Kompakte Größen für die Steuerleiste: in "Schmal" am kleinsten, in "A4"
-  // leicht verkleinert, in "Breit" volle Größe. Verhindert Überlappen von
-  // Pegel-Meter, Boost- und Ziel-App-Button in der linken Gruppe.
-  const isNarrowWidth = liveEditorWidth === 'small';
-  const isCompactWidth = liveEditorWidth === 'small' || liveEditorWidth === 'a4';
-  const recordButtonSizeClass = isNarrowWidth ? 'w-10 h-10' : isCompactWidth ? 'w-11 h-11' : 'w-12 h-12';
-  const toolbarControlHeightClass = isNarrowWidth ? 'h-8' : 'h-9';
+  // Steuerleisten-Größen: immer volle Größe, da die Inhaltsboxen jetzt immer
+  // auf voller Breite dargestellt werden.
+  const isNarrowWidth = false;
+  const isCompactWidth = false;
+  const recordButtonSizeClass = 'w-12 h-12';
+  const toolbarControlHeightClass = 'h-9';
 
   // Kompakter Aufnahme-Button für Header-Bereich
   const RecordButton = (
@@ -6495,15 +6446,10 @@ export default function HomePage() {
     </div>
   );
 
-  const helpPanelWidth = liveEditorWidth === 'small'
-    ? 'max(0px, calc((100vw - min(42rem, 100vw)) / 2 - 3rem))'
-    : 'min(42rem, calc(100vw - 4.5rem))';
+  const helpPanelWidth = 'min(42rem, calc(100vw - 4.5rem))';
 
-  const templateEditorWidthClass = liveEditorWidth === 'full'
-    ? '' // keine Breitenbegrenzung – wie die Diktat-Felder im Live-Modus
-    : liveEditorWidth === 'a4'
-      ? 'max-w-5xl'
-      : 'max-w-2xl';
+  // Keine Breitenbegrenzung – wie die Diktat-Felder, die jetzt immer volle Breite haben.
+  const templateEditorWidthClass = '';
 
   return (
     <div className="space-y-3 min-h-[calc(100vh-170px)]" onContextMenu={handleContextMenu}>
@@ -6581,27 +6527,8 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* Mitte: Medizinische Fachwörter / Alltagssprache + Textbreite */}
+            {/* Mitte: Medizinische Fachwörter / Alltagssprache */}
             <div className="flex-1 flex items-center justify-center gap-3 min-w-0">
-              <select
-                className={`${toolbarControlHeightClass} shrink-0 rounded-md border border-gray-200 bg-white px-2 text-[11px] font-medium text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 cursor-pointer`}
-                value={liveEditorWidth}
-                onChange={(e) => {
-                  const value = e.target.value as LiveEditorWidth;
-                  setLiveEditorWidth(value);
-                  try {
-                    localStorage.setItem(LIVE_EDITOR_WIDTH_STORAGE_KEY, value);
-                  } catch {}
-                  window.dispatchEvent(new Event(LIVE_EDITOR_WIDTH_CHANGED_EVENT));
-                }}
-                aria-label="Textbreite"
-              >
-                {LIVE_EDITOR_WIDTH_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
               <button
                 className={`inline-flex ${toolbarControlHeightClass} items-center justify-center gap-1.5 px-3 text-xs font-medium rounded-md border transition-colors ${
                   isNarrowWidth ? 'min-w-0' : isCompactWidth ? 'min-w-[8rem]' : 'min-w-[11rem]'
@@ -7601,10 +7528,7 @@ export default function HomePage() {
 
       {/* Seitliches Panel: Mit mehreren Bausteinen arbeiten */}
       {showMultiBausteinMode && (
-        <div className={`
-          fixed left-0 top-[18vh] z-40 hidden md:flex items-start
-          ${liveEditorWidth === 'full' ? 'left-0' : 'left-0'}
-        `}>
+        <div className="fixed left-0 top-[18vh] z-40 hidden md:flex items-start">
           <div className="flex items-start">
             <BausteinPalette
               templates={(

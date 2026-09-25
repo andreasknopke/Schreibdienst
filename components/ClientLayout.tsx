@@ -12,25 +12,8 @@ import { MicrophoneProvider } from '@/lib/MicrophoneContext';
 import { startHidMediaControls, stopHidMediaControls } from '@/lib/hidMediaControls';
 import { applyBracketColorsToDocument } from '@/lib/bracketColors';
 
-const LIVE_EDITOR_WIDTH_CHANGED_EVENT = 'schreibdienst:live-editor-width-changed';
-const LIVE_EDITOR_WIDTH_STORAGE_KEY = 'schreibdienst:live-editor-width';
-
-type LiveEditorWidth = 'small' | 'a4' | 'full';
-
 // Rechtliche Seiten, die auch ohne Anmeldung erreichbar sein müssen.
 const PUBLIC_LEGAL_PAGES = ['/impressum', '/datenschutz'];
-
-function getLiveEditorWidthClass(width: LiveEditorWidth): string {
-  switch (width) {
-    case 'full':
-      return 'w-full';
-    case 'a4':
-      return 'max-w-5xl';
-    case 'small':
-    default:
-      return 'max-w-2xl';
-  }
-}
 
 function Footer() {
   const pathname = usePathname();
@@ -56,42 +39,15 @@ function Footer() {
 function LayoutContent({ children }: { children: ReactNode }) {
   const { isLoggedIn } = useAuth();
   const pathname = usePathname();
-  const [liveEditorWidth, setLiveEditorWidth] = React.useState<LiveEditorWidth>('small');
 
   // Gewählte Klammer-Farben beim initialen Laden anwenden
   useEffect(() => {
     applyBracketColorsToDocument();
   }, []);
 
-  useEffect(() => {
-    if (pathname !== '/') {
-      return;
-    }
-
-    const readSetting = () => {
-      try {
-        const saved = window.localStorage.getItem(LIVE_EDITOR_WIDTH_STORAGE_KEY);
-        if (saved === 'small' || saved === 'a4' || saved === 'full') {
-          setLiveEditorWidth(saved);
-          return;
-        }
-      } catch {
-        // localStorage nicht verfügbar
-      }
-
-      setLiveEditorWidth('small');
-    };
-
-    readSetting();
-    window.addEventListener(LIVE_EDITOR_WIDTH_CHANGED_EVENT, readSetting);
-    return () => window.removeEventListener(LIVE_EDITOR_WIDTH_CHANGED_EVENT, readSetting);
-  }, [pathname]);
-
-  const pageWidthClass = pathname === '/'
-    ? getLiveEditorWidthClass(liveEditorWidth)
-    : pathname === '/offline' || pathname === '/stats' || pathname === '/training'
-      ? 'w-full'
-      : 'max-w-2xl';
+  const pageWidthClass = pathname === '/' || pathname === '/offline' || pathname === '/stats' || pathname === '/training'
+    ? 'w-full'
+    : 'max-w-2xl';
 
   if (!isLoggedIn) {
     return (

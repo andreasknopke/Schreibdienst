@@ -5982,6 +5982,20 @@ export default function HomePage() {
     await exportDocx(getDocumentFullText(), mode);
   }
 
+  function handlePrintDocument() {
+    if (showMultiBausteinMode) {
+      const combined = assembleComplexBriefBlocks(editorBlocksByField.befund);
+      printRichText(combined.text, combined.html, 'Arztbrief');
+    } else {
+      printRichText(transcript, buildRichTextHtml(transcript, getFieldRichTextFormats('transcript')), 'Arztbrief');
+    }
+  }
+
+  function handleCopyPlainText() {
+    copyToClipboard(getDocumentFullText());
+    showToast('✅ In Zwischenablage kopiert!');
+  }
+
   const Aufnahme = (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800/40">
@@ -7611,6 +7625,43 @@ export default function HomePage() {
         </div>
       )}
 
+      {/* Exportieren-Leiste: für Befund- und Arztbrief-Modus gemeinsam sichtbar */}
+      <div className="card mt-4">
+        <div className="card-body py-3">
+          <label className="mb-2 block text-xs font-medium">Exportieren</label>
+          <div className="flex flex-wrap gap-2">
+            <button
+              className="btn btn-outline text-sm py-2 flex-1 min-w-[9rem]"
+              onClick={handleCopy}
+              disabled={!getDocumentFullText() && !showMultiBausteinMode}
+            >
+              📋 Kopieren
+            </button>
+            <button
+              className="btn btn-outline text-sm py-2 flex-1 min-w-[9rem]"
+              onClick={handleExportDocx}
+              disabled={!getDocumentFullText() && !showMultiBausteinMode}
+            >
+              📄 Als Word exportieren
+            </button>
+            <button
+              className="btn btn-outline text-sm py-2 flex-1 min-w-[9rem]"
+              onClick={handlePrintDocument}
+              disabled={!getDocumentFullText() && !showMultiBausteinMode}
+            >
+              🖨️ Als PDF exportieren
+            </button>
+            <button
+              className="btn btn-outline text-sm py-2 flex-1 min-w-[9rem]"
+              onClick={handleCopyPlainText}
+              disabled={!getDocumentFullText() && !showMultiBausteinMode}
+            >
+              📎 In Zwischenablage
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* Seitliches Panel: Mit mehreren Bausteinen arbeiten */}
       {showMultiBausteinMode && (
         <div className={`
@@ -7775,6 +7826,54 @@ export default function HomePage() {
       {/* Custom Actions Manager Modal */}
       {showCustomActionsManager && (
         <CustomActionsManager onClose={() => setShowCustomActionsManager(false)} />
+      )}
+
+      {/* Persistente Werkzeugleiste rechts (KI-Assistent + Vorlagen) — wird per Portal
+          in den von ClientLayout reservierten Slot neben dem Diktat-Inhalt gerendert. */}
+      {mounted && document.getElementById('ki-tools-panel-slot') && createPortal(
+        <>
+          <div className="card">
+            <div className="card-body py-3">
+              <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                ✨ KI-Assistent
+              </h3>
+              <CustomActionButtons
+                currentField={mode === 'befund' ? activeField : 'transcript'}
+                getText={getDocumentFullText}
+                onResult={(result) => setTranscript(result)}
+                disabled={isProcessing}
+                onManageClick={() => setShowCustomActionsManager(true)}
+                layout="vertical"
+              />
+            </div>
+          </div>
+          <div className="card">
+            <div className="card-body py-3">
+              <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                📁 Vorlagen
+              </h3>
+              <div className="flex flex-col gap-1">
+                {templates.slice(0, 6).map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    className="truncate rounded-lg border border-gray-200 px-2 py-1.5 text-left text-xs hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800"
+                    onClick={() => handleTemplateSelection(tpl)}
+                    title={tpl.name}
+                  >
+                    {tpl.name}
+                  </button>
+                ))}
+                <button
+                  className="mt-1 rounded-lg border border-dashed border-gray-300 px-2 py-1.5 text-left text-xs text-gray-500 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-400 dark:hover:bg-gray-800"
+                  onClick={() => { setTemplateManagerMode('manage'); setShowTemplatesManager(true); }}
+                >
+                  ⚙️ Alle Vorlagen verwalten
+                </button>
+              </div>
+            </div>
+          </div>
+        </>,
+        document.getElementById('ki-tools-panel-slot')!
       )}
 
       {/* Templates-Manager Modal — Breite folgt liveEditorWidth */}

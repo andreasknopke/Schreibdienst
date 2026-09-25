@@ -145,7 +145,17 @@ function LayoutContent({ children }: { children: ReactNode }) {
           </div>
         </header>
         <main className="flex-1 overflow-y-auto">
-          <div className={`${pageWidthClass} mx-auto px-3 py-4`}>{children}</div>
+          {pathname === '/' ? (
+            <div className="flex items-start gap-4 px-3 py-4">
+              <div className={`${pageWidthClass} mx-auto min-w-0 flex-1`}>{children}</div>
+              <aside
+                id="ki-tools-panel-slot"
+                className="sticky top-4 hidden w-72 shrink-0 flex-col gap-4 xl:flex"
+              />
+            </div>
+          ) : (
+            <div className={`${pageWidthClass} mx-auto px-3 py-4`}>{children}</div>
+          )}
         </main>
         <Footer />
       </div>

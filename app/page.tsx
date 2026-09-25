@@ -895,6 +895,27 @@ function getTextareaCaretOverlay(
 export default function HomePage() {
   const { username, isAdmin, autoCorrect, defaultMode, getAuthHeader, getDbTokenHeader } = useAuth();
   const { getStream: getMicStream, micBoost, setMicBoost } = useMicrophone();
+  const [showMicSettings, setShowMicSettings] = useState(false);
+  const micSettingsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showMicSettings) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!micSettingsRef.current?.contains(event.target as Node)) {
+        setShowMicSettings(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowMicSettings(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [showMicSettings]);
+
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [correcting, setCorrecting] = useState(false);
@@ -6497,22 +6518,71 @@ export default function HomePage() {
               <div className="flex flex-col items-center gap-1">
                 {RecordButton}
               </div>
-              <MicLevelMeter level={audioLevel} active={recording} compact={isCompactWidth}>
+              <MicLevelMeter level={audioLevel} active={recording} compact={isCompactWidth} />
+              <div ref={micSettingsRef} className="relative">
                 <button
-                  className={`-ml-1 inline-flex h-6 items-center rounded px-1.5 text-[10px] font-medium transition-colors shrink-0 ${micBoost ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'}`}
-                  onClick={() => setMicBoost(!micBoost)}
-                  title="Mikrofon-Boost (2× Verstärkung) für sehr leise Mikrofone. Wird pro Mikrofon gemerkt."
-                  aria-label="Mikrofon-Boost"
-                  aria-pressed={micBoost}
+                  type="button"
+                  onClick={() => setShowMicSettings((current) => !current)}
+                  className={`inline-flex ${toolbarControlHeightClass} w-9 shrink-0 items-center justify-center rounded-md border border-gray-200 bg-white text-gray-500 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700`}
+                  title="Mikrofon-Einstellungen"
+                  aria-label="Mikrofon-Einstellungen"
+                  aria-haspopup="menu"
+                  aria-expanded={showMicSettings}
                 >
-                  boost
+                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+                    <circle cx="12" cy="12" r="3"/>
+                  </svg>
                 </button>
-              </MicLevelMeter>
+                {showMicSettings && (
+                  <div
+                    className="absolute left-0 top-full z-30 mt-2 w-64 rounded-xl border border-gray-200 bg-white p-3 shadow-lg dark:border-gray-700 dark:bg-gray-900"
+                    role="menu"
+                  >
+                    <div className="mb-3">
+                      <span className="mb-1 block text-[11px] font-medium text-gray-500 dark:text-gray-400">Mikrofon</span>
+                      <MicrophoneSelector />
+                    </div>
+                    <div className="mb-3 flex items-center justify-between">
+                      <span className="text-xs text-gray-700 dark:text-gray-300" title="Mikrofon-Boost (2× Verstärkung) für sehr leise Mikrofone. Wird pro Mikrofon gemerkt.">Mikrofon-Boost</span>
+                      <button
+                        type="button"
+                        onClick={() => setMicBoost(!micBoost)}
+                        className={`inline-flex h-6 items-center rounded px-2 text-[10px] font-medium transition-colors ${micBoost ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'}`}
+                        aria-pressed={micBoost}
+                      >
+                        {micBoost ? 'An' : 'Aus'}
+                      </button>
+                    </div>
+                    {(!recording || !runtimeConfig || runtimeConfig.transcriptionProvider === 'voxtral_local' || runtimeConfig.transcriptionProvider === 'whisperx' || runtimeConfig.transcriptionProvider === 'mistral') && (
+                      <div>
+                        <div className="mb-1 flex items-center justify-between text-xs text-gray-700 dark:text-gray-300">
+                          <span title="Je höher, desto lauter muss Sprache sein um erkannt zu werden">🎚️ Raumlautstärke</span>
+                          <span className="text-gray-400 tabular-nums">{roomNoiseThreshold.toFixed(2)}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0.30"
+                          max="0.75"
+                          step="0.01"
+                          value={roomNoiseThreshold}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value);
+                            setRoomNoiseThreshold(val);
+                            try { localStorage.setItem('schreibdienst:vadThreshold', String(val)); } catch {}
+                          }}
+                          className="w-full h-1 accent-blue-600 cursor-pointer"
+                          title={`VAD-Empfindlichkeit: ${roomNoiseThreshold.toFixed(2)}`}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Mitte: Medizinische Fachwörter / Alltagssprache + Textbreite */}
             <div className="flex-1 flex items-center justify-center gap-3 min-w-0">
-              <MicrophoneSelector />
               <select
                 className={`${toolbarControlHeightClass} shrink-0 rounded-md border border-gray-200 bg-white px-2 text-[11px] font-medium text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 cursor-pointer`}
                 value={liveEditorWidth}
@@ -6560,38 +6630,10 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Zweite Zeile: Raumlautstärke, Korrektur-Aktionen — links, mitte */}
-          <div className="toolbar-row">
-            {/* Links: Raumlautstärke */}
-            <div className="flex-1 flex items-center justify-start min-w-0">
-              {(!recording || !runtimeConfig || runtimeConfig.transcriptionProvider === 'voxtral_local' || runtimeConfig.transcriptionProvider === 'whisperx' || runtimeConfig.transcriptionProvider === 'mistral') && (
-                <div className="flex h-9 flex-col items-center justify-center gap-0 text-xs border border-gray-200 dark:border-gray-700 rounded-lg px-2 py-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-gray-500 select-none" title="Je höher, desto lauter muss Sprache sein um erkannt zu werden">🎚️</span>
-                    <input
-                      type="range"
-                      min="0.30"
-                      max="0.75"
-                      step="0.01"
-                      value={roomNoiseThreshold}
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value);
-                        setRoomNoiseThreshold(val);
-                        try { localStorage.setItem('schreibdienst:vadThreshold', String(val)); } catch {}
-                      }}
-                      className="w-16 h-1 accent-blue-600 cursor-pointer"
-                      title={`VAD-Empfindlichkeit: ${roomNoiseThreshold.toFixed(2)}`}
-                    />
-                    <span className="text-gray-400 w-8 tabular-nums">{roomNoiseThreshold.toFixed(2)}</span>
-                  </div>
-                  <span className="text-[10px] text-gray-400 leading-none">Raumlautstärke</span>
-                </div>
-              )}
-            </div>
-
-            {/* Mitte: Änderungen anzeigen */}
-            <div className="flex-1 flex items-center justify-center gap-2 flex-wrap min-w-0">
-              {canRevert && preCorrectionState && (
+          {/* Korrektur-Aktionen: Änderungen anzeigen (nur sichtbar, wenn relevant) */}
+          {canRevert && preCorrectionState && (
+            <div className="toolbar-row">
+              <div className="flex-1 flex items-center justify-center gap-2 flex-wrap min-w-0">
                 <button
                   className={`btn h-9 text-sm px-3 ${showDiffView ? 'btn-primary' : 'btn-outline'}`}
                   onClick={() => setShowDiffView(!showDiffView)}
@@ -6600,9 +6642,9 @@ export default function HomePage() {
                 >
                   🔍 {showDiffView ? 'Änderungen ausblenden' : 'Änderungen anzeigen'}
                 </button>
-              )}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Live-Inject Ziel-Fenster (nur sichtbar wenn aktiv) */}
           {liveInjectEnabled && (

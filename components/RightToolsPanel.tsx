@@ -187,7 +187,9 @@ export default function RightToolsPanel({ children, sections }: RightToolsPanelP
   return (
     <div
       style={{ width: collapsed ? COLLAPSED_WIDTH : width }}
-      className={`relative h-[calc(100vh-10rem)] ${dragging ? '' : 'transition-[width] duration-200'}`}
+      // `--admin-console-h` wird von der Admin-Konsole gesetzt (0, wenn sie
+      // fehlt), damit die Leiste nicht unter ihr durchrutscht.
+      className={`relative h-[calc(100vh_-_10rem_-_var(--admin-console-h,0px))] ${dragging ? '' : 'transition-[width] duration-200'}`}
     >
       {/* Griffleiste: Klick klappt ein/aus, Ziehen stellt die Breite ein. */}
       <div

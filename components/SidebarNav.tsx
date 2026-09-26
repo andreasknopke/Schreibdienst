@@ -6,9 +6,8 @@ import { useAuth } from './AuthProvider';
 
 const OPEN_PANEL_STORAGE_KEY = 'schreibdienst:open-panel';
 export const OPEN_PANEL_NOW_EVENT = 'schreibdienst:open-panel-now';
-export const OPEN_SETTINGS_MENU_EVENT = 'schreibdienst:open-settings-menu';
-/** DOM-ID des Ankers, in den das Einstellungen-Menü gerendert wird. */
-export const SIDEBAR_SETTINGS_ANCHOR_ID = 'sidebar-settings-anchor';
+export const OPEN_PASSWORD_DIALOG_EVENT = 'schreibdienst:open-password-dialog';
+export const OPEN_BUG_REPORT_EVENT = 'schreibdienst:open-bug-report';
 /** Wird vom Dashboard gefeuert, wenn die mittlere Ansicht gewechselt hat. */
 export const CENTRAL_VIEW_CHANGED_EVENT = 'schreibdienst:central-view-changed';
 
@@ -22,7 +21,10 @@ export type CentralView =
   | 'users'
   | 'groups'
   | 'standardDict'
-  | 'systemSettings';
+  | 'systemSettings'
+  | 'settings'
+  | 'formatting'
+  | 'prompts';
 
 // --- Seitenleiste: Breite und Einklappen ---------------------------------
 /** Breite im eingeklappten Zustand (nur Icons). */
@@ -115,6 +117,16 @@ function GearIcon() {
     <svg {...iconProps()}>
       <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
       <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
+function PromptIcon() {
+  return (
+    <svg {...iconProps()}>
+      <path d="M21 15a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z" />
+      <line x1="8" y1="9" x2="16" y2="9" />
+      <line x1="8" y1="13" x2="13" y2="13" />
     </svg>
   );
 }
@@ -503,9 +515,21 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
                 {!collapsed && <span className="truncate">Standard-Wörterbuch</span>}
               </button>
             )}
-            {/* System-Einstellungen sind bewusst nur für root — wie zuvor das
-                Zahnrad im Kopfbereich. */}
+            {/* Prompts waren früher ein Tab in den Formatierungsregeln; die
+                Ansicht ist nur für root (wie zuvor der Tab). */}
             {isRoot && (
+              <button
+                type="button"
+                onClick={() => openHomePanel(router, pathname, 'prompts')}
+                className={linkItemClass(pathname === '/' && centralView === 'prompts')}
+                title={collapsed ? 'Prompts' : undefined}
+              >
+                <PromptIcon />
+                {!collapsed && <span className="truncate">Prompts</span>}
+              </button>
+            )}
+            {/* System-Einstellungen sind bewusst nur für root — wie zuvor das
+                Zahnrad im Kopfbereich. */}            {isRoot && (
               <button
                 type="button"
                 onClick={() => openHomePanel(router, pathname, 'systemSettings')}
@@ -539,25 +563,18 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
           <DownloadIcon />
           {!collapsed && <span className="truncate">Updates</span>}
         </button>
-        {/* Anker für das Einstellungen-Menü: UserMenu rendert es per Portal hierher,
-            damit es an diesem Knopf ausklappt statt im Kopfbereich. */}
-        <div id={SIDEBAR_SETTINGS_ANCHOR_ID} className="relative">
-          <button
-            type="button"
-            data-settings-trigger=""
-            onClick={() => window.dispatchEvent(new Event(OPEN_SETTINGS_MENU_EVENT))}
-            className={`${linkItemClass(false)} w-full`}
-            title={collapsed ? 'Einstellungen' : undefined}
-            aria-haspopup="menu"
-          >
-            <GearIcon />
-            {!collapsed && <span className="truncate">Einstellungen</span>}
-          </button>
-        </div>
         <button
           type="button"
-          data-settings-trigger=""
-          onClick={() => window.dispatchEvent(new Event(OPEN_SETTINGS_MENU_EVENT))}
+          onClick={() => openHomePanel(router, pathname, 'settings')}
+          className={`${linkItemClass(pathname === '/' && centralView === 'settings')} w-full`}
+          title={collapsed ? 'Einstellungen' : undefined}
+        >
+          <GearIcon />
+          {!collapsed && <span className="truncate">Einstellungen</span>}
+        </button>
+        <button
+          type="button"
+          onClick={() => openHomePanel(router, pathname, 'settings')}
           className={`flex w-full items-center rounded-lg text-left hover:bg-gray-100 dark:hover:bg-gray-800 ${
             collapsed ? 'justify-center px-2 py-2' : 'gap-2 px-3 py-2'
           }`}

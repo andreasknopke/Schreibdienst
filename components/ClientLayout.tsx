@@ -8,6 +8,7 @@ import VoiceAgentButton from '@/components/VoiceAgentButton';
 import UserMenu from '@/components/UserMenu';
 import LoginForm from '@/components/LoginForm';
 import SidebarNav from '@/components/SidebarNav';
+import AdminConsole from '@/components/AdminConsole';
 import { MicrophoneProvider } from '@/lib/MicrophoneContext';
 import { startHidMediaControls, stopHidMediaControls } from '@/lib/hidMediaControls';
 import { applyBracketColorsToDocument } from '@/lib/bracketColors';
@@ -113,6 +114,10 @@ function LayoutContent({ children }: { children: ReactNode }) {
               <div className={`${pageWidthClass} mx-auto px-3 py-4`}>{children}</div>
             )}
           </main>
+          {/* Admin-Konsole: unterhalb des Inhalts (und damit unter der
+              Exportieren-Leiste), oberhalb des Footers – sichtbar auf jeder
+              Seite und in jeder zentralen Ansicht. */}
+          <AdminConsole />
           <Footer />
         </div>
       </div>

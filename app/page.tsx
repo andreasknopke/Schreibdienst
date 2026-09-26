@@ -37,12 +37,15 @@ import MicrophoneSelector from '@/components/MicrophoneSelector';
 import DictionaryManager from '@/components/DictionaryManager';
 import RightToolsPanel from '@/components/RightToolsPanel';
 import ConfigPanel from '@/components/ConfigPanel';
+import FormattingRulesViewer from '@/components/FormattingRulesViewer';
+import PromptManager from '@/components/PromptManager';
 import UserManagement from '@/components/UserManagement';
 import StandardDictionaryManager from '@/components/StandardDictionaryManager';
 import GroupAdminView from '@/components/GroupAdminView';
 import GroupDictionaryManager from '@/components/GroupDictionaryManager';
 import GroupTemplateManager from '@/components/GroupTemplateManager';
-import { OPEN_PANEL_NOW_EVENT, CENTRAL_VIEW_CHANGED_EVENT, type CentralView } from '@/components/SidebarNav';
+import { ADMIN_CONSOLE_ENTRY_EVENT, type AdminConsoleEntrySource, type AdminConsoleEntryDetail } from '@/components/AdminConsole';
+import { OPEN_PANEL_NOW_EVENT, CENTRAL_VIEW_CHANGED_EVENT, OPEN_PASSWORD_DIALOG_EVENT, OPEN_BUG_REPORT_EVENT, type CentralView } from '@/components/SidebarNav';
 import { createPortal } from 'react-dom';
 import { HID_MEDIA_CONTROL_EVENT, type HidMediaControlEventDetail } from '@/lib/hidMediaControls';
 import { useVadChunking } from '@/lib/useVadChunking';
@@ -167,16 +170,6 @@ type RichTextState = Record<TextStateKey, RichTextFormatRange[]>;
 
 type RichTextToggleState = Record<TextStateKey, Record<RichTextFormatKey, boolean>>;
 
-type AdminConsoleEntrySource = 'keyboard' | 'injector-hotkey' | 'hid' | 'pipeline' | 'selection';
-
-interface AdminConsoleEntry {
-  id: number;
-  timestamp: string;
-  source: AdminConsoleEntrySource;
-  message: string;
-  details: string;
-}
-
 interface CaretOverlayPosition {
   top: number;
   left: number;
@@ -211,7 +204,6 @@ const EMPTY_MANUAL_WORD_CHANGES: Record<TextInsertionTarget, ManualWordChange | 
 };
 
 const TEXT_HISTORY_LIMIT = 50;
-const ADMIN_CONSOLE_LIMIT = 600;
 
 const KEYBOARD_HOTKEY_ACTIONS: Partial<Record<string, GlobalHotkeyAction>> = {
   F9: 'toggle-recording',
@@ -367,14 +359,6 @@ function formatHotkeyActionLabel(action: GlobalHotkeyAction): string {
     case 'cancel-recording':
       return 'Aufnahme abbrechen';
   }
-}
-
-function formatAdminConsoleTimestamp(): string {
-  return new Date().toLocaleTimeString('de-DE', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
 }
 
 /**
@@ -899,7 +883,7 @@ function getTextareaCaretOverlay(
 }
 
 export default function HomePage() {
-  const { username, isAdmin, autoCorrect, defaultMode, getAuthHeader, getDbTokenHeader } = useAuth();
+  const { username, isAdmin, autoCorrect, setAutoCorrect, defaultMode, logout, canViewAllDictations, getAuthHeader, getDbTokenHeader } = useAuth();
   const { getStream: getMicStream, micBoost, setMicBoost } = useMicrophone();
   const [showMicSettings, setShowMicSettings] = useState(false);
   const micSettingsRef = useRef<HTMLDivElement | null>(null);
@@ -1061,13 +1045,6 @@ export default function HomePage() {
   const [targetWindowPattern, setTargetWindowPattern] = useState<string>('');
   const targetWindowPatternLoadedRef = useRef(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [adminConsoleOpen, setAdminConsoleOpen] = useState(false);
-  const [adminConsoleEntries, setAdminConsoleEntries] = useState<AdminConsoleEntry[]>([]);
-  const adminConsoleEntryIdRef = useRef(0);
-  const [adminConsoleTab, setAdminConsoleTab] = useState<'pipeline' | 'prompt-logs'>('pipeline');
-  const [llmPromptLogs, setLlmPromptLogs] = useState<any[]>([]);
-  const [llmPromptLogsLoading, setLlmPromptLogsLoading] = useState(false);
-  const [expandedPromptLogIds, setExpandedPromptLogIds] = useState<Set<number>>(new Set());
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Status tracking for UI indicators
@@ -1221,15 +1198,10 @@ export default function HomePage() {
       return;
     }
 
-    const nextEntry: AdminConsoleEntry = {
-      id: adminConsoleEntryIdRef.current += 1,
-      timestamp: formatAdminConsoleTimestamp(),
-      source,
-      message,
-      details,
-    };
-
-    setAdminConsoleEntries((current) => [nextEntry, ...current].slice(0, ADMIN_CONSOLE_LIMIT));
+    // Die Konsole liegt im Layout (ClientLayout) und sammelt die Eintraege selbst.
+    window.dispatchEvent(new CustomEvent(ADMIN_CONSOLE_ENTRY_EVENT, {
+      detail: { source, message, details } satisfies AdminConsoleEntryDetail,
+    }));
   }, [isAdmin]);
 
   /**
@@ -2056,7 +2028,7 @@ export default function HomePage() {
       } catch {
         // sessionStorage nicht verfügbar
       }
-      if (panel === 'diktat' || panel === 'templates' || panel === 'dictionary' || panel === 'help' || panel === 'updates' || panel === 'users' || panel === 'groups' || panel === 'standardDict' || panel === 'systemSettings') {
+      if (panel === 'diktat' || panel === 'templates' || panel === 'dictionary' || panel === 'help' || panel === 'updates' || panel === 'users' || panel === 'groups' || panel === 'standardDict' || panel === 'systemSettings' || panel === 'settings' || panel === 'formatting' || panel === 'prompts') {
         if (panel === 'dictionary') {
           const selection = window.getSelection();
           setDictionaryInitialWord(selection?.toString().trim() || '');
@@ -2084,7 +2056,7 @@ export default function HomePage() {
       setCentralView('diktat');
     }
     const isRootUser = (username || '').toLowerCase() === 'root';
-    if (!isRootUser && centralView === 'systemSettings') {
+    if (!isRootUser && (centralView === 'systemSettings' || centralView === 'prompts')) {
       setCentralView('diktat');
     }
   }, [isAdmin, username, centralView]);
@@ -3044,29 +3016,6 @@ export default function HomePage() {
 
   // Reset template selection when active field changes and template doesn't match
   }, [fetchTemplates]);
-
-  // Prompt-Logs aus dem Admin-API abrufen (nur für Admins)
-  const fetchLlmPromptLogs = useCallback(async () => {
-    if (!isAdmin || !adminConsoleOpen) return;
-    setLlmPromptLogsLoading(true);
-    try {
-      const resp = await fetch('/api/admin/prompt-logs');
-      if (resp.ok) {
-        const data = await resp.json();
-        setLlmPromptLogs(data.entries || []);
-      }
-    } catch {
-      // silent
-    } finally {
-      setLlmPromptLogsLoading(false);
-    }
-  }, [isAdmin, adminConsoleOpen]);
-
-  useEffect(() => {
-    fetchLlmPromptLogs();
-    const interval = setInterval(fetchLlmPromptLogs, 5000);
-    return () => clearInterval(interval);
-  }, [fetchLlmPromptLogs]);
 
   useEffect(() => {
     if (selectedTemplate && selectedTemplate.field !== currentTemplateField) {
@@ -6533,10 +6482,11 @@ export default function HomePage() {
   // Die Offsets sind die Summe aller übrigen Elemente (Header, Toolbar,
   // Feld-Labels, die weiteren Befund-Felder und die Exportieren-Leiste) und
   // wurden bei 1920×950 gemessen. Bei sehr flachen Fenstern greift der
-  // Mindestwert 10rem.
+  // Mindestwert 10rem. `--admin-console-h` ist die Höhe der Admin-Konsole
+  // (0, wenn sie nicht angezeigt wird) und wird von ihr gesetzt.
   const dictationMinHeight = {
-    arztbrief: 'min-h-[max(10rem,calc(100vh_-_354px))]',
-    befund: 'min-h-[max(10rem,calc(100vh_-_744px))]',
+    arztbrief: 'min-h-[max(10rem,calc(100vh_-_354px_-_var(--admin-console-h,0px)))]',
+    befund: 'min-h-[max(10rem,calc(100vh_-_744px_-_var(--admin-console-h,0px)))]',
   } as const;
 
   // Der Multi-Baustein-Modus rendert pro Block ein eigenes Feld – dort würde
@@ -6578,11 +6528,171 @@ export default function HomePage() {
   };
 
   return (
-    <div className="space-y-3 min-h-[calc(100vh-170px)]" onContextMenu={handleContextMenu}>
+    <div className="space-y-3 min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))]" onContextMenu={handleContextMenu}>
+      {/* Zentrale Ansicht: Einstellungen — Nutzerinfo und Aktionen. Die Dialoge
+          (Passwort, Bug, Formatierungen) liegen weiterhin in der Kopfleiste und
+          werden über Events geöffnet. */}
+      {centralView === 'settings' && (
+        <div className="card flex min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))] flex-col">
+          <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
+            <h2 className="flex items-center gap-2">
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              Einstellungen
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-gray-400">Profil und Aktionen</p>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <div className="mx-auto max-w-2xl space-y-4">
+              {/* Nutzerinfo */}
+              <div className="rounded-xl border border-[rgb(var(--border))] p-4">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[rgb(var(--primary-600))] text-lg font-semibold text-white">
+                    {(username || '?').slice(0, 1).toUpperCase()}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-base font-semibold text-gray-900 dark:text-gray-100">{username}</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      {isAdmin ? 'Administrator' : canViewAllDictations ? 'Sekretariat (Einsicht in alle Diktate)' : 'Benutzer'}
+                    </p>
+                  </div>
+                </div>
+                <dl className="mt-4 grid grid-cols-1 gap-y-2 text-sm sm:grid-cols-2">
+                  <div className="flex justify-between gap-3 sm:block">
+                    <dt className="text-gray-500 dark:text-gray-400">Benutzername</dt>
+                    <dd className="font-medium text-gray-900 dark:text-gray-100">{username}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3 sm:block">
+                    <dt className="text-gray-500 dark:text-gray-400">Rolle</dt>
+                    <dd className="font-medium text-gray-900 dark:text-gray-100">{isAdmin ? 'Admin' : 'Benutzer'}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3 sm:block">
+                    <dt className="text-gray-500 dark:text-gray-400">Standardmodus</dt>
+                    <dd className="font-medium text-gray-900 dark:text-gray-100">{defaultMode === 'befund' ? 'Befund' : 'Arztbrief'}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3 sm:block">
+                    <dt className="text-gray-500 dark:text-gray-400">Alle Diktate</dt>
+                    <dd className="font-medium text-gray-900 dark:text-gray-100">{canViewAllDictations ? 'sichtbar' : 'nur eigene'}</dd>
+                  </div>
+                </dl>
+              </div>
+
+              {/* Autokorrektur – wirkt sofort */}
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-[rgb(var(--border))] p-4">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-gray-900 dark:text-gray-100">Automatische Korrektur</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    Diktierter Text wird nach der Transkription automatisch korrigiert.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { void setAutoCorrect(!autoCorrect); }}
+                  className={`inline-flex h-8 shrink-0 items-center rounded-lg px-3 text-xs font-medium transition-colors ${
+                    autoCorrect ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'
+                  }`}
+                  aria-pressed={autoCorrect}
+                >
+                  {autoCorrect ? 'An' : 'Aus'}
+                </button>
+              </div>
+
+              {/* Aktionen */}
+              <div className="overflow-hidden rounded-xl border border-[rgb(var(--border))]">
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new Event(OPEN_PASSWORD_DIALOG_EVENT))}
+                  className="flex w-full items-center gap-3 border-b border-[rgb(var(--border))] px-4 py-3 text-left text-sm hover:bg-gray-50 dark:hover:bg-gray-800"
+                >
+                  <span aria-hidden="true">🔑</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium text-gray-900 dark:text-gray-100">Passwort ändern</span>
+                    <span className="block text-xs text-gray-500 dark:text-gray-400">Neues Passwort für {username} festlegen</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCentralView('formatting')}
+                  className="flex w-full items-center gap-3 border-b border-[rgb(var(--border))] px-4 py-3 text-left text-sm hover:bg-gray-50 dark:hover:bg-gray-800"
+                >
+                  <span aria-hidden="true">🔣</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium text-gray-900 dark:text-gray-100">Formatierungen anzeigen</span>
+                    <span className="block text-xs text-gray-500 dark:text-gray-400">Aktive Formatierungsregeln und Abkürzungen</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new Event(OPEN_BUG_REPORT_EVENT))}
+                  className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm hover:bg-gray-50 dark:hover:bg-gray-800"
+                >
+                  <span aria-hidden="true">🐞</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium text-gray-900 dark:text-gray-100">Problem melden</span>
+                    <span className="block text-xs text-gray-500 dark:text-gray-400">Bug oder Verbesserungsvorschlag senden</span>
+                  </span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={logout}
+                className="btn btn-outline w-full text-sm py-2 text-gray-700 dark:text-gray-300"
+              >
+                🚪 Abmelden
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Zentrale Ansicht: Formatierungen */}
+      {centralView === 'formatting' && (
+        <div className="card flex min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))] flex-col">
+          <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
+            <h2 className="flex items-center gap-2">
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 7V4h16v3" />
+                <path d="M9 20h6" />
+                <path d="M12 4v16" />
+              </svg>
+              Formatierungsregeln
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-gray-400">Aktive Regeln, Abkürzungen und Prompts</p>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <FormattingRulesViewer />
+          </div>
+        </div>
+      )}
+
+      {/* Zentrale Ansicht: Prompts (nur root) — war zuvor ein Tab in den
+          Formatierungsregeln. */}
+      {centralView === 'prompts' && (username || '').toLowerCase() === 'root' && (
+        <div className="card flex min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))] flex-col">
+          <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
+            <h2 className="flex items-center gap-2">
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z" />
+                <line x1="8" y1="9" x2="16" y2="9" />
+                <line x1="8" y1="13" x2="13" y2="13" />
+              </svg>
+              Prompts
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-gray-400">Prompt-Vorlagen für Korrektur und Textbausteine</p>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <PromptManager />
+          </div>
+        </div>
+      )}
+
       {/* Zentrale Ansicht: System-Einstellungen (nur root) — ersetzt das frühere
           Zahnrad im Kopfbereich. */}
       {centralView === 'systemSettings' && (username || '').toLowerCase() === 'root' && (
-        <div className="card flex min-h-[calc(100vh-170px)] flex-col">
+        <div className="card flex min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))] flex-col">
           <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
             <h2 className="flex items-center gap-2">
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -6600,7 +6710,7 @@ export default function HomePage() {
       )}
 
       {/* Zentrale Ansicht: Benutzerverwaltung (nur Admins) */}      {centralView === 'users' && isAdmin && (
-        <div className="card flex min-h-[calc(100vh-170px)] flex-col">
+        <div className="card flex min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))] flex-col">
           <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
             <h2 className="flex items-center gap-2">
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -6619,7 +6729,7 @@ export default function HomePage() {
 
       {/* Zentrale Ansicht: Gruppen (nur Admins) — ersetzt den früheren Dialog samt Tabs. */}
       {centralView === 'groups' && isAdmin && (
-        <div className="card flex min-h-[calc(100vh-170px)] flex-col">
+        <div className="card flex min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))] flex-col">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgb(var(--border))] px-4 py-3">
             <h2 className="flex items-center gap-2">
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -6668,7 +6778,7 @@ export default function HomePage() {
 
       {/* Zentrale Ansicht: Standard-Wörterbuch (nur Admins) */}
       {centralView === 'standardDict' && isAdmin && (
-        <div className="card flex min-h-[calc(100vh-170px)] flex-col">
+        <div className="card flex min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))] flex-col">
           <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
             <h2 className="flex items-center gap-2">
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -6689,7 +6799,7 @@ export default function HomePage() {
       {/* Zentrale Ansicht: Vorlagen bearbeiten — ersetzt Dashboard und Diktat,
           statt als Overlay darüber zu liegen. */}
       {centralView === 'templates' && (
-        <div className="card flex min-h-[calc(100vh-170px)] flex-col">
+        <div className="card flex min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))] flex-col">
           <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
             <h2 className="flex items-center gap-2">
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -6715,7 +6825,7 @@ export default function HomePage() {
 
       {/* Zentrale Ansicht: Wörterbuch */}
       {centralView === 'dictionary' && (
-        <div className="card flex min-h-[calc(100vh-170px)] flex-col">
+        <div className="card flex min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))] flex-col">
           <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
             <h2 className="flex items-center gap-2">
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -6730,8 +6840,9 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Zentrale Ansicht: Hilfe */}      {centralView === 'help' && (
-        <div className="card flex min-h-[calc(100vh-170px)] flex-col">
+      {/* Zentrale Ansicht: Hilfe */}
+      {centralView === 'help' && (
+        <div className="card flex min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))] flex-col">
           <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
             <h2 className="flex items-center gap-2">
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -6749,33 +6860,6 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Zentrale Ansicht: Updates.
-          Der UpdatePanel bleibt bewusst immer gemountet (nur versteckt), weil er
-          beim Mounten auf neue Versionen prüft und die Ansicht dann selbst
-          öffnet – sonst würde die automatische Benachrichtigung entfallen. */}
-      <div
-        className={centralView === 'updates' ? 'card flex min-h-[calc(100vh-170px)] flex-col' : 'hidden'}
-        aria-hidden={centralView !== 'updates'}
-      >
-        <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
-          <h2 className="flex items-center gap-2">
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="7 10 12 15 17 10" />
-              <line x1="12" y1="15" x2="12" y2="3" />
-            </svg>
-            Updates
-          </h2>
-          <p className="text-xs text-gray-500 dark:text-gray-400">Versionshinweise und neue Versionen</p>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          <UpdatePanel
-            isOpen={centralView === 'updates'}
-            onRequestOpen={() => setCentralView('updates')}
-            onAutoHide={() => setCentralView('diktat')}
-          />
-        </div>
-      </div>
 
       {centralView === 'diktat' && (
         <>
@@ -7678,6 +7762,35 @@ export default function HomePage() {
         </>
       )}
 
+      {/* Zentrale Ansicht: Updates.
+          Der UpdatePanel bleibt bewusst immer gemountet (nur versteckt), weil er
+          beim Mounten auf neue Versionen prüft und die Ansicht dann selbst
+          öffnet – sonst würde die automatische Benachrichtigung entfallen. */}
+      <div
+        className={centralView === 'updates' ? 'card flex min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))] flex-col' : 'hidden'}
+        aria-hidden={centralView !== 'updates'}
+      >
+        <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
+          <h2 className="flex items-center gap-2">
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            Updates
+          </h2>
+          <p className="text-xs text-gray-500 dark:text-gray-400">Versionshinweise und neue Versionen</p>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <UpdatePanel
+            isOpen={centralView === 'updates'}
+            onRequestOpen={() => setCentralView('updates')}
+            onAutoHide={() => setCentralView('diktat')}
+          />
+        </div>
+      </div>
+
+
       {/* Custom Actions Manager Modal */}
       {showCustomActionsManager && (
         <CustomActionsManager onClose={() => setShowCustomActionsManager(false)} />
@@ -7784,199 +7897,7 @@ export default function HomePage() {
         }}
       />
 
-      {isAdmin && (
-        <div className="fixed inset-x-0 bottom-0 z-50 pointer-events-none flex justify-center px-3 pb-3">
-          <div className="pointer-events-auto w-full max-w-6xl overflow-hidden rounded-xl border border-gray-200 bg-white/95 shadow-2xl backdrop-blur-sm dark:border-gray-700 dark:bg-gray-900/95">
-            <div className="flex items-center justify-between gap-3 border-b border-gray-200 px-4 py-2 dark:border-gray-700">
-              <div>
-                <div className="text-sm font-semibold text-gray-900 dark:text-gray-100">Admin-Konsole</div>
-                <div className="text-xs text-gray-500 dark:text-gray-400">
-                  {adminConsoleTab === 'pipeline'
-                    ? 'Pipeline-Ereignisse, Tastatur-Hotkeys, HID-Befehle'
-                    : 'LLM-Prompt-Logs (letzte 100)'}
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                {/* Tab-Umschalter */}
-                <div className="flex rounded border border-gray-300 dark:border-gray-600 overflow-hidden">
-                  <button
-                    type="button"
-                    className={`px-2 py-1 text-xs ${adminConsoleTab === 'pipeline' ? 'bg-blue-600 text-white' : 'text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800'}`}
-                    onClick={() => setAdminConsoleTab('pipeline')}
-                  >
-                    Pipeline
-                  </button>
-                  <button
-                    type="button"
-                    className={`px-2 py-1 text-xs ${adminConsoleTab === 'prompt-logs' ? 'bg-blue-600 text-white' : 'text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800'}`}
-                    onClick={() => setAdminConsoleTab('prompt-logs')}
-                  >
-                    Prompt-Logs
-                  </button>
-                </div>
-                {adminConsoleTab === 'pipeline' && (
-                  <>
-                    <span className="text-xs text-gray-500 dark:text-gray-400">{adminConsoleEntries.length} Einträge</span>
-                    <button
-                      type="button"
-                      className="rounded border border-gray-300 px-2 py-1 text-xs text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800"
-                      onClick={() => setAdminConsoleEntries([])}
-                    >
-                      Leeren
-                    </button>
-                  </>
-                )}
-                {adminConsoleTab === 'prompt-logs' && (
-                  <>
-                    <span className="text-xs text-gray-500 dark:text-gray-400">{llmPromptLogs.length} Einträge</span>
-                    <button
-                      type="button"
-                      className="rounded border border-gray-300 px-2 py-1 text-xs text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800"
-                      onClick={async () => {
-                        await fetch('/api/admin/prompt-logs', { method: 'DELETE' });
-                        setLlmPromptLogs([]);
-                      }}
-                    >
-                      Leeren
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="rounded border border-gray-300 px-2 py-1 text-xs text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800"
-                  onClick={() => setAdminConsoleOpen((current) => !current)}
-                  aria-expanded={adminConsoleOpen}
-                >
-                  {adminConsoleOpen ? 'Einklappen' : 'Ausklappen'}
-                </button>
-              </div>
-            </div>
-            {adminConsoleOpen && adminConsoleTab === 'pipeline' && (
-              <div className="max-h-64 overflow-y-auto bg-gray-950 px-4 py-3 font-mono text-xs text-gray-100">
-                {adminConsoleEntries.length === 0 ? (
-                  <div className="text-gray-400">Noch keine registrierten Tastatur- oder HID-Ereignisse.</div>
-                ) : (
-                  <div className="space-y-2">
-                    {adminConsoleEntries.map((entry) => (
-                      <div key={entry.id} className="rounded border border-gray-800 bg-gray-900/80 px-3 py-2">
-                        <div className="flex flex-wrap items-center gap-2 text-gray-300">
-                          <span className="text-cyan-300">[{entry.timestamp}]</span>
-                          <span className="uppercase tracking-wide text-amber-300">{entry.source}</span>
-                          <span>{entry.message}</span>
-                        </div>
-                        <div className="mt-1 break-all text-gray-400">{entry.details}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            {adminConsoleOpen && adminConsoleTab === 'prompt-logs' && (
-              <div className="max-h-96 overflow-y-auto bg-gray-950 px-4 py-3 font-mono text-xs text-gray-100">
-                {llmPromptLogs.length === 0 ? (
-                  <div className="text-gray-400">
-                    {llmPromptLogsLoading ? 'Lade Prompt-Logs...' : 'Noch keine LLM-Prompts geloggt. Starte eine Korrektur oder Diktat.'}
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {llmPromptLogs.map((entry: any) => {
-                      const isExpanded = expandedPromptLogIds.has(entry.id);
-                      const createdAt = entry.timestamp
-                        ? new Date(entry.timestamp).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-                        : '--';
-                      return (
-                        <div
-                          key={entry.id}
-                          className="rounded border border-gray-800 bg-gray-900/80 px-3 py-2 cursor-pointer"
-                          onClick={() => {
-                            setExpandedPromptLogIds((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(entry.id)) next.delete(entry.id);
-                              else next.add(entry.id);
-                              return next;
-                            });
-                          }}
-                        >
-                          {/* Kopfzeile */}
-                          <div className="flex flex-wrap items-center gap-2 text-gray-300">
-                            <span className="text-cyan-300">[{createdAt}]</span>
-                            <span className={`px-1 py-0.5 rounded text-[10px] font-semibold uppercase ${
-                              entry.status === 'success' ? 'bg-green-900/60 text-green-300'
-                                : entry.status === 'error' ? 'bg-red-900/60 text-red-300'
-                                : 'bg-yellow-900/60 text-yellow-300'
-                            }`}>
-                              {entry.status || 'pending'}
-                            </span>
-                            <span className="text-fuchsia-300">{entry.endpoint}</span>
-                            <span className="text-amber-300">{entry.provider}</span>
-                            <span className="text-gray-400">/</span>
-                            <span className="text-gray-400">{entry.model}</span>
-                            {entry.durationMs > 0 && (
-                              <span className="text-gray-400">({(entry.durationMs / 1000).toFixed(1)}s)</span>
-                            )}
-                            <span className="text-gray-500 ml-auto">{entry.username}</span>
-                          </div>
 
-                          {/* Detail-Infos (aufgeklappt) */}
-                          {isExpanded && (
-                            <div className="mt-2 space-y-2 border-t border-gray-800 pt-2">
-                              {/* Error */}
-                              {entry.errorMessage && (
-                                <div className="rounded bg-red-900/30 px-2 py-1 text-red-300">
-                                  ⚠ {entry.errorMessage}
-                                </div>
-                              )}
-
-                              {/* System Prompt */}
-                              <div>
-                                <div className="text-[10px] uppercase tracking-wide text-gray-500 mb-0.5">System Prompt ({entry.systemPrompt?.length || 0} Zeichen)</div>
-                                <div className="rounded bg-gray-800/60 px-2 py-1 text-gray-300 whitespace-pre-wrap break-all max-h-48 overflow-y-auto text-[11px]"
-                                  onClick={(e) => e.stopPropagation()}>
-                                  {entry.systemPrompt || '(leer)'}
-                                </div>
-                              </div>
-
-                              {/* User Message */}
-                              <div>
-                                <div className="text-[10px] uppercase tracking-wide text-gray-500 mb-0.5">User Message ({entry.userMessage?.length || 0} Zeichen)</div>
-                                <div className="rounded bg-gray-800/60 px-2 py-1 text-gray-300 whitespace-pre-wrap break-all max-h-48 overflow-y-auto text-[11px]"
-                                  onClick={(e) => e.stopPropagation()}>
-                                  {entry.userMessage || '(leer)'}
-                                </div>
-                              </div>
-
-                              {/* Response Preview */}
-                              {entry.responsePreview && (
-                                <div>
-                                  <div className="text-[10px] uppercase tracking-wide text-gray-500 mb-0.5">Antwort (Auszug, {entry.responsePreview.length} Zeichen)</div>
-                                  <div className="rounded bg-gray-800/60 px-2 py-1 text-emerald-300 whitespace-pre-wrap break-all max-h-32 overflow-y-auto text-[11px]"
-                                    onClick={(e) => e.stopPropagation()}>
-                                    {entry.responsePreview}
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          )}
-
-                          {/* Nicht aufgeklappt: Zeige Preview */}
-                          {!isExpanded && (entry.userMessage || entry.systemPrompt) && (
-                            <div className="mt-1 text-gray-500 truncate text-[11px]">
-                              {entry.userMessage
-                                ? entry.userMessage.substring(0, 150).replace(/\n/g, ' ')
-                                : entry.systemPrompt.substring(0, 150).replace(/\n/g, ' ')}
-                              {(entry.userMessage?.length > 150 || entry.systemPrompt?.length > 150) && '…'}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* Komplexbaustein-Manager */}
       <ComplexTemplateManager

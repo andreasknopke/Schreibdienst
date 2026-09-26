@@ -6451,6 +6451,23 @@ export default function HomePage() {
   // Keine Breitenbegrenzung – wie die Diktat-Felder, die jetzt immer volle Breite haben.
   const templateEditorWidthClass = '';
 
+  // Mindesthöhe der Diktat-Felder: Das aktive Feld soll so weit nach unten
+  // reichen, dass die Exportieren-Leiste direkt über dem Footer endet.
+  // Die Offsets sind die Summe aller übrigen Elemente (Header, Toolbar,
+  // Feld-Labels, die weiteren Befund-Felder und die Exportieren-Leiste) und
+  // wurden bei 1920×950 gemessen. Bei sehr flachen Fenstern greift der
+  // Mindestwert 10rem.
+  const dictationMinHeight = {
+    arztbrief: 'min-h-[max(10rem,calc(100vh_-_378px))]',
+    befund: 'min-h-[max(10rem,calc(100vh_-_768px))]',
+  } as const;
+
+  // Der Multi-Baustein-Modus rendert pro Block ein eigenes Feld – dort würde
+  // eine bildschirmhohe Mindesthöhe jeden Block aufblähen, daher bleibt es
+  // dort bei der kleinen Mindesthöhe.
+  const hasMultipleBlocks = (blocks: EditorBlock[]) =>
+    blocks.length > 1 || blocks.some((block) => block.type === 'baustein');
+
   // Rechtschreibkorrektur und Widerspruchsprüfung sitzen im KI-Assistenten und
   // richten sich je Modus auf das gesamte Dokument.
   const handleCorrectionAction = mode === 'befund' ? handleFormatBefund : handleManualCorrect;
@@ -6992,7 +7009,7 @@ export default function HomePage() {
                     value={transcript}
                     fieldFormats={getFieldRichTextFormats('befund')}
                     selection={textSelectionsRef.current.befund ?? null}
-                    className={`textarea font-mono text-sm min-h-32 ${activeField === 'befund' && recording ? 'ring-2 ring-green-500' : ''} ${isProcessing ? 'opacity-60 cursor-not-allowed' : ''}`}
+                    className={`textarea font-mono text-sm ${hasMultipleBlocks(editorBlocksByField.befund) ? 'min-h-32' : dictationMinHeight.befund} ${activeField === 'befund' && recording ? 'ring-2 ring-green-500' : ''} ${isProcessing ? 'opacity-60 cursor-not-allowed' : ''}`}
                     isProcessing={isProcessing}
                     recording={recording}
                     focused={focusedTextField === 'befund'}
@@ -7203,7 +7220,7 @@ export default function HomePage() {
                   value={transcript}
                   fieldFormats={getFieldRichTextFormats('befund')}
                   selection={textSelectionsRef.current.transcript ?? null}
-                  className={`textarea font-mono text-sm min-h-40 w-full ${isProcessing ? 'opacity-60 cursor-not-allowed' : ''}`}
+                  className={`textarea font-mono text-sm w-full ${hasMultipleBlocks(editorBlocksByField.befund) ? 'min-h-40' : dictationMinHeight.arztbrief} ${isProcessing ? 'opacity-60 cursor-not-allowed' : ''}`}
                   isProcessing={isProcessing}
                   recording={recording}
                   focused={focusedTextField === 'transcript'}

@@ -36,6 +36,12 @@ import FolderSelect from '@/components/FolderSelect';
 import MicrophoneSelector from '@/components/MicrophoneSelector';
 import DictionaryManager from '@/components/DictionaryManager';
 import RightToolsPanel from '@/components/RightToolsPanel';
+import ConfigPanel from '@/components/ConfigPanel';
+import UserManagement from '@/components/UserManagement';
+import StandardDictionaryManager from '@/components/StandardDictionaryManager';
+import GroupAdminView from '@/components/GroupAdminView';
+import GroupDictionaryManager from '@/components/GroupDictionaryManager';
+import GroupTemplateManager from '@/components/GroupTemplateManager';
 import { OPEN_PANEL_NOW_EVENT, CENTRAL_VIEW_CHANGED_EVENT, type CentralView } from '@/components/SidebarNav';
 import { createPortal } from 'react-dom';
 import { HID_MEDIA_CONTROL_EVENT, type HidMediaControlEventDetail } from '@/lib/hidMediaControls';
@@ -1330,8 +1336,6 @@ export default function HomePage() {
   
   // Diff-Ansicht: Zeigt Unterschiede zwischen formatiertem Original und KI-korrigiertem Text
   const [showDiffView, setShowDiffView] = useState(false);
-  const [showHelpPanel, setShowHelpPanel] = useState(false);
-  const [showUpdatePanel, setShowUpdatePanel] = useState(false);
   // Wird angezeigt, wenn der Injector beim Aktivieren des Live-Inject-Modus
   // nicht erreichbar ist. Bietet den Download des aktuellen Installers an.
   const [showInjectorDownloadDialog, setShowInjectorDownloadDialog] = useState(false);
@@ -2037,6 +2041,8 @@ export default function HomePage() {
   const [centralView, setCentralView] = useState<CentralView>('diktat');
   // Beim Öffnen des Wörterbuchs wird der aktuell markierte Text als Suchbegriff übernommen.
   const [dictionaryInitialWord, setDictionaryInitialWord] = useState('');
+  // Aktiver Tab der Gruppenverwaltung (Admin-Ansicht).
+  const [groupAdminTab, setGroupAdminTab] = useState<'groups' | 'dictionary' | 'templates'>('groups');
   // Erlaubt der linken Navigation (SidebarNav), "Vorlagen bearbeiten"/"Wörterbuch"
   // von jeder Seite aus zu öffnen: Beim Navigieren wird die gewünschte Ansicht in
   // sessionStorage abgelegt (Mount-Check unten), ist man bereits auf "/", wird
@@ -2050,11 +2056,13 @@ export default function HomePage() {
       } catch {
         // sessionStorage nicht verfügbar
       }
-      if (panel === 'diktat' || panel === 'templates' || panel === 'dictionary') {
+      if (panel === 'diktat' || panel === 'templates' || panel === 'dictionary' || panel === 'help' || panel === 'updates' || panel === 'users' || panel === 'groups' || panel === 'standardDict' || panel === 'systemSettings') {
         if (panel === 'dictionary') {
           const selection = window.getSelection();
           setDictionaryInitialWord(selection?.toString().trim() || '');
         }
+        // Die Gruppenverwaltung startet immer auf dem Gruppen-Tab.
+        if (panel === 'groups') setGroupAdminTab('groups');
         setCentralView(panel);
       }
     };
@@ -2067,6 +2075,19 @@ export default function HomePage() {
   useEffect(() => {
     window.dispatchEvent(new CustomEvent(CENTRAL_VIEW_CHANGED_EVENT, { detail: { view: centralView } }));
   }, [centralView]);
+
+  // Benutzer/Gruppen/Standard-Wörterbuch sind Admin-Ansichten. Falls der Name
+  // (z. B. aus sessionStorage oder nach einem Rollenwechsel) bei einem
+  // Nicht-Admin landet, zurück zum Diktat – sonst bliebe die Mitte leer.
+  useEffect(() => {
+    if (!isAdmin && (centralView === 'users' || centralView === 'groups' || centralView === 'standardDict')) {
+      setCentralView('diktat');
+    }
+    const isRootUser = (username || '').toLowerCase() === 'root';
+    if (!isRootUser && centralView === 'systemSettings') {
+      setCentralView('diktat');
+    }
+  }, [isAdmin, username, centralView]);
   const [pendingEditTemplateId, setPendingEditTemplateId] = useState<number | null>(null);
   const [pendingEditComplexId, setPendingEditComplexId] = useState<number | null>(null);
   // Refs für den VAD-/Online-Diktatpfad: Die VAD-Callbacks werden beim Start der
@@ -6507,8 +6528,6 @@ export default function HomePage() {
     </div>
   );
 
-  const helpPanelWidth = 'min(42rem, calc(100vw - 4.5rem))';
-
   // Mindesthöhe der Diktat-Felder: Das aktive Feld soll so weit nach unten
   // reichen, dass die Exportieren-Leiste direkt über dem Footer endet.
   // Die Offsets sind die Summe aller übrigen Elemente (Header, Toolbar,
@@ -6560,6 +6579,113 @@ export default function HomePage() {
 
   return (
     <div className="space-y-3 min-h-[calc(100vh-170px)]" onContextMenu={handleContextMenu}>
+      {/* Zentrale Ansicht: System-Einstellungen (nur root) — ersetzt das frühere
+          Zahnrad im Kopfbereich. */}
+      {centralView === 'systemSettings' && (username || '').toLowerCase() === 'root' && (
+        <div className="card flex min-h-[calc(100vh-170px)] flex-col">
+          <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
+            <h2 className="flex items-center gap-2">
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              System-Einstellungen
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-gray-400">Nur für root</p>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <ConfigPanel />
+          </div>
+        </div>
+      )}
+
+      {/* Zentrale Ansicht: Benutzerverwaltung (nur Admins) */}      {centralView === 'users' && isAdmin && (
+        <div className="card flex min-h-[calc(100vh-170px)] flex-col">
+          <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
+            <h2 className="flex items-center gap-2">
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                <circle cx="12" cy="7" r="4" />
+              </svg>
+              Benutzerverwaltung
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-gray-400">Benutzer, Rollen und Berechtigungen</p>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <UserManagement />
+          </div>
+        </div>
+      )}
+
+      {/* Zentrale Ansicht: Gruppen (nur Admins) — ersetzt den früheren Dialog samt Tabs. */}
+      {centralView === 'groups' && isAdmin && (
+        <div className="card flex min-h-[calc(100vh-170px)] flex-col">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgb(var(--border))] px-4 py-3">
+            <h2 className="flex items-center gap-2">
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+              </svg>
+              {groupAdminTab === 'groups' ? 'Gruppen' : groupAdminTab === 'dictionary' ? 'Gruppen-Wörterbücher' : 'Gruppen-Bausteine'}
+            </h2>
+            <div className="flex rounded-lg bg-gray-100 p-0.5 text-xs dark:bg-gray-800">
+              <button
+                type="button"
+                onClick={() => setGroupAdminTab('groups')}
+                className={`rounded-md px-3 py-1 transition-all ${
+                  groupAdminTab === 'groups' ? 'bg-white font-medium shadow-sm dark:bg-gray-700' : 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
+                }`}
+              >
+                Gruppen
+              </button>
+              <button
+                type="button"
+                onClick={() => setGroupAdminTab('dictionary')}
+                className={`rounded-md px-3 py-1 transition-all ${
+                  groupAdminTab === 'dictionary' ? 'bg-white font-medium shadow-sm dark:bg-gray-700' : 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
+                }`}
+              >
+                Wörterbücher
+              </button>
+              <button
+                type="button"
+                onClick={() => setGroupAdminTab('templates')}
+                className={`rounded-md px-3 py-1 transition-all ${
+                  groupAdminTab === 'templates' ? 'bg-white font-medium shadow-sm dark:bg-gray-700' : 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
+                }`}
+              >
+                Bausteine
+              </button>
+            </div>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            {groupAdminTab === 'groups' ? <GroupAdminView /> : groupAdminTab === 'dictionary' ? <GroupDictionaryManager /> : <GroupTemplateManager />}
+          </div>
+        </div>
+      )}
+
+      {/* Zentrale Ansicht: Standard-Wörterbuch (nur Admins) */}
+      {centralView === 'standardDict' && isAdmin && (
+        <div className="card flex min-h-[calc(100vh-170px)] flex-col">
+          <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
+            <h2 className="flex items-center gap-2">
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+                <path d="M12 13V7" />
+                <path d="M15 10l-3-3-3 3" />
+              </svg>
+              Standard-Wörterbuch
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-gray-400">Gilt für alle Benutzer</p>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <StandardDictionaryManager />
+          </div>
+        </div>
+      )}
+
       {/* Zentrale Ansicht: Vorlagen bearbeiten — ersetzt Dashboard und Diktat,
           statt als Overlay darüber zu liegen. */}
       {centralView === 'templates' && (
@@ -6603,6 +6729,53 @@ export default function HomePage() {
           </div>
         </div>
       )}
+
+      {/* Zentrale Ansicht: Hilfe */}      {centralView === 'help' && (
+        <div className="card flex min-h-[calc(100vh-170px)] flex-col">
+          <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
+            <h2 className="flex items-center gap-2">
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M9.1 9a3 3 0 1 1 4.2 2.7c-.8.5-1.3 1.1-1.3 2.1v.2" />
+                <line x1="12" y1="17.5" x2="12" y2="17.5" />
+              </svg>
+              Hilfe
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-gray-400">Sprachbefehle, Hotkeys und Bedienung</p>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <HelpPanel />
+          </div>
+        </div>
+      )}
+
+      {/* Zentrale Ansicht: Updates.
+          Der UpdatePanel bleibt bewusst immer gemountet (nur versteckt), weil er
+          beim Mounten auf neue Versionen prüft und die Ansicht dann selbst
+          öffnet – sonst würde die automatische Benachrichtigung entfallen. */}
+      <div
+        className={centralView === 'updates' ? 'card flex min-h-[calc(100vh-170px)] flex-col' : 'hidden'}
+        aria-hidden={centralView !== 'updates'}
+      >
+        <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
+          <h2 className="flex items-center gap-2">
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            Updates
+          </h2>
+          <p className="text-xs text-gray-500 dark:text-gray-400">Versionshinweise und neue Versionen</p>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <UpdatePanel
+            isOpen={centralView === 'updates'}
+            onRequestOpen={() => setCentralView('updates')}
+            onAutoHide={() => setCentralView('diktat')}
+          />
+        </div>
+      </div>
 
       {centralView === 'diktat' && (
         <>
@@ -7504,119 +7677,6 @@ export default function HomePage() {
           {/* --- Ende Diktat-Arbeitsbereich --- */}
         </>
       )}
-
-      {/* Seitliches Panel: Hilfe */}
-      <div className="pointer-events-none fixed right-0 top-[18vh] z-40 hidden md:flex items-start">
-        <aside
-          className={`overflow-y-auto rounded-l-xl border border-gray-200 dark:border-gray-700 bg-white/95 dark:bg-gray-900/95 shadow-2xl backdrop-blur-sm transition-all duration-300 ${
-            showHelpPanel
-              ? 'mr-2 translate-x-0 opacity-100 pointer-events-auto'
-              : 'mr-0 translate-x-full opacity-0 pointer-events-none'
-          }`}
-          style={{
-            width: helpPanelWidth,
-            maxWidth: helpPanelWidth,
-            maxHeight: '82vh',
-          }}
-          aria-hidden={!showHelpPanel}
-        >
-          <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-start justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">Hilfe</h3>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Sprachbefehle, Hotkeys und Bedienung</p>
-            </div>
-            <button
-              type="button"
-              className="btn btn-outline text-sm py-1.5 px-3 shrink-0"
-              onClick={() => setShowHelpPanel(false)}
-            >
-              Schliessen
-            </button>
-          </div>
-          <div className="px-4 py-3">
-            <HelpPanel />
-          </div>
-        </aside>
-
-        <button
-          className="pointer-events-auto mt-[4.25rem] h-16 w-10 rounded-l-xl border border-r-0 border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-lg text-xs font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
-          onClick={() => {
-            setShowHelpPanel((current) => {
-              const next = !current;
-              if (next) {
-                setShowUpdatePanel(false);
-              }
-              return next;
-            });
-          }}
-          title={showHelpPanel ? 'Hilfe schliessen' : 'Hilfe oeffnen'}
-          aria-label={showHelpPanel ? 'Hilfe schliessen' : 'Hilfe oeffnen'}
-          aria-expanded={showHelpPanel}
-        >
-          <span className="block text-[11px] leading-tight">Hilfe</span>
-          <span className="block text-base leading-none mt-0.5">←</span>
-        </button>
-      </div>
-
-      {/* Seitliches Panel: Updates */}
-      <div className="pointer-events-none fixed right-0 top-[18vh] z-40 hidden md:flex items-start">
-        <aside
-          className={`overflow-y-auto rounded-l-xl border border-blue-200 dark:border-blue-900/60 bg-white/95 dark:bg-gray-900/95 shadow-2xl backdrop-blur-sm transition-all duration-300 ${
-            showUpdatePanel
-              ? 'mr-2 translate-x-0 opacity-100 pointer-events-auto'
-              : 'mr-0 translate-x-full opacity-0 pointer-events-none'
-          }`}
-          style={{
-            width: 'min(42rem, calc(100vw - 4.5rem))',
-            maxWidth: 'calc(100vw - 4.5rem)',
-            maxHeight: '82vh',
-          }}
-          aria-hidden={!showUpdatePanel}
-        >
-          <div className="px-4 py-3 border-b border-blue-200 dark:border-blue-900/60 flex items-start justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">Updates</h3>
-              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Versionshinweise und neue Versionen</p>
-            </div>
-            <button
-              type="button"
-              className="btn btn-outline text-sm py-1.5 px-3 shrink-0"
-              onClick={() => setShowUpdatePanel(false)}
-            >
-              Schliessen
-            </button>
-          </div>
-          <div className="px-4 py-3">
-            <UpdatePanel
-              isOpen={showUpdatePanel}
-              onRequestOpen={() => {
-                setShowHelpPanel(false);
-                setShowUpdatePanel(true);
-              }}
-              onAutoHide={() => setShowUpdatePanel(false)}
-            />
-          </div>
-        </aside>
-
-        <button
-          className="pointer-events-auto h-16 w-10 rounded-l-xl border border-r-0 border-blue-200 dark:border-blue-900/60 bg-white dark:bg-gray-800 shadow-lg text-xs font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-gray-700"
-          onClick={() => {
-            setShowUpdatePanel((current) => {
-              const next = !current;
-              if (next) {
-                setShowHelpPanel(false);
-              }
-              return next;
-            });
-          }}
-          title={showUpdatePanel ? 'Updates schliessen' : 'Updates oeffnen'}
-          aria-label={showUpdatePanel ? 'Updates schliessen' : 'Updates oeffnen'}
-          aria-expanded={showUpdatePanel}
-        >
-          <span className="block text-[11px] leading-tight">Update</span>
-          <span className="block text-base leading-none mt-0.5">{showUpdatePanel ? '→' : '←'}</span>
-        </button>
-      </div>
 
       {/* Custom Actions Manager Modal */}
       {showCustomActionsManager && (

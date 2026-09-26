@@ -7,11 +7,22 @@ import { useAuth } from './AuthProvider';
 const OPEN_PANEL_STORAGE_KEY = 'schreibdienst:open-panel';
 export const OPEN_PANEL_NOW_EVENT = 'schreibdienst:open-panel-now';
 export const OPEN_SETTINGS_MENU_EVENT = 'schreibdienst:open-settings-menu';
+/** DOM-ID des Ankers, in den das Einstellungen-Menü gerendert wird. */
+export const SIDEBAR_SETTINGS_ANCHOR_ID = 'sidebar-settings-anchor';
 /** Wird vom Dashboard gefeuert, wenn die mittlere Ansicht gewechselt hat. */
 export const CENTRAL_VIEW_CHANGED_EVENT = 'schreibdienst:central-view-changed';
 
 /** Welche Ansicht die Mitte des Dashboards zeigt. */
-export type CentralView = 'diktat' | 'templates' | 'dictionary';
+export type CentralView =
+  | 'diktat'
+  | 'templates'
+  | 'dictionary'
+  | 'help'
+  | 'updates'
+  | 'users'
+  | 'groups'
+  | 'standardDict'
+  | 'systemSettings';
 
 // --- Seitenleiste: Breite und Einklappen ---------------------------------
 /** Breite im eingeklappten Zustand (nur Icons). */
@@ -108,6 +119,56 @@ function GearIcon() {
   );
 }
 
+function HelpIcon() {
+  return (
+    <svg {...iconProps()}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.1 9a3 3 0 1 1 4.2 2.7c-.8.5-1.3 1.1-1.3 2.1v.2" />
+      <line x1="12" y1="17.5" x2="12" y2="17.5" />
+    </svg>
+  );
+}
+
+function DownloadIcon() {
+  return (
+    <svg {...iconProps()}>
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="7 10 12 15 17 10" />
+      <line x1="12" y1="15" x2="12" y2="3" />
+    </svg>
+  );
+}
+
+function UsersIcon() {
+  return (
+    <svg {...iconProps()}>
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </svg>
+  );
+}
+
+function UserIcon() {
+  return (
+    <svg {...iconProps()}>
+      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+      <circle cx="12" cy="7" r="4" />
+    </svg>
+  );
+}
+
+function LibraryIcon() {
+  return (
+    <svg {...iconProps()}>
+      <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+      <path d="M12 13V7" />
+      <path d="M15 10l-3-3-3 3" />
+    </svg>
+  );
+}
+
 /** Merkt die gewünschte mittlere Ansicht und öffnet sie sofort (falls schon auf "/") oder nach der Navigation. */
 function openHomePanel(router: ReturnType<typeof useRouter>, pathname: string, view: CentralView) {
   try {
@@ -129,6 +190,7 @@ interface SidebarNavProps {
 export default function SidebarNav({ pathname }: SidebarNavProps) {
   const { username, isAdmin, canViewAllDictations } = useAuth();
   const router = useRouter();
+  const isRoot = (username || '').toLowerCase() === 'root';
   // Aktive mittlere Ansicht — wird vom Dashboard per Event gemeldet, damit
   // der zur Ansicht passende Eintrag hervorgehoben wird.
   const [centralView, setCentralView] = useState<CentralView>('diktat');
@@ -376,40 +438,125 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
           <BookIcon />
           {!collapsed && <span className="truncate">Wörterbuch</span>}
         </button>
-        {canViewAllDictations && (
-          <Link
-            href="/stats"
-            className={linkItemClass(pathname === '/stats')}
-            title={collapsed ? 'Statistik' : undefined}
-          >
-            <ChartIcon />
-            {!collapsed && <span className="truncate">Statistik</span>}
-          </Link>
-        )}
-        {isAdmin && (
-          <Link
-            href="/training"
-            className={linkItemClass(pathname === '/training')}
-            title={collapsed ? 'Training' : undefined}
-          >
-            <GraduationIcon />
-            {!collapsed && <span className="truncate">Training</span>}
-          </Link>
+
+        {/* Admin-Bereich: nur sichtbar für Admins bzw. Nutzer mit Einsicht in
+            alle Diktate (Sekretariat sieht nur die Statistik). */}
+        {(isAdmin || canViewAllDictations) && (
+          <>
+            {collapsed ? (
+              <div className="my-2 border-t border-gray-200 dark:border-gray-700" aria-hidden="true" />
+            ) : (
+              <div className="px-3 pb-0.5 pt-3 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+                Admin
+              </div>
+            )}
+            {canViewAllDictations && (
+              <Link
+                href="/stats"
+                className={linkItemClass(pathname === '/stats')}
+                title={collapsed ? 'Statistik' : undefined}
+              >
+                <ChartIcon />
+                {!collapsed && <span className="truncate">Statistik</span>}
+              </Link>
+            )}
+            {isAdmin && (
+              <Link
+                href="/training"
+                className={linkItemClass(pathname === '/training')}
+                title={collapsed ? 'Training' : undefined}
+              >
+                <GraduationIcon />
+                {!collapsed && <span className="truncate">Training</span>}
+              </Link>
+            )}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => openHomePanel(router, pathname, 'users')}
+                className={linkItemClass(pathname === '/' && centralView === 'users')}
+                title={collapsed ? 'Benutzer' : undefined}
+              >
+                <UserIcon />
+                {!collapsed && <span className="truncate">Benutzer</span>}
+              </button>
+            )}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => openHomePanel(router, pathname, 'groups')}
+                className={linkItemClass(pathname === '/' && centralView === 'groups')}
+                title={collapsed ? 'Gruppen' : undefined}
+              >
+                <UsersIcon />
+                {!collapsed && <span className="truncate">Gruppen</span>}
+              </button>
+            )}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => openHomePanel(router, pathname, 'standardDict')}
+                className={linkItemClass(pathname === '/' && centralView === 'standardDict')}
+                title={collapsed ? 'Standard-Wörterbuch' : undefined}
+              >
+                <LibraryIcon />
+                {!collapsed && <span className="truncate">Standard-Wörterbuch</span>}
+              </button>
+            )}
+            {/* System-Einstellungen sind bewusst nur für root — wie zuvor das
+                Zahnrad im Kopfbereich. */}
+            {isRoot && (
+              <button
+                type="button"
+                onClick={() => openHomePanel(router, pathname, 'systemSettings')}
+                className={linkItemClass(pathname === '/' && centralView === 'systemSettings')}
+                title={collapsed ? 'System-Einstellungen' : undefined}
+              >
+                <GearIcon />
+                {!collapsed && <span className="truncate">System-Einstellungen</span>}
+              </button>
+            )}
+          </>
         )}
       </nav>
 
       <div className={`space-y-1 border-t py-3 ${collapsed ? 'px-2' : 'px-3'}`}>
         <button
           type="button"
-          onClick={() => window.dispatchEvent(new Event(OPEN_SETTINGS_MENU_EVENT))}
-          className={linkItemClass(false)}
-          title={collapsed ? 'Einstellungen' : undefined}
+          onClick={() => openHomePanel(router, pathname, 'help')}
+          className={linkItemClass(pathname === '/' && centralView === 'help')}
+          title={collapsed ? 'Hilfe' : undefined}
         >
-          <GearIcon />
-          {!collapsed && <span className="truncate">Einstellungen</span>}
+          <HelpIcon />
+          {!collapsed && <span className="truncate">Hilfe</span>}
         </button>
         <button
           type="button"
+          onClick={() => openHomePanel(router, pathname, 'updates')}
+          className={linkItemClass(pathname === '/' && centralView === 'updates')}
+          title={collapsed ? 'Updates' : undefined}
+        >
+          <DownloadIcon />
+          {!collapsed && <span className="truncate">Updates</span>}
+        </button>
+        {/* Anker für das Einstellungen-Menü: UserMenu rendert es per Portal hierher,
+            damit es an diesem Knopf ausklappt statt im Kopfbereich. */}
+        <div id={SIDEBAR_SETTINGS_ANCHOR_ID} className="relative">
+          <button
+            type="button"
+            data-settings-trigger=""
+            onClick={() => window.dispatchEvent(new Event(OPEN_SETTINGS_MENU_EVENT))}
+            className={`${linkItemClass(false)} w-full`}
+            title={collapsed ? 'Einstellungen' : undefined}
+            aria-haspopup="menu"
+          >
+            <GearIcon />
+            {!collapsed && <span className="truncate">Einstellungen</span>}
+          </button>
+        </div>
+        <button
+          type="button"
+          data-settings-trigger=""
           onClick={() => window.dispatchEvent(new Event(OPEN_SETTINGS_MENU_EVENT))}
           className={`flex w-full items-center rounded-lg text-left hover:bg-gray-100 dark:hover:bg-gray-800 ${
             collapsed ? 'justify-center px-2 py-2' : 'gap-2 px-3 py-2'

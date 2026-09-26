@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
@@ -12,6 +12,21 @@ export const CENTRAL_VIEW_CHANGED_EVENT = 'schreibdienst:central-view-changed';
 
 /** Welche Ansicht die Mitte des Dashboards zeigt. */
 export type CentralView = 'diktat' | 'templates' | 'dictionary';
+
+// --- Seitenleiste: Breite und Einklappen ---------------------------------
+/** Breite im eingeklappten Zustand (nur Icons). */
+const COLLAPSED_WIDTH = 56;
+/** Grenzen für die per Ziehen einstellbare Breite. */
+const MIN_WIDTH = 150;
+const MAX_WIDTH = 420;
+/** Erst ab dieser Mausbewegung gilt es als Ziehen (sonst als Klick). */
+const DRAG_THRESHOLD = 4;
+const WIDTH_STORAGE_KEY = 'schreibdienst:sidebar-width';
+const COLLAPSED_STORAGE_KEY = 'schreibdienst:sidebar-collapsed';
+
+function clampWidth(value: number): number {
+  return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(value)));
+}
 
 function iconProps() {
   return {
@@ -140,75 +155,276 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
     }
   };
 
+  // Breite/Einklappen merken. Die Werte werden erst nach dem Mount geladen,
+  // damit Server- und Client-Markup identisch bleiben (kein Hydration-Fehler).
+  // Geschrieben wird bewusst nur in den Interaktions-Handlern (nicht in
+  // Effekten), sonst überschreibt ein erneuter Mount-Durchlauf den Wert.
+  const [collapsed, setCollapsed] = useState(false);
+  const [width, setWidth] = useState(220);
+  const [dragging, setDragging] = useState(false);
+  const dragStateRef = useRef<{ startX: number; startWidth: number; moved: boolean } | null>(null);
+  const collapsedRef = useRef(false);
+  const widthRef = useRef(220);
+
+  const persist = (values: { collapsed?: boolean; width?: number }) => {
+    try {
+      if (values.collapsed !== undefined) {
+        window.localStorage.setItem(COLLAPSED_STORAGE_KEY, values.collapsed ? '1' : '0');
+      }
+      if (values.width !== undefined) {
+        window.localStorage.setItem(WIDTH_STORAGE_KEY, String(values.width));
+      }
+    } catch {
+      // localStorage nicht verfügbar
+    }
+  };
+
+  useEffect(() => {
+    try {
+      const storedWidth = Number(window.localStorage.getItem(WIDTH_STORAGE_KEY));
+      if (Number.isFinite(storedWidth) && storedWidth > 0) {
+        const nextWidth = clampWidth(storedWidth);
+        widthRef.current = nextWidth;
+        setWidth(nextWidth);
+      }
+      if (window.localStorage.getItem(COLLAPSED_STORAGE_KEY) === '1') {
+        collapsedRef.current = true;
+        setCollapsed(true);
+      }
+    } catch {
+      // localStorage nicht verfügbar
+    }
+  }, []);
+
+  const applyWidth = (next: number, persistNow = false) => {
+    const clamped = clampWidth(next);
+    widthRef.current = clamped;
+    setWidth(clamped);
+    if (persistNow) persist({ width: clamped });
+  };
+
+  const toggleCollapsed = () => {
+    const next = !collapsedRef.current;
+    collapsedRef.current = next;
+    setCollapsed(next);
+    persist({ collapsed: next });
+  };
+
+  // Während des Ziehens darf nichts markiert werden und der Cursor muss
+  // überall der Spalten-Cursor bleiben.
+  useEffect(() => {
+    if (!dragging) return;
+    const previousCursor = document.body.style.cursor;
+    const previousUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    return () => {
+      document.body.style.cursor = previousCursor;
+      document.body.style.userSelect = previousUserSelect;
+    };
+  }, [dragging]);
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragStateRef.current = {
+      startX: event.clientX,
+      startWidth: collapsedRef.current ? COLLAPSED_WIDTH : widthRef.current,
+      moved: false,
+    };
+    setDragging(true);
+  };
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const state = dragStateRef.current;
+    if (!state) return;
+    const deltaX = event.clientX - state.startX;
+    // Solange die Maus kaum wandert, bleibt es ein Klick (ein-/ausklappen).
+    if (!state.moved && Math.abs(deltaX) < DRAG_THRESHOLD) return;
+    state.moved = true;
+    if (collapsedRef.current) {
+      collapsedRef.current = false;
+      setCollapsed(false);
+      persist({ collapsed: false });
+    }
+    applyWidth(state.startWidth + deltaX);
+  };
+
+  const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    const state = dragStateRef.current;
+    dragStateRef.current = null;
+    setDragging(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (!state) return;
+    if (state.moved) {
+      persist({ width: widthRef.current });
+    } else {
+      // Ohne nennenswerte Bewegung war es ein Klick → ein-/ausklappen.
+      toggleCollapsed();
+    }
+  };
+
+  // Bei Abbruch (z. B. Touch-Geste) nur zurücksetzen, nicht umschalten.
+  const cancelDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    dragStateRef.current = null;
+    setDragging(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const handleHandleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      toggleCollapsed();
+      return;
+    }
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      if (collapsedRef.current) {
+        collapsedRef.current = false;
+        setCollapsed(false);
+        persist({ collapsed: false });
+        return;
+      }
+      applyWidth(widthRef.current + (event.key === 'ArrowLeft' ? -16 : 16), true);
+    }
+  };
+
   const linkItemClass = (active: boolean) =>
-    `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+    `flex items-center rounded-lg text-sm font-medium transition-colors ${
+      collapsed ? 'justify-center px-2 py-2' : 'gap-3 px-3 py-2'
+    } ${
       active
         ? 'bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
         : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200'
     }`;
 
   return (
-    <aside className="hidden h-full w-[220px] shrink-0 flex-col border-r bg-white dark:bg-zinc-900 md:flex">
-      <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 py-4">
-        <Link href="/" onClick={showDictation} className={linkItemClass(pathname === '/' && centralView === 'diktat')}>
+    <aside
+      style={{ width: collapsed ? COLLAPSED_WIDTH : width }}
+      className={`relative hidden h-full shrink-0 flex-col border-r bg-white dark:bg-zinc-900 md:flex ${
+        dragging ? '' : 'transition-[width] duration-200'
+      }`}
+    >
+      {/* Griffleiste: Klick klappt ein/aus, Ziehen stellt die Breite ein. */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Seitenleiste: Klicken zum Ein-/Ausklappen, ziehen zum Anpassen der Breite"
+        aria-valuenow={collapsed ? COLLAPSED_WIDTH : width}
+        aria-valuemin={MIN_WIDTH}
+        aria-valuemax={MAX_WIDTH}
+        tabIndex={0}
+        title="Klicken: ein-/ausklappen · Ziehen: Breite anpassen"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={cancelDrag}
+        onKeyDown={handleHandleKeyDown}
+        className="group absolute right-0 top-0 z-20 flex h-full w-2.5 translate-x-1/2 cursor-col-resize touch-none select-none items-center justify-center focus-visible:ring-2 focus-visible:ring-[rgb(var(--ring))]"
+      >
+        <span
+          className={`h-16 w-1 rounded-full transition-colors ${
+            dragging
+              ? 'bg-blue-500 dark:bg-blue-400'
+              : 'bg-gray-300 group-hover:bg-blue-400 dark:bg-gray-600 dark:group-hover:bg-blue-400'
+          }`}
+        />
+        {dragging && (
+          <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded bg-gray-900/90 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white">
+            {width} px
+          </span>
+        )}
+      </div>
+
+      <nav className={`flex flex-1 flex-col gap-1 overflow-y-auto py-4 ${collapsed ? 'px-2' : 'px-3'}`}>
+        <Link
+          href="/"
+          onClick={showDictation}
+          className={linkItemClass(pathname === '/' && centralView === 'diktat')}
+          title={collapsed ? 'Diktat' : undefined}
+        >
           <MicIcon />
-          Diktat
+          {!collapsed && <span className="truncate">Diktat</span>}
         </Link>
-        <Link href="/offline" className={linkItemClass(pathname === '/offline')}>
+        <Link
+          href="/offline"
+          className={linkItemClass(pathname === '/offline')}
+          title={collapsed ? 'Offline-Diktat' : undefined}
+        >
           <FolderIcon />
-          Offline-Diktat
+          {!collapsed && <span className="truncate">Offline-Diktat</span>}
         </Link>
         <button
           type="button"
           onClick={() => openHomePanel(router, pathname, 'templates')}
           className={linkItemClass(pathname === '/' && centralView === 'templates')}
+          title={collapsed ? 'Vorlagen bearbeiten' : undefined}
         >
           <FileIcon />
-          Vorlagen bearbeiten
+          {!collapsed && <span className="truncate">Vorlagen bearbeiten</span>}
         </button>
         <button
           type="button"
           onClick={() => openHomePanel(router, pathname, 'dictionary')}
           className={linkItemClass(pathname === '/' && centralView === 'dictionary')}
+          title={collapsed ? 'Wörterbuch' : undefined}
         >
           <BookIcon />
-          Wörterbuch
+          {!collapsed && <span className="truncate">Wörterbuch</span>}
         </button>
         {canViewAllDictations && (
-          <Link href="/stats" className={linkItemClass(pathname === '/stats')}>
+          <Link
+            href="/stats"
+            className={linkItemClass(pathname === '/stats')}
+            title={collapsed ? 'Statistik' : undefined}
+          >
             <ChartIcon />
-            Statistik
+            {!collapsed && <span className="truncate">Statistik</span>}
           </Link>
         )}
         {isAdmin && (
-          <Link href="/training" className={linkItemClass(pathname === '/training')}>
+          <Link
+            href="/training"
+            className={linkItemClass(pathname === '/training')}
+            title={collapsed ? 'Training' : undefined}
+          >
             <GraduationIcon />
-            Training
+            {!collapsed && <span className="truncate">Training</span>}
           </Link>
         )}
       </nav>
 
-      <div className="border-t px-3 py-3 space-y-1">
+      <div className={`space-y-1 border-t py-3 ${collapsed ? 'px-2' : 'px-3'}`}>
         <button
           type="button"
           onClick={() => window.dispatchEvent(new Event(OPEN_SETTINGS_MENU_EVENT))}
           className={linkItemClass(false)}
+          title={collapsed ? 'Einstellungen' : undefined}
         >
           <GearIcon />
-          Einstellungen
+          {!collapsed && <span className="truncate">Einstellungen</span>}
         </button>
         <button
           type="button"
           onClick={() => window.dispatchEvent(new Event(OPEN_SETTINGS_MENU_EVENT))}
-          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-gray-800"
+          className={`flex w-full items-center rounded-lg text-left hover:bg-gray-100 dark:hover:bg-gray-800 ${
+            collapsed ? 'justify-center px-2 py-2' : 'gap-2 px-3 py-2'
+          }`}
+          title={collapsed ? username || undefined : undefined}
         >
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gray-200 text-xs font-semibold text-gray-700 dark:bg-gray-700 dark:text-gray-200">
             {(username || '?').slice(0, 1).toUpperCase()}
           </span>
-          <span className="min-w-0 flex-1 truncate text-sm text-gray-700 dark:text-gray-300">
-            {username}
-            {isAdmin && <span className="ml-1 text-blue-600 dark:text-blue-400">(Admin)</span>}
-          </span>
+          {!collapsed && (
+            <span className="min-w-0 flex-1 truncate text-sm text-gray-700 dark:text-gray-300">
+              {username}
+              {isAdmin && <span className="ml-1 text-blue-600 dark:text-blue-400">(Admin)</span>}
+            </span>
+          )}
         </button>
       </div>
     </aside>

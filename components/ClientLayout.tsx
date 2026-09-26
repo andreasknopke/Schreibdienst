@@ -103,9 +103,10 @@ function LayoutContent({ children }: { children: ReactNode }) {
             {pathname === '/' ? (
               <div className="flex items-start gap-4 px-3 py-4">
                 <div className={`${pageWidthClass} mx-auto min-w-0 flex-1`}>{children}</div>
+                {/* Breite/Höhe steuert RightToolsPanel selbst (einklappbar). */}
                 <aside
                   id="ki-tools-panel-slot"
-                  className="sticky top-4 hidden w-72 shrink-0 flex-col gap-4 xl:flex"
+                  className="sticky top-4 hidden shrink-0 xl:block"
                 />
               </div>
             ) : (

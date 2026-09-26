@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useCallback, useMemo, type SetStateAction 
 import { diffWordsWithSpace } from 'diff';
 import { Tabs } from '@/components/Tabs';
 import { exportDocx } from '@/lib/formatMedical';
+import { exportPdf } from '@/lib/exportPdf';
 import Spinner from '@/components/Spinner';
 import MicLevelMeter from '@/components/MicLevelMeter';
 import { computeMicLevel } from '@/lib/micLevel';
@@ -34,6 +35,7 @@ import BracketHighlight from '@/components/BracketHighlight';
 import FolderSelect from '@/components/FolderSelect';
 import MicrophoneSelector from '@/components/MicrophoneSelector';
 import DictionaryManager from '@/components/DictionaryManager';
+import RightToolsPanel from '@/components/RightToolsPanel';
 import { OPEN_PANEL_NOW_EVENT, CENTRAL_VIEW_CHANGED_EVENT, type CentralView } from '@/components/SidebarNav';
 import { createPortal } from 'react-dom';
 import { HID_MEDIA_CONTROL_EVENT, type HidMediaControlEventDetail } from '@/lib/hidMediaControls';
@@ -56,10 +58,15 @@ import { buildFolderTreeFromFlat, buildFolderPathMap, assembleBlocksWithFolderHe
 import { type DictionarySet, readDictionarySet, DICTIONARY_SET_CHANGED_EVENT } from '@/lib/dictionarySet';
 
 const DICTIONARY_CHANGED_EVENT = 'schreibdienst:dictionary-changed';
+
 // Wird ausgelöst, wenn der User im Formatierungen-/Abkürzungen-Tab Einstellungen
 // ändert. Die Seite lädt die Settings dann neu, damit Live-Diktat und
 // Rechtschreibkorrektur die Änderung SOFORT übernehmen (ohne Neustart/Reload).
 const SETTINGS_CHANGED_EVENT = 'schreibdienst:settings-changed';
+// Anker-IDs der beiden Abschnitte in der rechten Werkzeugleiste. Die eingeklappte
+// Leiste springt damit zum gewünschten Abschnitt.
+const KI_PANEL_SECTION_ID = 'tools-panel-section-ki';
+const TEMPLATES_PANEL_SECTION_ID = 'tools-panel-section-templates';
 const UNRECOGNIZED_UTTERANCE_PLACEHOLDER = '[nicht verstanden]';
 type GlobalHotkeyAction = 'toggle-recording' | 'stop-recording' | 'transfer-text' | 'cancel-recording';
 type LiveEditorWidth = 'small' | 'a4' | 'full';
@@ -5984,6 +5991,36 @@ export default function HomePage() {
     return transcript;
   }, [showMultiBausteinMode, editorBlocksByField.befund, transcript, assembleComplexBriefBlocks]);
 
+  /**
+   * Formatbereiche passend zu {@link getDocumentFullText}. Die Offsets müssen
+   * exakt zur dort erzeugten Zeichenkette passen, sonst landen Fett/Kursiv an
+   * der falschen Stelle. Wo das nicht sicher ist, wird bewusst ohne Formate
+   * exportiert.
+   */
+  const getDocumentFormats = useCallback((): RichTextFormatRange[] => {
+    if (showMultiBausteinMode) {
+      const blocks = editorBlocksByField.befund;
+      if (blocks.length > 0) {
+        // Mit Ordner-Überschriften verschieben sich die Offsets gegenüber der
+        // reinen Block-Verkettung – dann lieber ohne Formate exportieren.
+        if (complexTemplateFilterIds !== null) return [];
+        // Gleiche Verkettung wie assembleComplexBriefBlocks: leere Blöcke
+        // entfallen, dazwischen stehen genau zwei Zeichen ('\n\n').
+        const parts = blocks.filter((block) => block.currentText);
+        const ranges: RichTextFormatRange[] = [];
+        let offset = 0;
+        for (const block of parts) {
+          for (const range of block.formatRanges ?? []) {
+            ranges.push({ ...range, start: range.start + offset, end: range.end + offset });
+          }
+          offset += block.currentText.length + 2;
+        }
+        return ranges;
+      }
+    }
+    return richTextFormats.transcript ?? [];
+  }, [showMultiBausteinMode, complexTemplateFilterIds, editorBlocksByField.befund, richTextFormats.transcript]);
+
   function handleCopy() {
     if (showMultiBausteinMode) {
       const blocks = editorBlocksByField.befund;
@@ -5999,7 +6036,15 @@ export default function HomePage() {
   }
 
   async function handleExportDocx() {
-    await exportDocx(getDocumentFullText(), mode);
+    await exportDocx(getDocumentFullText(), mode, getDocumentFormats());
+  }
+
+  /**
+   * PDF direkt erzeugen und herunterladen – ohne Druckdialog.
+   * `handlePrintDocument` bleibt für den klassischen Druckweg erhalten.
+   */
+  function handleExportPdf() {
+    exportPdf(getDocumentFullText(), mode, getDocumentFormats());
   }
 
   function handlePrintDocument() {
@@ -6471,8 +6516,8 @@ export default function HomePage() {
   // wurden bei 1920×950 gemessen. Bei sehr flachen Fenstern greift der
   // Mindestwert 10rem.
   const dictationMinHeight = {
-    arztbrief: 'min-h-[max(10rem,calc(100vh_-_378px))]',
-    befund: 'min-h-[max(10rem,calc(100vh_-_768px))]',
+    arztbrief: 'min-h-[max(10rem,calc(100vh_-_354px))]',
+    befund: 'min-h-[max(10rem,calc(100vh_-_744px))]',
   } as const;
 
   // Der Multi-Baustein-Modus rendert pro Block ein eigenes Feld – dort würde
@@ -6569,12 +6614,14 @@ export default function HomePage() {
           {/* Erste Zeile: Record+Bereit+Live-Ü | Medizinische Fachwörter/Alltagssprache */}
           <div className="toolbar-row">
             {/* Links: Record + Bereit — natürliche Breite, die mittlere Gruppe nimmt den Rest auf. */}
-            <div className="flex-none flex items-center justify-start gap-2 min-w-0 flex-wrap">
+            <div className="flex flex-1 items-center justify-start gap-2 min-w-0 flex-wrap">
               <div className="flex flex-col items-center gap-1">
                 {RecordButton}
               </div>
               <MicLevelMeter level={audioLevel} active={recording} compact={isCompactWidth} />
-              <div ref={micSettingsRef} className="relative">
+              {/* Schiebt das Zahnrad an den rechten Rand der Leiste. */}
+              <div className="min-w-0 flex-1" />
+              <div ref={micSettingsRef} className="relative shrink-0">
                 <button
                   type="button"
                   onClick={() => setShowMicSettings((current) => !current)}
@@ -6591,7 +6638,7 @@ export default function HomePage() {
                 </button>
                 {showMicSettings && (
                   <div
-                    className="absolute left-0 top-full z-30 mt-2 w-64 rounded-xl border border-gray-200 bg-white p-3 shadow-lg dark:border-gray-700 dark:bg-gray-900"
+                    className="absolute right-0 top-full z-30 mt-2 w-64 rounded-xl border border-gray-200 bg-white p-3 shadow-lg dark:border-gray-700 dark:bg-gray-900"
                     role="menu"
                   >
                     <div className="mb-3">
@@ -6635,15 +6682,12 @@ export default function HomePage() {
                 )}
               </div>
             </div>
-
-            {/* Mitte: freigehalten, damit die linke Gruppe ihre Position behält */}
-            <div className="flex-1 min-w-0" />
           </div>
 
           {/* Korrektur-Aktionen: Änderungen anzeigen (nur sichtbar, wenn relevant) */}
           {canRevert && preCorrectionState && (
             <div className="toolbar-row">
-              <div className="flex-1 flex items-center justify-center gap-2 flex-wrap min-w-0">
+              <div className="flex-1 flex items-center justify-end gap-2 flex-wrap min-w-0">
                 <button
                   className={`btn h-9 text-sm px-3 ${showDiffView ? 'btn-primary' : 'btn-outline'}`}
                   onClick={() => setShowDiffView(!showDiffView)}
@@ -7187,17 +7231,19 @@ export default function HomePage() {
                     onCancel={() => acknowledgeManualCorrection('beurteilung')}
                   />
                 )}
-                <button 
-                  className="btn btn-primary w-full text-sm py-2" 
-                  onClick={handleSuggestBeurteilung} 
-                  disabled={!transcript.trim() || suggestingBeurteilung}
-                >
-                  {suggestingBeurteilung ? (
-                    <><Spinner className="mr-2" size={14} /> Generiere...</>
-                  ) : (
-                    '✨ Zusammenfassung erstellen'
-                  )}
-                </button>
+                <div className="flex justify-end">
+                  <button
+                    className="btn btn-primary text-sm py-2"
+                    onClick={handleSuggestBeurteilung}
+                    disabled={!transcript.trim() || suggestingBeurteilung}
+                  >
+                    {suggestingBeurteilung ? (
+                      <><Spinner className="mr-2" size={14} /> Generiere...</>
+                    ) : (
+                      '✨ Zusammenfassung erstellen'
+                    )}
+                  </button>
+                </div>
               </div>
           </div>
 
@@ -7356,55 +7402,58 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Exportieren-Leiste: für Befund- und Arztbrief-Modus gemeinsam sichtbar */}
+      {/* Exportieren-Leiste: für Befund- und Arztbrief-Modus gemeinsam sichtbar.
+          Bewusst eine einzige Zeile – die Knöpfe teilen sich die Breite und
+          kürzen ihre Beschriftung, statt umzubrechen. */}
       <div className="card mt-4">
-        <div className="card-body py-3">
-          <label className="mb-2 block text-xs font-medium">Exportieren</label>
-          <div className="flex flex-wrap gap-2">
-            <button
-              className="btn btn-outline text-sm py-2 flex-1 min-w-[9rem]"
-              onClick={handleCopy}
-              disabled={!getDocumentFullText() && !showMultiBausteinMode}
-            >
-              📋 Kopieren
-            </button>
-            <button
-              className="btn btn-outline text-sm py-2 flex-1 min-w-[9rem]"
-              onClick={handleExportDocx}
-              disabled={!getDocumentFullText() && !showMultiBausteinMode}
-            >
-              📄 Als Word exportieren
-            </button>
-            <button
-              className="btn btn-outline text-sm py-2 flex-1 min-w-[9rem]"
-              onClick={handlePrintDocument}
-              disabled={!getDocumentFullText() && !showMultiBausteinMode}
-            >
-              🖨️ Drucken
-            </button>
-            <button
-              className="btn btn-outline text-sm py-2 flex-1 min-w-[9rem]"
-              onClick={handlePrintDocument}
-              disabled={!getDocumentFullText() && !showMultiBausteinMode}
-            >
-              🖨️ Als PDF exportieren
-            </button>
-            <button
-              className={`btn text-sm py-2 flex-1 min-w-[9rem] relative overflow-hidden ${liveInjectEnabled ? 'btn-success' : 'btn-outline'} ${autoIntegrateTemplateAudio ? 'opacity-50 cursor-not-allowed' : ''}`}
-              onClick={() => {
-                void handleToggleLiveInject();
-              }}
-              title={autoIntegrateTemplateAudio
-                ? 'Direkt-Diktat nicht verfügbar – bitte zuerst den Baustein-Modus deaktivieren'
-                : liveInjectEnabled
-                  ? 'Live-Übertragung an Ziel-App ist aktiv'
-                  : 'Live-Übertragung an Ziel-App aktivieren'}
-              aria-pressed={liveInjectEnabled}
-              disabled={injectorCheckInProgress || autoIntegrateTemplateAudio}
-            >
-              {liveInjectEnabled ? '🎯 Ziel App →' : '🎯 Direkt-Diktat'}
-            </button>
-          </div>
+        <div className="card-body flex items-stretch gap-2 py-3" role="group" aria-label="Exportieren">
+          <button
+            className={`btn text-sm py-2 px-2 flex-1 min-w-0 relative overflow-hidden ${liveInjectEnabled ? 'btn-success' : 'btn-outline'} ${autoIntegrateTemplateAudio ? 'opacity-50 cursor-not-allowed' : ''}`}
+            onClick={() => {
+              void handleToggleLiveInject();
+            }}
+            title={autoIntegrateTemplateAudio
+              ? 'Direkt-Diktat nicht verfügbar – bitte zuerst den Baustein-Modus deaktivieren'
+              : liveInjectEnabled
+                ? 'Live-Übertragung an Ziel-App ist aktiv'
+                : 'Live-Übertragung an Ziel-App aktivieren'}
+            aria-pressed={liveInjectEnabled}
+            disabled={injectorCheckInProgress || autoIntegrateTemplateAudio}
+          >
+            <span className="truncate">{liveInjectEnabled ? '🎯 Ziel App →' : '🎯 Direkt-Diktat'}</span>
+          </button>
+          <button
+            className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
+            onClick={handleCopy}
+            title="In die Zwischenablage kopieren"
+            disabled={!getDocumentFullText() && !showMultiBausteinMode}
+          >
+            <span className="truncate">📋 Kopieren</span>
+          </button>
+          <button
+            className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
+            onClick={handleExportDocx}
+            title="Als Word-Dokument (.docx) exportieren"
+            disabled={!getDocumentFullText() && !showMultiBausteinMode}
+          >
+            <span className="truncate">📄 Word</span>
+          </button>
+          <button
+            className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
+            onClick={handleExportPdf}
+            title="Als PDF-Datei speichern (ohne Druckdialog)"
+            disabled={!getDocumentFullText() && !showMultiBausteinMode}
+          >
+            <span className="truncate">🖨️ PDF</span>
+          </button>
+          <button
+            className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
+            onClick={handlePrintDocument}
+            title="Drucken"
+            disabled={!getDocumentFullText() && !showMultiBausteinMode}
+          >
+            <span className="truncate">🖨️ Drucken</span>
+          </button>
         </div>
       </div>
 
@@ -7578,8 +7627,13 @@ export default function HomePage() {
           in den von ClientLayout reservierten Slot neben dem Diktat-Inhalt gerendert.
           Nur im Diktat sichtbar; in den Vorlagen-/Wörterbuch-Ansichten wäre sie doppelt. */}
       {mounted && centralView === 'diktat' && document.getElementById('ki-tools-panel-slot') && createPortal(
-        <>
-          <div className="card">
+        <RightToolsPanel
+          sections={[
+            { id: KI_PANEL_SECTION_ID, icon: '✨', label: 'KI-Assistent' },
+            { id: TEMPLATES_PANEL_SECTION_ID, icon: '📁', label: 'Vorlagen' },
+          ]}
+        >
+          <div id={KI_PANEL_SECTION_ID} className="card">
             <div className="card-body py-3">
               <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100">
                 ✨ KI-Assistent
@@ -7612,7 +7666,7 @@ export default function HomePage() {
               </div>
             </div>
           </div>
-          <div className="card">
+          <div id={TEMPLATES_PANEL_SECTION_ID} className="card">
             <div className="card-body py-3">
               <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100">
                 📁 Vorlagen
@@ -7637,7 +7691,7 @@ export default function HomePage() {
               </div>
             </div>
           </div>
-        </>,
+        </RightToolsPanel>,
         document.getElementById('ki-tools-panel-slot')!
       )}
 

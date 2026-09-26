@@ -1513,7 +1513,7 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
   const processingCount = dictations.filter(d => d.status === 'processing').length;
 
   return (
-    <div className="flex flex-col h-full space-y-4">
+    <div className="flex flex-1 flex-col h-full min-h-0 space-y-4">
       {/* View Toggle Tabs */}
       <div className="card">
         <div className="card-body py-2">
@@ -1701,8 +1701,10 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
 
       {/* Dictation List */}
       {filteredAndSortedDictations.length === 0 ? (
-        <div className="card">
-          <div className="card-body text-center py-8 text-gray-500">
+        /* Leerer Zustand füllt die verbleibende Höhe – wie die Tabelle unten,
+           damit die Seite nicht mit einer Lücke endet. */
+        <div className="card flex-1 flex flex-col min-h-0">
+          <div className="card-body flex flex-1 items-center justify-center text-gray-500">
             Keine Diktate in der Warteschlange
           </div>
         </div>

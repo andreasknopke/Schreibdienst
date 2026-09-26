@@ -5,6 +5,27 @@ import OfflineRecorder from '@/components/OfflineRecorder';
 import DictationQueue from '@/components/DictationQueue';
 import { fetchWithDbToken } from '@/lib/fetchWithDbToken';
 
+/** Icon wie in der linken Navigation, damit die Kopfzeile zu den übrigen
+    zentralen Ansichten passt. */
+function OfflineIcon() {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width={18}
+      height={18}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+    </svg>
+  );
+}
+
 export default function OfflineDictationPage() {
   const { username, canViewAllDictations } = useAuth();
   
@@ -163,11 +184,14 @@ export default function OfflineDictationPage() {
   // Sekretariat view - only queue, no recording
   if (isSecretariat) {
     return (
-      <div className="flex flex-col h-[calc(100vh-12rem)] space-y-4">
+      <div className="flex min-h-[calc(100vh-170px)] flex-col space-y-4">
         <div className="card shrink-0">
           <div className="card-body py-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
-              <h2 className="font-medium text-lg">📋 Sekretariat - Diktat-Übersicht</h2>
+              <h2 className="flex items-center gap-2">
+                <OfflineIcon />
+                Sekretariat - Diktat-Übersicht
+              </h2>
               
               {/* File Import Section */}
               <div className="flex items-center gap-2 flex-wrap">
@@ -226,12 +250,15 @@ export default function OfflineDictationPage() {
 
   // Regular user view - recording and own queue (same table UI as Sekretariat)
   return (
-    <div className="flex flex-col h-[calc(100vh-12rem)] space-y-4">
+    <div className="flex min-h-[calc(100vh-170px)] flex-col space-y-4">
       {/* Header with tabs */}
       <div className="card shrink-0">
         <div className="card-body py-3">
-          <div className="flex items-center justify-between">
-            <h2 className="font-medium text-lg">📋 Meine Diktate</h2>
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <h2 className="flex items-center gap-2">
+              <OfflineIcon />
+              Meine Diktate
+            </h2>
             <button
               className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
                 activeTab === 'record'
@@ -246,9 +273,10 @@ export default function OfflineDictationPage() {
         </div>
       </div>
 
-      {/* Recorder (collapsible) */}
+      {/* Recorder (collapsible). OfflineRecorder rendert seine eigenen Karten,
+          daher hier bewusst ohne zusätzliche card-Hülle (sonst doppelter Rahmen). */}
       {activeTab === 'record' && (
-        <div className="card shrink-0">
+        <div className="shrink-0">
           <OfflineRecorder
             username={username}
             onSubmit={handleSubmit}

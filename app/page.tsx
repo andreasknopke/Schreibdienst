@@ -33,7 +33,8 @@ import MultiBlockEditor from '@/components/MultiBlockEditor';
 import BracketHighlight from '@/components/BracketHighlight';
 import FolderSelect from '@/components/FolderSelect';
 import MicrophoneSelector from '@/components/MicrophoneSelector';
-import { OPEN_PANEL_NOW_EVENT } from '@/components/SidebarNav';
+import DictionaryManager from '@/components/DictionaryManager';
+import { OPEN_PANEL_NOW_EVENT, CENTRAL_VIEW_CHANGED_EVENT, type CentralView } from '@/components/SidebarNav';
 import { createPortal } from 'react-dom';
 import { HID_MEDIA_CONTROL_EVENT, type HidMediaControlEventDetail } from '@/lib/hidMediaControls';
 import { useVadChunking } from '@/lib/useVadChunking';
@@ -2023,11 +2024,16 @@ export default function HomePage() {
       .catch(() => {});
   }, [username, getAuthHeader, getDbTokenHeader]);
 
-  const [showTemplatesManager, setShowTemplatesManager] = useState(false);
-  const [templateManagerMode, setTemplateManagerMode] = useState<'create' | 'manage'>('create');
-  // Erlaubt der linken Navigation (SidebarNav), "Vorlagen"/"KI-Assistent" von jeder Seite aus zu öffnen:
-  // Beim Navigieren wird der gewünschte Panel-Name in sessionStorage abgelegt (Mount-Check unten),
-  // ist man bereits auf "/", wird stattdessen sofort ein Event gefeuert.
+  // Mittlere Ansicht: Diktat (Standard), Vorlagen bearbeiten oder Wörterbuch.
+  // Die linke Navigation schaltet diese Ansicht um, statt einen Overlay-Dialog
+  // über das Diktat zu legen.
+  const [centralView, setCentralView] = useState<CentralView>('diktat');
+  // Beim Öffnen des Wörterbuchs wird der aktuell markierte Text als Suchbegriff übernommen.
+  const [dictionaryInitialWord, setDictionaryInitialWord] = useState('');
+  // Erlaubt der linken Navigation (SidebarNav), "Vorlagen bearbeiten"/"Wörterbuch"
+  // von jeder Seite aus zu öffnen: Beim Navigieren wird die gewünschte Ansicht in
+  // sessionStorage abgelegt (Mount-Check unten), ist man bereits auf "/", wird
+  // stattdessen sofort ein Event gefeuert.
   useEffect(() => {
     const openPendingPanel = () => {
       let panel: string | null = null;
@@ -2037,13 +2043,23 @@ export default function HomePage() {
       } catch {
         // sessionStorage nicht verfügbar
       }
-      if (panel === 'templates') setShowTemplatesManager(true);
-      else if (panel === 'ki-assistent') setShowCustomActionsManager(true);
+      if (panel === 'diktat' || panel === 'templates' || panel === 'dictionary') {
+        if (panel === 'dictionary') {
+          const selection = window.getSelection();
+          setDictionaryInitialWord(selection?.toString().trim() || '');
+        }
+        setCentralView(panel);
+      }
     };
     openPendingPanel();
     window.addEventListener(OPEN_PANEL_NOW_EVENT, openPendingPanel);
     return () => window.removeEventListener(OPEN_PANEL_NOW_EVENT, openPendingPanel);
   }, []);
+
+  // Die Sidebar hebt den zur aktiven Ansicht gehörenden Eintrag hervor.
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent(CENTRAL_VIEW_CHANGED_EVENT, { detail: { view: centralView } }));
+  }, [centralView]);
   const [pendingEditTemplateId, setPendingEditTemplateId] = useState<number | null>(null);
   const [pendingEditComplexId, setPendingEditComplexId] = useState<number | null>(null);
   // Refs für den VAD-/Online-Diktatpfad: Die VAD-Callbacks werden beim Start der
@@ -6448,9 +6464,6 @@ export default function HomePage() {
 
   const helpPanelWidth = 'min(42rem, calc(100vw - 4.5rem))';
 
-  // Keine Breitenbegrenzung – wie die Diktat-Felder, die jetzt immer volle Breite haben.
-  const templateEditorWidthClass = '';
-
   // Mindesthöhe der Diktat-Felder: Das aktive Feld soll so weit nach unten
   // reichen, dass die Exportieren-Leiste direkt über dem Footer endet.
   // Die Offsets sind die Summe aller übrigen Elemente (Header, Toolbar,
@@ -6502,7 +6515,54 @@ export default function HomePage() {
 
   return (
     <div className="space-y-3 min-h-[calc(100vh-170px)]" onContextMenu={handleContextMenu}>
-      {/* Kompakte Steuerleiste */}
+      {/* Zentrale Ansicht: Vorlagen bearbeiten — ersetzt Dashboard und Diktat,
+          statt als Overlay darüber zu liegen. */}
+      {centralView === 'templates' && (
+        <div className="card flex min-h-[calc(100vh-170px)] flex-col">
+          <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
+            <h2 className="flex items-center gap-2">
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="16" y1="13" x2="8" y2="13" />
+                <line x1="16" y1="17" x2="8" y2="17" />
+                <polyline points="10 9 9 9 8 9" />
+              </svg>
+              Meine Textbausteine verwalten
+            </h2>
+          </div>
+          <div id="templates-manager-body" className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
+            <TemplatesManager
+              mode="manage"
+              apiFetch={apiFetchWithAuth}
+              editTemplateId={pendingEditTemplateId}
+              onEditTemplateConsumed={() => setPendingEditTemplateId(null)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Zentrale Ansicht: Wörterbuch */}
+      {centralView === 'dictionary' && (
+        <div className="card flex min-h-[calc(100vh-170px)] flex-col">
+          <div className="flex items-center justify-between border-b border-[rgb(var(--border))] px-4 py-3">
+            <h2 className="flex items-center gap-2">
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+              </svg>
+              Mein Wörterbuch
+            </h2>
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
+            <DictionaryManager initialWrong={dictionaryInitialWord} />
+          </div>
+        </div>
+      )}
+
+      {centralView === 'diktat' && (
+        <>
+          {/* --- Diktat-Arbeitsbereich (wird von Vorlagen/Wörterbuch ersetzt) --- */}
+          {/* Kompakte Steuerleiste */}
       <div className="card relative">
         <span className="absolute top-1 right-2 text-[10px] text-gray-300 dark:text-gray-600 select-none">Schreibdienst Dashboard</span>
         <div className="card-body py-3 space-y-2">
@@ -7392,6 +7452,9 @@ export default function HomePage() {
           </div>
         </div>
       )}
+          {/* --- Ende Diktat-Arbeitsbereich --- */}
+        </>
+      )}
 
       {/* Seitliches Panel: Hilfe */}
       <div className="pointer-events-none fixed right-0 top-[18vh] z-40 hidden md:flex items-start">
@@ -7512,8 +7575,9 @@ export default function HomePage() {
       )}
 
       {/* Persistente Werkzeugleiste rechts (KI-Assistent + Vorlagen) — wird per Portal
-          in den von ClientLayout reservierten Slot neben dem Diktat-Inhalt gerendert. */}
-      {mounted && document.getElementById('ki-tools-panel-slot') && createPortal(
+          in den von ClientLayout reservierten Slot neben dem Diktat-Inhalt gerendert.
+          Nur im Diktat sichtbar; in den Vorlagen-/Wörterbuch-Ansichten wäre sie doppelt. */}
+      {mounted && centralView === 'diktat' && document.getElementById('ki-tools-panel-slot') && createPortal(
         <>
           <div className="card">
             <div className="card-body py-3">
@@ -7566,7 +7630,7 @@ export default function HomePage() {
                 ))}
                 <button
                   className="mt-1 rounded-lg border border-dashed border-gray-300 px-2 py-1.5 text-left text-xs text-gray-500 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-400 dark:hover:bg-gray-800"
-                  onClick={() => { setTemplateManagerMode('manage'); setShowTemplatesManager(true); }}
+                  onClick={() => setCentralView('templates')}
                 >
                   ⚙️ Alle Vorlagen verwalten
                 </button>
@@ -7575,45 +7639,6 @@ export default function HomePage() {
           </div>
         </>,
         document.getElementById('ki-tools-panel-slot')!
-      )}
-
-      {/* Templates-Manager Modal — Breite folgt liveEditorWidth */}
-      {showTemplatesManager && mounted && createPortal(
-        <div id="templates-manager-overlay" className="fixed inset-0 bg-black/50 flex items-start sm:items-center justify-center z-50 p-4 overflow-y-auto">
-          <div id="templates-manager-modal" className={`bg-white dark:bg-gray-900 rounded-xl shadow-xl w-full my-8 flex flex-col h-[80vh] max-h-[calc(100vh-4rem)] min-h-[300px] resize-y overflow-auto ${templateEditorWidthClass}`}>
-            <div className="flex items-center justify-between p-4 border-b dark:border-gray-700 flex-shrink-0">
-              <h2 className="font-semibold flex items-center gap-2">
-                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                  <polyline points="14 2 14 8 20 8"/>
-                  <line x1="16" y1="13" x2="8" y2="13"/>
-                  <line x1="16" y1="17" x2="8" y2="17"/>
-                  <polyline points="10 9 9 9 8 9"/>
-                </svg>
-                {templateManagerMode === 'manage' ? 'Meine Textbausteine verwalten' : 'Neuen Textbaustein anlegen'}
-              </h2>
-              <button
-                onClick={() => setShowTemplatesManager(false)}
-                className="text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
-                title="Schließen"
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M18 6L6 18"/>
-                  <path d="M6 6l12 12"/>
-                </svg>
-              </button>
-            </div>
-            <div id="templates-manager-body" className="p-4 overflow-y-auto flex flex-col flex-1 min-h-0">
-              <TemplatesManager
-                mode={templateManagerMode}
-                apiFetch={apiFetchWithAuth}
-                editTemplateId={pendingEditTemplateId}
-                onEditTemplateConsumed={() => setPendingEditTemplateId(null)}
-              />
-            </div>
-          </div>
-        </div>,
-        document.body
       )}
 
       {/* Popup für Doppelklick auf ein Wort */}

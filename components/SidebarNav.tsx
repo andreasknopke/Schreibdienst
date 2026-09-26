@@ -1,12 +1,17 @@
 "use client";
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
 
 const OPEN_PANEL_STORAGE_KEY = 'schreibdienst:open-panel';
 export const OPEN_PANEL_NOW_EVENT = 'schreibdienst:open-panel-now';
-export const OPEN_DICTIONARY_EVENT = 'schreibdienst:open-dictionary';
 export const OPEN_SETTINGS_MENU_EVENT = 'schreibdienst:open-settings-menu';
+/** Wird vom Dashboard gefeuert, wenn die mittlere Ansicht gewechselt hat. */
+export const CENTRAL_VIEW_CHANGED_EVENT = 'schreibdienst:central-view-changed';
+
+/** Welche Ansicht die Mitte des Dashboards zeigt. */
+export type CentralView = 'diktat' | 'templates' | 'dictionary';
 
 function iconProps() {
   return {
@@ -51,14 +56,6 @@ function FileIcon() {
   );
 }
 
-function SparkleIcon() {
-  return (
-    <svg {...iconProps()}>
-      <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8" />
-    </svg>
-  );
-}
-
 function BookIcon() {
   return (
     <svg {...iconProps()}>
@@ -96,10 +93,10 @@ function GearIcon() {
   );
 }
 
-/** Setzt den gewünschten Panel-Flag und öffnet ihn sofort (falls schon auf "/") oder nach der Navigation. */
-function openHomePanel(router: ReturnType<typeof useRouter>, pathname: string, panel: 'templates' | 'ki-assistent') {
+/** Merkt die gewünschte mittlere Ansicht und öffnet sie sofort (falls schon auf "/") oder nach der Navigation. */
+function openHomePanel(router: ReturnType<typeof useRouter>, pathname: string, view: CentralView) {
   try {
-    window.sessionStorage.setItem(OPEN_PANEL_STORAGE_KEY, panel);
+    window.sessionStorage.setItem(OPEN_PANEL_STORAGE_KEY, view);
   } catch {
     // sessionStorage nicht verfügbar
   }
@@ -117,7 +114,31 @@ interface SidebarNavProps {
 export default function SidebarNav({ pathname }: SidebarNavProps) {
   const { username, isAdmin, canViewAllDictations } = useAuth();
   const router = useRouter();
-  const isRoot = (username || '').toLowerCase() === 'root';
+  // Aktive mittlere Ansicht — wird vom Dashboard per Event gemeldet, damit
+  // der zur Ansicht passende Eintrag hervorgehoben wird.
+  const [centralView, setCentralView] = useState<CentralView>('diktat');
+
+  useEffect(() => {
+    const handleViewChanged = (event: Event) => {
+      const view = (event as CustomEvent<{ view?: CentralView }>).detail?.view;
+      setCentralView(view ?? 'diktat');
+    };
+    window.addEventListener(CENTRAL_VIEW_CHANGED_EVENT, handleViewChanged);
+    return () => window.removeEventListener(CENTRAL_VIEW_CHANGED_EVENT, handleViewChanged);
+  }, []);
+
+  // "Diktat" ist bereits die Route "/", daher reicht ein Klick, um aus einer
+  // offenen Vorlagen-/Wörterbuch-Ansicht zurück zum Diktat zu wechseln.
+  const showDictation = () => {
+    try {
+      window.sessionStorage.setItem(OPEN_PANEL_STORAGE_KEY, 'diktat');
+    } catch {
+      // sessionStorage nicht verfügbar
+    }
+    if (pathname === '/') {
+      window.dispatchEvent(new Event(OPEN_PANEL_NOW_EVENT));
+    }
+  };
 
   const linkItemClass = (active: boolean) =>
     `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
@@ -129,7 +150,7 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
   return (
     <aside className="hidden h-full w-[220px] shrink-0 flex-col border-r bg-white dark:bg-zinc-900 md:flex">
       <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 py-4">
-        <Link href="/" className={linkItemClass(pathname === '/')}>
+        <Link href="/" onClick={showDictation} className={linkItemClass(pathname === '/' && centralView === 'diktat')}>
           <MicIcon />
           Diktat
         </Link>
@@ -140,23 +161,15 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
         <button
           type="button"
           onClick={() => openHomePanel(router, pathname, 'templates')}
-          className={linkItemClass(false)}
+          className={linkItemClass(pathname === '/' && centralView === 'templates')}
         >
           <FileIcon />
-          Vorlagen
+          Vorlagen bearbeiten
         </button>
         <button
           type="button"
-          onClick={() => openHomePanel(router, pathname, 'ki-assistent')}
-          className={linkItemClass(false)}
-        >
-          <SparkleIcon />
-          KI-Assistent
-        </button>
-        <button
-          type="button"
-          onClick={() => window.dispatchEvent(new Event(OPEN_DICTIONARY_EVENT))}
-          className={linkItemClass(false)}
+          onClick={() => openHomePanel(router, pathname, 'dictionary')}
+          className={linkItemClass(pathname === '/' && centralView === 'dictionary')}
         >
           <BookIcon />
           Wörterbuch
@@ -167,7 +180,7 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
             Statistik
           </Link>
         )}
-        {isRoot && (
+        {isAdmin && (
           <Link href="/training" className={linkItemClass(pathname === '/training')}>
             <GraduationIcon />
             Training

@@ -12,7 +12,7 @@ import GroupAdminView from './GroupAdminView';
 import BugReportForm from './BugReportForm';
 import FormattingRulesViewer from './FormattingRulesViewer';
 import ChangePasswordDialog from './ChangePasswordDialog';
-import { OPEN_DICTIONARY_EVENT, OPEN_SETTINGS_MENU_EVENT } from './SidebarNav';
+import { OPEN_SETTINGS_MENU_EVENT } from './SidebarNav';
 import {
   connectDictationMicrophone,
   getHidMediaControlStatus,
@@ -150,17 +150,14 @@ export default function UserMenu() {
     setDictionaryInitialWord('');
   }, []);
 
-  // Erlaubt der linken Navigation (SidebarNav), Wörterbuch/Einstellungen von außen zu öffnen
+  // Erlaubt der linken Navigation (SidebarNav), das Einstellungen-Menü von außen zu öffnen
   useEffect(() => {
-    const openDictionary = () => handleOpenDictionary();
     const openSettingsMenu = () => setShowSettingsMenu(true);
-    window.addEventListener(OPEN_DICTIONARY_EVENT, openDictionary);
     window.addEventListener(OPEN_SETTINGS_MENU_EVENT, openSettingsMenu);
     return () => {
-      window.removeEventListener(OPEN_DICTIONARY_EVENT, openDictionary);
       window.removeEventListener(OPEN_SETTINGS_MENU_EVENT, openSettingsMenu);
     };
-  }, [handleOpenDictionary]);
+  }, []);
 
   const openSettingsDictionary = useCallback((tab?: 'groups' | 'dictionary' | 'templates') => {
     setShowSettingsMenu(false);

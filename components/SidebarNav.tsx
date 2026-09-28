@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
@@ -36,8 +36,6 @@ const MAX_WIDTH = 420;
 const DRAG_THRESHOLD = 4;
 const WIDTH_STORAGE_KEY = 'schreibdienst:sidebar-width';
 const COLLAPSED_STORAGE_KEY = 'schreibdienst:sidebar-collapsed';
-/** Obergrenze für den Verlauf der zuletzt genutzten Ansichten. */
-const MAX_VIEW_HISTORY = 30;
 
 function clampWidth(value: number): number {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(value)));
@@ -183,24 +181,6 @@ function LibraryIcon() {
   );
 }
 
-function ArrowLeftIcon() {
-  return (
-    <svg {...iconProps()} width={16} height={16}>
-      <line x1="19" y1="12" x2="5" y2="12" />
-      <polyline points="12 19 5 12 12 5" />
-    </svg>
-  );
-}
-
-function ArrowRightIcon() {
-  return (
-    <svg {...iconProps()} width={16} height={16}>
-      <line x1="5" y1="12" x2="19" y2="12" />
-      <polyline points="12 5 19 12 12 19" />
-    </svg>
-  );
-}
-
 /** Merkt die gewünschte mittlere Ansicht und öffnet sie sofort (falls schon auf "/") oder nach der Navigation. */
 function openHomePanel(router: ReturnType<typeof useRouter>, pathname: string, view: CentralView) {
   try {
@@ -227,64 +207,14 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
   // der zur Ansicht passende Eintrag hervorgehoben wird.
   const [centralView, setCentralView] = useState<CentralView>('diktat');
 
-  // Verlauf der zuletzt genutzten Ansichten (Tabs), damit der Nutzer wie im
-  // Browser vor- und zurückspringen kann. Der Verlauf lebt bewusst hier in der
-  // Seitenleiste, weil sie – anders als die Startseite – beim Routenwechsel
-  // nicht neu aufgebaut wird.
-  const viewHistoryRef = useRef<CentralView[]>(['diktat']);
-  const viewHistoryIndexRef = useRef(0);
-  const centralViewRef = useRef<CentralView>('diktat');
-  // Ansicht, die durch „Zurück"/„Vor" angesteuert wurde – sie darf den Verlauf
-  // nicht erneut erweitern.
-  const pendingHistoryViewRef = useRef<CentralView | null>(null);
-  const [canGoBack, setCanGoBack] = useState(false);
-  const [canGoForward, setCanGoForward] = useState(false);
-
-  const updateHistoryFlags = useCallback(() => {
-    setCanGoBack(viewHistoryIndexRef.current > 0);
-    setCanGoForward(viewHistoryIndexRef.current < viewHistoryRef.current.length - 1);
-  }, []);
-
   useEffect(() => {
     const handleViewChanged = (event: Event) => {
-      const view = (event as CustomEvent<{ view?: CentralView }>).detail?.view ?? 'diktat';
-      centralViewRef.current = view;
-      setCentralView(view);
-
-      if (pendingHistoryViewRef.current === view) {
-        // Kam von „Zurück"/„Vor" – Verlauf bleibt unverändert.
-        pendingHistoryViewRef.current = null;
-      } else {
-        pendingHistoryViewRef.current = null;
-        // Alles nach der aktuellen Position verwerfen, dann anhängen.
-        const history = viewHistoryRef.current.slice(0, viewHistoryIndexRef.current + 1);
-        if (history[history.length - 1] !== view) {
-          history.push(view);
-          if (history.length > MAX_VIEW_HISTORY) {
-            history.splice(0, history.length - MAX_VIEW_HISTORY);
-          }
-          viewHistoryRef.current = history;
-        }
-        viewHistoryIndexRef.current = viewHistoryRef.current.length - 1;
-      }
-
-      updateHistoryFlags();
+      const view = (event as CustomEvent<{ view?: CentralView }>).detail?.view;
+      setCentralView(view ?? 'diktat');
     };
     window.addEventListener(CENTRAL_VIEW_CHANGED_EVENT, handleViewChanged);
     return () => window.removeEventListener(CENTRAL_VIEW_CHANGED_EVENT, handleViewChanged);
-  }, [updateHistoryFlags]);
-
-  const jumpInHistory = (delta: number) => {
-    const nextIndex = viewHistoryIndexRef.current + delta;
-    if (nextIndex < 0 || nextIndex >= viewHistoryRef.current.length) return;
-    viewHistoryIndexRef.current = nextIndex;
-    updateHistoryFlags();
-
-    const view = viewHistoryRef.current[nextIndex];
-    if (view === centralViewRef.current) return;
-    pendingHistoryViewRef.current = view;
-    openHomePanel(router, pathname, view);
-  };
+  }, []);
 
   // "Diktat" ist bereits die Route "/", daher reicht ein Klick, um aus einer
   // offenen Vorlagen-/Wörterbuch-Ansicht zurück zum Diktat zu wechseln.
@@ -446,13 +376,6 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
         : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200'
     }`;
 
-  const historyButtonClass = (enabled: boolean) =>
-    `flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 text-gray-600 transition-colors dark:border-gray-700 dark:text-gray-400 ${
-      enabled
-        ? 'hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-800 dark:hover:text-gray-200'
-        : 'cursor-not-allowed opacity-40'
-    }`;
-
   return (
     <aside
       style={{ width: collapsed ? COLLAPSED_WIDTH : width }}
@@ -489,30 +412,6 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
             {width} px
           </span>
         )}
-      </div>
-
-      {/* Vor/Zurück durch die zuletzt genutzten Tabs. */}
-      <div className={`flex items-center gap-1 border-b border-gray-200 py-2 dark:border-gray-700 ${collapsed ? 'flex-col px-2' : 'px-3'}`}>
-        <button
-          type="button"
-          onClick={() => jumpInHistory(-1)}
-          disabled={!canGoBack}
-          className={historyButtonClass(canGoBack)}
-          title="Zurück"
-          aria-label="Zurück"
-        >
-          <ArrowLeftIcon />
-        </button>
-        <button
-          type="button"
-          onClick={() => jumpInHistory(1)}
-          disabled={!canGoForward}
-          className={historyButtonClass(canGoForward)}
-          title="Vor"
-          aria-label="Vor"
-        >
-          <ArrowRightIcon />
-        </button>
       </div>
 
       <nav className={`flex flex-1 flex-col gap-1 overflow-y-auto py-4 ${collapsed ? 'px-2' : 'px-3'}`}>

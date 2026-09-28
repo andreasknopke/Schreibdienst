@@ -400,9 +400,12 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
     }`;
 
   return (
+    // Bewusst KEIN `hidden md:flex`: Die Navigation darf nie ganz verschwinden –
+    // bei schmalem Sichtfeld klappt sie auf die 56-px-Icon-Spalte ein (siehe
+    // `useIsNarrowViewport` oben). Eine Ersatz-Navigation existiert nicht.
     <aside
       style={{ width: collapsed ? COLLAPSED_WIDTH : width }}
-      className={`relative hidden h-full shrink-0 flex-col border-r bg-white dark:bg-zinc-900 md:flex ${
+      className={`relative flex h-full shrink-0 flex-col border-r bg-white dark:bg-zinc-900 ${
         dragging ? '' : 'transition-[width] duration-200'
       }`}
     >

@@ -138,7 +138,7 @@ Die Hülle liegt in `components/ClientLayout.tsx`:
 │ Header (full width, z-40)          UserMenu · VoiceAgent · 🌓 │
 ├──────────┬───────────────────────────────────────────────────┤
 │ Sidebar  │  Inhaltsbereich                                    │
-│ (md:flex)│  links: zentrale Ansicht (`centralView`)           │
+│ (immer)  │  links: zentrale Ansicht (`centralView`)           │
 │          │  rechts: #ki-tools-panel-slot (nur auf "/")        │
 ├──────────┴───────────────────────────────────────────────────┤
 │ Footer (Impressum / Datenschutz)                              │
@@ -156,8 +156,11 @@ Die Hülle liegt in `components/ClientLayout.tsx`:
   `RightToolsPanel`. **Regel:** Neue Seitenleisten MÜSSEN diesem Muster folgen
   (einklappen statt ausblenden) und dürfen die gespeicherte Nutzer-Präferenz
   nicht überschreiben — beim Wechsel auf breit wird sie wiederhergestellt.
-  Ausnahme bleiben bewusst ausgeblendete Elemente: die linke Seitenleiste
-  unterhalb `md` (< 768 px) und die zentrale Werkzeugleiste auf anderen Routen.
+- **Seitenleisten dürfen NIE per `hidden` verschwinden** – auch nicht mobil.
+  Es gibt keine Ersatz-Navigation (kein Hamburger-Drawer); wird die linke Leiste
+  ausgeblendet, ist die App auf schmalen Fenstern unbedienbar. Stattdessen immer
+  auf die Icon-Spalte einklappen. Ausnahme bleiben nur Routen, die die zentrale
+  Werkzeugleiste ohnehin nicht anbieten (siehe `pageWidthClass`/`pathname`).
 - `pageWidthClass` ist `w-full` auf `/`, `/offline`, `/stats`, `/training` und
   sonst `max-w-2xl`. Neue Vollbild-Seiten MÜSSEN dort ergänzt werden.
 - Höhen unterhalb des Headers rechnen mit zwei Variablen:

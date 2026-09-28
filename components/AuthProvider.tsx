@@ -18,6 +18,7 @@ interface AuthContextType {
   autoCorrect: boolean;
   defaultMode: 'befund' | 'arztbrief';
   setAutoCorrect: (value: boolean) => Promise<boolean>;
+  setDefaultMode: (value: 'befund' | 'arztbrief') => Promise<boolean>;
   login: (username: string, password: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
   changePassword: (currentPassword: string, newPassword: string) => Promise<{ success: boolean; error?: string }>;
@@ -51,7 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isAdmin, setIsAdmin] = useState(false);
   const [canViewAllDictations, setCanViewAllDictations] = useState(false);
   const [autoCorrect, setAutoCorrectState] = useState(true);
-  const [defaultMode, setDefaultMode] = useState<'befund' | 'arztbrief'>('befund');
+  const [defaultMode, setDefaultModeState] = useState<'befund' | 'arztbrief'>('befund');
   const [password, setPassword] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [dbTokenReady, setDbTokenReady] = useState(false);
@@ -83,7 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setIsAdmin(data.isAdmin || false);
           setCanViewAllDictations(data.canViewAllDictations || data.isAdmin || false);
           setAutoCorrectState(data.autoCorrect !== false);
-          setDefaultMode(data.defaultMode || 'befund');
+          setDefaultModeState(data.defaultMode || 'befund');
           setPassword(data.password || null);
           setIsLoggedIn(true);
         }
@@ -128,7 +129,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setIsAdmin(data.isAdmin || false);
         setCanViewAllDictations(data.canViewAllDictations || data.isAdmin || false);
         setAutoCorrectState(effectiveAutoCorrect);
-        setDefaultMode(data.defaultMode || 'befund');
+        setDefaultModeState(data.defaultMode || 'befund');
         setPassword(pass);
         setIsLoggedIn(true);
         localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ 
@@ -153,7 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setIsAdmin(false);
     setCanViewAllDictations(false);
     setAutoCorrectState(true);
-    setDefaultMode('befund');
+    setDefaultModeState('befund');
     setPassword(null);
     setIsLoggedIn(false);
     localStorage.removeItem(AUTH_STORAGE_KEY);
@@ -224,6 +225,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return true;
   };
 
+  // Darstellung (Arztbrief/Befund) ändern und für den nächsten Login speichern
+  const setDefaultMode = async (value: 'befund' | 'arztbrief'): Promise<boolean> => {
+    const previous = defaultMode;
+    setDefaultModeState(value);
+
+    const writeLocal = (mode: 'befund' | 'arztbrief') => {
+      const stored = localStorage.getItem(AUTH_STORAGE_KEY);
+      if (!stored) return;
+      try {
+        const authData = JSON.parse(stored);
+        authData.defaultMode = mode;
+        localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authData));
+      } catch { /* ignore */ }
+    };
+    writeLocal(value);
+
+    // Root hat keinen Datenbank-Eintrag – dort bleibt es bei der lokalen Speicherung.
+    if (username && username.toLowerCase() !== 'root') {
+      try {
+        const response = await fetch('/api/users/settings', {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': getAuthHeader(),
+            ...getDbTokenHeader()
+          },
+          body: JSON.stringify({ defaultMode: value })
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+          setDefaultModeState(previous);
+          writeLocal(previous);
+          return false;
+        }
+      } catch {
+        setDefaultModeState(previous);
+        writeLocal(previous);
+        return false;
+      }
+    }
+
+    return true;
+  };
+
   const getAuthHeader = (): string => {
     if (username && password) {
       return 'Basic ' + btoa(String.fromCharCode(...new TextEncoder().encode(`${username}:${password}`)));
@@ -284,6 +329,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       autoCorrect,
       defaultMode,
       setAutoCorrect,
+      setDefaultMode,
       login, 
       logout,
       changePassword,

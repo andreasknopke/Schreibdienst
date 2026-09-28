@@ -46,6 +46,7 @@ import GroupDictionaryManager from '@/components/GroupDictionaryManager';
 import GroupTemplateManager from '@/components/GroupTemplateManager';
 import { ADMIN_CONSOLE_ENTRY_EVENT, type AdminConsoleEntrySource, type AdminConsoleEntryDetail } from '@/components/AdminConsole';
 import { OPEN_PANEL_NOW_EVENT, CENTRAL_VIEW_CHANGED_EVENT, OPEN_PASSWORD_DIALOG_EVENT, OPEN_BUG_REPORT_EVENT, type CentralView } from '@/components/SidebarNav';
+import UserPreferencesCard, { GROUPS_CHANGED_EVENT } from '@/components/UserPreferencesCard';
 import { createPortal } from 'react-dom';
 import { HID_MEDIA_CONTROL_EVENT, type HidMediaControlEventDetail } from '@/lib/hidMediaControls';
 import { useVadChunking } from '@/lib/useVadChunking';
@@ -1992,22 +1993,25 @@ export default function HomePage() {
   }, [reloadSettings]);
 
   // Benutzer-Gruppe für WordActionPopup (Abteilungswörterbuch-Checkbox)
-  useEffect(() => {
+  const reloadUserGroups = useCallback(async () => {
     if (!username) return;
-    fetch('/api/templates/my-groups', {
-      headers: {
-        'Authorization': getAuthHeader(),
-        ...getDbTokenHeader(),
-      },
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.success && data.groups?.length > 0) {
-          setUserGroupId(data.groups[0].id);
-        }
-      })
-      .catch(() => {});
+    try {
+      const res = await fetch('/api/templates/my-groups', {
+        headers: {
+          'Authorization': getAuthHeader(),
+          ...getDbTokenHeader(),
+        },
+      });
+      const data = await res.json();
+      setUserGroupId(data.success && data.groups?.length > 0 ? data.groups[0].id : undefined);
+    } catch {
+      // Gruppe ist optional
+    }
   }, [username, getAuthHeader, getDbTokenHeader]);
+
+  useEffect(() => {
+    void reloadUserGroups();
+  }, [reloadUserGroups]);
 
   // Mittlere Ansicht: Diktat (Standard), Vorlagen bearbeiten oder Wörterbuch.
   // Die linke Navigation schaltet diese Ansicht um, statt einen Overlay-Dialog
@@ -3028,6 +3032,16 @@ export default function HomePage() {
 
   // Reset template selection when active field changes and template doesn't match
   }, [fetchTemplates]);
+
+  // Gruppenwechsel in den Einstellungen sofort übernehmen (Wörterbuch/Vorlagen).
+  useEffect(() => {
+    const handleGroupsChanged = () => {
+      void reloadUserGroups();
+      void fetchTemplates();
+    };
+    window.addEventListener(GROUPS_CHANGED_EVENT, handleGroupsChanged);
+    return () => window.removeEventListener(GROUPS_CHANGED_EVENT, handleGroupsChanged);
+  }, [reloadUserGroups, fetchTemplates]);
 
   useEffect(() => {
     if (selectedTemplate && selectedTemplate.field !== currentTemplateField) {
@@ -6581,15 +6595,14 @@ export default function HomePage() {
                     <dd className="font-medium text-gray-900 dark:text-gray-100">{isAdmin ? 'Admin' : 'Benutzer'}</dd>
                   </div>
                   <div className="flex justify-between gap-3 sm:block">
-                    <dt className="text-gray-500 dark:text-gray-400">Standardmodus</dt>
-                    <dd className="font-medium text-gray-900 dark:text-gray-100">{defaultMode === 'befund' ? 'Befund' : 'Arztbrief'}</dd>
-                  </div>
-                  <div className="flex justify-between gap-3 sm:block">
                     <dt className="text-gray-500 dark:text-gray-400">Alle Diktate</dt>
                     <dd className="font-medium text-gray-900 dark:text-gray-100">{canViewAllDictations ? 'sichtbar' : 'nur eigene'}</dd>
                   </div>
                 </dl>
               </div>
+
+              {/* Persönliche Einstellungen: Darstellung und Gruppenzugehörigkeit */}
+              <UserPreferencesCard />
 
               {/* Autokorrektur – wirkt sofort */}
               <div className="flex items-center justify-between gap-3 rounded-xl border border-[rgb(var(--border))] p-4">
@@ -6823,6 +6836,18 @@ export default function HomePage() {
               </svg>
               Meine Textbausteine verwalten
             </h2>
+            <button
+              type="button"
+              onClick={() => setCentralView('diktat')}
+              className="text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+              title="Schließen"
+              aria-label="Vorlagen schließen"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M18 6L6 18" />
+                <path d="M6 6l12 12" />
+              </svg>
+            </button>
           </div>
           <div id="templates-manager-body" className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
             <TemplatesManager
@@ -6845,6 +6870,18 @@ export default function HomePage() {
               </svg>
               Mein Wörterbuch
             </h2>
+            <button
+              type="button"
+              onClick={() => setCentralView('diktat')}
+              className="text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+              title="Schließen"
+              aria-label="Wörterbuch schließen"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M18 6L6 18" />
+                <path d="M6 6l12 12" />
+              </svg>
+            </button>
           </div>
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
             <DictionaryManager initialWrong={dictionaryInitialWord} />

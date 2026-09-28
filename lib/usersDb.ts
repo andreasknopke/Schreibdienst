@@ -370,7 +370,7 @@ export async function getUserSettingsWithRequest(
 export async function updateUserSettingsWithRequest(
   request: NextRequest,
   username: string,
-  settings: { autoCorrect?: boolean; dictionarySet?: 'alltag' | 'medical'; disabledFormattings?: string[]; disabledAbbreviations?: string[]; customFormattings?: Record<string, CustomFormattingOverride> }
+  settings: { autoCorrect?: boolean; defaultMode?: 'befund' | 'arztbrief'; dictionarySet?: 'alltag' | 'medical'; disabledFormattings?: string[]; disabledAbbreviations?: string[]; customFormattings?: Record<string, CustomFormattingOverride> }
 ): Promise<{ success: boolean; error?: string }> {
   // Save customFormattings to config table (works for ALL users, no migration needed)
   if (settings.customFormattings !== undefined) {
@@ -400,6 +400,11 @@ export async function updateUserSettingsWithRequest(
     if (settings.autoCorrect !== undefined) {
       updates.push('auto_correct = ?');
       params.push(settings.autoCorrect);
+    }
+
+    if (settings.defaultMode !== undefined) {
+      updates.push('default_mode = ?');
+      params.push(settings.defaultMode);
     }
 
     if (settings.dictionarySet !== undefined) {
@@ -440,7 +445,7 @@ export async function updateUserSettingsWithRequest(
       // nicht existieren: entferne sie aus dem UPDATE und versuche es erneut.
       if (updateError?.code === 'ER_BAD_FIELD_ERROR') {
         const safeUpdates = updates.filter(u =>
-          !u.startsWith('disabled_formattings') && !u.startsWith('disabled_abbreviations')
+          !u.startsWith('disabled_formattings') && !u.startsWith('disabled_abbreviations') && !u.startsWith('default_mode')
         );
         const safeParams = params.filter((_, i) =>
           i < updates.length && safeUpdates.includes(updates[i])

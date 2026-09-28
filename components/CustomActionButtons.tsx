@@ -19,6 +19,14 @@ interface CustomActionButtonsProps {
   disabled?: boolean;
   onManageClick: () => void;
   layout?: 'vertical' | 'horizontal';
+  /**
+   * Wo die Knöpfe stehen — und damit, welche Aktionen hier erscheinen:
+   * - `panel`: rechte Werkzeugleiste. Nur Aktionen für „Aktives Feld“ und
+   *   „Alle Felder“; Aktionen für ein bestimmtes Feld gehören in das Feld.
+   * - `field`: Kopf eines Diktatfeldes. Nur die Aktionen, die genau für dieses
+   *   Feld definiert wurden — sie wirken ausschließlich auf diesen Text.
+   */
+  scope?: 'panel' | 'field';
 }
 
 export default function CustomActionButtons({
@@ -28,7 +36,8 @@ export default function CustomActionButtons({
   onResult,
   disabled,
   onManageClick,
-  layout = 'vertical'
+  layout = 'vertical',
+  scope = 'panel'
 }: CustomActionButtonsProps) {
   const { getAuthHeader, getDbTokenHeader, username } = useAuth();
   const [actions, setActions] = useState<CustomAction[]>([]);
@@ -71,6 +80,11 @@ export default function CustomActionButtons({
     return () => window.removeEventListener('custom-actions-changed', handleChange);
   }, [fetchActions]);
 
+  const isFieldScope = scope === 'field';
+  // Im Arztbrief-Modus heißt das Hauptfeld intern 'transcript', die Aktionen
+  // sind aber unter 'befund' definiert.
+  const mappedCurrentField = currentField === 'transcript' ? 'befund' : currentField;
+
   const executeAction = async (action: CustomAction) => {
     setExecuting(action.id);
     setError(null);
@@ -78,8 +92,12 @@ export default function CustomActionButtons({
     try {
       let text = '';
       let fieldName = currentField;
-      
-      if (action.targetField === 'all' && getAllTexts) {
+
+      if (isFieldScope) {
+        // Feld-Knopf: wirkt immer genau auf das Feld, in dem er steht.
+        text = getText();
+        fieldName = mappedCurrentField;
+      } else if (action.targetField === 'all' && getAllTexts) {
         const texts = getAllTexts();
         text = `Methodik:\n${texts.methodik}\n\nBefund:\n${texts.befund}\n\nBeurteilung:\n${texts.beurteilung}`;
         fieldName = 'all' as any;
@@ -139,15 +157,20 @@ export default function CustomActionButtons({
     }
   };
 
-  // Filter actions relevant to current field
+  // Nur die Aktionen anzeigen, die an diesen Ort gehören (siehe `scope`).
   const relevantActions = actions.filter(action => {
+    if (isFieldScope) return action.targetField === mappedCurrentField;
     if (action.targetField === 'current' || action.targetField === 'all') return true;
-    // Map 'transcript' to 'befund' for arztbrief mode
-    const mappedField = currentField === 'transcript' ? 'befund' : currentField;
-    return action.targetField === mappedField;
+    // Arztbrief-Modus: Es gibt nur EIN Textfeld und damit keine Feldkarten –
+    // dort würde eine Feld-Aktion sonst nirgends mehr auftauchen.
+    return currentField === 'transcript' && action.targetField === mappedCurrentField;
   });
 
   if (!username) return null;
+
+  // Im Feldkopf nichts rendern, solange nichts zu zeigen ist – sonst
+  // entstünden leere Lücken und ein unnötiger Platzhalter-Spinner.
+  if (isFieldScope && (loading || relevantActions.length === 0)) return null;
 
   const isHorizontal = layout === 'horizontal';
 
@@ -181,26 +204,29 @@ export default function CustomActionButtons({
         ))}
         
         {/* Loading state */}
-        {loading && (
+        {loading && !isFieldScope && (
           <div className={`flex items-center justify-center ${isHorizontal ? '' : 'py-2'}`}>
             <Spinner size={14} />
           </div>
         )}
         
-        {/* Manage button */}
-        <button
-          onClick={onManageClick}
-          className="flex items-center gap-1.5 px-2 py-1.5 text-xs rounded-lg
-            border border-dashed border-gray-300 dark:border-gray-600
-            text-gray-500 dark:text-gray-400
-            hover:bg-gray-50 dark:hover:bg-gray-800
-            hover:border-gray-400 dark:hover:border-gray-500
-            transition-colors"
-          title="Aktionen verwalten"
-        >
-          <span>⚙️</span>
-          <span>Aktionen</span>
-        </button>
+        {/* Manage button – nur in der Werkzeugleiste, im Feldkopf wäre er
+            unnötiger Ballast (Verwalten läuft über den KI-Assistenten). */}
+        {!isFieldScope && (
+          <button
+            onClick={onManageClick}
+            className="flex items-center gap-1.5 px-2 py-1.5 text-xs rounded-lg
+              border border-dashed border-gray-300 dark:border-gray-600
+              text-gray-500 dark:text-gray-400
+              hover:bg-gray-50 dark:hover:bg-gray-800
+              hover:border-gray-400 dark:hover:border-gray-500
+              transition-colors"
+            title="Aktionen verwalten"
+          >
+            <span>⚙️</span>
+            <span>Aktionen</span>
+          </button>
+        )}
         
         {/* Error display */}
         {error && (

@@ -6587,14 +6587,19 @@ export default function HomePage() {
   const customActionText = mode === 'befund'
     ? (activeField === 'methodik' ? methodik : activeField === 'beurteilung' ? beurteilung : transcript)
     : getDocumentFullText();
-  const handleCustomActionResult = (result: string) => {
-    if (mode === 'befund' && activeField === 'methodik') {
+  // Feld-Knöpfe wirken genau auf ihr Feld (Methodik / Befund / Beurteilung) und
+  // schreiben das Ergebnis auch dorthin – unabhängig vom gerade aktiven Feld.
+  const applyCustomActionResult = useCallback((field: BefundField, result: string) => {
+    if (field === 'methodik') {
       setMethodik(result);
-    } else if (mode === 'befund' && activeField === 'beurteilung') {
+    } else if (field === 'beurteilung') {
       setBeurteilung(result);
     } else {
       setTranscript(result);
     }
+  }, [setMethodik, setBeurteilung, setTranscript]);
+  const handleCustomActionResult = (result: string) => {
+    applyCustomActionResult(mode === 'befund' ? activeField : 'befund', result);
   };
 
   return (
@@ -7345,15 +7350,28 @@ export default function HomePage() {
           {/* Methodik-Feld mit Action-Buttons */}
           <div className="card">
               <div className="card-body py-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium flex items-center gap-2">
-                    Methodik
-                    {activeField === 'methodik' && recording && (
-                      <span className="px-1.5 py-0.5 bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300 rounded text-xs">
-                        ●
-                      </span>
-                    )}
-                  </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <label className="text-xs font-medium flex items-center gap-2">
+                      Methodik
+                      {activeField === 'methodik' && recording && (
+                        <span className="px-1.5 py-0.5 bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300 rounded text-xs">
+                          ●
+                        </span>
+                      )}
+                    </label>
+                    {/* Feld-Aktionen: nur Aktionen, die für dieses Feld definiert
+                        wurden. Sie wirken ausschließlich auf diesen Text. */}
+                    <CustomActionButtons
+                      scope="field"
+                      currentField="methodik"
+                      layout="horizontal"
+                      getText={() => methodik}
+                      onResult={(result) => applyCustomActionResult('methodik', result)}
+                      onManageClick={() => setShowCustomActionsManager(true)}
+                      disabled={isProcessing}
+                    />
+                  </div>
                   <div className="flex items-center gap-2">
                     {showDiffView && preCorrectionState && (
                       <DiffStats originalText={preCorrectionState.methodik} correctedText={methodik} />
@@ -7416,15 +7434,28 @@ export default function HomePage() {
           {/* Befund-Feld (Hauptfeld) mit Action-Buttons */}
           <div className="card">
               <div className="card-body py-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium flex items-center gap-2">
-                    Befund
-                    {activeField === 'befund' && recording && (
-                      <span className="px-1.5 py-0.5 bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300 rounded text-xs">
-                        ●
-                      </span>
-                    )}
-                  </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <label className="text-xs font-medium flex items-center gap-2">
+                      Befund
+                      {activeField === 'befund' && recording && (
+                        <span className="px-1.5 py-0.5 bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300 rounded text-xs">
+                          ●
+                        </span>
+                      )}
+                    </label>
+                    {/* Feld-Aktionen: nur Aktionen, die für dieses Feld definiert
+                        wurden. Sie wirken ausschließlich auf diesen Text. */}
+                    <CustomActionButtons
+                      scope="field"
+                      currentField="befund"
+                      layout="horizontal"
+                      getText={() => transcript}
+                      onResult={(result) => applyCustomActionResult('befund', result)}
+                      onManageClick={() => setShowCustomActionsManager(true)}
+                      disabled={isProcessing}
+                    />
+                  </div>
                   <div className="flex items-center gap-2">
                     {showDiffView && preCorrectionState && (
                       <DiffStats originalText={preCorrectionState.befund} correctedText={transcript} />
@@ -7498,8 +7529,8 @@ export default function HomePage() {
           {/* Beurteilung-Feld mit Action-Buttons */}
           <div className="card">
               <div className="card-body py-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
                     <label className="text-xs font-medium flex items-center gap-2">
                       Zusammenfassung
                       {activeField === 'beurteilung' && recording && (
@@ -7511,6 +7542,17 @@ export default function HomePage() {
                     {changeScore !== null && !isProcessing && (
                       <ChangeIndicator score={changeScore} size="sm" />
                     )}
+                    {/* Feld-Aktionen: nur Aktionen, die für dieses Feld definiert
+                        wurden. Sie wirken ausschließlich auf diesen Text. */}
+                    <CustomActionButtons
+                      scope="field"
+                      currentField="beurteilung"
+                      layout="horizontal"
+                      getText={() => beurteilung}
+                      onResult={(result) => applyCustomActionResult('beurteilung', result)}
+                      onManageClick={() => setShowCustomActionsManager(true)}
+                      disabled={isProcessing}
+                    />
                   </div>
                   <div className="flex items-center gap-2">
                     {showDiffView && preCorrectionState && (

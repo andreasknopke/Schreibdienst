@@ -45,6 +45,12 @@ export async function getCustomActions(username: string): Promise<CustomAction[]
   }
 }
 
+/** Cache-Schlüssel für den DB-Pool (unterscheidet Mandanten per Token). */
+function poolKeyForRequest(request: NextRequest): string {
+  const dbToken = request.headers.get('x-db-token');
+  return dbToken ? dbToken.substring(0, 20) : 'default';
+}
+
 // Ensure custom_actions table exists (cached to avoid repeated queries)
 async function ensureTableExists(pool: any, poolKey: string): Promise<void> {
   // Skip if already checked for this pool
@@ -75,6 +81,43 @@ async function ensureTableExists(pool: any, poolKey: string): Promise<void> {
     tableExistsCache.add(cacheKey);
     console.log('[CustomActions] Table check:', error);
   }
+
+  await ensureTargetFieldColumn(pool, poolKey);
+}
+
+/**
+ * Stellt sicher, dass die Spalte `target_field` existiert.
+ *
+ * `CREATE TABLE IF NOT EXISTS` ergänzt bei bestehenden Tabellen KEINE neuen
+ * Spalten. Installationen, deren `custom_actions`-Tabelle vor der Einführung
+ * von `target_field` angelegt wurde, würden dadurch bei jedem SELECT scheitern
+ * – und hätten gar keine Aktions-Buttons mehr.
+ */
+async function ensureTargetFieldColumn(pool: any, poolKey: string): Promise<void> {
+  const cacheKey = `custom_actions:target_field:${poolKey}`;
+  if (tableExistsCache.has(cacheKey)) {
+    return;
+  }
+
+  try {
+    const columnResult: any = await pool.query(
+      `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'custom_actions'
+          AND COLUMN_NAME = 'target_field'`
+    );
+    const columns: any[] = columnResult?.[0] ?? [];
+    if (columns.length === 0) {
+      await pool.execute(
+        "ALTER TABLE custom_actions ADD COLUMN target_field ENUM('current', 'methodik', 'befund', 'beurteilung', 'all') NOT NULL DEFAULT 'current'"
+      );
+      console.log('[CustomActions] Spalte target_field nachgerüstet');
+    }
+  } catch (error) {
+    console.error('[CustomActions] target_field-Migration fehlgeschlagen:', error);
+  }
+
+  tableExistsCache.add(cacheKey);
 }
 
 // Get custom actions with dynamic DB pool
@@ -85,12 +128,8 @@ export async function getCustomActionsWithRequest(request: NextRequest, username
     const pool = await getPoolForRequest(request);
     const poolTime = Date.now() - poolStart;
     
-    // Get pool identifier for caching
-    const dbToken = request.headers.get('x-db-token');
-    const poolKey = dbToken ? dbToken.substring(0, 20) : 'default';
-    
     // Auto-create table if not exists (cached)
-    await ensureTableExists(pool, poolKey);
+    await ensureTableExists(pool, poolKeyForRequest(request));
     
     const queryStart = Date.now();
     const [rows] = await pool.query<any[]>(
@@ -137,6 +176,8 @@ export async function addCustomActionWithRequest(
 
   try {
     const pool = await getPoolForRequest(request);
+    // Tabelle/Spalte sicherstellen – INSERT nennt `target_field` explizit.
+    await ensureTableExists(pool, poolKeyForRequest(request));
     
     // Check if action with same name exists
     const [existing] = await pool.query<any[]>(
@@ -181,6 +222,8 @@ export async function updateCustomActionWithRequest(
 
   try {
     const pool = await getPoolForRequest(request);
+    // Tabelle/Spalte sicherstellen – UPDATE nennt `target_field` explizit.
+    await ensureTableExists(pool, poolKeyForRequest(request));
     
     // Check if action exists and belongs to user
     const [existing] = await pool.query<any[]>(

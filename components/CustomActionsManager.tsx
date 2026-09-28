@@ -14,6 +14,18 @@ interface CustomAction {
 // Emoji-Auswahl für Buttons
 const EMOJI_OPTIONS = ['⚡', '🔍', '📝', '✨', '🎯', '💡', '🔬', '📊', '🏥', '💊', '🩺', '📋', '✅', '⚠️', '🔄', '📌'];
 
+/**
+ * Ablageort des Knopfes. `current`/`all` = rechte Werkzeugleiste (KI-Assistent),
+ * die drei Felder = direkt im Kopf des jeweiligen Diktatfeldes.
+ */
+const TARGET_FIELD_OPTIONS: { value: CustomAction['targetField']; label: string }[] = [
+  { value: 'current', label: 'Werkzeugleiste: aktives Feld' },
+  { value: 'all', label: 'Werkzeugleiste: alle Felder' },
+  { value: 'methodik', label: 'Im Feld: Methodik' },
+  { value: 'befund', label: 'Im Feld: Befund' },
+  { value: 'beurteilung', label: 'Im Feld: Zusammenfassung' },
+];
+
 interface CustomActionsManagerProps {
   onClose: () => void;
 }
@@ -208,16 +220,8 @@ export default function CustomActionsManager({ onClose }: CustomActionsManagerPr
     setEditTargetField('current');
   };
 
-  const getTargetFieldLabel = (field: CustomAction['targetField']) => {
-    switch (field) {
-      case 'current': return 'Aktives Feld';
-      case 'methodik': return 'Methodik';
-      case 'befund': return 'Befund';
-      case 'beurteilung': return 'Beurteilung';
-      case 'all': return 'Alle Felder';
-      default: return field;
-    }
-  };
+  const getTargetFieldLabel = (field: CustomAction['targetField']) =>
+    TARGET_FIELD_OPTIONS.find(option => option.value === field)?.label ?? field;
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
@@ -286,13 +290,12 @@ export default function CustomActionsManager({ onClose }: CustomActionsManagerPr
                             <select
                               value={editTargetField}
                               onChange={e => setEditTargetField(e.target.value as CustomAction['targetField'])}
-                              className="input input-sm w-32"
+                              title="Wo der Knopf erscheint"
+                              className="input input-sm w-56"
                             >
-                              <option value="current">Aktives Feld</option>
-                              <option value="methodik">Methodik</option>
-                              <option value="befund">Befund</option>
-                              <option value="beurteilung">Beurteilung</option>
-                              <option value="all">Alle Felder</option>
+                              {TARGET_FIELD_OPTIONS.map(option => (
+                                <option key={option.value} value={option.value}>{option.label}</option>
+                              ))}
                             </select>
                           </div>
                           <textarea
@@ -387,15 +390,19 @@ export default function CustomActionsManager({ onClose }: CustomActionsManagerPr
                     <select
                       value={newTargetField}
                       onChange={e => setNewTargetField(e.target.value as CustomAction['targetField'])}
-                      className="input input-sm w-32"
+                      title="Wo der Knopf erscheint"
+                      className="input input-sm w-56"
                     >
-                      <option value="current">Aktives Feld</option>
-                      <option value="methodik">Methodik</option>
-                      <option value="befund">Befund</option>
-                      <option value="beurteilung">Beurteilung</option>
-                      <option value="all">Alle Felder</option>
+                      {TARGET_FIELD_OPTIONS.map(option => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
                     </select>
                   </div>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    „Werkzeugleiste“ = die Knöpfe stehen im KI-Assistenten rechts.
+                    „Im Feld“ = der Knopf steht im Kopf des Feldes (Methodik, Befund
+                    oder Zusammenfassung) und wirkt ausschließlich auf dessen Text.
+                  </p>
                   <textarea
                     value={newPrompt}
                     onChange={e => setNewPrompt(e.target.value)}

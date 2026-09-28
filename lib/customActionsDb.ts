@@ -118,6 +118,43 @@ async function ensureTargetFieldColumn(pool: any, poolKey: string): Promise<void
   }
 
   tableExistsCache.add(cacheKey);
+
+  await ensureUtf8mb4(pool, poolKey);
+}
+
+/**
+ * Stellt sicher, dass die Tabelle Emojis speichern kann (utf8mb4).
+ *
+ * Datenbanken, die mit dem alten MySQL-5.7-Standard `latin1` angelegt wurden,
+ * lehnen 4-Byte-Zeichen (alle Emojis) ab – je nach SQL-Modus mit Fehler oder
+ * stillschweigend als „?“. Dann ließe sich für einen Aktions-Button kein
+ * eigenes Symbol wählen.
+ */
+async function ensureUtf8mb4(pool: any, poolKey: string): Promise<void> {
+  const cacheKey = `custom_actions:utf8mb4:${poolKey}`;
+  if (tableExistsCache.has(cacheKey)) {
+    return;
+  }
+
+  try {
+    const result: any = await pool.query(
+      `SELECT CHARACTER_SET_NAME FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'custom_actions'
+          AND COLUMN_NAME = 'icon'`
+    );
+    const charset = result?.[0]?.[0]?.CHARACTER_SET_NAME;
+    if (charset && charset !== 'utf8mb4') {
+      await pool.execute(
+        'ALTER TABLE custom_actions CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+      );
+      console.log(`[CustomActions] Tabelle auf utf8mb4 umgestellt (war ${charset})`);
+    }
+  } catch (error) {
+    console.error('[CustomActions] utf8mb4-Umstellung fehlgeschlagen:', error);
+  }
+
+  tableExistsCache.add(cacheKey);
 }
 
 // Get custom actions with dynamic DB pool

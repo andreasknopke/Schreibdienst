@@ -11,8 +11,59 @@ interface CustomAction {
   targetField: 'current' | 'methodik' | 'befund' | 'beurteilung' | 'all';
 }
 
-// Emoji-Auswahl für Buttons
-const EMOJI_OPTIONS = ['⚡', '🔍', '📝', '✨', '🎯', '💡', '🔬', '📊', '🏥', '💊', '🩺', '📋', '✅', '⚠️', '🔄', '📌'];
+// Symbol-Auswahl für Buttons (medizinisch + allgemein)
+const EMOJI_OPTIONS = [
+  '⚡', '✨', '🎯', '💡', '🔍', '📝', '🔄', '📌',
+  '🩺', '🫀', '🧠', '🦴', '🫁', '👁️', '👂', '🦷',
+  '💊', '💉', '🧪', '🔬', '🧬', '🩹', '🏥', '🚑',
+  '📊', '📈', '📋', '📄', '📁', '🗂️', '🔖', '📎',
+  '✅', '⚠️', '❗', '❓', '🕐', '📅', '👤', '👥',
+];
+
+/** Eingebettete Symbol-Auswahl: Raster + Feld für ein eigenes Zeichen. */
+function EmojiPicker({
+  value,
+  onChange,
+  onClose,
+}: {
+  value: string;
+  onChange: (emoji: string) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="space-y-2 rounded-lg border border-gray-200 p-2 dark:border-gray-600">
+      <div className="flex items-center gap-2">
+        <span className="text-xs text-gray-500 dark:text-gray-400">Eigenes Zeichen:</span>
+        <input
+          type="text"
+          value={value}
+          onChange={e => onChange(e.target.value.slice(0, 4) || '⚡')}
+          className="input input-sm w-16 text-center text-lg"
+          aria-label="Eigenes Symbol eingeben"
+          maxLength={4}
+        />
+        <button type="button" onClick={onClose} className="btn btn-sm btn-ghost ml-auto">
+          Fertig
+        </button>
+      </div>
+      <div className="grid grid-cols-8 gap-1">
+        {EMOJI_OPTIONS.map(emoji => (
+          <button
+            key={emoji}
+            type="button"
+            onClick={() => onChange(emoji)}
+            aria-label={`Symbol ${emoji} wählen`}
+            className={`h-8 w-8 rounded text-lg transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 ${
+              value === emoji ? 'bg-blue-50 ring-2 ring-blue-500 dark:bg-blue-900/40' : ''
+            }`}
+          >
+            {emoji}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /**
  * Ablageort des Knopfes. `current`/`all` = rechte Werkzeugleiste (KI-Assistent),
@@ -258,28 +309,16 @@ export default function CustomActionsManager({ onClose }: CustomActionsManagerPr
                         // Edit form
                         <div className="space-y-3">
                           <div className="flex gap-2">
-                            <div className="relative">
-                              <button
-                                type="button"
-                                onClick={() => setShowEmojiPicker(showEmojiPicker === 'edit' ? null : 'edit')}
-                                className="w-10 h-10 text-xl border dark:border-gray-600 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800"
-                              >
-                                {editIcon}
-                              </button>
-                              {showEmojiPicker === 'edit' && (
-                                <div className="absolute top-full left-0 mt-1 bg-white dark:bg-gray-800 border dark:border-gray-600 rounded-lg p-2 shadow-lg z-10 grid grid-cols-8 gap-1">
-                                  {EMOJI_OPTIONS.map(emoji => (
-                                    <button
-                                      key={emoji}
-                                      onClick={() => { setEditIcon(emoji); setShowEmojiPicker(null); }}
-                                      className="w-8 h-8 text-lg hover:bg-gray-100 dark:hover:bg-gray-700 rounded"
-                                    >
-                                      {emoji}
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setShowEmojiPicker(showEmojiPicker === 'edit' ? null : 'edit')}
+                              title="Symbol wählen"
+                              aria-label="Symbol wählen"
+                              aria-expanded={showEmojiPicker === 'edit'}
+                              className="flex h-10 w-12 shrink-0 items-center justify-center gap-1 rounded-lg border text-xl hover:bg-gray-100 dark:border-gray-600 dark:hover:bg-gray-800"
+                            >
+                              <span>{editIcon}</span>
+                            </button>
                             <input
                               type="text"
                               value={editName}
@@ -298,6 +337,13 @@ export default function CustomActionsManager({ onClose }: CustomActionsManagerPr
                               ))}
                             </select>
                           </div>
+                          {showEmojiPicker === 'edit' && (
+                            <EmojiPicker
+                              value={editIcon}
+                              onChange={setEditIcon}
+                              onClose={() => setShowEmojiPicker(null)}
+                            />
+                          )}
                           <textarea
                             value={editPrompt}
                             onChange={e => setEditPrompt(e.target.value)}
@@ -358,28 +404,16 @@ export default function CustomActionsManager({ onClose }: CustomActionsManagerPr
                 <div className="border-2 border-dashed border-blue-300 dark:border-blue-700 rounded-lg p-4 space-y-3">
                   <h3 className="text-sm font-medium text-blue-600 dark:text-blue-400">Neue Aktion erstellen</h3>
                   <div className="flex gap-2">
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => setShowEmojiPicker(showEmojiPicker === 'new' ? null : 'new')}
-                        className="w-10 h-10 text-xl border dark:border-gray-600 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800"
-                      >
-                        {newIcon}
-                      </button>
-                      {showEmojiPicker === 'new' && (
-                        <div className="absolute top-full left-0 mt-1 bg-white dark:bg-gray-800 border dark:border-gray-600 rounded-lg p-2 shadow-lg z-10 grid grid-cols-8 gap-1">
-                          {EMOJI_OPTIONS.map(emoji => (
-                            <button
-                              key={emoji}
-                              onClick={() => { setNewIcon(emoji); setShowEmojiPicker(null); }}
-                              className="w-8 h-8 text-lg hover:bg-gray-100 dark:hover:bg-gray-700 rounded"
-                            >
-                              {emoji}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowEmojiPicker(showEmojiPicker === 'new' ? null : 'new')}
+                      title="Symbol wählen"
+                      aria-label="Symbol wählen"
+                      aria-expanded={showEmojiPicker === 'new'}
+                      className="flex h-10 w-12 shrink-0 items-center justify-center rounded-lg border text-xl hover:bg-gray-100 dark:border-gray-600 dark:hover:bg-gray-800"
+                    >
+                      {newIcon}
+                    </button>
                     <input
                       type="text"
                       value={newName}
@@ -398,6 +432,13 @@ export default function CustomActionsManager({ onClose }: CustomActionsManagerPr
                       ))}
                     </select>
                   </div>
+                  {showEmojiPicker === 'new' && (
+                    <EmojiPicker
+                      value={newIcon}
+                      onChange={setNewIcon}
+                      onClose={() => setShowEmojiPicker(null)}
+                    />
+                  )}
                   <p className="text-xs text-gray-500 dark:text-gray-400">
                     „Werkzeugleiste“ = die Knöpfe stehen im KI-Assistenten rechts.
                     „Im Feld“ = der Knopf steht im Kopf des Feldes (Methodik, Befund

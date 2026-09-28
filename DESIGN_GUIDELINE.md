@@ -255,6 +255,9 @@ Es gibt **keine Icon-Bibliothek**. Icons sind inline-SVG.
 
 - `.btn` MUSS verwendet werden; nur Icon-only-Knöpfe ohne Text dürfen direkt
   Utility-Klassen nutzen (weil `.btn` `px-4 py-2` erzwingt).
+- Beschriftungen in Knöpfen sind **zentriert** (`justify-center text-center`),
+  auch wenn der Knopf die volle Breite einnimmt. Linksbündiger Fließtext in
+  gestapelten Knopf-Spalten gilt als Fehler.
 - Icons und Text werden mit `gap-1.5`/`gap-2` getrennt.
 - Ladezustände: `disabled` setzen und die Beschriftung ergänzen
   (`{saving ? 'Speichern…' : 'Speichern'}`). `.btn` liefert `disabled:opacity-50`
@@ -452,6 +455,12 @@ Aktion (`components/CustomActionsManager.tsx`, Spalte `custom_actions.target_fie
   gerendert und ohne passende Aktionen gar nichts (kein leerer Platzhalter).
 - Feld-Knöpfe MÜSSEN ihr Ergebnis über `applyCustomActionResult(field, result)`
   in `app/page.tsx` zurückschreiben – nicht über das aktive Feld.
+- Das Symbol eines Aktions-Buttons wird beim Anlegen/Bearbeiten gewählt:
+  Raster (`EMOJI_OPTIONS`) **und** Freitext-Feld für ein eigenes Zeichen. Die
+  Auswahl ist als eingebettetes Raster umgesetzt, NICHT als Popover – Popover
+  werden im scrollenden Dialog (`overflow-y-auto`) abgeschnitten.
+- Damit Emojis speicherbar sind, MUSS `custom_actions` auf `utf8mb4` stehen
+  (`ensureUtf8mb4()` in `lib/customActionsDb.ts` rüstet das nach).
 - Neue Felder mit eigenen Aktionen: `CustomActionButtons` mit
   `scope="field" currentField="…"` in den Feldkopf der Karte setzen und
   `getText`/`onResult` auf dieses Feld verdrahten.

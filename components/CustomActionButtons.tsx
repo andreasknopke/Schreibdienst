@@ -184,7 +184,8 @@ export default function CustomActionButtons({
             onClick={() => executeAction(action)}
             disabled={disabled || executing !== null}
             className={`
-              flex items-center gap-1.5 px-2 py-1.5 text-xs rounded-lg
+              flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs rounded-lg
+              text-center
               border border-gray-200 dark:border-gray-700
               bg-white dark:bg-gray-800
               hover:bg-gray-50 dark:hover:bg-gray-700
@@ -197,9 +198,9 @@ export default function CustomActionButtons({
             {executing === action.id ? (
               <Spinner size={12} />
             ) : (
-              <span>{action.icon}</span>
+              <span aria-hidden="true">{action.icon}</span>
             )}
-            <span className="truncate max-w-[80px]">{action.name}</span>
+            <span className="min-w-0 truncate">{action.name}</span>
           </button>
         ))}
         
@@ -215,7 +216,7 @@ export default function CustomActionButtons({
         {!isFieldScope && (
           <button
             onClick={onManageClick}
-            className="flex items-center gap-1.5 px-2 py-1.5 text-xs rounded-lg
+            className="flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs rounded-lg text-center
               border border-dashed border-gray-300 dark:border-gray-600
               text-gray-500 dark:text-gray-400
               hover:bg-gray-50 dark:hover:bg-gray-800
@@ -223,7 +224,7 @@ export default function CustomActionButtons({
               transition-colors"
             title="Aktionen verwalten"
           >
-            <span>⚙️</span>
+            <span aria-hidden="true">⚙️</span>
             <span>Aktionen</span>
           </button>
         )}

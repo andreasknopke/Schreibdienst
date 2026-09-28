@@ -387,26 +387,55 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
       <div
         role="separator"
         aria-orientation="vertical"
-        aria-label="Seitenleiste: Klicken zum Ein-/Ausklappen, ziehen zum Anpassen der Breite"
+        aria-label={
+          collapsed
+            ? 'Seitenleiste ausklappen (ziehen zum Anpassen der Breite)'
+            : 'Seitenleiste einklappen (ziehen zum Anpassen der Breite)'
+        }
         aria-valuenow={collapsed ? COLLAPSED_WIDTH : width}
         aria-valuemin={MIN_WIDTH}
         aria-valuemax={MAX_WIDTH}
         tabIndex={0}
-        title="Klicken: ein-/ausklappen · Ziehen: Breite anpassen"
+        title={
+          collapsed
+            ? 'Seitenleiste ausklappen · Ziehen: Breite anpassen'
+            : 'Seitenleiste einklappen · Ziehen: Breite anpassen'
+        }
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={endDrag}
         onPointerCancel={cancelDrag}
         onKeyDown={handleHandleKeyDown}
-        className="group absolute right-0 top-0 z-20 flex h-full w-2.5 translate-x-1/2 cursor-col-resize touch-none select-none items-center justify-center focus-visible:ring-2 focus-visible:ring-[rgb(var(--ring))]"
+        className="group absolute right-0 top-0 z-20 flex h-full w-4 translate-x-1/2 cursor-col-resize touch-none select-none items-center justify-center focus-visible:outline-none"
       >
+        {/* Sichtbarer Griff: deutlicher Tab mit Pfeil, der die Richtung zeigt,
+            in die die Leiste fährt (‹ = einklappen, › = ausklappen). */}
         <span
-          className={`h-16 w-1 rounded-full transition-colors ${
+          className={`pointer-events-none flex h-11 w-4 items-center justify-center rounded-md border shadow-sm transition-colors ${
             dragging
-              ? 'bg-blue-500 dark:bg-blue-400'
-              : 'bg-gray-300 group-hover:bg-blue-400 dark:bg-gray-600 dark:group-hover:bg-blue-400'
+              ? 'border-blue-500 bg-blue-50 text-blue-600 dark:border-blue-400 dark:bg-blue-900/40 dark:text-blue-300'
+              : 'border-gray-300 bg-white text-gray-400 group-hover:border-blue-400 group-hover:text-blue-600 group-focus-visible:border-blue-400 group-focus-visible:text-blue-600 dark:border-zinc-600 dark:bg-zinc-800 dark:text-gray-500 dark:group-hover:border-blue-400 dark:group-hover:text-blue-400'
           }`}
-        />
+        >
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            {collapsed ? (
+              <polyline points="9 6 15 12 9 18" />
+            ) : (
+              <polyline points="15 6 9 12 15 18" />
+            )}
+          </svg>
+        </span>
         {dragging && (
           <span className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap rounded bg-gray-900/90 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white">
             {width} px
@@ -414,171 +443,184 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
         )}
       </div>
 
-      <nav className={`flex flex-1 flex-col gap-1 overflow-y-auto py-4 ${collapsed ? 'px-2' : 'px-3'}`}>
-        <Link
-          href="/"
-          onClick={showDictation}
-          className={linkItemClass(pathname === '/' && centralView === 'diktat')}
-          title={collapsed ? 'Diktat' : undefined}
-        >
-          <MicIcon />
-          {!collapsed && <span className="truncate">Diktat</span>}
-        </Link>
-        <Link
-          href="/offline"
-          className={linkItemClass(pathname === '/offline')}
-          title={collapsed ? 'Offline-Diktat' : undefined}
-        >
-          <FolderIcon />
-          {!collapsed && <span className="truncate">Offline-Diktat</span>}
-        </Link>
-        <button
-          type="button"
-          onClick={() => openHomePanel(router, pathname, 'templates')}
-          className={linkItemClass(pathname === '/' && centralView === 'templates')}
-          title={collapsed ? 'Vorlagen bearbeiten' : undefined}
-        >
-          <FileIcon />
-          {!collapsed && <span className="truncate">Vorlagen bearbeiten</span>}
-        </button>
-        <button
-          type="button"
-          onClick={() => openHomePanel(router, pathname, 'dictionary')}
-          className={linkItemClass(pathname === '/' && centralView === 'dictionary')}
-          title={collapsed ? 'Wörterbuch' : undefined}
-        >
-          <BookIcon />
-          {!collapsed && <span className="truncate">Wörterbuch</span>}
-        </button>
-
-        {/* Admin-Bereich: nur sichtbar für Admins bzw. Nutzer mit Einsicht in
-            alle Diktate (Sekretariat sieht nur die Statistik). */}
-        {(isAdmin || canViewAllDictations) && (
-          <>
-            {collapsed ? (
-              <div className="my-2 border-t border-gray-200 dark:border-gray-700" aria-hidden="true" />
-            ) : (
-              <div className="px-3 pb-0.5 pt-3 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
-                Admin
-              </div>
-            )}
-            {canViewAllDictations && (
-              <Link
-                href="/stats"
-                className={linkItemClass(pathname === '/stats')}
-                title={collapsed ? 'Statistik' : undefined}
-              >
-                <ChartIcon />
-                {!collapsed && <span className="truncate">Statistik</span>}
-              </Link>
-            )}
-            {isAdmin && (
-              <Link
-                href="/training"
-                className={linkItemClass(pathname === '/training')}
-                title={collapsed ? 'Training' : undefined}
-              >
-                <GraduationIcon />
-                {!collapsed && <span className="truncate">Training</span>}
-              </Link>
-            )}
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => openHomePanel(router, pathname, 'users')}
-                className={linkItemClass(pathname === '/' && centralView === 'users')}
-                title={collapsed ? 'Benutzer' : undefined}
-              >
-                <UserIcon />
-                {!collapsed && <span className="truncate">Benutzer</span>}
-              </button>
-            )}
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => openHomePanel(router, pathname, 'groups')}
-                className={linkItemClass(pathname === '/' && centralView === 'groups')}
-                title={collapsed ? 'Gruppen' : undefined}
-              >
-                <UsersIcon />
-                {!collapsed && <span className="truncate">Gruppen</span>}
-              </button>
-            )}
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => openHomePanel(router, pathname, 'standardDict')}
-                className={linkItemClass(pathname === '/' && centralView === 'standardDict')}
-                title={collapsed ? 'Standard-Wörterbuch' : undefined}
-              >
-                <LibraryIcon />
-                {!collapsed && <span className="truncate">Standard-Wörterbuch</span>}
-              </button>
-            )}
-            {/* Prompts waren früher ein Tab in den Formatierungsregeln; die
-                Ansicht ist nur für root (wie zuvor der Tab). */}
-            {isRoot && (
-              <button
-                type="button"
-                onClick={() => openHomePanel(router, pathname, 'prompts')}
-                className={linkItemClass(pathname === '/' && centralView === 'prompts')}
-                title={collapsed ? 'Prompts' : undefined}
-              >
-                <PromptIcon />
-                {!collapsed && <span className="truncate">Prompts</span>}
-              </button>
-            )}
-            {/* System-Einstellungen sind bewusst nur für root — wie zuvor das
-                Zahnrad im Kopfbereich. */}            {isRoot && (
-              <button
-                type="button"
-                onClick={() => openHomePanel(router, pathname, 'systemSettings')}
-                className={linkItemClass(pathname === '/' && centralView === 'systemSettings')}
-                title={collapsed ? 'System-Einstellungen' : undefined}
-              >
-                <GearIcon />
-                {!collapsed && <span className="truncate">System-Einstellungen</span>}
-              </button>
-            )}
-          </>
-        )}
-      </nav>
-
-      <div className={`space-y-1 border-t py-3 ${collapsed ? 'px-2' : 'px-3'}`}>
-        <button
-          type="button"
-          onClick={() => openHomePanel(router, pathname, 'help')}
-          className={linkItemClass(pathname === '/' && centralView === 'help')}
-          title={collapsed ? 'Hilfe' : undefined}
-        >
-          <HelpIcon />
-          {!collapsed && <span className="truncate">Hilfe</span>}
-        </button>
-        <button
-          type="button"
-          onClick={() => openHomePanel(router, pathname, 'updates')}
-          className={linkItemClass(pathname === '/' && centralView === 'updates')}
-          title={collapsed ? 'Updates' : undefined}
-        >
-          <DownloadIcon />
-          {!collapsed && <span className="truncate">Updates</span>}
-        </button>
-        {/* Einstellungen und Benutzerkonto waren zuvor zwei Einträge mit
-            identischem Ziel. Jetzt EIN Eintrag: Zahnrad + Name. */}
-        <button
-          type="button"
-          onClick={() => openHomePanel(router, pathname, 'settings')}
-          className={`${linkItemClass(pathname === '/' && centralView === 'settings')} w-full`}
-          title={collapsed ? `Einstellungen${username ? ` – ${username}` : ''}` : undefined}
-        >
-          <GearIcon />
-          {!collapsed && (
-            <span className="min-w-0 flex-1 truncate text-left">
-              {username}
-              {isAdmin && <span className="ml-1 text-blue-600 dark:text-blue-400">(Admin)</span>}
-            </span>
+      {/* EIN Scrollbereich für die gesamte Seitenleiste (Navigation + unterer
+          Block). Zwei getrennte Container würden die Icons verschieben, sobald
+          im oberen Bereich die Scrollleiste erscheint – dann stünden die
+          Symbole nicht mehr sauber untereinander. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <nav className={`flex flex-col gap-1 py-4 ${collapsed ? 'px-2' : 'px-3'}`}>
+          <Link
+            href="/"
+            onClick={showDictation}
+            className={linkItemClass(pathname === '/' && centralView === 'diktat')}
+            title={collapsed ? 'Diktat' : undefined}
+          >
+            <MicIcon />
+            {!collapsed && <span className="truncate">Diktat</span>}
+          </Link>
+          <Link
+            href="/offline"
+            className={linkItemClass(pathname === '/offline')}
+            title={collapsed ? 'Offline-Diktat' : undefined}
+          >
+            <FolderIcon />
+            {!collapsed && <span className="truncate">Offline-Diktat</span>}
+          </Link>
+          <button
+            type="button"
+            onClick={() => openHomePanel(router, pathname, 'templates')}
+            className={linkItemClass(pathname === '/' && centralView === 'templates')}
+            title={collapsed ? 'Vorlagen bearbeiten' : undefined}
+          >
+            <FileIcon />
+            {!collapsed && <span className="truncate">Vorlagen bearbeiten</span>}
+          </button>
+          <button
+            type="button"
+            onClick={() => openHomePanel(router, pathname, 'dictionary')}
+            className={linkItemClass(pathname === '/' && centralView === 'dictionary')}
+            title={collapsed ? 'Wörterbuch' : undefined}
+          >
+            <BookIcon />
+            {!collapsed && <span className="truncate">Wörterbuch</span>}
+          </button>
+  
+          {/* Admin-Bereich: nur sichtbar für Admins bzw. Nutzer mit Einsicht in
+              alle Diktate (Sekretariat sieht nur die Statistik). */}
+          {(isAdmin || canViewAllDictations) && (
+            <>
+              {collapsed ? (
+                <div className="my-2 border-t border-gray-200 dark:border-gray-700" aria-hidden="true" />
+              ) : (
+                <div className="px-3 pb-0.5 pt-3 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+                  Admin
+                </div>
+              )}
+              {canViewAllDictations && (
+                <Link
+                  href="/stats"
+                  className={linkItemClass(pathname === '/stats')}
+                  title={collapsed ? 'Statistik' : undefined}
+                >
+                  <ChartIcon />
+                  {!collapsed && <span className="truncate">Statistik</span>}
+                </Link>
+              )}
+              {isAdmin && (
+                <Link
+                  href="/training"
+                  className={linkItemClass(pathname === '/training')}
+                  title={collapsed ? 'Training' : undefined}
+                >
+                  <GraduationIcon />
+                  {!collapsed && <span className="truncate">Training</span>}
+                </Link>
+              )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => openHomePanel(router, pathname, 'users')}
+                  className={linkItemClass(pathname === '/' && centralView === 'users')}
+                  title={collapsed ? 'Benutzer' : undefined}
+                >
+                  <UserIcon />
+                  {!collapsed && <span className="truncate">Benutzer</span>}
+                </button>
+              )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => openHomePanel(router, pathname, 'groups')}
+                  className={linkItemClass(pathname === '/' && centralView === 'groups')}
+                  title={collapsed ? 'Gruppen' : undefined}
+                >
+                  <UsersIcon />
+                  {!collapsed && <span className="truncate">Gruppen</span>}
+                </button>
+              )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => openHomePanel(router, pathname, 'standardDict')}
+                  className={linkItemClass(pathname === '/' && centralView === 'standardDict')}
+                  title={collapsed ? 'Standard-Wörterbuch' : undefined}
+                >
+                  <LibraryIcon />
+                  {!collapsed && <span className="truncate">Standard-Wörterbuch</span>}
+                </button>
+              )}
+              {/* Prompts waren früher ein Tab in den Formatierungsregeln; die
+                  Ansicht ist nur für root (wie zuvor der Tab). */}
+              {isRoot && (
+                <button
+                  type="button"
+                  onClick={() => openHomePanel(router, pathname, 'prompts')}
+                  className={linkItemClass(pathname === '/' && centralView === 'prompts')}
+                  title={collapsed ? 'Prompts' : undefined}
+                >
+                  <PromptIcon />
+                  {!collapsed && <span className="truncate">Prompts</span>}
+                </button>
+              )}
+              {/* System-Einstellungen sind bewusst nur für root — wie zuvor
+                  das Zahnrad im Kopfbereich. */}
+              {isRoot && (
+                <button
+                  type="button"
+                  onClick={() => openHomePanel(router, pathname, 'systemSettings')}
+                  className={linkItemClass(pathname === '/' && centralView === 'systemSettings')}
+                  title={collapsed ? 'System-Einstellungen' : undefined}
+                >
+                  <GearIcon />
+                  {!collapsed && <span className="truncate">System-Einstellungen</span>}
+                </button>
+              )}
+            </>
           )}
-        </button>
+        </nav>
+
+        {/* Unterer Block: bleibt beim Scrollen unten stehen (sticky) und liegt
+            im selben Scrollbereich wie die Navigation. */}
+        <div
+          className={`sticky bottom-0 mt-auto flex flex-col gap-1 border-t bg-white py-3 dark:bg-zinc-900 ${
+            collapsed ? 'px-2' : 'px-3'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => openHomePanel(router, pathname, 'help')}
+            className={linkItemClass(pathname === '/' && centralView === 'help')}
+            title={collapsed ? 'Hilfe' : undefined}
+          >
+            <HelpIcon />
+            {!collapsed && <span className="truncate">Hilfe</span>}
+          </button>
+          <button
+            type="button"
+            onClick={() => openHomePanel(router, pathname, 'updates')}
+            className={linkItemClass(pathname === '/' && centralView === 'updates')}
+            title={collapsed ? 'Updates' : undefined}
+          >
+            <DownloadIcon />
+            {!collapsed && <span className="truncate">Updates</span>}
+          </button>
+          {/* Einstellungen und Benutzerkonto waren zuvor zwei Einträge mit
+              identischem Ziel. Jetzt EIN Eintrag: Zahnrad + Name. */}
+          <button
+            type="button"
+            onClick={() => openHomePanel(router, pathname, 'settings')}
+            className={`${linkItemClass(pathname === '/' && centralView === 'settings')} w-full`}
+            title={collapsed ? `Einstellungen${username ? ` – ${username}` : ''}` : undefined}
+          >
+            <GearIcon />
+            {!collapsed && (
+              <span className="min-w-0 flex-1 truncate text-left">
+                {username}
+                {isAdmin && <span className="ml-1 text-blue-600 dark:text-blue-400">(Admin)</span>}
+              </span>
+            )}
+          </button>
+        </div>
       </div>
     </aside>
   );

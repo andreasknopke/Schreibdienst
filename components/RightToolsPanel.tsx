@@ -195,26 +195,55 @@ export default function RightToolsPanel({ children, sections }: RightToolsPanelP
       <div
         role="separator"
         aria-orientation="vertical"
-        aria-label="Werkzeugleiste: Klicken zum Ein-/Ausklappen, ziehen zum Anpassen der Breite"
+        aria-label={
+          collapsed
+            ? 'Werkzeugleiste ausklappen (ziehen zum Anpassen der Breite)'
+            : 'Werkzeugleiste einklappen (ziehen zum Anpassen der Breite)'
+        }
         aria-valuenow={collapsed ? COLLAPSED_WIDTH : width}
         aria-valuemin={MIN_WIDTH}
         aria-valuemax={MAX_WIDTH}
         tabIndex={0}
-        title="Klicken: ein-/ausklappen · Ziehen: Breite anpassen"
+        title={
+          collapsed
+            ? 'Werkzeugleiste ausklappen · Ziehen: Breite anpassen'
+            : 'Werkzeugleiste einklappen · Ziehen: Breite anpassen'
+        }
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={endDrag}
         onPointerCancel={cancelDrag}
         onKeyDown={handleHandleKeyDown}
-        className="group absolute left-0 top-0 z-20 flex h-full w-2.5 -translate-x-1/2 cursor-col-resize touch-none select-none items-center justify-center focus-visible:ring-2 focus-visible:ring-[rgb(var(--ring))]"
+        className="group absolute left-0 top-0 z-20 flex h-full w-4 -translate-x-1/2 cursor-col-resize touch-none select-none items-center justify-center focus-visible:outline-none"
       >
+        {/* Sichtbarer Griff: deutlicher Tab mit Pfeil, der die Richtung zeigt,
+            in die die Leiste fährt (› = einklappen, ‹ = ausklappen). */}
         <span
-          className={`h-16 w-1 rounded-full transition-colors ${
+          className={`pointer-events-none flex h-11 w-4 items-center justify-center rounded-md border shadow-sm transition-colors ${
             dragging
-              ? 'bg-blue-500 dark:bg-blue-400'
-              : 'bg-gray-300 group-hover:bg-blue-400 dark:bg-gray-600 dark:group-hover:bg-blue-400'
+              ? 'border-blue-500 bg-blue-50 text-blue-600 dark:border-blue-400 dark:bg-blue-900/40 dark:text-blue-300'
+              : 'border-gray-300 bg-white text-gray-400 group-hover:border-blue-400 group-hover:text-blue-600 group-focus-visible:border-blue-400 group-focus-visible:text-blue-600 dark:border-zinc-600 dark:bg-zinc-800 dark:text-gray-500 dark:group-hover:border-blue-400 dark:group-hover:text-blue-400'
           }`}
-        />
+        >
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            {collapsed ? (
+              <polyline points="15 6 9 12 15 18" />
+            ) : (
+              <polyline points="9 6 15 12 9 18" />
+            )}
+          </svg>
+        </span>
         {dragging && (
           <span className="pointer-events-none absolute right-full top-1/2 mr-2 -translate-y-1/2 whitespace-nowrap rounded bg-gray-900/90 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white">
             {width} px

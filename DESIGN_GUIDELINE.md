@@ -154,6 +154,25 @@ Die Hülle liegt in `components/ClientLayout.tsx`:
   `--admin-console-h` setzt die `AdminConsole` per `ResizeObserver`.
   **Regel:** Neue Vollflächen in der Mitte MÜSSEN diesen Ausdruck verwenden, sonst
   rutschen Inhalte unter die Konsole oder den Footer.
+- Die Seitenleiste (`components/SidebarNav.tsx`) ist **EIN** Scrollbereich
+  (Wrapper mit `overflow-y-auto`), der die Navigation und den unteren Block
+  (Hilfe / Updates / Einstellungen, `sticky bottom-0 mt-auto`) enthält.
+  **Regel:** Diese beiden Blöcke dürfen NICHT in getrennte Scroll-Container
+  aufgeteilt werden — sonst verschiebt die Scrollleiste nur die oberen Einträge
+  und die Icons stehen nicht mehr in einer Spalte. Eingeklappt
+  (`COLLAPSED_WIDTH = 56`) tragen alle Einträge `justify-center px-2 py-2`;
+  zusätzliche breite Inhalte (z. B. 28-px-Avatare) brechen die Spalte.
+- **Einklapp-Griffe (Seitenleiste linker Rand, Werkzeugleiste rechter Rand):**
+  16 px breite, volle Höhe abdeckende Trefferfläche (`w-4`, auf der jeweiligen
+  Rahmenkante zentriert, `z-20`), darin ein immer sichtbarer Tab
+  (`h-11 w-4 rounded-md border shadow-sm bg-white dark:bg-zinc-800`) mit
+  14-px-Pfeil. Der Pfeil zeigt die **Fahrtrichtung der Kante**: links `‹` =
+  einklappen, `›` = ausklappen — rechts spiegelbildlich `›` = einklappen,
+  `‹` = ausklappen. Tab-Farbe `gray-300/400`, bei Hover und Tastatur-Fokus
+  `blue-400/600`, während des Ziehens gefüllt `blue-50`. Klick klappt um,
+  Ziehen ändert die Breite; `title`/`aria-label` benennen den Zustand.
+  **Regel:** Ein-/Ausklappen MUSS immer zusätzlich per Pfeil oder Text
+  erkennbar sein — ein dünner Strich allein ist zu unauffällig.
 
 ### z-index-Skala
 
@@ -181,6 +200,8 @@ Es gibt **keine Icon-Bibliothek**. Icons sind inline-SVG.
   `fill="none"`, `aria-hidden="true"`.
 - Schließen-Kreuz: 20 × 20.
 - Symbol in dichten Leisten: 16 × 16.
+- Richtungspfeile an Zieh-Griffen (z. B. Seitenleiste): 14 × 14,
+  `strokeWidth="2.5"`.
 - Die Werkzeugleiste nutzt Emojis (✨, 📁) als Abschnittssymbole.
 
 **Regeln**

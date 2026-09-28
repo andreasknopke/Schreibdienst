@@ -76,6 +76,8 @@ const SETTINGS_CHANGED_EVENT = 'schreibdienst:settings-changed';
 // Leiste springt damit zum gewünschten Abschnitt.
 const KI_PANEL_SECTION_ID = 'tools-panel-section-ki';
 const TEMPLATES_PANEL_SECTION_ID = 'tools-panel-section-templates';
+// Linkes Panel „Verfügbare Bausteine" (Multi-Baustein-Modus) vorerst ausblenden.
+const SHOW_BAUSTEIN_PALETTE = false;
 const UNRECOGNIZED_UTTERANCE_PLACEHOLDER = '[nicht verstanden]';
 type GlobalHotkeyAction = 'toggle-recording' | 'stop-recording' | 'transfer-text' | 'cancel-recording';
 type LiveEditorWidth = 'small' | 'a4' | 'full';
@@ -2011,6 +2013,16 @@ export default function HomePage() {
   // Die linke Navigation schaltet diese Ansicht um, statt einen Overlay-Dialog
   // über das Diktat zu legen.
   const [centralView, setCentralView] = useState<CentralView>('diktat');
+  // In diesen Ansichten ist die rechte Werkzeugleiste sichtbar, aber ohne Funktion.
+  const toolsPanelDimmed = centralView === 'templates' || centralView === 'dictionary';
+  // Ausgrauen/Deaktivieren am Slot selbst: Er ist `sticky` und bildet damit einen
+  // eigenen Stacking-Kontext, Klassen auf den Kindern darin hätten keine Wirkung.
+  useEffect(() => {
+    const slot = document.getElementById('ki-tools-panel-slot');
+    if (!slot) return;
+    slot.classList.toggle('pointer-events-none', toolsPanelDimmed);
+    slot.classList.toggle('opacity-60', toolsPanelDimmed);
+  }, [toolsPanelDimmed, centralView]);
   // Beim Öffnen des Wörterbuchs wird der aktuell markierte Text als Suchbegriff übernommen.
   const [dictionaryInitialWord, setDictionaryInitialWord] = useState('');
   // Aktiver Tab der Gruppenverwaltung (Admin-Ansicht).
@@ -7715,7 +7727,7 @@ export default function HomePage() {
       </div>
 
       {/* Seitliches Panel: Mit mehreren Bausteinen arbeiten */}
-      {showMultiBausteinMode && (
+      {SHOW_BAUSTEIN_PALETTE && showMultiBausteinMode && (
         <div className="fixed left-0 top-[18vh] z-40 hidden md:flex items-start">
           <div className="flex items-start">
             <BausteinPalette
@@ -7798,8 +7810,9 @@ export default function HomePage() {
 
       {/* Persistente Werkzeugleiste rechts (KI-Assistent + Vorlagen) — wird per Portal
           in den von ClientLayout reservierten Slot neben dem Diktat-Inhalt gerendert.
-          Nur im Diktat sichtbar; in den Vorlagen-/Wörterbuch-Ansichten wäre sie doppelt. */}
-      {mounted && centralView === 'diktat' && document.getElementById('ki-tools-panel-slot') && createPortal(
+          In den Vorlagen-/Wörterbuch-Ansichten bleibt sie sichtbar, aber ausgegraut
+          und ohne Funktion, damit der Arbeitsbereich nicht komplett verschwindet. */}
+      {mounted && (centralView === 'diktat' || toolsPanelDimmed) && document.getElementById('ki-tools-panel-slot') && createPortal(
         <RightToolsPanel
           sections={[
             { id: KI_PANEL_SECTION_ID, icon: '✨', label: 'KI-Assistent' },

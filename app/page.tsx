@@ -7757,7 +7757,9 @@ export default function HomePage() {
             aria-pressed={liveInjectEnabled}
             disabled={injectorCheckInProgress || autoIntegrateTemplateAudio}
           >
-            <span className="truncate">{liveInjectEnabled ? '🎯 Ziel App →' : '🎯 Direkt-Diktat'}</span>
+            {/* Beschriftung bleibt konstant – der aktive Zustand wird nur über
+                die Farbe (btn-success) und aria-pressed gezeigt. */}
+            <span className="truncate">🎯 Direkt-Diktat</span>
           </button>
           <button
             className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"

@@ -104,10 +104,13 @@ function LayoutContent({ children }: { children: ReactNode }) {
             {pathname === '/' ? (
               <div className="flex items-start gap-4 px-3 py-4">
                 <div className={`${pageWidthClass} mx-auto min-w-0 flex-1`}>{children}</div>
-                {/* Breite/Höhe steuert RightToolsPanel selbst (einklappbar). */}
+                {/* Breite/Höhe steuert RightToolsPanel selbst (einklappbar).
+                    Bewusst NICHT `hidden xl:block`: bei schmalem Sichtfeld
+                    klappt die Leiste auf ihre Icon-Spalte ein, statt ganz zu
+                    verschwinden. */}
                 <aside
                   id="ki-tools-panel-slot"
-                  className="sticky top-4 hidden shrink-0 xl:block"
+                  className="sticky top-4 shrink-0"
                 />
               </div>
             ) : (

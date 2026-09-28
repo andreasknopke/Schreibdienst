@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useIsNarrowViewport } from '@/lib/useNarrowViewport';
 
 // --- Rechte Werkzeugleiste: Breite und Einklappen -------------------------
 /** Breite im eingeklappten Zustand (nur eine Icon-Leiste). */
@@ -78,6 +79,26 @@ export default function RightToolsPanel({ children, sections }: RightToolsPanelP
       // localStorage nicht verfügbar
     }
   }, []);
+
+  // Schmalem Sichtfeld: die Leiste auf die Icon-Spalte einklappen, statt sie
+  // (wie früher) komplett auszublenden. Beim Wechsel auf breit wird die
+  // gespeicherte Nutzer-Präferenz wiederhergestellt.
+  const isNarrowViewport = useIsNarrowViewport();
+  useEffect(() => {
+    if (isNarrowViewport) {
+      collapsedRef.current = true;
+      setCollapsed(true);
+      return;
+    }
+    let restored = false;
+    try {
+      restored = window.localStorage.getItem(COLLAPSED_STORAGE_KEY) === '1';
+    } catch {
+      // localStorage nicht verfügbar
+    }
+    collapsedRef.current = restored;
+    setCollapsed(restored);
+  }, [isNarrowViewport]);
 
   const applyWidth = (next: number, persistNow = false) => {
     const clamped = clampWidth(next);

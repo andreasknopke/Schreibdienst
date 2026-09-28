@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
+import { useIsNarrowViewport } from '@/lib/useNarrowViewport';
 
 const OPEN_PANEL_STORAGE_KEY = 'schreibdienst:open-panel';
 export const OPEN_PANEL_NOW_EVENT = 'schreibdienst:open-panel-now';
@@ -269,6 +270,28 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
       // localStorage nicht verfügbar
     }
   }, []);
+
+  // Schmalem Sichtfeld: die Leiste zuerst einklappen (Icon-Spalte) statt
+  // Inhalte zu verstecken. Beim Wechsel auf schmal wird eingeklappt, ohne die
+  // gespeicherte Nutzer-Präferenz zu überschreiben; beim Wechsel auf breit
+  // wird genau diese Präferenz wiederhergestellt. Der Nutzer darf währenddessen
+  // weiterhin manuell ausklappen.
+  const isNarrowViewport = useIsNarrowViewport();
+  useEffect(() => {
+    if (isNarrowViewport) {
+      collapsedRef.current = true;
+      setCollapsed(true);
+      return;
+    }
+    let restored = false;
+    try {
+      restored = window.localStorage.getItem(COLLAPSED_STORAGE_KEY) === '1';
+    } catch {
+      // localStorage nicht verfügbar
+    }
+    collapsedRef.current = restored;
+    setCollapsed(restored);
+  }, [isNarrowViewport]);
 
   const applyWidth = (next: number, persistNow = false) => {
     const clamped = clampWidth(next);

@@ -139,14 +139,25 @@ Die Hülle liegt in `components/ClientLayout.tsx`:
 ├──────────┬───────────────────────────────────────────────────┤
 │ Sidebar  │  Inhaltsbereich                                    │
 │ (md:flex)│  links: zentrale Ansicht (`centralView`)           │
-│          │  rechts: #ki-tools-panel-slot (nur auf "/", xl)    │
+│          │  rechts: #ki-tools-panel-slot (nur auf "/")        │
 ├──────────┴───────────────────────────────────────────────────┤
 │ Footer (Impressum / Datenschutz)                              │
 └──────────────────────────────────────────────────────────────┘
 ```
 
 - Der Werkzeugleisten-Slot existiert **nur** auf der Route `/`
-  (`<aside id="ki-tools-panel-slot" className="sticky top-4 hidden w-72 shrink-0 flex-col gap-4 xl:flex" />`).
+  (`<aside id="ki-tools-panel-slot" className="sticky top-4 shrink-0" />`).
+  Er ist in **jeder** Breite vorhanden – `RightToolsPanel` steuert seine Breite
+  selbst.
+- **Schmales Sichtfeld (< 1280 px, Tailwind `xl`):** Beide Seitenleisten klappen
+  automatisch auf ihre 56-px-Icon-Spalte ein, statt Inhalte zu verstecken
+  (früher: Werkzeugleiste `hidden xl:block`, also komplett weg). Umgesetzt per
+  `useIsNarrowViewport()` aus `lib/useNarrowViewport.ts` in `SidebarNav` und
+  `RightToolsPanel`. **Regel:** Neue Seitenleisten MÜSSEN diesem Muster folgen
+  (einklappen statt ausblenden) und dürfen die gespeicherte Nutzer-Präferenz
+  nicht überschreiben — beim Wechsel auf breit wird sie wiederhergestellt.
+  Ausnahme bleiben bewusst ausgeblendete Elemente: die linke Seitenleiste
+  unterhalb `md` (< 768 px) und die zentrale Werkzeugleiste auf anderen Routen.
 - `pageWidthClass` ist `w-full` auf `/`, `/offline`, `/stats`, `/training` und
   sonst `max-w-2xl`. Neue Vollbild-Seiten MÜSSEN dort ergänzt werden.
 - Höhen unterhalb des Headers rechnen mit zwei Variablen:
@@ -246,6 +257,12 @@ Es gibt **keine Icon-Bibliothek**. Icons sind inline-SVG.
   (`{saving ? 'Speichern…' : 'Speichern'}`). `.btn` liefert `disabled:opacity-50`
   und `cursor-not-allowed` bereits mit.
 - Toggle-artige Knöpfe MÜSSEN `aria-pressed` setzen.
+- **Toggle-artige Knöpfe behalten ihre Beschriftung** – ein- und ausgeschaltet
+  ändert sich nur die Farbe (`.btn-success` ↔ `.btn-outline`). Die Beschriftung
+  darf NICHT zwischen zwei Formulierungen wechseln (Beispiel: „🎯 Direkt-Diktat“
+  bleibt „🎯 Direkt-Diktat“, nie „Ziel App →“). Ausnahme: echte Zustandswechsel,
+  bei denen der Knopf eine andere Aktion auslöst (z. B. „Aufnahme starten“ →
+  „Aufnahme stoppen“).
 - Mindesthöhe für Maus/Stift: `h-8`, für Touch `h-9`.
 
 ---

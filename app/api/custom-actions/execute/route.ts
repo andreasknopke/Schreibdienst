@@ -8,9 +8,16 @@ export const runtime = 'nodejs';
 // LLM Provider configuration
 type LLMProvider = 'openai' | 'lmstudio' | 'mistral';
 
+/**
+ * Modell für die Aktions-Buttons und „Frag die lokale KI…“.
+ *
+ * Die Auswahl ist im System-Einstellungen-Panel unter „Aktionen (KI)“
+ * konfigurierbar (`customActionLlmProvider`). Ist dort nichts gesetzt, gilt die
+ * allgemeine KI-Korrektur-Konfiguration – wie zuvor.
+ */
 async function getLLMConfig(req: NextRequest): Promise<{ provider: LLMProvider; baseUrl: string; apiKey: string; model: string }> {
   const runtimeConfig = await getRuntimeConfigWithRequest(req);
-  const provider = runtimeConfig.llmProvider;
+  const provider = (runtimeConfig.customActionLlmProvider || runtimeConfig.llmProvider) as LLMProvider;
   
   if (provider === 'lmstudio') {
     return {
@@ -26,7 +33,7 @@ async function getLLMConfig(req: NextRequest): Promise<{ provider: LLMProvider; 
       provider: 'mistral',
       baseUrl: 'https://api.mistral.ai',
       apiKey: process.env.MISTRAL_API_KEY || '',
-      model: runtimeConfig.mistralModel || process.env.MISTRAL_MODEL || 'mistral-large-latest'
+      model: runtimeConfig.customActionMistralModel || runtimeConfig.mistralModel || process.env.MISTRAL_MODEL || 'mistral-large-latest'
     };
   }
   
@@ -34,7 +41,7 @@ async function getLLMConfig(req: NextRequest): Promise<{ provider: LLMProvider; 
     provider: 'openai',
     baseUrl: process.env.OPENAI_BASE_URL || 'https://api.openai.com',
     apiKey: process.env.OPENAI_API_KEY || '',
-    model: runtimeConfig.openaiModel || process.env.OPENAI_MODEL || 'gpt-4o-mini'
+    model: runtimeConfig.customActionOpenaiModel || runtimeConfig.openaiModel || process.env.OPENAI_MODEL || 'gpt-4o-mini'
   };
 }
 
@@ -86,7 +93,16 @@ async function callLLM(
   if (!res.ok) {
     const errorText = await res.text();
     console.error(`[CustomAction LLM] API error:`, res.status, errorText);
-    throw new Error(`LLM API error (${res.status}): ${errorText}`);
+    // 429 freundlich melden – die rohe JSON-Antwort des Anbieters hilft im
+    // Programm niemandem weiter. Der Modellname wird mitgegeben, damit klar
+    // ist, welches Modell (Einstellungen → Aktionen (KI)) betroffen ist.
+    if (res.status === 429) {
+      throw new Error(
+        `Das Kontingent für ${config.provider} (${config.model}) ist erschöpft (Rate Limit). ` +
+        'Bitte später erneut versuchen oder in den System-Einstellungen unter „Aktionen (KI)“ ein anderes Modell wählen.'
+      );
+    }
+    throw new Error(`LLM API error (${res.status}) bei ${config.provider}/${config.model}: ${errorText}`);
   }
   
   const data = await res.json();

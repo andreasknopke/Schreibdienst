@@ -250,6 +250,19 @@ export async function POST(request: NextRequest) {
       newConfig.autoGenerateMistralModel = body.autoGenerateMistralModel;
     }
 
+    // Custom-Action LLM settings (Aktions-Buttons und „Frag die lokale KI…“)
+    if (body.customActionLlmProvider && ['openai', 'lmstudio', 'mistral'].includes(body.customActionLlmProvider)) {
+      newConfig.customActionLlmProvider = body.customActionLlmProvider;
+    }
+
+    if (typeof body.customActionOpenaiModel === 'string') {
+      newConfig.customActionOpenaiModel = body.customActionOpenaiModel;
+    }
+
+    if (typeof body.customActionMistralModel === 'string') {
+      newConfig.customActionMistralModel = body.customActionMistralModel;
+    }
+
     if (body.voxtralLocalOnlineMode && ['websocket', 'chunk'].includes(body.voxtralLocalOnlineMode)) {
       newConfig.voxtralLocalOnlineMode = body.voxtralLocalOnlineMode;
     }

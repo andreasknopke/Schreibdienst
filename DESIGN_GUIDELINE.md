@@ -477,7 +477,12 @@ Aktion anzulegen.
   „Aktion für später speichern?“ mit `Ja`/`Nein`. `Ja` öffnet den
   Verwalten-Dialog mit vorbefülltem Prompt (`initialPrompt`), sodass nur noch
   ein Titel vergeben werden muss.
-- Nur im `scope="panel"`. Im Feldkopf gibt es keine freie Eingabe.- Neue Felder mit eigenen Aktionen: `CustomActionButtons` mit
+- Nur im `scope="panel"`. Im Feldkopf gibt es keine freie Eingabe.
+- **Modell:** Aktions-Buttons und freie Anfrage nutzen `customActionLlmProvider`
+  (+ `customActionOpenaiModel`/`customActionMistralModel`), einstellbar in den
+  System-Einstellungen unter „Aktionen (KI)“. Ohne Auswahl gilt die allgemeine
+  KI-Korrektur-Konfiguration. Der Endpunkt meldet ein Anbieter-Limit (HTTP 429)
+  als verständlichen deutschen Satz inklusive Provider/Modell.- Neue Felder mit eigenen Aktionen: `CustomActionButtons` mit
   `scope="field" currentField="…"` in den Feldkopf der Karte setzen und
   `getText`/`onResult` auf dieses Feld verdrahten.
 - Die Aktions-Buttons liegen im Diktatfeld nur im **Befund-Modus** (die drei

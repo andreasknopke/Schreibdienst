@@ -35,6 +35,10 @@ interface RuntimeConfig {
   autoGenerateLlmProvider?: 'openai' | 'lmstudio' | 'mistral';
   autoGenerateOpenaiModel?: string;
   autoGenerateMistralModel?: string;
+  // Custom-Action LLM (Aktions-Buttons und „Frag die lokale KI…“)
+  customActionLlmProvider?: 'openai' | 'lmstudio' | 'mistral';
+  customActionOpenaiModel?: string;
+  customActionMistralModel?: string;
   // Double Precision Pipeline
   doublePrecisionEnabled?: boolean;
   doublePrecisionMode?: 'parallel' | 'sequential';
@@ -647,6 +651,129 @@ export default function ConfigPanel() {
             <select
               value={config.autoGenerateMistralModel || config.mistralModel || 'mistral-large-latest'}
               onChange={(e) => updateConfig({ autoGenerateMistralModel: e.target.value })}
+              disabled={!isRoot || saving}
+              className="input text-sm w-full max-w-xs"
+            >
+              {mistralModels.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.name}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-gray-400 mt-1">
+              Standard: {config.mistralModel || 'mistral-large-latest'} (aus KI-Korrektur)
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Custom-Action LLM Provider (Aktions-Buttons + „Frag die lokale KI…“) */}
+      <div className="space-y-3">
+        <h4 className="font-medium text-sm flex items-center gap-2">
+          <span>⚡</span>
+          <span>Aktionen (KI): Buttons und „Frag die lokale KI…“</span>
+        </h4>
+
+        <p className="text-xs text-gray-500">
+          Wähle ein separates Modell für die Aktions-Buttons und die freie Anfrage
+          „Frag die lokale KI…“. Ohne Auswahl wird das unter „KI-Korrektur“
+          eingestellte Modell verwendet – bei häufiger Nutzung kann dort ein
+          Anbieter-Limit (Rate Limit) erreicht werden.
+        </p>
+
+        <div className="grid gap-2">
+          <label
+            className={`flex items-center gap-3 p-3 rounded-lg border transition-colors cursor-pointer
+              ${!config.customActionLlmProvider
+                ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20'
+                : 'border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600'}
+              ${!isRoot ? 'pointer-events-none' : ''}
+            `}
+          >
+            <input
+              type="radio"
+              name="customActionLlmProvider"
+              value=""
+              checked={!config.customActionLlmProvider}
+              onChange={() => updateConfig({
+                customActionLlmProvider: undefined as any,
+                customActionOpenaiModel: undefined,
+                customActionMistralModel: undefined,
+              })}
+              disabled={!isRoot || saving}
+              className="w-4 h-4 text-blue-600"
+            />
+            <div className="flex-1">
+              <div className="font-medium text-sm">Standard (KI-Korrektur Einstellung)</div>
+              <div className="text-xs text-gray-500">
+                Verwendet dasselbe Modell wie unter KI-Korrektur konfiguriert
+              </div>
+            </div>
+            {!config.customActionLlmProvider && (
+              <span className="text-green-500">✓</span>
+            )}
+          </label>
+
+          {llmProviders.map((provider) => (
+            <label
+              key={provider.id}
+              className={`flex items-center gap-3 p-3 rounded-lg border transition-colors cursor-pointer
+                ${config.customActionLlmProvider === provider.id
+                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20'
+                  : 'border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600'}
+                ${!provider.available ? 'opacity-50 cursor-not-allowed' : ''}
+                ${!isRoot ? 'pointer-events-none' : ''}
+              `}
+            >
+              <input
+                type="radio"
+                name="customActionLlmProvider"
+                value={provider.id}
+                checked={config.customActionLlmProvider === provider.id}
+                onChange={() => updateConfig({ customActionLlmProvider: provider.id as any })}
+                disabled={!provider.available || !isRoot || saving}
+                className="w-4 h-4 text-blue-600"
+              />
+              <div className="flex-1">
+                <div className="font-medium text-sm">{provider.name}</div>
+                {!provider.available && provider.reason && (
+                  <div className="text-xs text-gray-500">{provider.reason}</div>
+                )}
+              </div>
+              {config.customActionLlmProvider === provider.id && (
+                <span className="text-green-500">✓</span>
+              )}
+            </label>
+          ))}
+        </div>
+
+        {config.customActionLlmProvider === 'openai' && (
+          <div className="ml-6 mt-2">
+            <label className="text-xs text-gray-500 block mb-1">OpenAI-Modell für Aktionen</label>
+            <select
+              value={config.customActionOpenaiModel || config.openaiModel || 'gpt-4o-mini'}
+              onChange={(e) => updateConfig({ customActionOpenaiModel: e.target.value })}
+              disabled={!isRoot || saving}
+              className="input text-sm w-full max-w-xs"
+            >
+              {openaiModels.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.name}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-gray-400 mt-1">
+              Standard: {config.openaiModel || 'gpt-4o-mini'} (aus KI-Korrektur)
+            </p>
+          </div>
+        )}
+
+        {config.customActionLlmProvider === 'mistral' && (
+          <div className="ml-6 mt-2">
+            <label className="text-xs text-gray-500 block mb-1">Mistral-Modell für Aktionen</label>
+            <select
+              value={config.customActionMistralModel || config.mistralModel || 'mistral-large-latest'}
+              onChange={(e) => updateConfig({ customActionMistralModel: e.target.value })}
               disabled={!isRoot || saving}
               className="input text-sm w-full max-w-xs"
             >

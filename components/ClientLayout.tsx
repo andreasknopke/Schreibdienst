@@ -23,8 +23,8 @@ function Footer() {
       ? 'text-blue-600 dark:text-blue-400'
       : 'hover:text-gray-900 dark:hover:text-gray-200';
   return (
-    <footer className="mt-auto border-t bg-white/80 dark:bg-zinc-900/80">
-      <div className="max-w-2xl mx-auto px-3 py-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
+    <footer className="mt-auto shrink-0 border-t bg-white/80 dark:bg-zinc-900/80">
+      <div className="px-3 py-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
         <span>© {new Date().getFullYear()} Klinikum Südstadt Rostock</span>
         <Link href="/impressum" className={linkClass('/impressum')}>
           Impressum
@@ -118,9 +118,11 @@ function LayoutContent({ children }: { children: ReactNode }) {
               Exportieren-Leiste), oberhalb des Footers – sichtbar auf jeder
               Seite und in jeder zentralen Ansicht. */}
           <AdminConsole />
-          <Footer />
         </div>
       </div>
+      {/* Footer: bewusst außerhalb der Sidebar-Inhalts-Spalte, damit er über
+          die volle Fensterbreite von ganz links nach ganz rechts läuft. */}
+      <Footer />
     </div>
   );
 }

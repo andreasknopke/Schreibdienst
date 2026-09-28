@@ -563,28 +563,17 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
           <DownloadIcon />
           {!collapsed && <span className="truncate">Updates</span>}
         </button>
+        {/* Einstellungen und Benutzerkonto waren zuvor zwei Einträge mit
+            identischem Ziel. Jetzt EIN Eintrag: Zahnrad + Name. */}
         <button
           type="button"
           onClick={() => openHomePanel(router, pathname, 'settings')}
           className={`${linkItemClass(pathname === '/' && centralView === 'settings')} w-full`}
-          title={collapsed ? 'Einstellungen' : undefined}
+          title={collapsed ? `Einstellungen${username ? ` – ${username}` : ''}` : undefined}
         >
           <GearIcon />
-          {!collapsed && <span className="truncate">Einstellungen</span>}
-        </button>
-        <button
-          type="button"
-          onClick={() => openHomePanel(router, pathname, 'settings')}
-          className={`flex w-full items-center rounded-lg text-left hover:bg-gray-100 dark:hover:bg-gray-800 ${
-            collapsed ? 'justify-center px-2 py-2' : 'gap-2 px-3 py-2'
-          }`}
-          title={collapsed ? username || undefined : undefined}
-        >
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gray-200 text-xs font-semibold text-gray-700 dark:bg-gray-700 dark:text-gray-200">
-            {(username || '?').slice(0, 1).toUpperCase()}
-          </span>
           {!collapsed && (
-            <span className="min-w-0 flex-1 truncate text-sm text-gray-700 dark:text-gray-300">
+            <span className="min-w-0 flex-1 truncate text-left">
               {username}
               {isAdmin && <span className="ml-1 text-blue-600 dark:text-blue-400">(Admin)</span>}
             </span>

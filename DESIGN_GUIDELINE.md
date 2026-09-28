@@ -356,6 +356,7 @@ zufälligen Stellen landen und Nutzer sie nicht finden.
 | Kontoaktion (Passwort, Melden, Abmelden) | **Einstellungen-Ansicht**, Karte „Aktionen“ | Passwort ändern, Problem melden, Abmelden |
 | Steuert Aufnahme/Modus (Diktat) | **Diktat-Steuerleiste** (oberste Karte) | Aufnahmeknopf, Pegel, Medizinisch/Alltagssprache, Mikro-Einstellungen |
 | Verändert das Dokument (Text, Blöcke, Format, Korrektur) | **Rechte Werkzeugleiste** | KI-Assistent, Rechtschreibkorrektur, Widerspruchsprüfung, Vorlagen |
+| Wirkt auf **genau ein** Diktatfeld (Methodik/Befund/Zusammenfassung) | **Kopf des Diktat-Feldes** | Aktions-Buttons mit `targetField` = Feld (siehe 12.6) |
 | Arbeitet **auf** dem Textfeld (Undo/Redo, Leeren) | **Kopf des Diktat-Feldes** | Rückgängig, Wiederherstellen, Feld leeren |
 | Bringt den Text **aus dem Programm heraus** | **Exportieren-Leiste** (unterste Karte) | Kopieren, Word, PDF, Drucken, Direkt-Diktat |
 | Eigenständige Verwaltungsfläche mit viel Inhalt | **Zentrale Ansicht** (`centralView`) | Benutzer, Gruppen, Formatierungen |
@@ -429,6 +430,34 @@ angemeldeten Nutzer und wirkt es dauerhaft, gehört es hierhin.
   (`pointer-events-none opacity-60`).
 - Keine Exportfunktionen – die haben in der Exportieren-Leiste zu stehen.
 
+#### Benutzerdefinierte Aktions-Buttons (`CustomActionButtons`)
+
+Diese Knöpfe haben **zwei mögliche Orte**, gesteuert über `targetField` der
+Aktion (`components/CustomActionsManager.tsx`, Spalte `custom_actions.target_field`):
+
+| `targetField` | Ort | Verhalten |
+|---|---|---|
+| `current` | rechte Werkzeugleiste | wirkt auf das gerade aktive Feld |
+| `all` | rechte Werkzeugleiste | bekommt alle drei Feldtexte zusammen |
+| `methodik` \| `befund` \| `beurteilung` | **Kopf des jeweiligen Diktatfeldes** | liest und schreibt **ausschließlich** dieses Feld |
+
+**Regeln**
+
+- `scope="panel"` (Default) = Werkzeugleiste: zeigt nur `current` und `all`.
+  Ausnahme: im **Arztbrief-Modus** (`currentField === 'transcript'`) wird
+  zusätzlich `befund` gezeigt, weil es dort keine Feldkarten gibt und die Aktion
+  sonst nirgends auftauchen würde.
+- `scope="field"` = Feldkopf: zeigt nur die Aktionen des Feldes, für das die
+  Komponente eingebunden ist. In diesem Modus wird KEIN „Aktionen“-Knopf
+  gerendert und ohne passende Aktionen gar nichts (kein leerer Platzhalter).
+- Feld-Knöpfe MÜSSEN ihr Ergebnis über `applyCustomActionResult(field, result)`
+  in `app/page.tsx` zurückschreiben – nicht über das aktive Feld.
+- Neue Felder mit eigenen Aktionen: `CustomActionButtons` mit
+  `scope="field" currentField="…"` in den Feldkopf der Karte setzen und
+  `getText`/`onResult` auf dieses Feld verdrahten.
+- Die Aktions-Buttons liegen im Diktatfeld nur im **Befund-Modus** (die drei
+  Felder existieren nur dort).
+
 ### 12.7 Exportieren-Leiste
 
 Hierhin gehört **jede** Funktion, die das Ergebnis aus dem Programm
@@ -470,6 +499,10 @@ Statistik, Training).
 3. Eintrag in der linken Navigation über `Link` (nicht `openHomePanel`).
 4. Bei `.next`-Typfehlern: `npx next build` regeneriert die Route-Typen
    (`experimental.typedRoutes`).
+5. **Ein Schließen-Kreuz rechts neben dem `h1` MUSS vorhanden sein** und immer
+   zurück zum Diktat (`/`) führen – sonst kommt man nur über die Seitenleiste
+   zurück. Muster: `components/LegalPageCloseButton.tsx` (ein `Link`, damit die
+   Seite ein Server-Component mit `metadata` bleibt).
 
 ---
 

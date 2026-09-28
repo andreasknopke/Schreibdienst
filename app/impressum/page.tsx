@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { LegalSection as Section, LegalLink } from '@/components/LegalSection';
+import LegalPageCloseButton from '@/components/LegalPageCloseButton';
 
 export const metadata: Metadata = {
   title: 'Impressum – Schreibdienst',
@@ -10,9 +11,12 @@ export const metadata: Metadata = {
 export default function ImpressumPage() {
   return (
     <div className="mx-auto max-w-2xl space-y-8 py-4">
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Impressum</h1>
-        <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Angaben gemäß § 5 DDG</p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Impressum</h1>
+          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Angaben gemäß § 5 DDG</p>
+        </div>
+        <LegalPageCloseButton title="Impressum" />
       </div>
 
       <Section title="Anbieter">

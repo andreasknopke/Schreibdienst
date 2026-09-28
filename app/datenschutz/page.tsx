@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { LegalSection as Section } from '@/components/LegalSection';
+import LegalPageCloseButton from '@/components/LegalPageCloseButton';
 
 export const metadata: Metadata = {
   title: 'Datenschutzerklärung – Schreibdienst',
@@ -15,11 +16,14 @@ const STAND = '[Platzhalter: Monat/Jahr]';
 export default function DatenschutzPage() {
   return (
     <div className="mx-auto max-w-2xl space-y-8 py-4">
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Datenschutzerklärung</h1>
-        <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-          Informationen zur Verarbeitung personenbezogener Daten
-        </p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Datenschutzerklärung</h1>
+          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Informationen zur Verarbeitung personenbezogener Daten
+          </p>
+        </div>
+        <LegalPageCloseButton title="Datenschutzerklärung" />
       </div>
 
       <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">

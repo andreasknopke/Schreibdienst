@@ -254,6 +254,27 @@ export async function POST(request: NextRequest) {
     } catch (error: any) {
       console.error('[Migration] custom_actions table error:', error.message);
     }
+
+    // 6b. custom_actions: Spalte target_field nachrüsten. `CREATE TABLE IF NOT
+    // EXISTS` ergänzt bei bestehenden Tabellen KEINE neuen Spalten – ohne die
+    // Spalte schlägt das Laden der Aktions-Buttons fehl.
+    try {
+      const fieldCheck: any = await pool.query(
+        `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE()
+            AND TABLE_NAME = 'custom_actions'
+            AND COLUMN_NAME = 'target_field'`
+      );
+      if (!fieldCheck?.[0]?.length) {
+        await pool.execute(
+          "ALTER TABLE custom_actions ADD COLUMN target_field ENUM('current', 'methodik', 'befund', 'beurteilung', 'all') NOT NULL DEFAULT 'current'"
+        );
+        console.log('[Migration] custom_actions.target_field nachgerüstet');
+      }
+      status.customActions = true;
+    } catch (error: any) {
+      console.error('[Migration] custom_actions target_field error:', error.message);
+    }
     
     // Prüfe ob root-User existiert (nur Hinweis, keine automatische Erstellung)
     try {

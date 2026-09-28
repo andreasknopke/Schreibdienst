@@ -1362,6 +1362,10 @@ export default function HomePage() {
 
   // Custom Actions Manager
   const [showCustomActionsManager, setShowCustomActionsManager] = useState(false);
+  // Prompt aus „Frag die lokale KI…“, den der Nutzer dauerhaft speichern will.
+  const [customActionDraft, setCustomActionDraft] = useState<
+    { prompt: string; targetField: 'current' | 'methodik' | 'befund' | 'beurteilung' | 'all' } | null
+  >(null);
 
   // Tracking der Wörterbuch-/Phonetik-Korrekturen pro Feld für das Doppelklick-Popup
   const [fieldCorrections, setFieldCorrections] = useState<Record<TextInsertionTarget, WordCorrectionInfo[]>>({
@@ -7918,7 +7922,14 @@ export default function HomePage() {
 
       {/* Custom Actions Manager Modal */}
       {showCustomActionsManager && (
-        <CustomActionsManager onClose={() => setShowCustomActionsManager(false)} />
+        <CustomActionsManager
+          onClose={() => {
+            setShowCustomActionsManager(false);
+            setCustomActionDraft(null);
+          }}
+          initialPrompt={customActionDraft?.prompt}
+          initialTargetField={customActionDraft?.targetField}
+        />
       )}
 
       {/* Persistente Werkzeugleiste rechts (KI-Assistent + Vorlagen) — wird per Portal
@@ -7945,6 +7956,10 @@ export default function HomePage() {
                   onResult={handleCustomActionResult}
                   disabled={isProcessing}
                   onManageClick={() => setShowCustomActionsManager(true)}
+                  onSavePrompt={(draft) => {
+                    setCustomActionDraft(draft);
+                    setShowCustomActionsManager(true);
+                  }}
                   layout="vertical"
                 />
                 <button

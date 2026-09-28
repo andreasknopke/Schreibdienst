@@ -461,7 +461,23 @@ Aktion (`components/CustomActionsManager.tsx`, Spalte `custom_actions.target_fie
   werden im scrollenden Dialog (`overflow-y-auto`) abgeschnitten.
 - Damit Emojis speicherbar sind, MUSS `custom_actions` auf `utf8mb4` stehen
   (`ensureUtf8mb4()` in `lib/customActionsDb.ts` rüstet das nach).
-- Neue Felder mit eigenen Aktionen: `CustomActionButtons` mit
+#### Freie Anfrage: „Frag die lokale KI…“
+
+Über den gespeicherten Knöpfen steht in der Werkzeugleiste eine einzeilige
+Eingabe (`<form>` → Enter oder Pfeil-Knopf), daneben das Zahnrad als
+Verwalten-Knopf. Damit lässt sich die KI einmalig befragen, **ohne** vorher eine
+Aktion anzulegen.
+
+- Die Anfrage wirkt **immer auf das gerade aktive Feld** (`getText()` der
+  Werkzeugleiste) und wird **nicht** gespeichert.
+- Sie nutzt denselben Endpunkt wie gespeicherte Aktionen
+  (`POST /api/custom-actions/execute`) und zeigt das Ergebnis im gleichen Dialog
+  mit „✓ Übernehmen“.
+- **Nach der Ausführung** erscheint im Werkzeugleisten-Bereich die Rückfrage
+  „Aktion für später speichern?“ mit `Ja`/`Nein`. `Ja` öffnet den
+  Verwalten-Dialog mit vorbefülltem Prompt (`initialPrompt`), sodass nur noch
+  ein Titel vergeben werden muss.
+- Nur im `scope="panel"`. Im Feldkopf gibt es keine freie Eingabe.- Neue Felder mit eigenen Aktionen: `CustomActionButtons` mit
   `scope="field" currentField="…"` in den Feldkopf der Karte setzen und
   `getText`/`onResult` auf dieses Feld verdrahten.
 - Die Aktions-Buttons liegen im Diktatfeld nur im **Befund-Modus** (die drei

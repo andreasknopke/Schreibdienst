@@ -79,9 +79,24 @@ const TARGET_FIELD_OPTIONS: { value: CustomAction['targetField']; label: string 
 
 interface CustomActionsManagerProps {
   onClose: () => void;
+  /**
+   * Bereits ausgeführter Prompt (aus „Frag die lokale KI…“). Ist er gesetzt,
+   * öffnet sich der Dialog direkt im Anlege-Formular mit vorbefülltem Prompt –
+   * es fehlt nur noch ein Titel.
+   */
+  initialPrompt?: string;
+  /** Feld, auf das der Prompt angewendet wurde – wird als Ablageort vorbelegt. */
+  initialTargetField?: CustomAction['targetField'];
+  /** Optionaler Vorschlag für den Titel (z. B. der Prompt-Anfang). */
+  initialName?: string;
 }
 
-export default function CustomActionsManager({ onClose }: CustomActionsManagerProps) {
+export default function CustomActionsManager({
+  onClose,
+  initialPrompt,
+  initialTargetField,
+  initialName,
+}: CustomActionsManagerProps) {
   const { getAuthHeader, getDbTokenHeader } = useAuth();
   const [actions, setActions] = useState<CustomAction[]>([]);
   const [loading, setLoading] = useState(true);
@@ -103,6 +118,17 @@ export default function CustomActionsManager({ onClose }: CustomActionsManagerPr
   const [newTargetField, setNewTargetField] = useState<CustomAction['targetField']>('current');
   
   const [showEmojiPicker, setShowEmojiPicker] = useState<'new' | 'edit' | null>(null);
+  const [prefilled, setPrefilled] = useState(false);
+
+  // „Aktion für später speichern?“ → Formular mit dem ausgeführten Prompt öffnen.
+  useEffect(() => {
+    if (prefilled || !initialPrompt?.trim()) return;
+    setShowNewForm(true);
+    setNewPrompt(initialPrompt.trim());
+    if (initialTargetField) setNewTargetField(initialTargetField);
+    if (initialName) setNewName(initialName);
+    setPrefilled(true);
+  }, [prefilled, initialPrompt, initialTargetField, initialName]);
 
   const fetchActions = useCallback(async () => {
     try {
@@ -402,7 +428,15 @@ export default function CustomActionsManager({ onClose }: CustomActionsManagerPr
               {/* New Action Form */}
               {showNewForm ? (
                 <div className="border-2 border-dashed border-blue-300 dark:border-blue-700 rounded-lg p-4 space-y-3">
-                  <h3 className="text-sm font-medium text-blue-600 dark:text-blue-400">Neue Aktion erstellen</h3>
+                  <h3 className="text-sm font-medium text-blue-600 dark:text-blue-400">
+                    {prefilled ? 'Aktion für später speichern' : 'Neue Aktion erstellen'}
+                  </h3>
+                  {prefilled && (
+                    <p className="rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">
+                      Der Prompt ist schon übernommen – es fehlt nur noch ein Titel,
+                      unter dem der Knopf später erscheint.
+                    </p>
+                  )}
                   <div className="flex gap-2">
                     <button
                       type="button"

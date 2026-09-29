@@ -435,13 +435,18 @@ angemeldeten Nutzer und wirkt es dauerhaft, gehört es hierhin.
 
 #### Vorlagen-Bereich der Werkzeugleiste (`TemplatesToolbarPanel`)
 
-Der Abschnitt „📁 Vorlagen“ ist **kein** flacher Listenausschnitt mehr, sondern
-besteht aus zwei einklappbaren Abschnitten:
+Der Abschnitt „📁 Vorlagen“ besteht aus zwei Abschnitten, die **immer sichtbar**
+sind (kein Einklappen, keine Umschalt-Buttons):
 
 | Abschnitt | Symbol | Inhalt | Aktion beim Klick |
 |---|---|---|---|
 | Bausteine | `📋` | einfache Bausteine (persönlich `📋` / Abteilung `🏢`) | in das aktuelle Feld einfügen |
 | Komplexbrief | `🧩` | Komplexbriefe mit Baustein-Anzahl | lädt den Komplexbrief (öffnet den Mehr-Baustein-Modus) |
+
+- Ein gemeinsames Suchfeld über beiden Listen filtert Bausteine (Name/Inhalt)
+  und Komplexbriefe (Name).
+- Die Abschnitts-Köpfe (`📋 Bausteine`, `🧩 Komplexbrief` mit Anzahl) sind
+  **reine Beschriftungen**, keine Knöpfe.
 
 **Ordner-Auswahl (Bausteine)**
 

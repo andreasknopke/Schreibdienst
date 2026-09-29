@@ -4,9 +4,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import FolderExplorer, { type FolderNode } from './FolderExplorer';
 import { buildFolderTreeFromFlat } from '@/lib/complexBriefFolders';
 
-/** Merkt sich, ob der Nutzer Ordner- oder Listenansicht bevorzugt. */
-const VIEW_STORAGE_KEY = 'schreibdienst:vorlagen-ansicht';
-
 export interface ToolbarTemplate {
   id: number;
   name: string;
@@ -62,9 +59,10 @@ function buildExplorerTree(
  * Vorlagen-Bereich der rechten Werkzeugleiste.
  *
  * Bietet die Bausteine (📋) und Komplexbriefe (🧩) als getrennte, einklappbare
- * Abschnitte. Die Bausteine lassen sich in einer Ordner-Ansicht organisieren:
- * Ordner anlegen, umbenennen, löschen sowie Bausteine und Ordner per
- * Drag & Drop verschieben.
+ * Abschnitte. Die Ordnerstruktur der Bausteine liegt hinter einem kompakten
+ * Dropdown (Standard: zugeklappt) – darin lassen sich Ordner anlegen,
+ * umbenennen, löschen und Bausteine/Ordner per Drag & Drop verschieben.
+ * Der gewählte Ordner filtert die darunter liegende Baustein-Liste.
  */
 export default function TemplatesToolbarPanel({
   templates,
@@ -77,30 +75,13 @@ export default function TemplatesToolbarPanel({
   onTemplatesChanged,
 }: TemplatesToolbarPanelProps) {
   const [openSection, setOpenSection] = useState<'bausteine' | 'komplexbrief' | null>('bausteine');
-  const [view, setView] = useState<'list' | 'tree'>('list');
+  /** Ordner-Dropdown: standardmäßig zugeklappt, damit der Baum keinen Platz frisst. */
+  const [folderPanelOpen, setFolderPanelOpen] = useState(false);
   const [selectedFolderId, setSelectedFolderId] = useState<number | null>(null);
   const [personalFolders, setPersonalFolders] = useState<FolderNode[]>([]);
   const [groupFolders, setGroupFolders] = useState<GroupFolders[]>([]);
   const [search, setSearch] = useState('');
   const [draggingId, setDraggingId] = useState<number | null>(null);
-
-  // Ansicht nach dem Mount laden (kein Hydration-Unterschied beim ersten Render).
-  useEffect(() => {
-    try {
-      if (window.localStorage.getItem(VIEW_STORAGE_KEY) === 'tree') setView('tree');
-    } catch {
-      // localStorage nicht verfügbar
-    }
-  }, []);
-
-  const changeView = useCallback((next: 'list' | 'tree') => {
-    setView(next);
-    try {
-      window.localStorage.setItem(VIEW_STORAGE_KEY, next);
-    } catch {
-      // localStorage nicht verfügbar
-    }
-  }, []);
 
   // ── Ordner laden und verwalten ────────────────────────────────────────────
   const loadFolders = useCallback(async () => {
@@ -123,8 +104,8 @@ export default function TemplatesToolbarPanel({
   }, [apiFetch]);
 
   useEffect(() => {
-    if (view === 'tree') void loadFolders();
-  }, [view, loadFolders]);
+    void loadFolders();
+  }, [loadFolders]);
 
   const handleCreateFolder = useCallback(async (
     name: string,
@@ -204,6 +185,12 @@ export default function TemplatesToolbarPanel({
     }
   }, [apiFetch, loadFolders, onTemplatesChanged]);
 
+  /** Ordner im Dropdown auswählen und das Menü schließen. */
+  const handleSelectFolder = useCallback((folderId: number | null) => {
+    setSelectedFolderId(folderId);
+    setFolderPanelOpen(false);
+  }, []);
+
   // ── Abgeleitete Daten ────────────────────────────────────────────────────
   const folderPathById = useMemo(() => {
     const map = new Map<number, string>();
@@ -218,6 +205,12 @@ export default function TemplatesToolbarPanel({
     for (const gf of groupFolders) walk(gf.folders, gf.groupName);
     return map;
   }, [personalFolders, groupFolders]);
+
+  /** Anzeigename der aktuellen Ordner-Auswahl (Beschriftung des Dropdowns). */
+  const selectedFolderLabel = useMemo(() => {
+    if (selectedFolderId === null) return 'Alle Bausteine';
+    return folderPathById.get(selectedFolderId) ?? 'Unbekannter Ordner';
+  }, [selectedFolderId, folderPathById]);
 
   /** Bausteine im gewählten Ordner (inklusive Unterordner); null = kein Filter. */
   const templatesInSelectedFolder = useMemo(() => {
@@ -341,13 +334,6 @@ export default function TemplatesToolbarPanel({
         : 'text-gray-600 hover:bg-gray-50 dark:text-gray-400 dark:hover:bg-gray-800'
     }`;
 
-  const viewButtonClass = (active: boolean) =>
-    `rounded px-1.5 py-0.5 text-[10px] transition-colors ${
-      active
-        ? 'bg-blue-100 font-medium text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
-        : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300'
-    }`;
-
   return (
     <div className="flex flex-col gap-1">
       {/* ── Bausteine ── */}
@@ -375,73 +361,89 @@ export default function TemplatesToolbarPanel({
           />
 
           <div className="flex items-center gap-1">
-            <button type="button" onClick={() => changeView('tree')} className={viewButtonClass(view === 'tree')}>
-              🗂️ Ordner
+            <button
+              type="button"
+              onClick={() => setFolderPanelOpen((prev) => !prev)}
+              aria-expanded={folderPanelOpen}
+              title="Ordner auswählen"
+              className="flex min-w-0 flex-1 items-center gap-1 rounded-lg border border-gray-200 px-2 py-1 text-left text-xs text-gray-700 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+            >
+              <span aria-hidden="true">🗂️</span>
+              <span className="min-w-0 flex-1 truncate">{selectedFolderLabel}</span>
+              <span aria-hidden="true" className="shrink-0 text-[10px] text-gray-400">
+                {folderPanelOpen ? '▴' : '▾'}
+              </span>
             </button>
-            <button type="button" onClick={() => changeView('list')} className={viewButtonClass(view === 'list')}>
-              📋 Liste
-            </button>
+            {selectedFolderId !== null && (
+              <button
+                type="button"
+                onClick={() => setSelectedFolderId(null)}
+                title="Ordnerfilter aufheben"
+                aria-label="Ordnerfilter aufheben"
+                className="shrink-0 rounded-lg border border-gray-200 px-1.5 py-1 text-[10px] text-gray-400 transition-colors hover:text-gray-600 dark:border-gray-700 dark:hover:text-gray-300"
+              >
+                ✕
+              </button>
+            )}
           </div>
 
-          {view === 'tree' ? (
-            <>
-              <div className="max-h-56 overflow-y-auto rounded-lg border border-gray-200 p-1 dark:border-gray-700">
-                {username && (
+          {folderPanelOpen && (
+            <div className="max-h-56 overflow-y-auto rounded-lg border border-gray-200 p-1 shadow-sm dark:border-gray-700">
+              {username && (
+                <div className="px-1 py-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+                  👤 {username}
+                </div>
+              )}
+              <FolderExplorer
+                folders={personalFolders}
+                selectedFolderId={selectedFolderId}
+                onSelectFolder={handleSelectFolder}
+                onCreateFolder={handleCreateFolder}
+                onRenameFolder={handleRenameFolder}
+                onDeleteFolder={handleDeleteFolder}
+                onDropOnFolder={handleDropOnFolder}
+                onMoveFolder={handleMoveFolder}
+                apiFetch={apiFetch}
+                treeId="personal"
+                renderFolderExtra={(folder) => {
+                  const count = countByFolder.get(folder.id) ?? 0;
+                  return count > 0 ? (
+                    <span className="shrink-0 text-[10px] text-gray-400">{count}</span>
+                  ) : null;
+                }}
+              />
+              {groupFolders.map((group) => (
+                <div key={group.groupId} className="mt-1">
                   <div className="px-1 py-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
-                    👤 {username}
+                    🏢 {group.groupName}
                   </div>
-                )}
-                <FolderExplorer
-                  folders={personalFolders}
-                  selectedFolderId={selectedFolderId}
-                  onSelectFolder={setSelectedFolderId}
-                  onCreateFolder={handleCreateFolder}
-                  onRenameFolder={handleRenameFolder}
-                  onDeleteFolder={handleDeleteFolder}
-                  onDropOnFolder={handleDropOnFolder}
-                  onMoveFolder={handleMoveFolder}
-                  apiFetch={apiFetch}
-                  treeId="personal"
-                  renderFolderExtra={(folder) => {
-                    const count = countByFolder.get(folder.id) ?? 0;
-                    return count > 0 ? (
-                      <span className="shrink-0 text-[10px] text-gray-400">{count}</span>
-                    ) : null;
-                  }}
-                />
-                {groupFolders.map((group) => (
-                  <div key={group.groupId} className="mt-1">
-                    <div className="px-1 py-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
-                      🏢 {group.groupName}
-                    </div>
-                    <FolderExplorer
-                      folders={group.folders}
-                      selectedFolderId={selectedFolderId}
-                      onSelectFolder={setSelectedFolderId}
-                      onCreateFolder={(name, parentId) => handleCreateFolder(name, parentId, group.groupId)}
-                      onRenameFolder={handleRenameFolder}
-                      onDeleteFolder={handleDeleteFolder}
-                      onDropOnFolder={handleDropOnFolder}
-                      onMoveFolder={handleMoveFolder}
-                      apiFetch={apiFetch}
-                      treeId={`group-${group.groupId}`}
-                      folderIcon="📁"
-                      renderFolderExtra={(folder) => {
-                        const count = countByFolder.get(folder.id) ?? 0;
-                        return count > 0 ? (
-                          <span className="shrink-0 text-[10px] text-gray-400">{count}</span>
-                        ) : null;
-                      }}
-                    />
-                  </div>
-                ))}
-              </div>
-              <p className="px-1 text-[10px] leading-tight text-gray-400 dark:text-gray-500">
+                  <FolderExplorer
+                    folders={group.folders}
+                    selectedFolderId={selectedFolderId}
+                    onSelectFolder={handleSelectFolder}
+                    onCreateFolder={(name, parentId) => handleCreateFolder(name, parentId, group.groupId)}
+                    onRenameFolder={handleRenameFolder}
+                    onDeleteFolder={handleDeleteFolder}
+                    onDropOnFolder={handleDropOnFolder}
+                    onMoveFolder={handleMoveFolder}
+                    apiFetch={apiFetch}
+                    treeId={`group-${group.groupId}`}
+                    folderIcon="📁"
+                    renderFolderExtra={(folder) => {
+                      const count = countByFolder.get(folder.id) ?? 0;
+                      return count > 0 ? (
+                        <span className="shrink-0 text-[10px] text-gray-400">{count}</span>
+                      ) : null;
+                    }}
+                  />
+                </div>
+              ))}
+              <p className="px-1 pt-1 text-[10px] leading-tight text-gray-400 dark:text-gray-500">
                 Bausteine in Ordner ziehen, um sie zu sortieren. Ordner lassen sich
                 ineinander ziehen.
               </p>
-            </>
-          ) : null}
+            </div>
+          )}
 
           <div className="flex flex-col gap-1">
             {visibleTemplates.length === 0 ? (

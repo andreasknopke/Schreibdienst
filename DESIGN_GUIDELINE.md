@@ -443,17 +443,23 @@ besteht aus zwei einklappbaren Abschnitten:
 | Bausteine | `📋` | einfache Bausteine (persönlich `📋` / Abteilung `🏢`) | in das aktuelle Feld einfügen |
 | Komplexbrief | `🧩` | Komplexbriefe mit Baustein-Anzahl | lädt den Komplexbrief (öffnet den Mehr-Baustein-Modus) |
 
-**Ordner-Ansicht (Bausteine)**
+**Ordner-Auswahl (Bausteine)**
 
-- Umschalter `🗂️ Ordner` / `📋 Liste`; die Wahl wird in `localStorage`
-  (`schreibdienst:vorlagen-ansicht`) gemerkt. Standard ist `Liste`.
-- In der Ordner-Ansicht steht der persönliche Baum unter der Überschrift
+- Die Ordnerstruktur liegt hinter einem kompakten Dropdown: `🗂️ {Auswahl} ▾`.
+  Standard ist zugeklappt (`Alle Bausteine`), damit der Baum keinen Platz in der
+  Werkzeugleiste frisst. Ein Klick klappt den Baum darunter auf.
+- Beschriftung: `Alle Bausteine` (kein Filter) bzw. der Ordnerpfad
+  (`Gruppe / Ordner / Unterordner`). Bei aktivem Filter erscheint ein `✕` zum
+  Aufheben. Eine Auswahl im Baum schließt das Dropdown wieder.
+- Beim Öffnen des Bausteine-Abschnitts werden die Ordner einmalig geladen
+  (`GET /api/templates/folders`), nicht erst beim Aufklappen.
+- Im aufgeklappten Baum steht der persönliche Baum unter der Überschrift
   `👤 {username}`, darunter je Gruppe ein eigener Baum (`🏢 {Gruppenname}`).
   Bäume sind über `treeId` getrennt – Ordner dürfen NICHT zwischen ihnen
   verschoben werden.
-- Ordner kommen aus `GET /api/templates/folders`. Anlegen/Umbenennen/Löschen
-  laufen über `FolderExplorer` (`components/FolderExplorer.tsx`); Ordner in
-  Gruppenbäumen werden mit `groupId` angelegt.
+- Anlegen/Umbenennen/Löschen laufen über `FolderExplorer`
+  (`components/FolderExplorer.tsx`); Ordner in Gruppenbäumen werden mit
+  `groupId` angelegt.
 - Verschieben per Drag & Drop: Bausteine/Komplexbriefe senden
   `text/x-template` = `{ templateId, scope }`, Ordner `text/x-folder` =
   `{ folderId, treeId }`. Beim Ablegen auf „Ohne Ordner“ kommt `folderId = -1`

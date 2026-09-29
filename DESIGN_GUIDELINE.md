@@ -433,6 +433,37 @@ angemeldeten Nutzer und wirkt es dauerhaft, gehört es hierhin.
   (`pointer-events-none opacity-60`).
 - Keine Exportfunktionen – die haben in der Exportieren-Leiste zu stehen.
 
+#### Vorlagen-Bereich der Werkzeugleiste (`TemplatesToolbarPanel`)
+
+Der Abschnitt „📁 Vorlagen“ ist **kein** flacher Listenausschnitt mehr, sondern
+besteht aus zwei einklappbaren Abschnitten:
+
+| Abschnitt | Symbol | Inhalt | Aktion beim Klick |
+|---|---|---|---|
+| Bausteine | `📋` | einfache Bausteine (persönlich `📋` / Abteilung `🏢`) | in das aktuelle Feld einfügen |
+| Komplexbrief | `🧩` | Komplexbriefe mit Baustein-Anzahl | lädt den Komplexbrief (öffnet den Mehr-Baustein-Modus) |
+
+**Ordner-Ansicht (Bausteine)**
+
+- Umschalter `🗂️ Ordner` / `📋 Liste`; die Wahl wird in `localStorage`
+  (`schreibdienst:vorlagen-ansicht`) gemerkt. Standard ist `Liste`.
+- In der Ordner-Ansicht steht der persönliche Baum unter der Überschrift
+  `👤 {username}`, darunter je Gruppe ein eigener Baum (`🏢 {Gruppenname}`).
+  Bäume sind über `treeId` getrennt – Ordner dürfen NICHT zwischen ihnen
+  verschoben werden.
+- Ordner kommen aus `GET /api/templates/folders`. Anlegen/Umbenennen/Löschen
+  laufen über `FolderExplorer` (`components/FolderExplorer.tsx`); Ordner in
+  Gruppenbäumen werden mit `groupId` angelegt.
+- Verschieben per Drag & Drop: Bausteine/Komplexbriefe senden
+  `text/x-template` = `{ templateId, scope }`, Ordner `text/x-folder` =
+  `{ folderId, treeId }`. Beim Ablegen auf „Ohne Ordner“ kommt `folderId = -1`
+  an → `null` schreiben (`PATCH /api/templates` bzw. `/api/templates/complex`).
+- Nach jeder Ordner-Operation MUSS neu geladen werden: `loadFolders()` **und**
+  `onTemplatesChanged()` – sonst zeigt der Baum die alte Zuordnung.
+- **Regel:** Neue Vorlagen-Aktionen gehören in dieses Panel; kein zweiter,
+  eigener Ordner-Baum. `FolderExplorer` und `lib/complexBriefFolders.ts`
+  (`buildFolderTreeFromFlat`, `buildFolderPathMap`) sind dafür die Bausteine.
+
 #### Benutzerdefinierte Aktions-Buttons (`CustomActionButtons`)
 
 Diese Knöpfe haben **zwei mögliche Orte**, gesteuert über `targetField` der

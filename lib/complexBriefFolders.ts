@@ -8,6 +8,8 @@ import type { RichTextFormatRange } from '@/lib/richTextFormatting';
 
 export interface FolderTreeNode {
   id: number;
+  /** Eltern-Ordner (null = oberste Ebene) – wird u. a. vom FolderExplorer gebraucht. */
+  parentId: number | null;
   name: string;
   children: FolderTreeNode[];
 }
@@ -28,7 +30,7 @@ export function buildFolderTreeFromFlat(flatList: FlatFolderItem[]): FolderTreeN
   const roots: FolderTreeNode[] = [];
 
   for (const item of flatList) {
-    map.set(item.id, { id: item.id, name: item.name, children: [] });
+    map.set(item.id, { id: item.id, parentId: item.parentId ?? null, name: item.name, children: [] });
   }
 
   for (const item of flatList) {

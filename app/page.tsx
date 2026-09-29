@@ -67,7 +67,8 @@ import {
 } from '@/lib/editorBlocks';
 import { buildFolderTreeFromFlat, buildFolderPathMap, assembleBlocksWithFolderHeadings } from '@/lib/complexBriefFolders';
 import { type DictionarySet, readDictionarySet, DICTIONARY_SET_CHANGED_EVENT } from '@/lib/dictionarySet';
-import { templatesListUrl } from '@/lib/templateScope';
+import { templatesListUrl, SHOW_COMPLEX_TEMPLATES } from '@/lib/templateScope';
+import { parseTemplateVoiceCommand } from '@/lib/templateVoiceCommand';
 
 const DICTIONARY_CHANGED_EVENT = 'schreibdienst:dictionary-changed';
 
@@ -1973,6 +1974,11 @@ export default function HomePage() {
   const [templateUnusedText, setTemplateUnusedText] = useState('');
   const [pendingTemplateInsertChoice, setPendingTemplateInsertChoice] = useState<PendingTemplateInsertChoice | null>(null);
   const [activeTemplateContext, setActiveTemplateContext] = useState<Template | null>(null);
+  // Aktueller Vorlagenstand für den Vorlagen-Sprachbefehl im VAD-Commit (siehe
+  // lib/templateVoiceCommand.ts). Als Ref, damit der Commit-Callback nicht bei
+  // jeder Vorlagenänderung neu erzeugt werden muss.
+  const templatesRef = useRef<Template[]>([]);
+  useEffect(() => { templatesRef.current = templates; }, [templates]);
   const [autoIntegrateTemplateAudio, setAutoIntegrateTemplateAudio] = useState(false);
   const [templateContradictionMode, setTemplateContradictionMode] = useState<'wortgetreu' | 'optionen'>('wortgetreu');
   const [checkContradictions, setCheckContradictions] = useState(false);
@@ -2521,7 +2527,7 @@ export default function HomePage() {
 
   /** Lädt die Liste der Komplexbausteine vom Server. */
   const fetchComplexTemplates = useCallback(async () => {
-    if (!username) return;
+    if (!username || !SHOW_COMPLEX_TEMPLATES) return;
     try {
       const res = await fetch('/api/templates/complex', {
         headers: { 'Authorization': getAuthHeader(), ...getDbTokenHeader() },
@@ -3021,7 +3027,7 @@ export default function HomePage() {
   useEffect(() => {
     if (username) {
       fetchTemplates();
-      fetchComplexTemplates();
+      if (SHOW_COMPLEX_TEMPLATES) fetchComplexTemplates();
     }
   }, [username, fetchTemplates, fetchComplexTemplates]);
 
@@ -3661,6 +3667,26 @@ export default function HomePage() {
         }]);
         combinedCommittedText = combineFormattedText(combinedCommittedText, text);
         didCommit = true;
+        continue;
+      }
+
+      // Vorlagen-Sprachbefehl („Vorlage Blutdruck 120 zu 80“): deterministisch
+      // erkennen und den vorbefüllten Baustein direkt in den Textstrom einsetzen.
+      // Kein LLM, keine Rückfrage – greift nur bei einem bekannten Vorlagennamen.
+      const voiceCommand = parseTemplateVoiceCommand(entry.text, templatesRef.current);
+      if (voiceCommand) {
+        const inserted = [voiceCommand.before, voiceCommand.filledContent, voiceCommand.after]
+          .map((part) => part.trim())
+          .filter(Boolean)
+          .join(' ');
+        const beforeVoice = combinedCommittedText;
+        combinedCommittedText = combineFormattedText(combinedCommittedText, inserted);
+        appendAdminConsoleEntry('pipeline', `VAD #${seq}: Vorlage „${voiceCommand.templateName}“ eingefügt`, formatPipelineDetails({
+          original: entry.text,
+          eingefügt: getVadLogPreview(inserted),
+          werte: JSON.stringify(voiceCommand.values),
+        }));
+        if (combinedCommittedText !== beforeVoice) didCommit = true;
         continue;
       }
 
@@ -8048,20 +8074,22 @@ export default function HomePage() {
 
 
 
-      {/* Komplexbaustein-Manager */}
-      <ComplexTemplateManager
-        open={showComplexTemplateManager}
-        onClose={() => { setShowComplexTemplateManager(false); setPendingEditComplexId(null); }}
-        availableTemplates={templates.map((t) => ({ id: t.id, name: t.name, content: t.content, field: t.field, folderId: t.folderId }))}
-        currentField={currentTemplateField}
-        onChanged={fetchComplexTemplates}
-        onLoadComplex={handleLoadComplexTemplate}
-        apiFetch={apiFetchWithAuth}
-        defaultCreateMode={complexManagerCreateMode}
-        onDefaultCreateConsumed={() => setComplexManagerCreateMode(false)}
-        editComplexId={pendingEditComplexId}
-        onEditComplexConsumed={() => setPendingEditComplexId(null)}
-      />
+      {/* Komplexbaustein-Manager (vorerst ausgeblendet, siehe lib/templateScope.ts) */}
+      {SHOW_COMPLEX_TEMPLATES && (
+        <ComplexTemplateManager
+          open={showComplexTemplateManager}
+          onClose={() => { setShowComplexTemplateManager(false); setPendingEditComplexId(null); }}
+          availableTemplates={templates.map((t) => ({ id: t.id, name: t.name, content: t.content, field: t.field, folderId: t.folderId }))}
+          currentField={currentTemplateField}
+          onChanged={fetchComplexTemplates}
+          onLoadComplex={handleLoadComplexTemplate}
+          apiFetch={apiFetchWithAuth}
+          defaultCreateMode={complexManagerCreateMode}
+          onDefaultCreateConsumed={() => setComplexManagerCreateMode(false)}
+          editComplexId={pendingEditComplexId}
+          onEditComplexConsumed={() => setPendingEditComplexId(null)}
+        />
+      )}
 
       {/* Auto-Generate-Dialog */}
       <AutoGenerateDialog

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import FolderExplorer, { type FolderNode } from './FolderExplorer';
 import { buildFolderTreeFromFlat } from '@/lib/complexBriefFolders';
-import { SHOW_SHARED_TEMPLATES } from '@/lib/templateScope';
+import { SHOW_SHARED_TEMPLATES, SHOW_COMPLEX_TEMPLATES } from '@/lib/templateScope';
 
 export interface ToolbarTemplate {
   id: number;
@@ -347,7 +347,9 @@ export default function TemplatesToolbarPanel({
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         placeholder="🔍  Suchen…"
-        aria-label="Bausteine und Komplexbriefe durchsuchen"
+        aria-label={
+          SHOW_COMPLEX_TEMPLATES ? 'Bausteine und Komplexbriefe durchsuchen' : 'Bausteine durchsuchen'
+        }
         className="input px-2 py-1 text-xs"
       />
 
@@ -462,22 +464,26 @@ export default function TemplatesToolbarPanel({
         </div>
       </div>
 
-      {/* ── Komplexbrief ── */}
-      <div className={sectionLabelClass}>
-        <span aria-hidden="true">🧩</span>
-        <span className="flex-1">Komplexbrief</span>
-        <span className="shrink-0">{complexTemplates.length}</span>
-      </div>
+      {/* ── Komplexbrief (vorerst ausgeblendet, siehe lib/templateScope.ts) ── */}
+      {SHOW_COMPLEX_TEMPLATES && (
+        <>
+          <div className={sectionLabelClass}>
+            <span aria-hidden="true">🧩</span>
+            <span className="flex-1">Komplexbrief</span>
+            <span className="shrink-0">{complexTemplates.length}</span>
+          </div>
 
-      <div className="flex flex-col gap-1 pl-1">
-        {visibleComplexTemplates.length === 0 ? (
-          <p className="px-1 py-1 text-xs text-gray-400">
-            {complexTemplates.length === 0 ? 'Noch keine Komplexbriefe angelegt.' : 'Keine Treffer.'}
-          </p>
-        ) : (
-          visibleComplexTemplates.map(renderComplexRow)
-        )}
-      </div>
+          <div className="flex flex-col gap-1 pl-1">
+            {visibleComplexTemplates.length === 0 ? (
+              <p className="px-1 py-1 text-xs text-gray-400">
+                {complexTemplates.length === 0 ? 'Noch keine Komplexbriefe angelegt.' : 'Keine Treffer.'}
+              </p>
+            ) : (
+              visibleComplexTemplates.map(renderComplexRow)
+            )}
+          </div>
+        </>
+      )}
 
       {/* ── Verwalten ── */}
       <button

@@ -6,6 +6,7 @@ import BracketHighlight from './BracketHighlight';
 import FolderSelect from './FolderSelect';
 import { normalizeRichTextRanges, type RichTextFormatRange } from '@/lib/richTextFormatting';
 import { templatesListUrl } from '@/lib/templateScope';
+import { SHOW_COMPLEX_TEMPLATES } from '@/lib/templateScope';
 import { buildFolderTreeFromFlat, type FolderTreeNode } from '@/lib/complexBriefFolders';
 
 /** Schlüssel der Gruppe „Ohne Ordner“ im Klapp-Zustand. */
@@ -164,6 +165,11 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
 
   /** Lädt die Komplexbriefe für die Baumansicht. */
   const fetchComplexTemplates = async () => {
+    // Komplexbriefe sind vorerst ausgeblendet (siehe lib/templateScope.ts).
+    if (!SHOW_COMPLEX_TEMPLATES) {
+      setComplexTemplates([]);
+      return;
+    }
     try {
       const response = await fetch('/api/templates/complex', {
         headers: {
@@ -1212,7 +1218,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <h3 className="font-medium text-sm text-gray-600 dark:text-gray-400 flex-shrink-0">
             Meine Textbausteine ({templates.length})
-            {complexTemplates.length > 0 && ` · Komplexbriefe (${complexTemplates.length})`}
+            {SHOW_COMPLEX_TEMPLATES && complexTemplates.length > 0 && ` · Komplexbriefe (${complexTemplates.length})`}
           </h3>
         
         {templates.length === 0 && complexTemplates.length === 0 ? (
@@ -1324,11 +1330,11 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
           </div>
         )}
 
-        {editingId === null && (templates.length > 0 || complexTemplates.length > 0) && (
+        {editingId === null && (templates.length > 0 || (SHOW_COMPLEX_TEMPLATES && complexTemplates.length > 0)) && (
           <p className="mt-2 shrink-0 text-[10px] leading-tight text-gray-400 dark:text-gray-500">
-            Bausteine und Komplexbriefe (🧩) in einen Ordner ziehen, um sie zu
-            sortieren. Ordner lassen sich ineinander ziehen; auf den freien
-            Bereich ziehen verschiebt sie auf die oberste Ebene.
+            {SHOW_COMPLEX_TEMPLATES
+              ? 'Bausteine und Komplexbriefe (🧩) in einen Ordner ziehen, um sie zu sortieren. Ordner lassen sich ineinander ziehen; auf den freien Bereich ziehen verschiebt sie auf die oberste Ebene.'
+              : 'Bausteine in einen Ordner ziehen, um sie zu sortieren. Ordner lassen sich ineinander ziehen; auf den freien Bereich ziehen verschiebt sie auf die oberste Ebene.'}
           </p>
         )}
           </div>

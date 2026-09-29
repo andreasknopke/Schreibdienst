@@ -65,6 +65,32 @@ Alle Befehle werden in `lib/textFormatting.ts` verarbeitet (geladen aus `formatt
 | `lösche den letzten Satz` / `letzten Satz löschen` | Satz entfernen | `formattings/delete-patterns.ts:19-21` |
 | `lösche den letzten Absatz` | Absatz entfernen | `formattings/delete-patterns.ts:24-25` |
 
+### 1.7 Vorlagen-Sprachbefehl (Baustein wie eine Funktion aufrufen)
+
+Fügt eine gespeicherte Vorlage mit eingesetzten Werten direkt in den Diktatfluss
+ein – vollständig deterministisch, **ohne LLM** und **ohne Rückfrage**. Fundort:
+`lib/templateVoiceCommand.ts`, verdrahtet im VAD-Commit (`app/page.tsx`,
+`drainVadCommitQueue`).
+
+| Gesprochen | Ergebnis |
+|-----------|----------|
+| `Vorlage Blutdruck 120 zu 80` | Werte der Reihe nach: `Blutdruck 120/80 mmHg.` |
+| `Vorlage Blutdruck systolisch 120 diastolisch 80` | benannte Zuordnung zu `{systolisch}` / `{diastolisch}` |
+| `Vorlage Puls` | Standardwert `{puls=72}` → `Puls 72/min.` |
+
+Regeln:
+
+- **Trigger**: `Vorlage` / `Textbaustein` / `Baustein`.
+- Der Befehl greift **nur**, wenn direkt danach ein **bekannter** Vorlagenname
+  folgt (längster Treffer gewinnt). Sonst bleibt die Äußerung normaler Diktattext
+  – schützt vor Fehlauslösungen wie „in der Vorlage steht …“.
+- **Eingabefelder** in der Vorlage: `{name}`, Standardwert `{name=Standard}`.
+  Ohne Wert und ohne Standard bleibt `{name}` sichtbar stehen.
+- **Werte-Trenner**: `zu`, `und`, `bis`, `durch`, `auf`, `plus`, `sowie`, `/`, `,`, `;`
+  sowie Zahlgrenzen (`120 80` → zwei Werte; `500 mg` bleibt zusammen).
+- Text **vor** dem Befehl bleibt erhalten, überschüssige Angaben werden **hinten**
+  angehängt.
+
 ---
 
 ## 2. Zahlen, Einheiten & Maße (nur LLM)

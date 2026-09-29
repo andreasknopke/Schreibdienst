@@ -1,0 +1,172 @@
+/**
+ * Tests für den Vorlagen-Sprachbefehl (deterministisch, ohne LLM).
+ */
+import {
+  parseTemplatePlaceholders,
+  hasTemplatePlaceholders,
+  fillTemplateContent,
+  splitTemplateValues,
+  parseTemplateVoiceCommand,
+  type VoiceTemplate,
+} from '@/lib/templateVoiceCommand';
+
+const blutdruck: VoiceTemplate = {
+  id: 1,
+  name: 'Blutdruck',
+  content: 'Blutdruck {systolisch}/{diastolisch} mmHg.',
+};
+
+const puls: VoiceTemplate = {
+  id: 2,
+  name: 'Puls',
+  content: 'Puls {puls=72}/min.',
+};
+
+const standard: VoiceTemplate = { id: 3, name: 'Standardbefund', content: 'Unauffälliger Befund.' };
+
+const blutdruckKontrolle: VoiceTemplate = {
+  id: 4,
+  name: 'Blutdruck Kontrolle',
+  content: 'RR-Kontrolle: {systolisch}/{diastolisch} mmHg.',
+};
+
+const templates = [blutdruck, puls, standard, blutdruckKontrolle];
+
+describe('parseTemplatePlaceholders', () => {
+  it('liest benannte Platzhalter in Reihenfolge', () => {
+    const result = parseTemplatePlaceholders('RR {systolisch}/{diastolisch} mmHg');
+    expect(result.map((p) => p.name)).toEqual(['systolisch', 'diastolisch']);
+    expect(result[0].defaultValue).toBeUndefined();
+  });
+
+  it('liest Standardwerte', () => {
+    const result = parseTemplatePlaceholders('Puls {puls=72}/min');
+    expect(result[0].defaultValue).toBe('72');
+  });
+
+  it('normalisiert Namen (Groß-/Kleinschreibung, Satzzeichen)', () => {
+    const result = parseTemplatePlaceholders('{Systolischer-Wert}');
+    expect(result[0].name).toBe('systolischer wert');
+    expect(result[0].rawName).toBe('Systolischer-Wert');
+  });
+
+  it('ignoriert eckige Klammern (Optionssyntax) und leere Klammern', () => {
+    expect(hasTemplatePlaceholders('Befund [a/b]')).toBe(false);
+    expect(hasTemplatePlaceholders('Befund {}')).toBe(false);
+    expect(hasTemplatePlaceholders('Befund {wert}')).toBe(true);
+  });
+});
+
+describe('fillTemplateContent', () => {
+  it('setzt Werte ein', () => {
+    expect(fillTemplateContent('RR {systolisch}/{diastolisch}', { systolisch: '120', diastolisch: '80' })).toBe(
+      'RR 120/80',
+    );
+  });
+
+  it('nutzt den Standardwert, wenn kein Wert vorhanden ist', () => {
+    expect(fillTemplateContent('Puls {puls=72}/min', {})).toBe('Puls 72/min');
+  });
+
+  it('lässt ungefüllte Platzhalter sichtbar stehen', () => {
+    expect(fillTemplateContent('RR {systolisch}/{diastolisch}', { systolisch: '120' })).toBe(
+      'RR 120/{diastolisch}',
+    );
+  });
+
+  it('Wert schlägt Standardwert', () => {
+    expect(fillTemplateContent('Puls {puls=72}/min', { puls: '88' })).toBe('Puls 88/min');
+  });
+});
+
+describe('splitTemplateValues', () => {
+  it('trennt an "zu"', () => {
+    expect(splitTemplateValues('120 zu 80')).toEqual(['120', '80']);
+  });
+
+  it('trennt an Schrägstrich', () => {
+    expect(splitTemplateValues('120/80')).toEqual(['120', '80']);
+  });
+
+  it('trennt benachbarte Zahlen, hält Zahl + Einheit zusammen', () => {
+    expect(splitTemplateValues('120 80')).toEqual(['120', '80']);
+    expect(splitTemplateValues('500 mg')).toEqual(['500 mg']);
+    expect(splitTemplateValues('500 mg 20 mg')).toEqual(['500 mg', '20 mg']);
+  });
+
+  it('behandelt mehrteilige Angaben als einen Wert', () => {
+    expect(splitTemplateValues('3 x täglich')).toEqual(['3 x täglich']);
+  });
+});
+
+describe('parseTemplateVoiceCommand', () => {
+  it('erkennt "Vorlage Blutdruck 120 zu 80"', () => {
+    const result = parseTemplateVoiceCommand('Vorlage Blutdruck 120 zu 80', templates);
+    expect(result).not.toBeNull();
+    expect(result!.templateId).toBe(1);
+    expect(result!.filledContent).toBe('Blutdruck 120/80 mmHg.');
+    expect(result!.before).toBe('');
+    expect(result!.after).toBe('');
+  });
+
+  it('unterstützt benannte Werte', () => {
+    const result = parseTemplateVoiceCommand(
+      'Vorlage Blutdruck systolisch 120 diastolisch 80',
+      templates,
+    );
+    expect(result!.values).toEqual({ systolisch: '120', diastolisch: '80' });
+    expect(result!.filledContent).toBe('Blutdruck 120/80 mmHg.');
+  });
+
+  it('fällt bei fehlendem Wert auf den Standardwert zurück', () => {
+    const result = parseTemplateVoiceCommand('Vorlage Puls', templates);
+    expect(result!.filledContent).toBe('Puls 72/min.');
+  });
+
+  it('fügt Vorlagen ohne Platzhalter ein', () => {
+    const result = parseTemplateVoiceCommand('Vorlage Standardbefund', templates);
+    expect(result!.filledContent).toBe('Unauffälliger Befund.');
+    expect(result!.after).toBe('');
+  });
+
+  it('wählt den längsten passenden Vorlagennamen', () => {
+    const result = parseTemplateVoiceCommand('Vorlage Blutdruck Kontrolle 120 zu 80', templates);
+    expect(result!.templateId).toBe(4);
+    expect(result!.filledContent).toBe('RR-Kontrolle: 120/80 mmHg.');
+  });
+
+  it('behält Text vor dem Befehl und hängt Überschuss hinten an', () => {
+    const result = parseTemplateVoiceCommand(
+      'Sehr geehrte Kollegen, Vorlage Blutdruck 120 zu 80 und der Patient ist stabil',
+      templates,
+    );
+    expect(result!.before).toBe('Sehr geehrte Kollegen,');
+    expect(result!.filledContent).toBe('Blutdruck 120/80 mmHg.');
+    expect(result!.after).toBe('der Patient ist stabil');
+  });
+
+  it('reagiert NICHT ohne bekanntes Vorlagenwort und lässt den Text in Ruhe', () => {
+    expect(parseTemplateVoiceCommand('In der Vorlage sehen wir einen Befund', templates)).toBeNull();
+    expect(parseTemplateVoiceCommand('Vorlage unbekannt 120 zu 80', templates)).toBeNull();
+  });
+
+  it('reagiert NICHT ohne Triggerwort', () => {
+    expect(parseTemplateVoiceCommand('Blutdruck 120 zu 80', templates)).toBeNull();
+  });
+
+  it('ist tolerant gegenüber Groß-/Kleinschreibung und Worttrennung', () => {
+    const result = parseTemplateVoiceCommand('vorlage blutdruck 120 zu 80', templates);
+    expect(result!.templateId).toBe(1);
+  });
+
+  it('behandelt "Textbaustein" als Trigger', () => {
+    const result = parseTemplateVoiceCommand('Textbaustein Puls 88', templates);
+    expect(result!.templateId).toBe(2);
+    expect(result!.filledContent).toBe('Puls 88/min.');
+  });
+
+  it('gibt null bei leerer Eingabe oder ohne Vorlagen', () => {
+    expect(parseTemplateVoiceCommand('', templates)).toBeNull();
+    expect(parseTemplateVoiceCommand('Vorlage Blutdruck 120 zu 80', [])).toBeNull();
+  });
+});

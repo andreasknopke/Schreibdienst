@@ -96,6 +96,20 @@ export default function HelpPanel() {
                 <CommandRow command={<CommandChip>🗑️ "satz löschen"</CommandChip>} result={<span>letzten Satz entfernen</span>} />
               </div>
             </div>
+
+            <div>
+              <h4 className="font-medium mb-2">Vorlagen einfügen</h4>
+              <div className="grid grid-cols-1 gap-1.5 text-xs">
+                <CommandRow command={<CommandChip>"Vorlage Blutdruck 120 zu 80"</CommandChip>} result={<span>fügt die Vorlage „Blutdruck“ mit den Werten ein</span>} />
+                <CommandRow command={<CommandChip>"Vorlage Blutdruck systolisch 120 diastolisch 80"</CommandChip>} result={<span>Werte werden den benannten Feldern zugeordnet</span>} />
+              </div>
+              <p className="mt-2 text-[11px] leading-tight text-gray-500 dark:text-gray-400">
+                In der Vorlage werden Eingabefelder mit <CommandChip>{'{name}'}</CommandChip> markiert,
+                ein Standardwert mit <CommandChip>{'{name=Standard}'}</CommandChip>. Der Befehl greift nur,
+                wenn direkt nach dem Triggerwort („Vorlage“, „Textbaustein“, „Baustein“) ein bekannter
+                Vorlagenname folgt – sonst bleibt der Text normales Diktat.
+              </p>
+            </div>
           </div>
         )}
       </div>

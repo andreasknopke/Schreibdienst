@@ -489,6 +489,24 @@ sind (kein Einklappen, keine Umschalt-Buttons):
   eigener Ordner-Baum. `FolderExplorer` und `lib/complexBriefFolders.ts`
   (`buildFolderTreeFromFlat`, `buildFolderPathMap`) sind dafür die Bausteine.
 
+#### Zentrale Ansicht „Meine Textbausteine verwalten“ (`TemplatesManager`)
+
+- Im `mode="manage"` (zentrale Ansicht `centralView === 'templates'`) werden die
+  Bausteine als **klassischer Ordnerbaum** gezeigt, nicht als flache Liste:
+  Ordner sind auf-/zuklappbar (`▶`/`▼`, `📁`/`📂`, Name, Anzahl inkl.
+  Unterordner), Bausteine hängen als eingerückte Blätter darunter.
+- Reihenfolge im Knoten: erst Unterordner, dann die eigenen Bausteine
+  (alphabetisch). Bausteine ohne (bekannten) Ordner stehen am Ende in der
+  Gruppe „Ohne Ordner“ (`ORPHAN_GROUP_KEY = -1`).
+- Der Zustand wird invertiert gehalten (`collapsedFolders`) – Standard ist
+  **alles offen**, damit der Baum sofort vollständig sichtbar ist.
+- Ordner kommen aus `GET /api/templates/folders` (flache Liste) und werden mit
+  `buildFolderTreeFromFlat` zum Baum. Ordner selbst werden hier nur angezeigt;
+  Anlegen/Umbenennen/Löschen sowie Drag & Drop liegen im Vorlagen-Panel der
+  Werkzeugleiste (`FolderExplorer`).
+- Die Ordnerzuordnung eines Bausteins ändert man über `FolderSelect` im
+  Bearbeiten-Formular; danach wird `fetchTemplates()` neu geladen.
+
 #### Benutzerdefinierte Aktions-Buttons (`CustomActionButtons`)
 
 Diese Knöpfe haben **zwei mögliche Orte**, gesteuert über `targetField` der

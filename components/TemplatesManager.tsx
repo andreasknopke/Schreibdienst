@@ -1,11 +1,15 @@
 "use client";
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useAuth } from './AuthProvider';
 import TemplateRichTextEditor from './TemplateRichTextEditor';
 import BracketHighlight from './BracketHighlight';
 import FolderSelect from './FolderSelect';
 import { normalizeRichTextRanges, type RichTextFormatRange } from '@/lib/richTextFormatting';
 import { templatesListUrl } from '@/lib/templateScope';
+import { buildFolderTreeFromFlat, type FolderTreeNode } from '@/lib/complexBriefFolders';
+
+/** Schlüssel der Gruppe „Ohne Ordner“ im Klapp-Zustand. */
+const ORPHAN_GROUP_KEY = -1;
 
 interface Template {
   id: number;
@@ -35,6 +39,11 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+
+  // Ordnerbaum der Verwaltungsansicht (persönliche Ordner).
+  const [folders, setFolders] = useState<FolderTreeNode[]>([]);
+  /** Zugeklappte Ordner (`ORPHAN_GROUP_KEY` = „Ohne Ordner“); Standard: alles offen. */
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<number>>(new Set());
   
   // Form state
   const [name, setName] = useState('');
@@ -92,7 +101,27 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
   useEffect(() => {
     fetchTemplates();
     fetchUserGroups();
+    fetchFolders();
   }, []);
+
+  /** Lädt die persönliche Ordnerstruktur für die Baumansicht. */
+  const fetchFolders = async () => {
+    try {
+      const response = await fetch('/api/templates/folders', {
+        headers: {
+          'Authorization': getAuthHeader(),
+          ...getDbTokenHeader()
+        }
+      });
+      const data = await response.json();
+      if (data.success && data.tree) {
+        // Die API liefert eine flache Liste → Baum aufbauen.
+        setFolders(buildFolderTreeFromFlat(data.tree.personal || []));
+      }
+    } catch {
+      // Ordner sind optional – die Verwaltung funktioniert auch ohne Baum.
+    }
+  };
 
   const fetchUserGroups = async () => {
     try {
@@ -300,6 +329,174 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     beurteilung: 'Beurteilung'
   };
 
+  // ── Baumansicht: Ordner + Bausteine als Blätter ──────────────────────────
+
+  /** Bausteine je Ordner (alphabetisch) für die Blätter des Baums. */
+  const templatesByFolder = useMemo(() => {
+    const map = new Map<number, Template[]>();
+    for (const t of templates) {
+      if (t.folderId === null || t.folderId === undefined) continue;
+      const list = map.get(t.folderId);
+      if (list) list.push(t);
+      else map.set(t.folderId, [t]);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    }
+    return map;
+  }, [templates]);
+
+  const knownFolderIds = useMemo(() => {
+    const ids = new Set<number>();
+    const walk = (nodes: FolderTreeNode[]) => {
+      for (const node of nodes) {
+        ids.add(node.id);
+        walk(node.children);
+      }
+    };
+    walk(folders);
+    return ids;
+  }, [folders]);
+
+  /** Bausteine ohne (bekannten) Ordner – sie landen in der Gruppe „Ohne Ordner“. */
+  const orphanTemplates = useMemo(
+    () =>
+      templates
+        .filter((t) => t.folderId === null || t.folderId === undefined || !knownFolderIds.has(t.folderId))
+        .sort((a, b) => a.name.localeCompare(b.name, 'de')),
+    [templates, knownFolderIds],
+  );
+
+  /** Baustein-Anzahl je Ordner inklusive Unterordner. */
+  const countByFolder = useMemo(() => {
+    const map = new Map<number, number>();
+    const walk = (nodes: FolderTreeNode[]): number => {
+      let total = 0;
+      for (const node of nodes) {
+        const own = (templatesByFolder.get(node.id)?.length ?? 0) + walk(node.children);
+        map.set(node.id, own);
+        total += own;
+      }
+      return total;
+    };
+    walk(folders);
+    return map;
+  }, [folders, templatesByFolder]);
+
+  const toggleFolder = useCallback((key: number) => {
+    setCollapsedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  /** Kopfzeile eines Ordners (auf-/zuklappbar). */
+  const renderFolderRow = (
+    key: number,
+    name: string,
+    depth: number,
+    expandable: boolean,
+    count: number,
+  ) => {
+    const isCollapsed = collapsedFolders.has(key);
+    return (
+      <div
+        className="flex items-center gap-1.5 rounded px-1 py-1 text-sm hover:bg-gray-100 dark:hover:bg-gray-800/60"
+        style={{ paddingLeft: `${depth * 16 + 4}px` }}
+      >
+        <button
+          type="button"
+          onClick={() => toggleFolder(key)}
+          className="w-3.5 shrink-0 text-center text-[10px] text-gray-400"
+          aria-expanded={!isCollapsed}
+          aria-label={`${name} ${isCollapsed ? 'aufklappen' : 'zuklappen'}`}
+        >
+          {expandable ? (isCollapsed ? '▶' : '▼') : ''}
+        </button>
+        <span className="shrink-0" aria-hidden="true">{isCollapsed ? '📁' : '📂'}</span>
+        <button
+          type="button"
+          onClick={() => toggleFolder(key)}
+          className="min-w-0 flex-1 truncate text-left font-medium text-gray-800 dark:text-gray-100"
+          title={name}
+        >
+          {name}
+        </button>
+        <span className="shrink-0 text-[10px] text-gray-400">{count}</span>
+      </div>
+    );
+  };
+
+  /** Ein Baustein als Blatt des Baums. */
+  const renderTemplateLeaf = (template: Template, depth: number) => (
+    <div
+      key={template.id}
+      className="rounded-lg border border-gray-200 bg-white p-2 dark:border-gray-700 dark:bg-gray-800"
+      style={{ marginLeft: `${depth * 16 + 22}px` }}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium text-sm">{template.name}</span>
+            <span className="text-xs px-1.5 py-0.5 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded">
+              {fieldLabels[template.field]}
+            </span>
+            {template.scope === 'group' && (
+              <span className="text-xs px-1.5 py-0.5 bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 rounded" title={template.groupName ? `Gruppe: ${template.groupName}` : 'Abteilungs-Baustein'}>
+                {template.groupName || 'Abteilung'}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 line-clamp-2">
+            <BracketHighlight text={template.content} />
+          </p>
+        </div>
+        <div className="flex shrink-0 gap-1">
+          <button
+            onClick={() => handleEdit(template)}
+            className="p-1 text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded"
+            title="Bearbeiten"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>
+            </svg>
+          </button>
+          <button
+            onClick={() => handleDelete(template.id, template.name, template.scope)}
+            className="p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded"
+            title="Löschen"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M3 6h18"/>
+              <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/>
+              <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  /** Ordner-Knoten rekursiv: erst Unterordner, dann die Bausteine des Ordners. */
+  const renderFolderNode = (folder: FolderTreeNode, depth: number): ReactNode => {
+    const isCollapsed = collapsedFolders.has(folder.id);
+    const own = templatesByFolder.get(folder.id) ?? [];
+    const total = countByFolder.get(folder.id) ?? 0;
+    return (
+      <div key={folder.id}>
+        {renderFolderRow(folder.id, folder.name, depth, folder.children.length > 0 || own.length > 0, total)}
+        {!isCollapsed && (
+          <div className="space-y-1 pb-1">
+            {folder.children.map((child) => renderFolderNode(child, depth + 1))}
+            {own.map((t) => renderTemplateLeaf(t, depth + 1))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   if (loading) {
     return <div className="text-center py-4">Lade Textbausteine...</div>;
   }
@@ -443,54 +640,21 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
             ))}
           </div>
         ) : (
-          <div className="space-y-2 flex-1 min-h-0 overflow-y-auto">
-            {templates.map((template) => (
-              <div
-                key={template.id}
-                className="p-3 bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-sm">{template.name}</span>
-                      <span className="text-xs px-1.5 py-0.5 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded">
-                        {fieldLabels[template.field]}
-                      </span>
-                      {template.scope === 'group' && (
-                        <span className="text-xs px-1.5 py-0.5 bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 rounded" title={template.groupName ? `Gruppe: ${template.groupName}` : 'Abteilungs-Baustein'}>
-                          {template.groupName || 'Abteilung'}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 line-clamp-2">
-                      <BracketHighlight text={template.content} />
-                    </p>
+          <div className="mt-2 space-y-0.5 flex-1 min-h-0 overflow-y-auto">
+            {/* Klassischer Baum: Ordner (auf-/zuklappbar) mit Bausteinen als Blätter,
+                am Ende die Bausteine ohne Ordner. */}
+            {folders.map((folder) => renderFolderNode(folder, 0))}
+
+            {orphanTemplates.length > 0 && (
+              <div>
+                {renderFolderRow(ORPHAN_GROUP_KEY, 'Ohne Ordner', 0, true, orphanTemplates.length)}
+                {!collapsedFolders.has(ORPHAN_GROUP_KEY) && (
+                  <div className="space-y-1 pb-1">
+                    {orphanTemplates.map((t) => renderTemplateLeaf(t, 1))}
                   </div>
-                  <div className="flex gap-1">
-                    <button
-                      onClick={() => handleEdit(template)}
-                      className="p-1 text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded"
-                      title="Bearbeiten"
-                    >
-                      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>
-                      </svg>
-                    </button>
-                    <button
-                      onClick={() => handleDelete(template.id, template.name, template.scope)}
-                      className="p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded"
-                      title="Löschen"
-                    >
-                      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M3 6h18"/>
-                        <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/>
-                        <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
-                      </svg>
-                    </button>
-                  </div>
-                </div>
+                )}
               </div>
-            ))}
+            )}
           </div>
         )}
       </div>

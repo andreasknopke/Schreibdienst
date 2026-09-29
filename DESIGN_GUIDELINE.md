@@ -501,11 +501,28 @@ sind (kein Einklappen, keine Umschalt-Buttons):
 - Der Zustand wird invertiert gehalten (`collapsedFolders`) – Standard ist
   **alles offen**, damit der Baum sofort vollständig sichtbar ist.
 - Ordner kommen aus `GET /api/templates/folders` (flache Liste) und werden mit
-  `buildFolderTreeFromFlat` zum Baum. Ordner selbst werden hier nur angezeigt;
-  Anlegen/Umbenennen/Löschen sowie Drag & Drop liegen im Vorlagen-Panel der
-  Werkzeugleiste (`FolderExplorer`).
-- Die Ordnerzuordnung eines Bausteins ändert man über `FolderSelect` im
-  Bearbeiten-Formular; danach wird `fetchTemplates()` neu geladen.
+  `buildFolderTreeFromFlat` zum Baum. Ordner lassen sich hier **umbenennen**
+  (✎ → Inline-Eingabe, Enter speichert, Escape bricht ab) und **löschen**
+  (× → Bestätigung). Ordner anlegen sowie Drag & Drop liegen im Vorlagen-Panel
+  der Werkzeugleiste (`FolderExplorer`).
+- Löschen fragt erst per `DELETE` **ohne** `deleteTemplates` die Baustein-Anzahl
+  ab (Vorschau) und bietet dann „mit löschen“ bzw. „in Ohne Ordner
+  verschieben“ an. Danach `fetchFolders()` + `fetchTemplates()` und
+  `templates-changed` feuern, damit die Werkzeugleiste mitzieht.
+- Die virtuelle Gruppe „Ohne Ordner“ (`ORPHAN_GROUP_KEY`) hat keine Aktionen.
+- **Drag & Drop** (wie im Werkzeugleisten-Panel): Bausteine sind ziehbar
+  (`text/x-template` = `{ templateId, scope }`) und werden auf eine Ordnerzeile
+  oder „Ohne Ordner“/freien Hintergrund (`folderId = null`) gezogen
+  (`PATCH /api/templates`). Ordner sind ziehbar (`text/x-folder` =
+  `{ folderId, treeId: 'personal' }`) und werden in andere Ordner oder auf die
+  oberste Ebene gezogen (`PUT /api/templates/folders`); Zyklen (Ordner in sich
+  selbst/eigenen Unterordner) sind blockiert. Ziel-Ordnerzeile wird grün
+  hervorgehoben; danach `fetchFolders()`/`fetchTemplates()` und
+  `templates-changed`.
+- Die Ordnerzuordnung eines einzelnen Bausteins ändert man alternativ über
+  `FolderSelect` im Bearbeiten-Formular; danach wird `fetchTemplates()` neu geladen.
+- `TemplatesToolbarPanel` hört ebenfalls auf `templates-changed` und lädt nur
+  `loadFolders()` nach, damit die Ordnerbäume in beiden Ansichten synchron sind.
 
 #### Benutzerdefinierte Aktions-Buttons (`CustomActionButtons`)
 

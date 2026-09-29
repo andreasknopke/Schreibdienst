@@ -10,6 +10,8 @@ import { buildFolderTreeFromFlat, type FolderTreeNode } from '@/lib/complexBrief
 
 /** Schlüssel der Gruppe „Ohne Ordner“ im Klapp-Zustand. */
 const ORPHAN_GROUP_KEY = -1;
+/** Ablage-Ziel „leerer Baum-Hintergrund“ (oberste Ebene bzw. ohne Ordner). */
+const ROOT_DROP_KEY = -2;
 
 interface Template {
   id: number;
@@ -44,6 +46,21 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
   const [folders, setFolders] = useState<FolderTreeNode[]>([]);
   /** Zugeklappte Ordner (`ORPHAN_GROUP_KEY` = „Ohne Ordner“); Standard: alles offen. */
   const [collapsedFolders, setCollapsedFolders] = useState<Set<number>>(new Set());
+  /** Ordner, der gerade umbenannt wird (Inline-Eingabe). */
+  const [renamingFolderId, setRenamingFolderId] = useState<number | null>(null);
+  const [renameFolderValue, setRenameFolderValue] = useState('');
+  /** Lösch-Bestätigung für einen Ordner. */
+  const [pendingFolderDelete, setPendingFolderDelete] = useState<
+    { id: number; name: string; templateCount: number } | null
+  >(null);
+  const [folderBusy, setFolderBusy] = useState(false);
+
+  // ── Drag & Drop im Baum ──────────────────────────────────────────────────
+  /** Gerade gezogener Baustein bzw. Ordner. */
+  const [draggingTemplateId, setDraggingTemplateId] = useState<number | null>(null);
+  const [draggingFolderId, setDraggingFolderId] = useState<number | null>(null);
+  /** Ordner unter dem gezogenen Element (`ROOT_DROP_KEY` = Baum-Hintergrund). */
+  const [dragOverKey, setDragOverKey] = useState<number | null>(null);
   
   // Form state
   const [name, setName] = useState('');
@@ -121,6 +138,83 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     } catch {
       // Ordner sind optional – die Verwaltung funktioniert auch ohne Baum.
     }
+  };
+
+  /** Ordner umbenennen (Inline-Eingabe in der Baumzeile). */
+  const handleRenameFolder = async (id: number) => {
+    const name = renameFolderValue.trim();
+    if (!name) {
+      setRenamingFolderId(null);
+      return;
+    }
+    setFolderBusy(true);
+    try {
+      await fetch('/api/templates/folders', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': getAuthHeader(),
+          ...getDbTokenHeader()
+        },
+        body: JSON.stringify({ id, name }),
+      });
+      setRenamingFolderId(null);
+      setRenameFolderValue('');
+      await fetchFolders();
+    } catch {
+      setError('Ordner konnte nicht umbenannt werden');
+    }
+    setFolderBusy(false);
+  };
+
+  /**
+   * Löschen vorbereiten: Der Server liefert bei einem DELETE ohne
+   * `deleteTemplates` eine Vorschau mit der Baustein-Anzahl zurück.
+   */
+  const askDeleteFolder = async (folder: { id: number; name: string }) => {
+    let templateCount = 0;
+    try {
+      const response = await fetch('/api/templates/folders', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': getAuthHeader(),
+          ...getDbTokenHeader()
+        },
+        body: JSON.stringify({ id: folder.id }),
+      });
+      const data = await response.json();
+      if (data?.preview && data?.templateCount) {
+        templateCount = (data.templateCount.personal || 0) + (data.templateCount.group || 0);
+      }
+    } catch {
+      // Ohne Vorschau trotzdem fragen – dann ohne Anzahl.
+    }
+    setPendingFolderDelete({ id: folder.id, name: folder.name, templateCount });
+  };
+
+  /** Löschen bestätigen – mit Bausteinen oder Bausteine nach „Ohne Ordner“ verschieben. */
+  const confirmDeleteFolder = async (deleteTemplates: boolean) => {
+    if (!pendingFolderDelete) return;
+    setFolderBusy(true);
+    try {
+      await fetch('/api/templates/folders', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': getAuthHeader(),
+          ...getDbTokenHeader()
+        },
+        body: JSON.stringify({ id: pendingFolderDelete.id, deleteTemplates }),
+      });
+      setPendingFolderDelete(null);
+      await Promise.all([fetchFolders(), fetchTemplates()]);
+      // Andere Ansichten (Werkzeugleiste) aktualisieren.
+      window.dispatchEvent(new CustomEvent('templates-changed'));
+    } catch {
+      setError('Ordner konnte nicht gelöscht werden');
+    }
+    setFolderBusy(false);
   };
 
   const fetchUserGroups = async () => {
@@ -392,19 +486,167 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     });
   }, []);
 
-  /** Kopfzeile eines Ordners (auf-/zuklappbar). */
+  // ── Drag & Drop: Bausteine in Ordner, Ordner in Ordner ───────────────────
+
+  /** Ordner per Drag & Drop verschieben (null = oberste Ebene). */
+  const moveFolderTo = async (folderId: number, newParentId: number | null) => {
+    if (folderId === newParentId) return;
+    try {
+      const response = await fetch('/api/templates/folders', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': getAuthHeader(),
+          ...getDbTokenHeader()
+        },
+        body: JSON.stringify({ id: folderId, parentId: newParentId }),
+      });
+      if (response.ok) {
+        await fetchFolders();
+        window.dispatchEvent(new CustomEvent('templates-changed'));
+      }
+    } catch {
+      setError('Ordner konnte nicht verschoben werden');
+    }
+  };
+
+  /** Baustein per Drag & Drop in einen Ordner legen (null = ohne Ordner). */
+  const moveTemplateToFolder = async (
+    templateId: number,
+    targetFolderId: number | null,
+    scope: string,
+  ) => {
+    try {
+      const response = await fetch('/api/templates', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': getAuthHeader(),
+          ...getDbTokenHeader()
+        },
+        body: JSON.stringify({ id: templateId, folderId: targetFolderId, scope }),
+      });
+      if (response.ok) {
+        await fetchTemplates();
+        window.dispatchEvent(new CustomEvent('templates-changed'));
+      }
+    } catch {
+      setError('Baustein konnte nicht verschoben werden');
+    }
+  };
+
+  /** Ist `candidateId` ein Ordner innerhalb von `ancestorId`? (Zyklen-Schutz) */
+  const isFolderInside = (candidateId: number, ancestorId: number): boolean => {
+    const findNode = (nodes: FolderTreeNode[], id: number): FolderTreeNode | null => {
+      for (const node of nodes) {
+        if (node.id === id) return node;
+        const found = findNode(node.children, id);
+        if (found) return found;
+      }
+      return null;
+    };
+    const containsId = (nodes: FolderTreeNode[], id: number): boolean =>
+      nodes.some((node) => node.id === id || containsId(node.children, id));
+
+    const ancestor = findNode(folders, ancestorId);
+    return ancestor ? containsId(ancestor.children, candidateId) : false;
+  };
+
+  /** Gemeinsamer Drag-Start für Bausteine und Ordner. */
+  const handleDragStart = (
+    e: React.DragEvent,
+    payload: { templateId: number; scope: string } | { folderId: number },
+  ) => {
+    if ('folderId' in payload) {
+      e.dataTransfer.setData('text/x-folder', JSON.stringify({ folderId: payload.folderId, treeId: 'personal' }));
+      setDraggingFolderId(payload.folderId);
+    } else {
+      e.dataTransfer.setData('text/x-template', JSON.stringify(payload));
+      setDraggingTemplateId(payload.templateId);
+    }
+    e.dataTransfer.effectAllowed = 'move';
+  };
+
+  const handleDragEnd = () => {
+    setDraggingTemplateId(null);
+    setDraggingFolderId(null);
+    setDragOverKey(null);
+  };
+
+  /** Ablegen auf einem Ordner (oder „Ohne Ordner“/Baum-Hintergrund = null). */
+  const handleDropOn = async (e: React.DragEvent, targetFolderId: number | null) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverKey(null);
+
+    // Ordner → als Unterordner des Ziels verschieben
+    const folderRaw = e.dataTransfer.getData('text/x-folder');
+    if (folderRaw) {
+      try {
+        const { folderId } = JSON.parse(folderRaw) as { folderId: number };
+        if (folderId === targetFolderId) return;
+        // Ordner nicht in sich selbst oder einen eigenen Unterordner hängen
+        if (targetFolderId !== null && isFolderInside(targetFolderId, folderId)) return;
+        await moveFolderTo(folderId, targetFolderId);
+      } catch {
+        // ungültige Nutzlast
+      }
+      return;
+    }
+
+    const raw = e.dataTransfer.getData('text/x-template');
+    if (!raw) return;
+    try {
+      const { templateId, scope } = JSON.parse(raw) as { templateId: number; scope?: string };
+      await moveTemplateToFolder(templateId, targetFolderId, scope ?? 'private');
+    } catch {
+      // ungültige Nutzlast
+    }
+  };
+
+  /**
+   * Kopfzeile eines Ordners: auf-/zuklappbar, mit Inline-Umbenennen,
+   * Aktionen (✎ Umbenennen, × Löschen) und als Drag-&-Drop-Ziel.
+   * `folder === null` ist die virtuelle Gruppe „Ohne Ordner“ (ohne Aktionen,
+   * aber als Ablage-Ziel zum Herausnehmen von Bausteinen).
+   */
   const renderFolderRow = (
-    key: number,
+    folder: FolderTreeNode | null,
     name: string,
     depth: number,
     expandable: boolean,
     count: number,
   ) => {
+    const key = folder?.id ?? ORPHAN_GROUP_KEY;
     const isCollapsed = collapsedFolders.has(key);
+    const isRealFolder = folder !== null;
+    const isRenaming = renamingFolderId === key;
+    const isDragOver = dragOverKey === key;
+    const isDragging = isRealFolder && draggingFolderId === folder.id;
     return (
       <div
-        className="flex items-center gap-1.5 rounded px-1 py-1 text-sm hover:bg-gray-100 dark:hover:bg-gray-800/60"
+        className={`flex items-center gap-1.5 rounded px-1 py-1 text-sm transition-colors ${
+          isDragOver
+            ? 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-400 dark:bg-emerald-900/40 dark:text-emerald-200 dark:ring-emerald-600'
+            : 'hover:bg-gray-100 dark:hover:bg-gray-800/60'
+        } ${isDragging ? 'opacity-50' : ''}`}
         style={{ paddingLeft: `${depth * 16 + 4}px` }}
+        draggable={isRealFolder && !isRenaming}
+        onDragStart={isRealFolder ? (e) => handleDragStart(e, { folderId: folder.id }) : undefined}
+        onDragEnd={handleDragEnd}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = 'move';
+          setDragOverKey(key);
+        }}
+        onDragLeave={(e) => {
+          const related = e.relatedTarget as Node | null;
+          if (!e.currentTarget.contains(related)) {
+            setDragOverKey((prev) => (prev === key ? null : prev));
+          }
+        }}
+        onDrop={(e) => void handleDropOn(e, folder?.id ?? null)}
       >
         <button
           type="button"
@@ -416,24 +658,79 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
           {expandable ? (isCollapsed ? '▶' : '▼') : ''}
         </button>
         <span className="shrink-0" aria-hidden="true">{isCollapsed ? '📁' : '📂'}</span>
-        <button
-          type="button"
-          onClick={() => toggleFolder(key)}
-          className="min-w-0 flex-1 truncate text-left font-medium text-gray-800 dark:text-gray-100"
-          title={name}
-        >
-          {name}
-        </button>
+
+        {isRenaming ? (
+          <input
+            type="text"
+            value={renameFolderValue}
+            onChange={(e) => setRenameFolderValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void handleRenameFolder(key);
+              if (e.key === 'Escape') {
+                setRenamingFolderId(null);
+                setRenameFolderValue('');
+              }
+            }}
+            onBlur={() => void handleRenameFolder(key)}
+            className="min-w-0 flex-1 rounded border border-blue-400 bg-white px-1 py-0 text-sm outline-none dark:bg-gray-800"
+            autoFocus
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => toggleFolder(key)}
+            className="min-w-0 flex-1 truncate text-left font-medium text-gray-800 dark:text-gray-100"
+            title={name}
+          >
+            {name}
+          </button>
+        )}
+
         <span className="shrink-0 text-[10px] text-gray-400">{count}</span>
+
+        {isRealFolder && !isRenaming && (
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setRenameFolderValue(name);
+                setRenamingFolderId(key);
+              }}
+              className="rounded p-0.5 text-gray-400 hover:text-blue-600"
+              title="Ordner umbenennen"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => void askDeleteFolder({ id: key, name })}
+              className="rounded p-0.5 text-gray-400 hover:text-red-600"
+              title="Ordner löschen"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M3 6h18" />
+                <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+                <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+              </svg>
+            </button>
+          </div>
+        )}
       </div>
     );
   };
 
-  /** Ein Baustein als Blatt des Baums. */
+  /** Ein Baustein als Blatt des Baums – ziehbar, um ihn in Ordner zu sortieren. */
   const renderTemplateLeaf = (template: Template, depth: number) => (
     <div
       key={template.id}
-      className="rounded-lg border border-gray-200 bg-white p-2 dark:border-gray-700 dark:bg-gray-800"
+      draggable
+      onDragStart={(e) => handleDragStart(e, { templateId: template.id, scope: template.scope ?? 'private' })}
+      onDragEnd={handleDragEnd}
+      className={`rounded-lg border border-gray-200 bg-white p-2 dark:border-gray-700 dark:bg-gray-800 ${
+        draggingTemplateId === template.id ? 'opacity-50' : ''
+      }`}
       style={{ marginLeft: `${depth * 16 + 22}px` }}
     >
       <div className="flex items-start justify-between gap-2">
@@ -486,7 +783,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     const total = countByFolder.get(folder.id) ?? 0;
     return (
       <div key={folder.id}>
-        {renderFolderRow(folder.id, folder.name, depth, folder.children.length > 0 || own.length > 0, total)}
+        {renderFolderRow(folder, folder.name, depth, folder.children.length > 0 || own.length > 0, total)}
         {!isCollapsed && (
           <div className="space-y-1 pb-1">
             {folder.children.map((child) => renderFolderNode(child, depth + 1))}
@@ -640,14 +937,32 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
             ))}
           </div>
         ) : (
-          <div className="mt-2 space-y-0.5 flex-1 min-h-0 overflow-y-auto">
+          <div
+            className={`mt-2 space-y-0.5 flex-1 min-h-0 overflow-y-auto rounded-lg p-1 transition-colors ${
+              dragOverKey === ROOT_DROP_KEY
+                ? 'bg-emerald-50 ring-1 ring-emerald-400 dark:bg-emerald-900/20 dark:ring-emerald-600'
+                : ''
+            }`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+              setDragOverKey(ROOT_DROP_KEY);
+            }}
+            onDragLeave={(e) => {
+              const related = e.relatedTarget as Node | null;
+              if (!e.currentTarget.contains(related)) {
+                setDragOverKey((prev) => (prev === ROOT_DROP_KEY ? null : prev));
+              }
+            }}
+            onDrop={(e) => void handleDropOn(e, null)}
+          >
             {/* Klassischer Baum: Ordner (auf-/zuklappbar) mit Bausteinen als Blätter,
                 am Ende die Bausteine ohne Ordner. */}
             {folders.map((folder) => renderFolderNode(folder, 0))}
 
             {orphanTemplates.length > 0 && (
               <div>
-                {renderFolderRow(ORPHAN_GROUP_KEY, 'Ohne Ordner', 0, true, orphanTemplates.length)}
+                {renderFolderRow(null, 'Ohne Ordner', 0, true, orphanTemplates.length)}
                 {!collapsedFolders.has(ORPHAN_GROUP_KEY) && (
                   <div className="space-y-1 pb-1">
                     {orphanTemplates.map((t) => renderTemplateLeaf(t, 1))}
@@ -657,7 +972,80 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
             )}
           </div>
         )}
+
+        {editingId === null && templates.length > 0 && (
+          <p className="mt-2 shrink-0 text-[10px] leading-tight text-gray-400 dark:text-gray-500">
+            Bausteine in einen Ordner ziehen, um sie zu sortieren. Ordner lassen
+            sich ineinander ziehen; auf den freien Bereich ziehen verschiebt sie
+            auf die oberste Ebene.
+          </p>
+        )}
       </div>
+      )}
+
+      {/* ── Ordner löschen: Bestätigung mit Wahl (mit/ohne Bausteine) ── */}
+      {pendingFolderDelete && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/30"
+          onClick={() => !folderBusy && setPendingFolderDelete(null)}
+        >
+          <div
+            className="mx-4 w-full max-w-sm rounded-xl border border-gray-200 bg-white p-4 shadow-2xl dark:border-gray-700 dark:bg-gray-800"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-2 text-sm font-medium text-gray-900 dark:text-gray-100">
+              Ordner löschen
+            </div>
+            <p className="mb-1 text-xs text-gray-600 dark:text-gray-400">
+              Möchtest du den Ordner <strong>&bdquo;{pendingFolderDelete.name}&ldquo;</strong> wirklich löschen?
+            </p>
+            {pendingFolderDelete.templateCount > 0 && (
+              <p className="mb-3 text-xs text-amber-600 dark:text-amber-400">
+                ⚠️ Enthält {pendingFolderDelete.templateCount} Baustein
+                {pendingFolderDelete.templateCount !== 1 ? 'e' : ''}.
+              </p>
+            )}
+            <div className="mt-3 flex flex-col gap-1.5">
+              {pendingFolderDelete.templateCount > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void confirmDeleteFolder(true)}
+                    disabled={folderBusy}
+                    className="w-full rounded-lg bg-red-500 px-3 py-1.5 text-xs text-white hover:bg-red-600 disabled:opacity-50"
+                  >
+                    {folderBusy ? 'Lösche...' : 'Bausteine im Ordner mit löschen'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void confirmDeleteFolder(false)}
+                    disabled={folderBusy}
+                    className="w-full rounded-lg bg-gray-100 px-3 py-1.5 text-xs text-gray-700 hover:bg-gray-200 disabled:opacity-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
+                  >
+                    Ordner löschen und Bausteine in &bdquo;Ohne Ordner&ldquo; verschieben
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void confirmDeleteFolder(false)}
+                  disabled={folderBusy}
+                  className="w-full rounded-lg bg-red-500 px-3 py-1.5 text-xs text-white hover:bg-red-600 disabled:opacity-50"
+                >
+                  {folderBusy ? 'Lösche...' : 'Ordner löschen'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setPendingFolderDelete(null)}
+                disabled={folderBusy}
+                className="w-full rounded-lg px-3 py-1.5 text-xs text-gray-500 hover:text-gray-700 disabled:opacity-50 dark:text-gray-400 dark:hover:text-gray-200"
+              >
+                Abbrechen
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
     </div>

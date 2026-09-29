@@ -108,6 +108,14 @@ export default function TemplatesToolbarPanel({
     void loadFolders();
   }, [loadFolders]);
 
+  // Ordner-Änderungen aus anderen Ansichten (z. B. der zentralen Verwaltung)
+  // übernehmen, damit der Baum hier nicht veraltet.
+  useEffect(() => {
+    const handleTemplatesChanged = () => { void loadFolders(); };
+    window.addEventListener('templates-changed', handleTemplatesChanged);
+    return () => window.removeEventListener('templates-changed', handleTemplatesChanged);
+  }, [loadFolders]);
+
   const handleCreateFolder = useCallback(async (
     name: string,
     parentId: number | null,

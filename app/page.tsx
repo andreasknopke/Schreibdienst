@@ -67,6 +67,7 @@ import {
 } from '@/lib/editorBlocks';
 import { buildFolderTreeFromFlat, buildFolderPathMap, assembleBlocksWithFolderHeadings } from '@/lib/complexBriefFolders';
 import { type DictionarySet, readDictionarySet, DICTIONARY_SET_CHANGED_EVENT } from '@/lib/dictionarySet';
+import { templatesListUrl } from '@/lib/templateScope';
 
 const DICTIONARY_CHANGED_EVENT = 'schreibdienst:dictionary-changed';
 
@@ -2539,7 +2540,8 @@ export default function HomePage() {
     if (!username) return;
     setLoadingTemplates(true);
     try {
-      const response = await fetch('/api/templates', {
+      // Vorerst nur eigene Bausteine (siehe lib/templateScope.ts).
+      const response = await fetch(templatesListUrl(), {
         headers: { 
           'Authorization': getAuthHeader(),
           ...getDbTokenHeader()

@@ -5,6 +5,7 @@ import TemplateRichTextEditor from './TemplateRichTextEditor';
 import BracketHighlight from './BracketHighlight';
 import FolderSelect from './FolderSelect';
 import { normalizeRichTextRanges, type RichTextFormatRange } from '@/lib/richTextFormatting';
+import { templatesListUrl } from '@/lib/templateScope';
 
 interface Template {
   id: number;
@@ -59,7 +60,8 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
 
   const fetchTemplates = async () => {
     try {
-      const response = await fetch('/api/templates', {
+      // Vorerst nur eigene Bausteine (siehe lib/templateScope.ts).
+      const response = await fetch(templatesListUrl(), {
         headers: { 
           'Authorization': getAuthHeader(),
           ...getDbTokenHeader()

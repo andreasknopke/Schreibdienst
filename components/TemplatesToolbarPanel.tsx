@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import FolderExplorer, { type FolderNode } from './FolderExplorer';
 import { buildFolderTreeFromFlat } from '@/lib/complexBriefFolders';
+import { SHOW_SHARED_TEMPLATES } from '@/lib/templateScope';
 
 export interface ToolbarTemplate {
   id: number;
@@ -412,32 +413,35 @@ export default function TemplatesToolbarPanel({
                   ) : null;
                 }}
               />
-              {groupFolders.map((group) => (
-                <div key={group.groupId} className="mt-1">
-                  <div className="px-1 py-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
-                    🏢 {group.groupName}
+              {/* Geteilte Abteilungs-Bäume erst wieder zeigen, wenn geteilte
+                  Bausteine geladen werden (lib/templateScope.ts). */}
+              {SHOW_SHARED_TEMPLATES &&
+                groupFolders.map((group) => (
+                  <div key={group.groupId} className="mt-1">
+                    <div className="px-1 py-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+                      🏢 {group.groupName}
+                    </div>
+                    <FolderExplorer
+                      folders={group.folders}
+                      selectedFolderId={selectedFolderId}
+                      onSelectFolder={handleSelectFolder}
+                      onCreateFolder={(name, parentId) => handleCreateFolder(name, parentId, group.groupId)}
+                      onRenameFolder={handleRenameFolder}
+                      onDeleteFolder={handleDeleteFolder}
+                      onDropOnFolder={handleDropOnFolder}
+                      onMoveFolder={handleMoveFolder}
+                      apiFetch={apiFetch}
+                      treeId={`group-${group.groupId}`}
+                      folderIcon="📁"
+                      renderFolderExtra={(folder) => {
+                        const count = countByFolder.get(folder.id) ?? 0;
+                        return count > 0 ? (
+                          <span className="shrink-0 text-[10px] text-gray-400">{count}</span>
+                        ) : null;
+                      }}
+                    />
                   </div>
-                  <FolderExplorer
-                    folders={group.folders}
-                    selectedFolderId={selectedFolderId}
-                    onSelectFolder={handleSelectFolder}
-                    onCreateFolder={(name, parentId) => handleCreateFolder(name, parentId, group.groupId)}
-                    onRenameFolder={handleRenameFolder}
-                    onDeleteFolder={handleDeleteFolder}
-                    onDropOnFolder={handleDropOnFolder}
-                    onMoveFolder={handleMoveFolder}
-                    apiFetch={apiFetch}
-                    treeId={`group-${group.groupId}`}
-                    folderIcon="📁"
-                    renderFolderExtra={(folder) => {
-                      const count = countByFolder.get(folder.id) ?? 0;
-                      return count > 0 ? (
-                        <span className="shrink-0 text-[10px] text-gray-400">{count}</span>
-                      ) : null;
-                    }}
-                  />
-                </div>
-              ))}
+                ))}
               <p className="px-1 pt-1 text-[10px] leading-tight text-gray-400 dark:text-gray-500">
                 Bausteine in Ordner ziehen, um sie zu sortieren. Ordner lassen sich
                 ineinander ziehen.

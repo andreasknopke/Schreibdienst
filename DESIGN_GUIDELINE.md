@@ -454,7 +454,8 @@ besteht aus zwei einklappbaren Abschnitten:
 - Beim Öffnen des Bausteine-Abschnitts werden die Ordner einmalig geladen
   (`GET /api/templates/folders`), nicht erst beim Aufklappen.
 - Im aufgeklappten Baum steht der persönliche Baum unter der Überschrift
-  `👤 {username}`, darunter je Gruppe ein eigener Baum (`🏢 {Gruppenname}`).
+  `👤 {username}`, darunter je Gruppe ein eigener Baum (`🏢 {Gruppenname}`) –
+  die Gruppenbäume nur, solange `SHOW_SHARED_TEMPLATES` aktiv ist (siehe unten).
   Bäume sind über `treeId` getrennt – Ordner dürfen NICHT zwischen ihnen
   verschoben werden.
 - Anlegen/Umbenennen/Löschen laufen über `FolderExplorer`
@@ -466,6 +467,19 @@ besteht aus zwei einklappbaren Abschnitten:
   an → `null` schreiben (`PATCH /api/templates` bzw. `/api/templates/complex`).
 - Nach jeder Ordner-Operation MUSS neu geladen werden: `loadFolders()` **und**
   `onTemplatesChanged()` – sonst zeigt der Baum die alte Zuordnung.
+
+**Geteilte Bausteine (vorläufig aus)**
+
+- Der Server liefert in `GET /api/templates` eigene **und** geteilte
+  (Gruppen-/Abteilungs-)Bausteine. Ist ein eigener Baustein zusätzlich in eine
+  Gruppe geteilt, erschien er dadurch doppelt in den Listen.
+- Darum liefert `lib/templateScope.ts` mit `SHOW_SHARED_TEMPLATES = false`
+  über `templatesListUrl()` vorerst `?scope=private`. Betroffene Ladestellen:
+  `app/page.tsx` (`fetchTemplates` → Werkzeugleiste, Baustein-Palette,
+  Komplex-Manager) und `components/TemplatesManager.tsx`.
+- Solange `false`: keine Gruppen-Bäume in der Werkzeugleiste, kein
+  `🏢`-Tab in `BausteinPalette`. Wiedereinschalten = Flag auf `true` setzen
+  (danach Gruppen-Bausteine wieder bearbeit-/löschbar).
 - **Regel:** Neue Vorlagen-Aktionen gehören in dieses Panel; kein zweiter,
   eigener Ordner-Baum. `FolderExplorer` und `lib/complexBriefFolders.ts`
   (`buildFolderTreeFromFlat`, `buildFolderPathMap`) sind dafür die Bausteine.

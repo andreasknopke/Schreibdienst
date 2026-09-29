@@ -103,7 +103,10 @@ export default function FolderExplorer({
         });
         const data = await res.json();
         if (data.preview && data.templateCount) {
-          count = data.templateCount.personal + data.templateCount.group;
+          count =
+            (data.templateCount.personal || 0) +
+            (data.templateCount.group || 0) +
+            (data.templateCount.complex || 0);
         }
       } catch { /* silent */ }
     }

@@ -14,6 +14,7 @@ import {
   upsertTemplateGroupEntryWithRequest,
   removeTemplateGroupEntryWithRequest,
   getUserTemplateGroupIds,
+  getEntriesForUserTemplateGroupsWithRequest,
 } from '@/lib/templateGroupDb';
 import { moveTemplateToFolder } from '@/lib/templateFoldersDb';
 
@@ -68,6 +69,27 @@ export async function GET(request: NextRequest) {
     // Nur private Templates anzeigen
     if (scope === 'private') {
       const templates = await getTemplatesWithRequest(request, username);
+      return NextResponse.json({ success: true, templates });
+    }
+
+    // Nur geteilte (Abteilungs-)Bausteine aus den Gruppen des Nutzers.
+    // Read-only: Schreiben in Gruppen bleibt Administratoren vorbehalten.
+    if (scope === 'group') {
+      const entries = await getEntriesForUserTemplateGroupsWithRequest(request, username);
+      const templates = entries.map((entry) => ({
+        id: entry.id,
+        name: entry.name,
+        content: entry.content,
+        field: entry.field,
+        formatRanges: entry.formatRanges,
+        createdAt: entry.createdAt,
+        updatedAt: entry.updatedAt,
+        scope: 'group' as const,
+        groupId: entry.groupId,
+        groupName: entry.groupName,
+        addedBy: entry.addedBy,
+        folderId: entry.folderId ?? null,
+      }));
       return NextResponse.json({ success: true, templates });
     }
 

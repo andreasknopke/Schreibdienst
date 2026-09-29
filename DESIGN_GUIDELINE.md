@@ -495,9 +495,14 @@ sind (kein Einklappen, keine Umschalt-Buttons):
   Bausteine als **klassischer Ordnerbaum** gezeigt, nicht als flache Liste:
   Ordner sind auf-/zuklappbar (`▶`/`▼`, `📁`/`📂`, Name, Anzahl inkl.
   Unterordner), Bausteine hängen als eingerückte Blätter darunter.
-- Reihenfolge im Knoten: erst Unterordner, dann die eigenen Bausteine
-  (alphabetisch). Bausteine ohne (bekannten) Ordner stehen am Ende in der
-  Gruppe „Ohne Ordner“ (`ORPHAN_GROUP_KEY = -1`).
+- **Komplexbriefe (🧩) stehen im selben Baum**, unter derselben Ordnerzuordnung
+  (`complex_templates.folder_id`). Blattform: 🧩, Name, Badge „Komplexbrief“,
+  Anzahl der Bausteine und darunter deren Namen. Laden/Bearbeiten/Löschen läuft
+  weiterhin über den Komplexbrief-Bereich (Werkzeugleiste / Komplex-Manager).
+- Reihenfolge im Knoten: erst Unterordner, dann Komplexbriefe, dann Bausteine
+  (jeweils alphabetisch). Elemente ohne (bekannten) Ordner stehen am Ende in der
+  Gruppe „Ohne Ordner“ (`ORPHAN_GROUP_KEY = -1`); die Zähler dort summieren
+  Bausteine und Komplexbriefe.
 - Der Zustand wird invertiert gehalten (`collapsedFolders`) – Standard ist
   **alles offen**, damit der Baum sofort vollständig sichtbar ist.
 - Ordner kommen aus `GET /api/templates/folders` (flache Liste) und werden mit
@@ -511,8 +516,9 @@ sind (kein Einklappen, keine Umschalt-Buttons):
   `templates-changed` feuern, damit die Werkzeugleiste mitzieht.
 - Die virtuelle Gruppe „Ohne Ordner“ (`ORPHAN_GROUP_KEY`) hat keine Aktionen.
 - **Drag & Drop** (wie im Werkzeugleisten-Panel): Bausteine sind ziehbar
-  (`text/x-template` = `{ templateId, scope }`) und werden auf eine Ordnerzeile
-  oder „Ohne Ordner“/freien Hintergrund (`folderId = null`) gezogen
+  (`text/x-template` = `{ templateId, scope }`; `scope: 'complex'` = Komplexbrief
+  → `PATCH /api/templates/complex`) und werden auf eine Ordnerzeile oder
+  „Ohne Ordner“/freien Hintergrund (`folderId = null`) gezogen
   (`PATCH /api/templates`). Ordner sind ziehbar (`text/x-folder` =
   `{ folderId, treeId: 'personal' }`) und werden in andere Ordner oder auf die
   oberste Ebene gezogen (`PUT /api/templates/folders`); Zyklen (Ordner in sich
@@ -523,6 +529,25 @@ sind (kein Einklappen, keine Umschalt-Buttons):
   `FolderSelect` im Bearbeiten-Formular; danach wird `fetchTemplates()` neu geladen.
 - `TemplatesToolbarPanel` hört ebenfalls auf `templates-changed` und lädt nur
   `loadFolders()` nach, damit die Ordnerbäume in beiden Ansichten synchron sind.
+
+**Split-View: geteilte Abteilung (read-only)**
+
+- Rechts neben dem eigenen Baum steht die Spalte `🏢 Abteilung (geteilt)`
+  (Breite `w-[340px]`, `border-l`), sobald der Nutzer in Gruppen ist.
+- Daten: `GET /api/templates?scope=group` → Gruppen-Einträge mit `groupId`,
+  `groupName`, `addedBy`, `folderId`. Ordner je Gruppe aus
+  `GET /api/templates/folders` (`tree.groups[].folders`).
+- Aufbau: je Gruppe eine Überschrift, darin derselbe Ordnerbaum (nur
+  auf-/zuklappen, kein Umbenennen/Löschen/Drag & Drop) und am Ende
+  „Ohne Ordner“ (`sharedOrphanKey(groupId)`, getrennt vom linken Zähler).
+- Bausteine zeigen „hinzugefügt von {addedBy}“ und eine Kopier-Aktion
+  (📋 → `POST /api/templates`). Bei Namenskonflikt hängt der Client
+  automatisch ` (Kopie)`, ` (Kopie 2)` … an.
+- **Kein Schreiben in die Gruppe:** `add-entry`/`import-entries`
+  (`/api/template-groups`) sind admin-only. Ändern/Import bleibt der
+  Admin-Ansicht vorbehalten.
+- `scope=group` ist bewusst ohne `+10000000`-ID-Offset (kein Merge, eigener
+  State) – anders als die gemergte Ansicht in `app/page.tsx`.
 
 #### Benutzerdefinierte Aktions-Buttons (`CustomActionButtons`)
 

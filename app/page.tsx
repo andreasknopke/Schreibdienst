@@ -241,6 +241,37 @@ function extractSuggestionTokens(text: string): string[] {
   return text.match(/[A-Za-zÄÖÜäöüß0-9]+(?:[-'][A-Za-zÄÖÜäöüß0-9]+)*/g) || [];
 }
 
+/**
+ * Sucht den zuletzt eingefügten Baustein im Feldtext (für die nachträgliche
+ * Werte-Integration per LLM).
+ *
+ * Zuerst exakt; schlägt das fehl, weil die Diktat-Kette den Text normalisiert
+ * hat (z. B. mehrere Leerzeilen zusammengezogen), wird Wort-für-Wort mit `\s+`
+ * gematcht. Ohne den zweiten Versuch bliebe die Integration bei Vorlagen mit
+ * mehreren Leerzeilen wirkungslos.
+ */
+function findInsertedTemplateBlock(
+  text: string,
+  block: string,
+): { start: number; end: number } | null {
+  const exact = text.lastIndexOf(block);
+  if (exact >= 0) return { start: exact, end: exact + block.length };
+
+  const words = block
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (words.length === 0) return null;
+
+  const pattern = new RegExp(words.join('\\s+'), 'g');
+  let match: RegExpExecArray | null;
+  let last: { start: number; end: number } | null = null;
+  while ((match = pattern.exec(text)) !== null) {
+    last = { start: match.index, end: match.index + match[0].length };
+  }
+  return last;
+}
+
 function fieldToStateKey(field: TextInsertionTarget): TextStateKey {
   if (field === 'methodik') return 'methodik';
   if (field === 'beurteilung') return 'beurteilung';
@@ -1980,6 +2011,20 @@ export default function HomePage() {
   // jeder Vorlagenänderung neu erzeugt werden muss.
   const templatesRef = useRef<Template[]>([]);
   useEffect(() => { templatesRef.current = templates; }, [templates]);
+  /**
+   * Vorlagen-Sprachbefehl bei Vorlagen **ohne** `{…}`-Felder: Der Baustein wird
+   * roh eingefügt, die angesagten Werte müssen per LLM an die passenden Stellen
+   * eingebaut werden (siehe lib/templateVoiceCommand.ts, `needsIntegration`).
+   * Der Commit-Durchlauf ist synchron, deshalb werden die Aufträge gesammelt und
+   * direkt danach der Reihe nach abgearbeitet.
+   */
+  const pendingVoiceTemplateJobsRef = useRef<Array<{
+    templateName: string;
+    templateContent: string;
+    values: string;
+    field: TextInsertionTarget;
+  }>>([]);
+  const voiceTemplateProcessingRef = useRef(false);
   const [autoIntegrateTemplateAudio, setAutoIntegrateTemplateAudio] = useState(false);
   const [templateContradictionMode, setTemplateContradictionMode] = useState<'wortgetreu' | 'optionen'>('wortgetreu');
   const [checkContradictions, setCheckContradictions] = useState(false);
@@ -3675,10 +3720,89 @@ export default function HomePage() {
     return trimmed.length > 200 ? trimmed.slice(-200) : trimmed;
   }, []);
 
+  /**
+   * Arbeitet Vorlagen-Sprachbefehle mit LLM-Integration ab (Vorlagen **ohne**
+   * `{…}`-Felder). Läuft nach dem Commit-Durchlauf, damit der synchrone
+   * Textaufbau nicht blockiert wird (der Durchlauf ist nicht async).
+   */
+  const flushVoiceTemplateJobs = useCallback(async () => {
+    if (voiceTemplateProcessingRef.current) return;
+    if (pendingVoiceTemplateJobsRef.current.length === 0) return;
+    // Im Auto-Einarbeiten- und Multi-Baustein-Modus läuft die Einarbeitung
+    // bereits über den Baustein-Pfad – nicht doppelt einarbeiten.
+    if (autoIntegrateTemplateAudioRef.current || showMultiBausteinModeRef.current) return;
+
+    voiceTemplateProcessingRef.current = true;
+    try {
+      while (pendingVoiceTemplateJobsRef.current.length > 0) {
+        const job = pendingVoiceTemplateJobsRef.current.shift()!;
+        if (looksLikeRawJson(job.templateContent)) continue;
+        try {
+          const res = await fetch('/api/templates/adapt', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': getAuthHeader(),
+              ...getDbTokenHeader(),
+            },
+            body: JSON.stringify({
+              template: job.templateContent,
+              changes: job.values,
+              field: job.field,
+              username,
+              contradictionMode: templateContradictionMode,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.adaptedText || looksLikeRawJson(data.adaptedText)) {
+            setError(
+              data.details || data.error ||
+              `Die Werte konnten nicht in „${job.templateName}“ eingebaut werden.`,
+            );
+            continue;
+          }
+
+          const adapted: string = data.adaptedText;
+          // Der Baustein wurde hinten angehängt. Deshalb reine Textersetzung
+          // ohne Format-Remap: alle bestehenden Format-Bereiche liegen davor.
+          setFieldText(job.field, (current) => {
+            const block = findInsertedTemplateBlock(current, job.templateContent);
+            if (!block) {
+              console.warn(`[VoiceTemplate] Baustein „${job.templateName}“ nicht im Feld gefunden – Werte nicht eingebaut.`);
+              return current;
+            }
+            return current.slice(0, block.start) + adapted + current.slice(block.end);
+          });
+
+          const unused = String(data.unusedText || '').trim();
+          if (unused) {
+            setTemplateUnusedText((prev) => (prev ? `${prev}\n${unused}` : unused));
+          }
+          appendAdminConsoleEntry(
+            'pipeline',
+            `Vorlage „${job.templateName}“ mit Werten eingebaut`,
+            formatPipelineDetails({ werte: job.values, nichtEingebaut: unused }),
+          );
+        } catch (err: any) {
+          setError(err?.message || 'Die Werte konnten nicht eingebaut werden');
+        }
+      }
+    } finally {
+      voiceTemplateProcessingRef.current = false;
+    }
+  }, [
+    appendAdminConsoleEntry,
+    formatPipelineDetails,
+    getAuthHeader,
+    getDbTokenHeader,
+    setFieldText,
+    templateContradictionMode,
+    username,
+  ]);
+
   // Drainiert fertige Ergebnisse in der korrekten Reihenfolge in den committed-State.
   // Garantiert dass Utterances NIE in falscher Reihenfolge erscheinen oder verloren gehen.
-  const drainVadCommitQueue = useCallback(() => {
-    let didCommit = false;
+  const drainVadCommitQueue = useCallback(() => {    let didCommit = false;
     let combinedCommittedText = committedUtterancesRef.current.join(' ');
     const previousCommittedText = combinedCommittedText;
     while (vadPendingResultsRef.current.has(vadNextCommitSeqRef.current)) {
@@ -3712,10 +3836,35 @@ export default function HomePage() {
           .join(' ');
         const beforeVoice = combinedCommittedText;
         combinedCommittedText = combineFormattedText(combinedCommittedText, inserted);
+
+        // Vorlage ohne {…}-Felder: Der Baustein wird roh eingesetzt, die Werte
+        // baut das LLM danach an die passende Stelle ein (Auftrag für den
+        // Durchlauf nach dem Commit). Im Baustein-/Multi-Block-Modus übernimmt
+        // die Einarbeitung bereits der jeweilige Pfad.
+        const usePlainField =
+          !(autoIntegrateTemplateAudioRef.current && activeTemplateContextRef.current)
+          && !(showMultiBausteinModeRef.current && activeBlockIdRef.current);
+        if (voiceCommand.needsIntegration && usePlainField) {
+          pendingVoiceTemplateJobsRef.current.push({
+            templateName: voiceCommand.templateName,
+            templateContent: voiceCommand.filledContent,
+            values: voiceCommand.valueText,
+            field: mode === 'befund' ? activeFieldRef.current : 'transcript',
+          });
+        }
+
+        // Nicht zuordenbare Wertangaben werden NICHT angehängt, sondern im Feld
+        // „Nicht eingebaut“ gemeldet.
+        if (voiceCommand.unused) {
+          setTemplateUnusedText((prev) => (prev ? `${prev}\n${voiceCommand.unused}` : voiceCommand.unused));
+        }
+
         appendAdminConsoleEntry('pipeline', `VAD #${seq}: Vorlage „${voiceCommand.templateName}“ eingefügt`, formatPipelineDetails({
           original: entry.text,
           eingefügt: getVadLogPreview(inserted),
           werte: JSON.stringify(voiceCommand.values),
+          modus: voiceCommand.needsIntegration ? 'KI-Einbau' : 'Felder',
+          nichtEingebaut: voiceCommand.unused,
         }));
         if (combinedCommittedText !== beforeVoice) didCommit = true;
         continue;
@@ -3814,6 +3963,9 @@ export default function HomePage() {
         const incomingDelta = getIncrementalTranscript(previousCommittedText, fullText);
         appendAdminConsoleEntry('pipeline', `VAD → Feld (${targetField})`, formatPipelineDetails({ delta: incomingDelta, fullTextLänge: fullText.length, previousLength: previousCommittedText.length }));
         replaceTextAtEndOrInsertDelta(targetField, fullText, incomingDelta);
+
+        // Vorlagen-Sprachbefehle ohne Felder: Werte jetzt per LLM einarbeiten.
+        void flushVoiceTemplateJobs();
       }
     }
 
@@ -3857,7 +4009,7 @@ export default function HomePage() {
         }
       }
     }
-  }, [mode, replaceTextAtEndOrInsertDelta]);
+  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs]);
 
   // VAD Utterance Handler: Reiht Utterance reihenfolgetreu ein, retried bei Fehlern.
   // GARANTIE: Eine Utterance geht NIE verloren – bei permanentem Fehler wird ein
@@ -7695,18 +7847,30 @@ export default function HomePage() {
               </div>
           </div>
 
-        {templateUnusedText && (templateMode || activeTemplateContext || showMultiBausteinMode) && mode === 'befund' && (
+        {templateUnusedText && mode === 'befund' && (
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-900/20">
-            <label className="mb-1 block text-xs font-medium text-amber-800 dark:text-amber-200">
-              Nicht verwendete Textteile
-            </label>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label className="block text-xs font-medium text-amber-800 dark:text-amber-200">
+                Nicht eingebaute Angaben
+              </label>
+              <button
+                type="button"
+                onClick={() => setTemplateUnusedText('')}
+                className="shrink-0 text-xs text-amber-700 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-100"
+                title="Hinweis schließen"
+                aria-label="Hinweis schließen"
+              >
+                ✕
+              </button>
+            </div>
             <textarea
               className="textarea min-h-24 w-full resize-y border-amber-200 bg-white/80 text-sm text-amber-900 dark:border-amber-700 dark:bg-gray-900/60 dark:text-amber-100"
               value={templateUnusedText}
               readOnly
             />
             <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
-              Diese Inhalte konnten nicht sinnvoll in die aktive Baustein-Vorlage eingebaut werden.
+              Diese Angaben konnten nicht an der richtigen Stelle im Baustein untergebracht werden
+              und wurden daher nicht eingefügt.
             </p>
           </div>
         )}
@@ -7796,18 +7960,30 @@ export default function HomePage() {
                   onSelectionChange={(editor) => handleRichTextSelectionChange('transcript', editor)}
                   onWordDoubleClick={(info) => handleRichTextWordDoubleClick('transcript', info)}
                 />
-                {templateUnusedText && (templateMode || activeTemplateContext || showMultiBausteinMode) && (
+                {templateUnusedText && (
                   <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-900/20">
-                    <label className="mb-1 block text-xs font-medium text-amber-800 dark:text-amber-200">
-                      Nicht verwendete Textteile
-                    </label>
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <label className="block text-xs font-medium text-amber-800 dark:text-amber-200">
+                        Nicht eingebaute Angaben
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setTemplateUnusedText('')}
+                        className="shrink-0 text-xs text-amber-700 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-100"
+                        title="Hinweis schließen"
+                        aria-label="Hinweis schließen"
+                      >
+                        ✕
+                      </button>
+                    </div>
                     <textarea
                       className="textarea min-h-24 w-full resize-y border-amber-200 bg-white/80 text-sm text-amber-900 dark:border-amber-700 dark:bg-gray-900/60 dark:text-amber-100"
                       value={templateUnusedText}
                       readOnly
                     />
                     <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
-                      Diese Inhalte konnten nicht sinnvoll in die aktive Baustein-Vorlage eingebaut werden.
+                      Diese Angaben konnten nicht an der richtigen Stelle im Baustein untergebracht werden
+                      und wurden daher nicht eingefügt.
                     </p>
                   </div>
                 )}

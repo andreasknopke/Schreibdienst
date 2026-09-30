@@ -27,6 +27,12 @@ VERGLEICH:
   "Beschwerden [[morgens/abends/nachts]]" + Diktat "morgens und abends" → "Beschwerden morgens und abends"
   "Beschwerden [[morgens/abends/nachts]]" + Diktat "abends" → "Beschwerden abends"
 
+EINGABEFELDER (Klammer OHNE Schraegstrich und ohne "|"):
+  "RR [systolisch]/[diastolisch] mmHg" + Diktat "120 zu 80" → "RR 120/80 mmHg"
+  "Puls [puls=72]/min" + Diktat "88" → "Puls 88/min"
+  "Puls [puls=72]/min" ohne Wert → "Puls 72/min" (Standardwert)
+  - Die Klammern werden entfernt, der Wert wird eingesetzt.
+
 - Widerspruchsprufung ist in diesem Modus NICHT noetig – die Optionen definieren die
   gueltigen Alternativen bereits
 

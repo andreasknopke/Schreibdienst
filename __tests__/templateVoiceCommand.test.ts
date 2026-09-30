@@ -13,13 +13,13 @@ import {
 const blutdruck: VoiceTemplate = {
   id: 1,
   name: 'Blutdruck',
-  content: 'Blutdruck {systolisch}/{diastolisch} mmHg.',
+  content: 'Blutdruck [systolisch]/[diastolisch] mmHg.',
 };
 
 const puls: VoiceTemplate = {
   id: 2,
   name: 'Puls',
-  content: 'Puls {puls=72}/min.',
+  content: 'Puls [puls=72]/min.',
 };
 
 const standard: VoiceTemplate = { id: 3, name: 'Standardbefund', content: 'Unauffälliger Befund.' };
@@ -27,55 +27,67 @@ const standard: VoiceTemplate = { id: 3, name: 'Standardbefund', content: 'Unauf
 const blutdruckKontrolle: VoiceTemplate = {
   id: 4,
   name: 'Blutdruck Kontrolle',
-  content: 'RR-Kontrolle: {systolisch}/{diastolisch} mmHg.',
+  content: 'RR-Kontrolle: [systolisch]/[diastolisch] mmHg.',
 };
 
 const templates = [blutdruck, puls, standard, blutdruckKontrolle];
 
 describe('parseTemplatePlaceholders', () => {
   it('liest benannte Platzhalter in Reihenfolge', () => {
-    const result = parseTemplatePlaceholders('RR {systolisch}/{diastolisch} mmHg');
+    const result = parseTemplatePlaceholders('RR [systolisch]/[diastolisch] mmHg');
     expect(result.map((p) => p.name)).toEqual(['systolisch', 'diastolisch']);
     expect(result[0].defaultValue).toBeUndefined();
   });
 
   it('liest Standardwerte', () => {
-    const result = parseTemplatePlaceholders('Puls {puls=72}/min');
+    const result = parseTemplatePlaceholders('Puls [puls=72]/min');
     expect(result[0].defaultValue).toBe('72');
   });
 
   it('normalisiert Namen (Groß-/Kleinschreibung, Satzzeichen)', () => {
-    const result = parseTemplatePlaceholders('{Systolischer-Wert}');
+    const result = parseTemplatePlaceholders('[Systolischer-Wert]');
     expect(result[0].name).toBe('systolischer wert');
     expect(result[0].rawName).toBe('Systolischer-Wert');
   });
 
-  it('ignoriert eckige Klammern (Optionssyntax) und leere Klammern', () => {
+  it('ignoriert Optionsklammern (mit Schrägstrich oder |)', () => {
     expect(hasTemplatePlaceholders('Befund [a/b]')).toBe(false);
-    expect(hasTemplatePlaceholders('Befund {}')).toBe(false);
-    expect(hasTemplatePlaceholders('Befund {wert}')).toBe(true);
+    expect(hasTemplatePlaceholders('Befund [a|b]')).toBe(false);
+    expect(hasTemplatePlaceholders('Befund [[a/b/c]]')).toBe(false);
+    expect(hasTemplatePlaceholders('Befund [[ab]]')).toBe(false);
+  });
+
+  it('ignoriert geschweifte Klammern (alte Syntax) und leere Klammern', () => {
+    expect(hasTemplatePlaceholders('Befund {wert}')).toBe(false);
+    expect(hasTemplatePlaceholders('Befund []')).toBe(false);
+    expect(hasTemplatePlaceholders('Befund [wert]')).toBe(true);
   });
 });
 
 describe('fillTemplateContent', () => {
   it('setzt Werte ein', () => {
-    expect(fillTemplateContent('RR {systolisch}/{diastolisch}', { systolisch: '120', diastolisch: '80' })).toBe(
+    expect(fillTemplateContent('RR [systolisch]/[diastolisch]', { systolisch: '120', diastolisch: '80' })).toBe(
       'RR 120/80',
     );
   });
 
   it('nutzt den Standardwert, wenn kein Wert vorhanden ist', () => {
-    expect(fillTemplateContent('Puls {puls=72}/min', {})).toBe('Puls 72/min');
+    expect(fillTemplateContent('Puls [puls=72]/min', {})).toBe('Puls 72/min');
   });
 
-  it('lässt ungefüllte Platzhalter sichtbar stehen', () => {
-    expect(fillTemplateContent('RR {systolisch}/{diastolisch}', { systolisch: '120' })).toBe(
-      'RR 120/{diastolisch}',
+  it('lässt ungefüllte Felder sichtbar stehen', () => {
+    expect(fillTemplateContent('RR [systolisch]/[diastolisch]', { systolisch: '120' })).toBe(
+      'RR 120/[diastolisch]',
     );
   });
 
   it('Wert schlägt Standardwert', () => {
-    expect(fillTemplateContent('Puls {puls=72}/min', { puls: '88' })).toBe('Puls 88/min');
+    expect(fillTemplateContent('Puls [puls=72]/min', { puls: '88' })).toBe('Puls 88/min');
+  });
+
+  it('lässt Optionsklammern unangetastet', () => {
+    expect(fillTemplateContent('Schwellung [links/rechts]', { links: 'x' })).toBe('Schwellung [links/rechts]');
+    expect(fillTemplateContent('Beschwerden [[morgens/abends]]', {})).toBe('Beschwerden [[morgens/abends]]');
   });
 });
 
@@ -143,6 +155,29 @@ describe('parseTemplateVoiceCommand', () => {
     expect(result!.before).toBe('Sehr geehrte Kollegen,');
     expect(result!.filledContent).toBe('Blutdruck 120/80 mmHg.');
     expect(result!.after).toBe('der Patient ist stabil');
+  });
+
+  it('meldet überschüssige Zahlenwerte statt sie anzuhängen', () => {
+    const result = parseTemplateVoiceCommand('Vorlage Blutdruck 120 zu 80 96 55', templates);
+    expect(result!.filledContent).toBe('Blutdruck 120/80 mmHg.');
+    expect(result!.after).toBe('');
+    expect(result!.unused).toBe('96 55');
+  });
+
+  it('hängt ohne Felder nichts an und fordert die KI-Integration an', () => {
+    const result = parseTemplateVoiceCommand('Vorlage Standardbefund 120 zu 80', templates);
+    expect(result!.needsIntegration).toBe(true);
+    expect(result!.valueText).toBe('120 zu 80');
+    // Roher Vorlageninhalt – die Werte setzt der Aufrufer per LLM ein.
+    expect(result!.filledContent).toBe('Unauffälliger Befund.');
+    expect(result!.after).toBe('');
+    expect(result!.unused).toBe('');
+  });
+
+  it('fordert keine Integration ohne Werte oder mit Feldern', () => {
+    expect(parseTemplateVoiceCommand('Vorlage Standardbefund', templates)!.needsIntegration).toBe(false);
+    expect(parseTemplateVoiceCommand('Vorlage Blutdruck 120 zu 80', templates)!.needsIntegration).toBe(false);
+    expect(parseTemplateVoiceCommand('Vorlage Blutdruck', templates)!.needsIntegration).toBe(false);
   });
 
   it('reagiert NICHT ohne bekanntes Vorlagenwort und lässt den Text in Ruhe', () => {

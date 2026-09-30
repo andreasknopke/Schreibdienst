@@ -74,15 +74,26 @@ Alle Befehle werden in `lib/textFormatting.ts` verarbeitet (geladen aus `formatt
 ### 1.7 Vorlagen-Sprachbefehl (Baustein wie eine Funktion aufrufen)
 
 Fügt eine gespeicherte Vorlage mit eingesetzten Werten direkt in den Diktatfluss
-ein – vollständig deterministisch, **ohne LLM** und **ohne Rückfrage**. Fundort:
-`lib/templateVoiceCommand.ts`, verdrahtet im VAD-Commit (`app/page.tsx`,
-`drainVadCommitQueue`).
+ein. Fundort: `lib/templateVoiceCommand.ts`, verdrahtet im VAD-Commit
+(`app/page.tsx`, `drainVadCommitQueue`).
 
 | Gesprochen | Ergebnis |
 |-----------|----------|
 | `Vorlage Blutdruck 120 zu 80` | Werte der Reihe nach: `Blutdruck 120/80 mmHg.` |
-| `Vorlage Blutdruck systolisch 120 diastolisch 80` | benannte Zuordnung zu `{systolisch}` / `{diastolisch}` |
-| `Vorlage Puls` | Standardwert `{puls=72}` → `Puls 72/min.` |
+| `Vorlage Blutdruck systolisch 120 diastolisch 80` | benannte Zuordnung zu `[systolisch]` / `[diastolisch]` |
+| `Vorlage Puls` | Standardwert `[puls=72]` → `Puls 72/min.` |
+| `Vorlage Standardbefund 120 zu 80` | Vorlage **ohne** Felder → Werte per LLM einbauen |
+
+**Klammersystem (EIN System, drei Bedeutungen):**
+
+| Schreibweise | Bedeutung |
+|---|---|
+| `[[a/b/c]]` | Mehrfachauswahl – mehrere Optionen können zutreffen |
+| `[a/b]` (mit `/` oder `\|`) | Einfachauswahl – genau eine Option |
+| `[name]` / `[name=Standard]` | **Eingabefeld** für angesagte Werte |
+
+`{…}` wird **nicht** mehr verwendet (der frühere Wiederholungs-Absatzmarker ist
+im Multi-Baustein-Modus abgeschafft, der Code dazu ist tot).
 
 Regeln:
 
@@ -90,12 +101,24 @@ Regeln:
 - Der Befehl greift **nur**, wenn direkt danach ein **bekannter** Vorlagenname
   folgt (längster Treffer gewinnt). Sonst bleibt die Äußerung normaler Diktattext
   – schützt vor Fehlauslösungen wie „in der Vorlage steht …“.
-- **Eingabefelder** in der Vorlage: `{name}`, Standardwert `{name=Standard}`.
-  Ohne Wert und ohne Standard bleibt `{name}` sichtbar stehen.
+- **Zwei Wege (Hybrid):**
+  1. Hat die Vorlage `[name]`-Felder, werden die Werte **deterministisch**
+     eingesetzt (`needsIntegration === false`) – kein LLM.
+  2. Hat sie keine Felder, wird der rohe Vorlagentext eingefügt und die Angaben
+     per `POST /api/templates/adapt` an die passende Stelle eingebaut
+     (`needsIntegration === true`). Der Aufruf läuft **nach** dem Commit-Durchlauf
+     (der Durchlauf ist synchron) und ersetzt den eingefügten Block im Feld.
+     Im Auto-Einarbeiten- und Multi-Baustein-Modus entfällt der Weg – dort
+     arbeitet bereits der Baustein-Pfad ein.
+- **Eingabefelder** in der Vorlage: `[name]`, Standardwert `[name=Standard]`.
+  Ohne Wert und ohne Standard bleibt `[name]` sichtbar stehen. Optionsklammern
+  (`/` bzw. `|`) werden **nicht** als Feld behandelt.
 - **Werte-Trenner**: `zu`, `und`, `bis`, `durch`, `auf`, `plus`, `sowie`, `/`, `,`, `;`
   sowie Zahlgrenzen (`120 80` → zwei Werte; `500 mg` bleibt zusammen).
-- Text **vor** dem Befehl bleibt erhalten, überschüssige Angaben werden **hinten**
-  angehängt.
+- **Nicht zuordenbare Angaben** (Zahl-haltige Reste) werden **nicht** angehängt,
+  sondern im Feld „Nicht eingebaute Angaben“ angezeigt (`unused`, bzw. bei der
+  KI-Integration `unusedText` der Antwort). Übriger Fließtext bleibt im Textfluss.
+- Text **vor** dem Befehl bleibt erhalten.
 
 ---
 

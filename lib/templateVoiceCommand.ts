@@ -13,14 +13,36 @@
  * der Text unverändert an die normale Diktatverarbeitung durchgereicht. Das
  * hält Fehlauslösungen klein („in der Vorlage steht …“ bleibt normaler Text).
  *
- * Die Vorlage definiert ihre Eingabefelder mit geschweiften Klammern:
+ * Die Vorlage definiert ihre Eingabefelder mit eckigen Klammern:
  *
- *     "RR {systolisch}/{diastolisch} mmHg"
- *     "Puls {puls=72}/min"            → Standardwert 72, wenn nichts gesagt wird
+ *     "RR [systolisch]/[diastolisch] mmHg"
+ *     "Puls [puls=72]/min"            → Standardwert 72, wenn nichts gesagt wird
+ *
+ * **Abgrenzung zur Optionensyntax** (siehe `prompts/templates/adapt-base.ts`):
+ *
+ * | Schreibweise | Bedeutung |
+ * |---|---|
+ * | `[[a/b/c]]` | Mehrfachauswahl (mehrere Optionen möglich) |
+ * | `[a/b]` (mit `/` oder `|`) | Einfachauswahl (genau eine Option) |
+ * | `[name]` / `[name=Standard]` | **Eingabefeld** für angesagte Werte |
+ *
+ * Damit gibt es EIN Klammer-System: `[…]` ist immer „hier wird eingesetzt“,
+ * die Frage ist nur woher (Diktat-Option vs. freier Wert). `{…}` wird nicht mehr
+ * verwendet (der frühere Wiederholungs-Absatzmarker ist abgeschafft).
+ *
+ * **Zwei Wege (Hybrid):**
+ *
+ * 1. Hat die Vorlage `[…]`-Felder, werden die Werte **deterministisch**
+ *    eingesetzt (`needsIntegration === false`) – kein LLM, exakt vorhersagbar.
+ * 2. Hat sie keine Felder, wird der rohe Vorlagentext eingefügt und die Werte
+ *    werden vom Aufrufer **per LLM** in die passenden Stellen eingebaut
+ *    (`needsIntegration === true`, `valueText` enthält die Angaben).
  *
  * Werte werden – wenn möglich – **benannt** zugeordnet (`systolisch 120`), sonst
- * **der Reihe nach** an die Platzhalter verteilt (`120 zu 80`). Überschüssige
- * Angaben werden hinten wieder angehängt, damit nichts verloren geht.
+ * **der Reihe nach** an die Felder verteilt (`120 zu 80`). Reste, die wie
+ * ein Wert aussehen (Zahl enthalten), werden **nicht** angehängt, sondern in
+ * `unused` gemeldet (Anzeige „Nicht eingebaut“). Übriger Fließtext bleibt im
+ * Textfluss (`after`).
  */
 
 /** Vorlage, wie sie für die Erkennung benötigt wird (Teilmenge von `Template`). */
@@ -35,29 +57,54 @@ export interface TemplatePlaceholder {
   name: string;
   /** Ursprünglicher Name, wie in der Vorlage geschrieben. */
   rawName: string;
-  /** Standardwert aus `{name=Standard}`. */
+  /** Standardwert aus `[name=Standard]`. */
   defaultValue?: string;
-  /** Startindex von `{` im Vorlageninhalt. */
+  /** Startindex von `[` im Vorlageninhalt. */
   start: number;
-  /** Endindex direkt hinter `}`. */
+  /** Endindex direkt hinter `]`. */
   end: number;
 }
 
 export interface TemplateVoiceCommandResult {
   templateId: number;
   templateName: string;
-  /** Text der Vorlage mit eingesetzten Werten. */
+  /**
+   * Text der Vorlage. Bei `needsIntegration` ist das der **rohe** Vorlagentext
+   * (ohne eingesetzte Werte), sonst mit eingesetzten Werten.
+   */
   filledContent: string;
   /** Text vor dem Befehl (bleibt unverändert erhalten). */
   before: string;
-  /** Nicht zuordenbare Rest-Angaben (werden hinten angehängt). */
+  /** Nicht zuordenbarer **Fließtext** (wird angehängt). */
   after: string;
-  /** Platzhalter-Schlüssel → eingesetzter Wert. */
+  /**
+   * Angesagte, aber nicht zuordenbare **Werte** (Zahl-haltig). Werden bewusst
+   * NICHT angehängt, sondern im Feld „Nicht eingebaut“ angezeigt.
+   */
+  unused: string;
+  /**
+   * `true`, wenn die Vorlage keine `[…]`-Felder hat und die Angaben daher per
+   * LLM eingebaut werden müssen.
+   */
+  needsIntegration: boolean;
+  /** Die angesagten Werte im Original (Eingabe für die LLM-Integration). */
+  valueText: string;
+  /** Feld-Schlüssel → eingesetzter Wert. */
   values: Record<string, string>;
 }
 
-/** Inhalt einer geschweiften Klammer: kein `{`, `}`, `[`, `]` und kein Zeilenumbruch. */
-const PLACEHOLDER_SOURCE = '\\{([^{}\\[\\]\\n]+?)\\}';
+/**
+ * Inhalt eines Eingabefelds in eckigen Klammern: `[name]`, `[name=Standard]`.
+ *
+ * Ausgeschlossen sind:
+ * - `/` und `|` → Optionssyntax (`[links/rechts]`, `[a|b]`)
+ * - `[` / `]` → Doppelklammern (`[[a/b]]`) und Verschachtelung
+ * - Zeilenumbrüche
+ *
+ * Ein vorangestelltes `[` wird per Lookbehind ausgeschlossen, damit
+ * `[[ab]]` nicht als Feld `[ab]` missverstanden wird.
+ */
+const PLACEHOLDER_SOURCE = '(?<!\\[)\\[([^\\[\\]\\n/|]+?)\\]';
 
 /** Triggerwörter, die einen Vorlagen-Aufruf einleiten. */
 const TRIGGER_SOURCE = '\\b(?:vorlage|textbaustein|baustein)\\b';
@@ -65,7 +112,7 @@ const TRIGGER_SOURCE = '\\b(?:vorlage|textbaustein|baustein)\\b';
 /** Wörter, die zwei Werte trennen ("120 zu 80", "10 bis 20"). */
 const CONNECTOR_WORD_SOURCE = '\\b(?:zu|und|bis|durch|auf|plus|sowie|gegen)\\b';
 
-/** Füllwörter zwischen Platzhaltername und Wert ("systolisch ist 120"). */
+/** Füllwörter zwischen Feldname und Wert ("systolisch ist 120"). */
 const NAMED_FILLER_SOURCE = '^(?:ist|sind|beträgt|betragen|gleich|liegt|lag|von|mit|auf|:|=)\\s+';
 
 /** Normalisiert einen Namen für den Vergleich: klein, nur Buchstaben/Ziffern, einfache Leerzeichen. */
@@ -82,9 +129,9 @@ function nameTokens(value: string): string[] {
 }
 
 /**
- * Liest alle `{name}` / `{name=Standard}`-Platzhalter aus einem Vorlageninhalt.
+ * Liest alle `[name]` / `[name=Standard]`-Felder aus einem Vorlageninhalt.
  * Doppelte Namen werden nur einmal geliefert (der erste Treffer bestimmt Position
- * und Standardwert).
+ * und Standardwert). Optionsklammern (`[a/b]`, `[[a/b]]`) werden übersprungen.
  */
 export function parseTemplatePlaceholders(content: string): TemplatePlaceholder[] {
   const result: TemplatePlaceholder[] = [];
@@ -118,7 +165,7 @@ export function parseTemplatePlaceholders(content: string): TemplatePlaceholder[
   return result;
 }
 
-/** true, wenn der Vorlageninhalt mindestens ein Eingabefeld `{…}` enthält. */
+/** true, wenn der Vorlageninhalt mindestens ein Eingabefeld `[…]` enthält. */
 export function hasTemplatePlaceholders(content: string): boolean {
   return parseTemplatePlaceholders(content).length > 0;
 }
@@ -127,8 +174,8 @@ export function hasTemplatePlaceholders(content: string): boolean {
  * Setzt die Werte in eine Vorlage ein.
  *
  * - Wert aus `values` hat Vorrang.
- * - Sonst greift der Standardwert `{name=Standard}`.
- * - Ist beides nicht vorhanden, bleibt der Platzhalter `{name}` stehen, damit
+ * - Sonst greift der Standardwert `[name=Standard]`.
+ * - Ist beides nicht vorhanden, bleibt das Feld `[name]` stehen, damit
  *   die Lücke sichtbar ist und manuell gefüllt werden kann.
  */
 export function fillTemplateContent(content: string, values: Record<string, string>): string {
@@ -210,7 +257,7 @@ export function splitTemplateValues(valueText: string): string[] {
 
 /**
  * Ordnet benannte Werte zu ("systolisch 120 diastolisch 80") und gibt den
- * übrig gebliebenen Text zurück (alles vor dem ersten benannten Platzhalter).
+ * übrig gebliebenen Text zurück (alles vor dem ersten benannten Feld).
  */
 function extractNamedValues(
   valueText: string,
@@ -336,15 +383,27 @@ export function parseTemplateVoiceCommand(
     if (chunk) values[placeholder.name] = chunk;
   }
 
-  // Ohne Platzhalter ist der gesamte Rest-Text freier Anhang.
-  const after = placeholders.length > 0 ? leftoverChunks.join(' ') : valueText;
+  // Reste trennen: Wertartige Angaben (mit Ziffer) werden NICHT angehängt,
+  // sondern gemeldet – für sie ist eine Zahl im Fließtext nicht brauchbar.
+  // Übriger Fließtext bleibt im Textfluss erhalten.
+  const isValueChunk = (chunk: string) => /\d/.test(chunk);
+  const unusedChunks = leftoverChunks.filter(isValueChunk);
+  const proseChunks = leftoverChunks.filter((chunk) => !isValueChunk(chunk));
+
+  // Ohne Felder ist der gesamte Rest-Text freier Anhang.
+  const hasPlaceholders = placeholders.length > 0;
 
   return {
     templateId: match.template.id,
     templateName: match.template.name,
     filledContent: fillTemplateContent(match.template.content, values).trim(),
     before: before.trim(),
-    after,
+    // Ohne Felder wird der gesamte Rest-Text zur LLM-Integration übergeben,
+    // nicht als Fließtext angehängt.
+    after: hasPlaceholders ? proseChunks.join(' ') : '',
+    unused: unusedChunks.join(' '),
+    needsIntegration: !hasPlaceholders && valueText.length > 0,
+    valueText,
     values,
   };
 }

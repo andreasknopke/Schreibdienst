@@ -180,6 +180,45 @@ describe('parseTemplateVoiceCommand', () => {
     expect(parseTemplateVoiceCommand('Vorlage Blutdruck', templates)!.needsIntegration).toBe(false);
   });
 
+  it('erhält Zeilenumbrüche der Vorlage', () => {
+    const mehrzeilig: VoiceTemplate = {
+      id: 9,
+      name: 'Protokoll',
+      content: 'Untersucher: Dr. Kaiser\nIndikation: Thorax\n\nDiagnose: unauffällig',
+    };
+    const result = parseTemplateVoiceCommand('Vorlage Protokoll', [mehrzeilig]);
+    expect(result!.filledContent).toBe('Untersucher: Dr. Kaiser\nIndikation: Thorax\n\nDiagnose: unauffällig');
+    expect(result!.filledContent).toContain('\n\n');
+  });
+
+  it('liefert die Formate des Bausteins relativ zum gefüllten Text', () => {
+    const fett: VoiceTemplate = {
+      id: 10,
+      name: 'Fettbrief',
+      content: 'Fett: wichtig\nRest: normal',
+      formatRanges: [{ start: 0, end: 13, bold: true, italic: false, underline: false }],
+    };
+    const result = parseTemplateVoiceCommand('Vorlage Fettbrief', [fett]);
+    expect(result!.formatRanges).toEqual([
+      { start: 0, end: 13, bold: true, italic: false, underline: false },
+    ]);
+  });
+
+  it('verschiebt Formate beim Einsetzen von Werten mit', () => {
+    const fett: VoiceTemplate = {
+      id: 11,
+      name: 'RR',
+      content: 'RR [sys]/[dia] mmHg\nEnde',
+      formatRanges: [{ start: 0, end: 2, bold: true, italic: false, underline: false }],
+    };
+    const result = parseTemplateVoiceCommand('Vorlage RR 120 80', [fett]);
+    expect(result!.filledContent).toBe('RR 120/80 mmHg\nEnde');
+    // "RR" bleibt fett, der Umbruch bleibt erhalten.
+    expect(result!.formatRanges).toEqual([
+      { start: 0, end: 2, bold: true, italic: false, underline: false },
+    ]);
+  });
+
   it('reagiert NICHT ohne bekanntes Vorlagenwort und lässt den Text in Ruhe', () => {
     expect(parseTemplateVoiceCommand('In der Vorlage sehen wir einen Befund', templates)).toBeNull();
     expect(parseTemplateVoiceCommand('Vorlage unbekannt 120 zu 80', templates)).toBeNull();

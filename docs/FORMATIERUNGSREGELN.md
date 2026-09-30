@@ -119,6 +119,12 @@ Regeln:
   sondern im Feld „Nicht eingebaute Angaben“ angezeigt (`unused`, bzw. bei der
   KI-Integration `unusedText` der Antwort). Übriger Fließtext bleibt im Textfluss.
 - Text **vor** dem Befehl bleibt erhalten.
+- **Layout und Formatierung der Vorlage bleiben erhalten:** Der Baustein läuft
+  **nicht** durch die Diktat-Nachbearbeitung (die gesprochenen Text normalisiert
+  und Absätze zusammenzieht). Er wird verbatim eingesetzt, die
+  `format_ranges` des Bausteins (fett/kursiv/unterstrichen) werden um die
+  Einfügeposition verschoben mit übernommen. Bei der KI-Integration (Weg 2)
+  werden die Formate inhaltlich auf den neu formulierten Block übertragen.
 
 ---
 

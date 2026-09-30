@@ -45,11 +45,15 @@
  * Textfluss (`after`).
  */
 
+import { remapRichTextRangesByContent, type RichTextFormatRange } from '@/lib/richTextFormatting';
+
 /** Vorlage, wie sie für die Erkennung benötigt wird (Teilmenge von `Template`). */
 export interface VoiceTemplate {
   id: number;
   name: string;
   content: string;
+  /** Fett/Kursiv/Unterstrichen-Bereiche des Bausteins (relativ zu `content`). */
+  formatRanges?: RichTextFormatRange[];
 }
 
 export interface TemplatePlaceholder {
@@ -89,6 +93,11 @@ export interface TemplateVoiceCommandResult {
   needsIntegration: boolean;
   /** Die angesagten Werte im Original (Eingabe für die LLM-Integration). */
   valueText: string;
+  /**
+   * Formate des Bausteins, relativ zu `filledContent`. Beim Einfügen müssen sie
+   * um die Position des Bausteins im Feld verschoben werden.
+   */
+  formatRanges: RichTextFormatRange[];
   /** Feld-Schlüssel → eingesetzter Wert. */
   values: Record<string, string>;
 }
@@ -392,11 +401,18 @@ export function parseTemplateVoiceCommand(
 
   // Ohne Felder ist der gesamte Rest-Text freier Anhang.
   const hasPlaceholders = placeholders.length > 0;
+  const filledContent = fillTemplateContent(match.template.content, values).trim();
+  // Formate des Bausteins auf den gefüllten Text übertragen (inhaltsbasiert,
+  // damit Einschübe durch Werte die Bereiche nicht verschieben).
+  const templateFormats = match.template.formatRanges ?? [];
+  const formatRanges = templateFormats.length > 0
+    ? remapRichTextRangesByContent(match.template.content, filledContent, templateFormats)
+    : [];
 
   return {
     templateId: match.template.id,
     templateName: match.template.name,
-    filledContent: fillTemplateContent(match.template.content, values).trim(),
+    filledContent,
     before: before.trim(),
     // Ohne Felder wird der gesamte Rest-Text zur LLM-Integration übergeben,
     // nicht als Fließtext angehängt.
@@ -404,6 +420,7 @@ export function parseTemplateVoiceCommand(
     unused: unusedChunks.join(' '),
     needsIntegration: !hasPlaceholders && valueText.length > 0,
     valueText,
+    formatRanges,
     values,
   };
 }

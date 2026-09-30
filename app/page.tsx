@@ -278,6 +278,26 @@ function fieldToStateKey(field: TextInsertionTarget): TextStateKey {
   return 'transcript';
 }
 
+/**
+ * Verschiebt Format-Bereiche um `shift` Zeichen und begrenzt sie auf `length`.
+ * Wird gebraucht, wenn ein fertiger Baustein (mit eigenen Formaten) irgendwo in
+ * einen bestehenden Text eingesetzt wird.
+ */
+function shiftRichTextRanges(
+  ranges: RichTextFormatRange[],
+  shift: number,
+  length: number,
+): RichTextFormatRange[] {
+  return ranges
+    .map((range) => ({ ...range, start: range.start + shift, end: range.end + shift }))
+    .filter((range) => range.end > 0 && range.start < length)
+    .map((range) => ({
+      ...range,
+      start: Math.max(0, range.start),
+      end: Math.min(length, range.end),
+    }));
+}
+
 /** Fasst zwei Korrektur-Arrays zusammen (dedupliziert nach originalWord). */
 function mergeCorrections(
   base: WordCorrectionInfo[],
@@ -1594,7 +1614,34 @@ export default function HomePage() {
     }
 
     const currentVoiceFormattingState = richTextTogglesRef.current[stateKey] ?? EMPTY_VOICE_FORMATTING_STATE;
-    const parsedFormatting = parseInlineFormattingText(newText, currentVoiceFormattingState);
+    // Vorlagen-Sprachbefehl: Die eingefügten Bausteine sind FERTIGE Textblöcke.
+    // Sie werden verbatim übernommen (keine Diktat-Bereinigung, damit Umbrüche
+    // und Leerzeilen der Vorlage erhalten bleiben) und bringen ihre eigenen
+    // Formate mit. Die Bereiche sind relativ zum Bausteintext und werden auf die
+    // Position im Delta verschoben.
+    const pendingTemplates = pendingTemplateInsertsRef.current;
+    pendingTemplateInsertsRef.current = [];
+    const templateInsertText = pendingTemplates.length > 0 ? newText.replace(/^[^\S\n]+/, '') : '';
+    let templateRanges: RichTextFormatRange[] = [];
+    let isTemplateInsert = false;
+    for (const item of pendingTemplates) {
+      if (!item.text.trim()) continue;
+      const found = findInsertedTemplateBlock(templateInsertText, item.text);
+      if (!found) continue;
+      isTemplateInsert = true;
+      templateRanges = [
+        ...templateRanges,
+        ...shiftRichTextRanges(item.ranges, found.start, templateInsertText.length),
+      ];
+    }
+    const parsedFormatting: VoiceFormattingParseResult = isTemplateInsert
+      ? {
+          text: templateInsertText,
+          ranges: templateRanges,
+          nextState: currentVoiceFormattingState,
+          consumedCommand: false,
+        }
+      : parseInlineFormattingText(newText, currentVoiceFormattingState);
 
     if (!areVoiceFormattingStatesEqual(currentVoiceFormattingState, parsedFormatting.nextState)) {
       setRichTextToggles((current) => ({
@@ -1605,7 +1652,7 @@ export default function HomePage() {
 
     // Bei Löschbefehlen („lösche letztes Wort“) wird applyOnlineUtteranceToText genutzt,
     // das den Befehl korrekt auf den vorhandenen Text anwendet anstatt ihn anzuhängen.
-    if (hasOnlineCommand(parsedFormatting.text)) {
+    if (!isTemplateInsert && hasOnlineCommand(parsedFormatting.text)) {
       const resultText = applyOnlineUtteranceToText(existing, parsedFormatting.text);
       appendAdminConsoleEntry('pipeline', `combineTextForField (${field}) Löschbefehl`, formatPipelineDetails({ result: resultText, resultLänge: resultText.length }));
       setStoredSelection(field, { start: resultText.length, end: resultText.length, direction: 'none' }, 'combineTextForField:loeschbefehl', resultText.length);
@@ -1927,6 +1974,8 @@ export default function HomePage() {
     if (liveInjectEnabledRef.current) {
       // Textfeld im Browser zeigt den vollständigen Text, nicht nur den letzten Chunk.
       // Der Injektor (queueLiveInject oben) überträgt unabhängig davon die Deltas an die Ziel-App.
+      // Ohne Formate – im Ziel-App-Modus rendert die Ziel-App, nicht diese Ansicht.
+      pendingTemplateInsertsRef.current = [];
       setFieldText(field, fullText);
       return;
     }
@@ -1952,6 +2001,9 @@ export default function HomePage() {
       }
 
       if (fullText !== currentText) {
+        // Bei Vollersetzung ist der Baustein kein Delta mehr – Formate des
+        // Bausteins kann dieser Pfad nicht zuordnen.
+        pendingTemplateInsertsRef.current = [];
         appendAdminConsoleEntry('pipeline', `replaceTextAtEndOrInsertDelta (${field}) Vollersetzung`, formatPipelineDetails({ vorher: currentText.slice(0, 300), nachher: fullText.slice(0, 300) }));
         setStoredSelection(field, { start: fullText.length, end: fullText.length, direction: 'none' }, 'replaceTextAtEndOrInsertDelta:Vollersetzung', fullText.length);
         setRichTextFormats((current) => ({
@@ -2023,8 +2075,18 @@ export default function HomePage() {
     templateContent: string;
     values: string;
     field: TextInsertionTarget;
+    ranges: RichTextFormatRange[];
   }>>([]);
   const voiceTemplateProcessingRef = useRef(false);
+  /**
+   * Der Vorlagen-Sprachbefehl fügt einen **kompletten Baustein** ein, keinen
+   * gesprochenen Satz. Deshalb darf er nicht durch die Diktat-Nachbearbeitung
+   * laufen (die Zeilenumbrüche normalisiert) – und die Formate des Bausteins
+   * (fett/kursiv/unterstrichen) müssen mitkommen. Hier warten die eingefügten
+   * Bausteine samt Formaten (relativ zum Bausteintext), bis
+   * `combineTextForField` sie verbatim einsetzt.
+   */
+  const pendingTemplateInsertsRef = useRef<Array<{ text: string; ranges: RichTextFormatRange[] }>>([]);
   const [autoIntegrateTemplateAudio, setAutoIntegrateTemplateAudio] = useState(false);
   const [templateContradictionMode, setTemplateContradictionMode] = useState<'wortgetreu' | 'optionen'>('wortgetreu');
   const [checkContradictions, setCheckContradictions] = useState(false);
@@ -3763,16 +3825,36 @@ export default function HomePage() {
           }
 
           const adapted: string = data.adaptedText;
-          // Der Baustein wurde hinten angehängt. Deshalb reine Textersetzung
-          // ohne Format-Remap: alle bestehenden Format-Bereiche liegen davor.
-          setFieldText(job.field, (current) => {
-            const block = findInsertedTemplateBlock(current, job.templateContent);
-            if (!block) {
-              console.warn(`[VoiceTemplate] Baustein „${job.templateName}“ nicht im Feld gefunden – Werte nicht eingebaut.`);
-              return current;
-            }
-            return current.slice(0, block.start) + adapted + current.slice(block.end);
-          });
+          // Der Baustein wurde hinten angehängt. Text und Formate des Bausteins
+          // an dessen Stelle übertragen (Textersetzung, keine Diktat-Bereinigung).
+          const stateKey = getRichTextStateKey(job.field);
+          const currentFieldText = textValueRefs.current[stateKey];
+          const block = findInsertedTemplateBlock(currentFieldText, job.templateContent);
+          if (!block) {
+            console.warn(`[VoiceTemplate] Baustein „${job.templateName}“ nicht im Feld gefunden – Werte nicht eingebaut.`);
+            continue;
+          }
+          const nextText = currentFieldText.slice(0, block.start) + adapted + currentFieldText.slice(block.end);
+          const existingRanges = getFieldRichTextFormats(job.field);
+          const lengthDelta = nextText.length - currentFieldText.length;
+          // Bereiche außerhalb des Blocks bleiben bzw. verschieben sich; Bereiche,
+          // die in den Block hineinreichen, werden auf dessen Anfang gekappt.
+          const carriedRanges = existingRanges
+            .map((range) => {
+              if (range.end <= block.start) return range;
+              if (range.start >= block.end) {
+                return { ...range, start: range.start + lengthDelta, end: range.end + lengthDelta };
+              }
+              return { ...range, start: Math.min(range.start, block.start), end: block.start };
+            })
+            .filter((range) => range.end > range.start);
+          // Formate des Bausteins auf den neuen Text übertragen und einsetzen.
+          const adaptedRanges = shiftRichTextRanges(
+            remapRichTextRanges(job.templateContent, adapted, job.ranges),
+            block.start,
+            nextText.length,
+          );
+          setFieldTextWithFormats(job.field, nextText, [...carriedRanges, ...adaptedRanges]);
 
           const unused = String(data.unusedText || '').trim();
           if (unused) {
@@ -3795,7 +3877,9 @@ export default function HomePage() {
     formatPipelineDetails,
     getAuthHeader,
     getDbTokenHeader,
-    setFieldText,
+    getFieldRichTextFormats,
+    getRichTextStateKey,
+    setFieldTextWithFormats,
     templateContradictionMode,
     username,
   ]);
@@ -3835,21 +3919,35 @@ export default function HomePage() {
           .filter(Boolean)
           .join(' ');
         const beforeVoice = combinedCommittedText;
-        combinedCommittedText = combineFormattedText(combinedCommittedText, inserted);
+        // Bausteine NICHT durch `combineFormattedText` schicken: dessen
+        // Diktat-Bereinigung normalisiert Umbrüche und würde das Layout der
+        // Vorlage verändern. Der Block wird verbatim angehängt.
+        const voiceSeparator = !combinedCommittedText || /[\s]$/.test(combinedCommittedText) ? '' : ' ';
+        combinedCommittedText = `${combinedCommittedText}${voiceSeparator}${inserted}`;
 
-        // Vorlage ohne {…}-Felder: Der Baustein wird roh eingesetzt, die Werte
+        // Vorlage ohne […] -Felder: Der Baustein wird roh eingesetzt, die Werte
         // baut das LLM danach an die passende Stelle ein (Auftrag für den
         // Durchlauf nach dem Commit). Im Baustein-/Multi-Block-Modus übernimmt
         // die Einarbeitung bereits der jeweilige Pfad.
         const usePlainField =
           !(autoIntegrateTemplateAudioRef.current && activeTemplateContextRef.current)
           && !(showMultiBausteinModeRef.current && activeBlockIdRef.current);
+        if (usePlainField) {
+          // Baustein + Formate für `combineTextForField` bereitstellen: dort wird
+          // der Baustein verbatim eingesetzt und die Formate übernommen.
+          pendingTemplateInsertsRef.current.push({
+            text: voiceCommand.filledContent.trim(),
+            ranges: voiceCommand.formatRanges,
+          });
+        }
+
         if (voiceCommand.needsIntegration && usePlainField) {
           pendingVoiceTemplateJobsRef.current.push({
             templateName: voiceCommand.templateName,
             templateContent: voiceCommand.filledContent,
             values: voiceCommand.valueText,
             field: mode === 'befund' ? activeFieldRef.current : 'transcript',
+            ranges: voiceCommand.formatRanges,
           });
         }
 

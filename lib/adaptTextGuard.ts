@@ -8,9 +8,13 @@
  * pflanzte sich fort.
  *
  * Dieses Modul enthält die Prüfungen, die das verhindern:
- *  - `parseAdaptResult`  – JSON lesen, bei kaputtem Input retten
- *  - `looksLikeRawJson`  – sichtbare JSON-/Markdown-Reste erkennen
+ *  - `parseAdaptResult` – JSON lesen, bei kaputtem Input retten
+ *  - `looksLikeRawJson` – sichtbare JSON-/Markdown-Reste erkennen
+ *  - `stripCorruptedTemplateEchoes` – verhörte Wiederholungen von Wörtern der
+ *    Vorlage entfernen (siehe unten)
  */
+
+import { isWithinOneEdit, normalizeWord } from '@/lib/wordSimilarity';
 
 export interface AdaptResult {
   adaptedText: string;
@@ -128,4 +132,71 @@ export function looksLikeRawJson(text: string): boolean {
   // Escape-Sequenzen als sichtbarer Text, aber nur wenn es klar nach JSON aussieht
   if (/\\n/.test(t) && (/"adaptedText"|"unusedText"/.test(t) || t.startsWith('{'))) return true;
   return false;
+}
+
+/** Wort-Token inklusive Position (Buchstaben/Ziffern, Bindestrich erlaubt). */
+function wordTokens(text: string): { word: string; key: string; start: number; end: number }[] {
+  return [...text.matchAll(/[\p{L}\p{N}][\p{L}\p{N}\-]*/gu)].map((match) => ({
+    word: match[0],
+    key: normalizeWord(match[0]),
+    start: match.index ?? 0,
+    end: (match.index ?? 0) + match[0].length,
+  }));
+}
+
+/**
+ * Entfernt **verhörte Wiederholungen** eines Vorlagenworts.
+ *
+ * Das LLM übernimmt bei einer Vorlage wie „Schober: (Schober) cm“ gelegentlich
+ * das verhörte Diktatwort mit: „Schober:Schuber 5 cm“ oder „Ott: Ort 10 cm“.
+ * Das richtige Wort der Vorlage und der Verhörer stehen dann **unmittelbar
+ * nebeneinander** – das ist das verlässliche Erkennungsmerkmal.
+ *
+ * Entfernt wird nur ein Wort, das
+ *  1. selbst **nicht** in der Vorlage vorkommt (also keine gewollte Ergänzung ist),
+ *  2. einem Wort der Vorlage **fast gleich** ist (max. eine Editier-Operation) und
+ *  3. direkt **neben** genau diesem Wort der Vorlage steht.
+ *
+ * Echte Ergänzungen („… mit Kontrastmittel“) stehen nie direkt neben ihrem
+ * (anders geschriebenen) Doppelgänger und bleiben deshalb erhalten.
+ */
+export function stripCorruptedTemplateEchoes(template: string, adapted: string): string {
+  if (!template || !adapted) return adapted;
+
+  const templateTokens = wordTokens(template);
+  if (templateTokens.length === 0) return adapted;
+
+  const templateKeys = new Set(templateTokens.map((token) => token.key));
+  const tokens = wordTokens(adapted);
+
+  const removals: { start: number; end: number }[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.key.length < 3 || /\d/.test(token.key)) continue;
+    if (templateKeys.has(token.key)) continue;
+
+    const previous = tokens[i - 1];
+    const next = tokens[i + 1];
+    const neighbours = [previous, next].filter(Boolean) as typeof tokens;
+    const duplication = neighbours.some(
+      (neighbour) =>
+        templateKeys.has(neighbour.key) &&
+        neighbour.key.length >= 3 &&
+        !/\d/.test(neighbour.key) &&
+        isWithinOneEdit(token.key, neighbour.key),
+    );
+    if (!duplication) continue;
+
+    removals.push({ start: token.start, end: token.end });
+  }
+
+  if (removals.length === 0) return adapted;
+
+  let result = adapted;
+  for (let i = removals.length - 1; i >= 0; i--) {
+    result = result.slice(0, removals[i].start) + result.slice(removals[i].end);
+  }
+
+  // Beim Entfernen entstandene Doppel-Leerzeichen glätten (Umbrüche bleiben).
+  return result.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n');
 }

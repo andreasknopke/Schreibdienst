@@ -62,6 +62,26 @@ describe('parseTemplatePlaceholders', () => {
     expect(hasTemplatePlaceholders('Befund []')).toBe(false);
     expect(hasTemplatePlaceholders('Befund [wert]')).toBe(true);
   });
+
+  it('liest runde Klammern als Feld, wenn sie die eigene Beschriftung wiederholen', () => {
+    const result = parseTemplatePlaceholders('Schober: (Schober) cm\nOtt: (Ott) cm');
+    expect(result.map((p) => p.rawName)).toEqual(['Schober', 'Ott']);
+    expect(result[0].start).toBe(9);
+    expect(result[0].end).toBe(18);
+  });
+
+  it('lässt normale Klammerzusätze unangetastet', () => {
+    expect(hasTemplatePlaceholders('Befund (unauffällig) erhoben')).toBe(false);
+    expect(hasTemplatePlaceholders('MRT (nativ) ohne Kontrastmittel')).toBe(false);
+    expect(hasTemplatePlaceholders('Befund:\n(Schober) cm')).toBe(false);
+  });
+
+  it('erkennt runde Klammern auch nach Komma und ohne Doppelpunkt', () => {
+    expect(parseTemplatePlaceholders('Schober (Schober) cm').map((p) => p.name)).toEqual(['schober']);
+    expect(
+      parseTemplatePlaceholders('Schober: (Schober) cm, Ott: (Ott) cm').map((p) => p.name),
+    ).toEqual(['schober', 'ott']);
+  });
 });
 
 describe('fillTemplateContent', () => {
@@ -88,6 +108,13 @@ describe('fillTemplateContent', () => {
   it('lässt Optionsklammern unangetastet', () => {
     expect(fillTemplateContent('Schwellung [links/rechts]', { links: 'x' })).toBe('Schwellung [links/rechts]');
     expect(fillTemplateContent('Beschwerden [[morgens/abends]]', {})).toBe('Beschwerden [[morgens/abends]]');
+  });
+
+  it('füllt runde Beschriftungs-Klammern und behält normale Klammern', () => {
+    expect(fillTemplateContent('Schober: (Schober) cm\nOtt: (Ott) cm', { schober: '5' })).toBe(
+      'Schober: 5 cm\nOtt: (Ott) cm',
+    );
+    expect(fillTemplateContent('Befund (unauffällig) erhoben', {})).toBe('Befund (unauffällig) erhoben');
   });
 });
 
@@ -217,6 +244,124 @@ describe('parseTemplateVoiceCommand', () => {
     expect(result!.formatRanges).toEqual([
       { start: 0, end: 2, bold: true, italic: false, underline: false },
     ]);
+  });
+
+  it('füllt runde Beschriftungs-Klammern deterministisch – ohne LLM', () => {
+    const wirbelsaeule: VoiceTemplate = {
+      id: 12,
+      name: 'Wirbelsäule',
+      content: 'Schober: (Schober) cm\nOtt: (Ott) cm',
+    };
+
+    const result = parseTemplateVoiceCommand('Vorlage Wirbelsäule Schober 5 Ott 10', [wirbelsaeule]);
+    expect(result).not.toBeNull();
+    expect(result!.needsIntegration).toBe(false);
+    expect(result!.filledContent).toBe('Schober: 5 cm\nOtt: 10 cm');
+    expect(result!.unused).toBe('');
+  });
+
+  it('nimmt verhörte Beschriftungswörter NICHT in den Text', () => {
+    // Regression: Das LLM schrieb „Schober:Schuber 5 cm“ – das verhörte Wort
+    // steht als Beschriftung im Diktat und darf nicht in den Befund.
+    const wirbelsaeule: VoiceTemplate = {
+      id: 12,
+      name: 'Wirbelsäule',
+      content: 'Schober: (Schober) cm\nOtt: (Ott) cm',
+    };
+
+    const result = parseTemplateVoiceCommand('Vorlage Wirbelsäule Schuber 5 Ort 10', [wirbelsaeule]);
+    expect(result!.filledContent).toBe('Schober: 5 cm\nOtt: 10 cm');
+    expect(result!.unused).toBe('');
+  });
+
+  it('lässt ein Beschriftungs-Feld offen, wenn nur der Name gesagt wird', () => {
+    const wirbelsaeule: VoiceTemplate = {
+      id: 12,
+      name: 'Wirbelsäule',
+      content: 'Schober: (Schober) cm\nOtt: (Ott) cm',
+    };
+
+    const result = parseTemplateVoiceCommand('Vorlage Wirbelsäule Schober', [wirbelsaeule]);
+    expect(result!.filledContent).toBe('Schober: (Schober) cm\nOtt: (Ott) cm');
+  });
+
+  it('ordnet ein verhörtes Wort auch bei vertauschter Reihenfolge zu', () => {
+    const wirbelsaeule: VoiceTemplate = {
+      id: 12,
+      name: 'Wirbelsäule',
+      content: 'Schober: (Schober) cm\nOtt: (Ott) cm',
+    };
+
+    const result = parseTemplateVoiceCommand('Vorlage Wirbelsäule Ott 10 Schuber 5', [wirbelsaeule]);
+    expect(result!.filledContent).toBe('Schober: 5 cm\nOtt: 10 cm');
+  });
+
+  it('meldet erwartete Felder mit Füllstatus (Anzeige-Sicht)', () => {
+    const wirbelsaeule: VoiceTemplate = {
+      id: 12,
+      name: 'Wirbelsäule',
+      content: 'Schober: (Schober) cm\nOtt: (Ott) cm\nAtembreite: (Atembreite) cm',
+    };
+
+    const result = parseTemplateVoiceCommand('Vorlage Wirbelsäule Schober 5 Ott 10', [wirbelsaeule]);
+    expect(result!.fields.map((f) => [f.key, f.label, f.filled, f.value])).toEqual([
+      ['schober', 'Schober', true, '5'],
+      ['ott', 'Ott', true, '10'],
+      ['atembreite', 'Atembreite', false, undefined],
+    ]);
+  });
+
+  it('unterscheidet Mehrfachfelder im Anzeigenamen', () => {
+    const aufnahme: VoiceTemplate = {
+      id: 14,
+      name: 'Verlauf',
+      content: 'Bei Aufnahme [Wert], vor Entlassung [Wert]',
+    };
+
+    const result = parseTemplateVoiceCommand('Vorlage Verlauf 8 9', [aufnahme]);
+    expect(result!.fields.map((f) => [f.key, f.label, f.filled])).toEqual([
+      ['wert', 'Wert', true],
+      ['wert#2', 'Wert (2. Vorkommen)', true],
+    ]);
+    expect(result!.filledContent).toBe('Bei Aufnahme 8, vor Entlassung 9');
+  });
+
+  it('meldet, ob eine Optionsklammer noch offen ist', () => {
+    const schwellung: VoiceTemplate = {
+      id: 13,
+      name: 'Schwellung',
+      content: 'Schwellung [links/rechts]',
+    };
+
+    expect(
+      parseTemplateVoiceCommand('Vorlage Schwellung rechts', [schwellung])!.optionGroups,
+    ).toEqual([{ options: ['links', 'rechts'], multiple: false, open: false }]);
+
+    // Keine Option genannt → Klammer bleibt stehen, Gruppe gilt als offen.
+    expect(parseTemplateVoiceCommand('Vorlage Schwellung', [schwellung])!.optionGroups).toEqual([
+      { options: ['links', 'rechts'], multiple: false, open: true },
+    ]);
+  });
+
+  it('unterscheidet Einfach- und Mehrfachauswahl in der Anzeige', () => {
+    const beschwerden: VoiceTemplate = {
+      id: 15,
+      name: 'Beschwerden',
+      content: 'Beschwerden [[morgens/abends]]',
+    };
+
+    const result = parseTemplateVoiceCommand('Vorlage Beschwerden morgens und abends', [beschwerden]);
+    expect(result!.optionGroups).toEqual([
+      { options: ['morgens', 'abends'], multiple: true, open: false },
+    ]);
+    expect(result!.filledContent).toBe('Beschwerden morgens und abends');
+  });
+
+  it('meldet bei Vorlagen ohne Felder die KI-Integration', () => {
+    const result = parseTemplateVoiceCommand('Vorlage Standardbefund 120 zu 80', templates);
+    expect(result!.fields).toEqual([]);
+    expect(result!.optionGroups).toEqual([]);
+    expect(result!.needsIntegration).toBe(true);
   });
 
   it('reagiert NICHT ohne bekanntes Vorlagenwort und lässt den Text in Ruhe', () => {

@@ -82,15 +82,24 @@ ein. Fundort: `lib/templateVoiceCommand.ts`, verdrahtet im VAD-Commit
 | `Vorlage Blutdruck 120 zu 80` | Werte der Reihe nach: `Blutdruck 120/80 mmHg.` |
 | `Vorlage Blutdruck systolisch 120 diastolisch 80` | benannte Zuordnung zu `[systolisch]` / `[diastolisch]` |
 | `Vorlage Puls` | Standardwert `[puls=72]` → `Puls 72/min.` |
+| `Vorlage Wirbelsäule Schober 5 Ott 10` | Beschriftungs-Klammern: `Schober: 5 cm` · `Ott: 10 cm` |
 | `Vorlage Standardbefund 120 zu 80` | Vorlage **ohne** Felder → Werte per LLM einbauen |
 
-**Klammersystem (EIN System, drei Bedeutungen):**
+**Klammersystem (EIN System, vier Bedeutungen):**
 
 | Schreibweise | Bedeutung |
 |---|---|
 | `[[a/b/c]]` | Mehrfachauswahl – mehrere Optionen können zutreffen |
 | `[a/b]` (mit `/` oder `\|`) | Einfachauswahl – genau eine Option |
 | `[name]` / `[name=Standard]` | **Eingabefeld** für angesagte Werte |
+| `Schober: (Schober)` | **Eingabefeld** – runde Klammer, die ihre eigene Term-Beschriftung wiederholt |
+
+Die runde Schreibweise ist eine in Befunden verbreitete Ausfüll-Form. Sie gilt
+nur als Feld, wenn der Inhalt der Klammer (normalisiert) **identisch** mit der
+Beschriftung des Terms ist – normale Klammerzusätze („Befund (unauffällig)
+erhoben“) bleiben Fließtext und werden nie gefüllt. Der Vorteil: solche Vorlagen
+brauchen **kein LLM**, und ein verhörtes Beschriftungswort kann gar nicht erst in
+den Text rutschen.
 
 `{…}` wird **nicht** mehr verwendet (der frühere Wiederholungs-Absatzmarker ist
 im Multi-Baustein-Modus abgeschafft, der Code dazu ist tot).
@@ -117,9 +126,17 @@ Regeln:
      Namen werden auch mit Bindestrich/getrennt gefunden (`[Kinn-Jugulum]` →
      „kinn jugulum“, „Kinn-Jugulum“). Einheiten nicht doppelt sprechen, wenn die
      Vorlage sie schon enthält.
+     Die Kurzform `Schober: (Schober) cm` ist gleichbedeutend (siehe
+     Klammersystem) und spart die eckigen Klammern.
   2. **Mehrfach gleicher Feldname** → Werte der Reihe nach:
      `Bei Aufnahme [Wert], vor Entlassung [Wert]` + „8 9“ → „8“ und „9“.
      Intern über Vorkommens-Schlüssel (`wert`, `wert#2`, …).
+- **Verhörte Beschriftungswörter** („Schuber“ statt „Schober“, „Ort“ statt
+  „Ott“) werden dem passenden Feld **zugeordnet** und **nicht** in den Text
+  geschrieben. Umgesetzt in `lib/wordSimilarity.ts` (max. eine Editier-Operation,
+  nur einteilige Namen ab drei Zeichen). Gelingt auch die tolerante Zuordnung
+  nicht, wird ein führendes Wort, das dem Feldnamen ähnelt, beim Einsetzen
+  verworfen – das Feld bleibt dann ggf. sichtbar offen.
 - **Beschriftungen vor Optionsklammern** (z. B. „Mennell-Zeichen:“) beenden den
   Wert der vorherigen Zeile und halten ihren eigenen Text für die Option frei.
   Eine Optionsklammer und ein Wertfeld in **derselben** Zeile zusammen sind nicht
@@ -135,7 +152,14 @@ Regeln:
      (der Durchlauf ist synchron) und ersetzt den eingefügten Block im Feld.
      Im Auto-Einarbeiten- und Multi-Baustein-Modus entfällt der Weg – dort
      arbeitet bereits der Baustein-Pfad ein.
-- **Eingabefelder** in der Vorlage: `[name]`, Standardwert `[name=Standard]`.
+     Auf diesem Weg darf das Modell **kein Wort der Vorlage ändern**: Der Prompt
+     (`prompts/templates/adapt-base.ts`) schreibt die Schreibweise der Vorlage
+     verbindlich vor, und `stripCorruptedTemplateEchoes`
+     (`lib/adaptTextGuard.ts`) entfernt anschließend ein verhörtes Diktatwort,
+     das direkt neben seinem gleichlautenden Vorlagenwort steht
+     („Schober:Schuber 5 cm“ → „Schober: 5 cm“).
+- **Eingabefelder** in der Vorlage: `[name]`, Standardwert `[name=Standard]`,
+  sowie runde Beschriftungs-Klammern (`Schober: (Schober)`).
   Ohne Wert und ohne Standard bleibt `[name]` sichtbar stehen. Optionsklammern
   (`/` bzw. `|`) werden **nicht** als Feld behandelt.
 - **Werte-Trenner**: `zu`, `und`, `bis`, `durch`, `auf`, `plus`, `sowie`, `/`, `,`, `;`
@@ -251,6 +275,9 @@ Whisper-Output
 | `formattings/delete-patterns.ts` | Löschbefehle für Wort/Satz/Absatz |
 | `formattings/number-words.ts` | Zahlwort→Ziffer-Mapping für Aufzählungen |
 | `formattings/online-commands.ts` | Befehlsmuster für Live/VAD-Pfad |
+| `lib/templateVoiceCommand.ts` | Vorlagen-Sprachbefehl: Felder, Werte, Optionen (deterministisch) |
+| `lib/wordSimilarity.ts` | Toleranter Wortvergleich für verhörte Beschriftungen (1 Editier-Operation) |
+| `lib/adaptTextGuard.ts` | Absicherung der LLM-Antwort (JSON-Rettung, Vorlagen-Echos entfernen) |
 | `prompts/correct/system-prompt.ts` | Zahlen, Einheiten, Fachbegriffe (Einzelfeld) |
 | `prompts/correct/chunk-system-prompt.ts` | Zahlen, Einheiten, Fachbegriffe (Chunks) |
 | `prompts/correct/befund-system-prompt.ts` | Zahlen, Einheiten, Fachbegriffe (3 Felder) |

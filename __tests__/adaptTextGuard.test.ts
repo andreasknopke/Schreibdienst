@@ -11,6 +11,7 @@ import {
   salvageAdaptedText,
   unescapeJsonString,
   looksLikeRawJson,
+  stripCorruptedTemplateEchoes,
 } from '@/lib/adaptTextGuard';
 
 describe('parseAdaptResult', () => {
@@ -87,5 +88,39 @@ describe('looksLikeRawJson', () => {
     expect(looksLikeRawJson('Herzkatheter-Befund\nDatum: 28.09.2026')).toBe(false);
     expect(looksLikeRawJson('Untersucher: Chefarzt Dr. med. R. Kaiser')).toBe(false);
     expect(looksLikeRawJson('')).toBe(false);
+  });
+});
+
+describe('stripCorruptedTemplateEchoes', () => {
+  const wirbelsaeule = 'Schober: (Schober) cm\nOtt: (Ott) cm';
+
+  it('entfernt das verhörte Wort direkt neben dem Wort der Vorlage', () => {
+    // Regression: Das LLM schrieb „Schober:Schuber 5 cm“ statt „Schober: 5 cm“.
+    expect(stripCorruptedTemplateEchoes(wirbelsaeule, 'Schober:Schuber 5 cm\nOtt: Ort 10 cm')).toBe(
+      'Schober: 5 cm\nOtt: 10 cm',
+    );
+  });
+
+  it('lässt korrekte Ausgaben unverändert', () => {
+    expect(stripCorruptedTemplateEchoes(wirbelsaeule, 'Schober: 5 cm\nOtt: 10 cm')).toBe(
+      'Schober: 5 cm\nOtt: 10 cm',
+    );
+  });
+
+  it('behält echte Ergänzungen, die nicht neben ihrem Doppelgänger stehen', () => {
+    const template = 'Befund: unauffällig';
+    expect(stripCorruptedTemplateEchoes(template, 'Befund: unauffällig, Befunde des Vorbefunds bekannt')).toBe(
+      'Befund: unauffällig, Befunde des Vorbefunds bekannt',
+    );
+    expect(stripCorruptedTemplateEchoes(template, 'Thorax: Befund unauffällig, Kontrastmittel gegeben')).toBe(
+      'Thorax: Befund unauffällig, Kontrastmittel gegeben',
+    );
+  });
+
+  it('rührt fremde Wörter ohne Vorlagenbezug nicht an', () => {
+    const template = 'Puls: 72/min';
+    expect(stripCorruptedTemplateEchoes(template, 'Puls: 88/min, Patient stabil')).toBe(
+      'Puls: 88/min, Patient stabil',
+    );
   });
 });

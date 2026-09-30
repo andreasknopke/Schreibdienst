@@ -52,4 +52,14 @@ WICHTIG:
   UNVERÄNDERT mit ihren Klammern erhalten.
 - Die Klammer-ART entscheidet über die Anzahl der Optionen – niemals
   "einige" Optionen aus einer einfachen Klammer, niemals die Mehrfachauswahl
-  auf eine Option reduzieren, wenn das Diktat mehrere nennt.`;
+  auf eine Option reduzieren, wenn das Diktat mehrere nennt.
+
+SCHREIBWEISE DER VORLAGE IST VERBINDLICH:
+- Übernimm JEDES Wort des Bausteins unverändert (Schreibweise, Groß-/Klein-
+  schreibung, Reihenfolge, Zeilenumbrüche, Doppelpunkte, Einheiten).
+- Korrigiere NICHTS am Baustein, auch wenn ein Wort falsch erscheint.
+- Schreibe NUR die diktierten Werte. Wörter, die im Diktat wie eine
+  Beschriftung des Bausteins klingen (z. B. "Schober", "Ott", "systolisch"),
+  dienen ausschließlich der Zuordnung – sie gehören NICHT in den Text.
+- Kannst du eine Angabe nicht sicher zuordnen, ordne sie der Reihe nach den
+  passenden Stellen zu und setze den Rest in unusedText.`;

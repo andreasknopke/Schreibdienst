@@ -8,7 +8,7 @@ import { getEffectivePrompt } from '@/lib/promptOverrides';
 import { remapRichTextRangesByContent, normalizeRichTextRanges, type RichTextFormatRange } from '@/lib/richTextFormatting';
 // Parsen/Absichern des LLM-Ergebnisses liegt in lib/adaptTextGuard (auch
 // clientseitig genutzt, damit sich Fehler nicht selbst verstärken können).
-import { looksLikeRawJson, parseAdaptResult } from '@/lib/adaptTextGuard';
+import { looksLikeRawJson, parseAdaptResult, stripCorruptedTemplateEchoes } from '@/lib/adaptTextGuard';
 
 export const runtime = 'nodejs';
 
@@ -289,6 +289,16 @@ Gib den vollständigen angepassten Text zurück:`;
     // wieder entfernen, damit das ursprüngliche Layout des Bausteins erhalten bleibt
     // (z. B. "**Teil 1**" -> "Teil 1").
     adaptedText = stripIntroducedMarkdown(template, adaptedText);
+
+    // Wörtlichkeits-Schutz: Verhörte Diktatwörter, die das Modell direkt neben
+    // dem gleichlautenden Wort der Vorlage wiederholt hat („Schober:Schuber 5 cm“),
+    // werden entfernt – die Vorlage gibt die Schreibweise vor.
+    const withoutEchoes = stripCorruptedTemplateEchoes(template, adaptedText);
+    if (withoutEchoes !== adaptedText) {
+      console.warn('[Template] Verhörte Wiederholung eines Vorlagenworts entfernt.');
+      adaptedText = withoutEchoes;
+    }
+
     unusedText = unusedText.trim();
 
     // Wiederholungsschleifen des Modells kappen: Der unusedText soll nur die

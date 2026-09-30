@@ -18,6 +18,17 @@
  *     "RR [systolisch]/[diastolisch] mmHg"
  *     "Puls [puls=72]/min"            → Standardwert 72, wenn nichts gesagt wird
  *
+ * **Runde Klammern zählen als Eingabefeld, wenn sie die eigene Term-
+ * Beschriftung wiederholen** – eine in Befunden verbreitete Ausfüll-Schreibweise:
+ *
+ *     "Schober: (Schober) cm"        Ansage „… schober 5, ott 10“
+ *     "Ott: (Ott) cm"                → Schober: 5 cm · Ott: 10 cm
+ *
+ * Normale Klammern im Fließtext („(unauffällig)“) bleiben unberührt, weil dort
+ * die Beschriftung eine andere ist. Dadurch braucht diese Vorlage **kein LLM**,
+ * und ein verhörtes Beschriftungswort („Schuber“, „Ort“) kann gar nicht erst in
+ * den Text rutschen.
+ *
  * **Abgrenzung zur Optionensyntax** (siehe `prompts/templates/adapt-base.ts`):
  *
  * | Schreibweise | Bedeutung |
@@ -25,6 +36,7 @@
  * | `[[a/b/c]]` | Mehrfachauswahl (mehrere Optionen möglich) |
  * | `[a/b]` (mit `/` oder `|`) | Einfachauswahl (genau eine Option) |
  * | `[name]` / `[name=Standard]` | **Eingabefeld** für angesagte Werte |
+ * | `Schober: (Schober)` | **Eingabefeld** (runde Klammer mit eigener Beschriftung) |
  *
  * Damit gibt es EIN Klammer-System: `[…]` ist immer „hier wird eingesetzt“,
  * die Frage ist nur woher (Diktat-Option vs. freier Wert). `{…}` wird nicht mehr
@@ -32,20 +44,23 @@
  *
  * **Zwei Wege (Hybrid):**
  *
- * 1. Hat die Vorlage `[…]`-Felder, werden die Werte **deterministisch**
+ * 1. Hat die Vorlage Eingabefelder, werden die Werte **deterministisch**
  *    eingesetzt (`needsIntegration === false`) – kein LLM, exakt vorhersagbar.
  * 2. Hat sie keine Felder, wird der rohe Vorlagentext eingefügt und die Werte
  *    werden vom Aufrufer **per LLM** in die passenden Stellen eingebaut
  *    (`needsIntegration === true`, `valueText` enthält die Angaben).
  *
  * Werte werden – wenn möglich – **benannt** zugeordnet (`systolisch 120`), sonst
- * **der Reihe nach** an die Felder verteilt (`120 zu 80`). Reste, die wie
- * ein Wert aussehen (Zahl enthalten), werden **nicht** angehängt, sondern in
- * `unused` gemeldet (Anzeige „Nicht eingebaut“). Übriger Fließtext bleibt im
- * Textfluss (`after`).
+ * **der Reihe nach** an die Felder verteilt (`120 zu 80`). Die Namenssuche ist
+ * dabei **tolerant**: Ein verhörtes Wort („Schuber“ statt „Schober“) ordnet den
+ * Wert trotzdem dem richtigen Feld zu und wird **nicht** in den Text geschrieben
+ * – dafür sorgt `lib/wordSimilarity.ts`. Reste, die wie ein Wert aussehen (Zahl
+ * enthalten), werden **nicht** angehängt, sondern in `unused` gemeldet (Anzeige
+ * „Nicht eingebaut“). Übriger Fließtext bleibt im Textfluss (`after`).
  */
 
 import { remapRichTextRangesByContent, type RichTextFormatRange } from '@/lib/richTextFormatting';
+import { isSimilarWord, normalizeWord } from '@/lib/wordSimilarity';
 
 /** Vorlage, wie sie für die Erkennung benötigt wird (Teilmenge von `Template`). */
 export interface VoiceTemplate {
@@ -75,6 +90,28 @@ export interface TemplatePlaceholder {
   end: number;
 }
 
+/** Ein erwartetes Eingabefeld der Vorlage (für Vorschau/Anzeige). */
+export interface TemplateVoiceFieldInfo {
+  /** Werte-Schlüssel, wie er in `values` steht (`name` bzw. `name#2`). */
+  key: string;
+  /** Anzeigename aus der Vorlage (bei Mehrfachfeldern mit Vorkommens-Hinweis). */
+  label: string;
+  /** `true`, wenn ein Wert eingesetzt wurde (oder der Standardwert griff). */
+  filled: boolean;
+  /** Der eingesetzte Wert, falls vorhanden. */
+  value?: string;
+}
+
+/** Eine Optionsklammer der Vorlage (für Vorschau/Anzeige). */
+export interface TemplateVoiceOptionGroupInfo {
+  /** Optionen in Reihenfolge, wie in der Vorlage geschrieben. */
+  options: string[];
+  /** `true` = `[[…]]` (mehrere Optionen möglich), `false` = `[…]` (genau eine). */
+  multiple: boolean;
+  /** `true`, wenn die Klammer nach dem Einsetzen noch offen im Text steht. */
+  open: boolean;
+}
+
 export interface TemplateVoiceCommandResult {
   templateId: number;
   templateName: string;
@@ -93,7 +130,7 @@ export interface TemplateVoiceCommandResult {
    */
   unused: string;
   /**
-   * `true`, wenn die Vorlage keine `[…]`-Felder hat und die Angaben daher per
+   * `true`, wenn die Vorlage keine Eingabefelder hat und die Angaben daher per
    * LLM eingebaut werden müssen.
    */
   needsIntegration: boolean;
@@ -106,6 +143,10 @@ export interface TemplateVoiceCommandResult {
   formatRanges: RichTextFormatRange[];
   /** Feld-Schlüssel → eingesetzter Wert. */
   values: Record<string, string>;
+  /** Erwartete Felder in Reihenfolge der Vorlage, inkl. Füllstatus (Anzeige). */
+  fields: TemplateVoiceFieldInfo[];
+  /** Optionsklammern der Vorlage, inkl. Auflösungsstatus (Anzeige). */
+  optionGroups: TemplateVoiceOptionGroupInfo[];
 }
 
 /**
@@ -120,6 +161,104 @@ export interface TemplateVoiceCommandResult {
  * `[[ab]]` nicht als Feld `[ab]` missverstanden wird.
  */
 const PLACEHOLDER_SOURCE = '(?<!\\[)\\[([^\\[\\]\\n/|]+?)\\]';
+
+/**
+ * Runde Klammern als Feld-Kandidat: `(Schober)`, `(Kinn-Jugulum)`.
+ *
+ * Bewusst eng gefasst (kurzer Inhalt, keine Zeilenumbrüche, keine runden
+ * Klammern im Inhalt, kein `(`/`|`/Buchstabe direkt davor), weil `(…)` im
+ * Fließtext normaler Klammerinhalt ist. Erst die Prüfung auf die **eigene
+ * Term-Beschriftung** (siehe `findParenLabelFields`) macht daraus ein Feld.
+ */
+const PAREN_LABEL_FIELD_SOURCE = '(?<![\\p{L}\\p{N}(])\\(([^()\\n|/]{1,60})\\)';
+
+/** Ein Eingabefeld-Bereich im Vorlageninhalt (eckige oder runde Klammern). */
+interface FieldSpan {
+  start: number;
+  end: number;
+  /** Inhalt ohne Klammern, getrimmt. */
+  inner: string;
+}
+
+/**
+ * Liest die Beschriftung direkt vor einer runden Klammer.
+ *
+ *     "Schober: (Schober) cm"        → "Schober"   (Wort vor dem Doppelpunkt)
+ *     "Schober (Schober) cm"         → "Schober"   (kein Doppelpunkt)
+ *     "a, Ott: (Ott) cm"             → "Ott"
+ *     "Befund:\n(Schober) cm"        → "Befund"    (Doppelpunkt der Vorzeile)
+ */
+function labelBeforeParenthesis(content: string, parenStart: number): string | null {
+  const before = content.slice(0, parenStart);
+  const colon = before.lastIndexOf(':');
+  const end = colon >= 0 ? colon : parenStart;
+  const slice = content.slice(0, end);
+
+  let lastSeparator = -1;
+  for (const separator of ['\n', '\r', ',', ';', ':', '(', ')', '.', '·']) {
+    const index = slice.lastIndexOf(separator);
+    if (index > lastSeparator) lastSeparator = index;
+  }
+
+  const label = slice.slice(lastSeparator + 1).trim();
+  return label || null;
+}
+
+/**
+ * Findet runde Klammern, die als Eingabefeld gelten: Ihr Inhalt ist (normalisiert)
+ * identisch mit der Beschriftung ihres Terms (`Schober: (Schober) cm`).
+ *
+ * Damit wird die Ausfüll-Schreibweise deterministisch gefüllt und normale
+ * Klammerzusätze im Befundtext bleiben unangetastet.
+ */
+function findParenLabelFields(content: string): FieldSpan[] {
+  const result: FieldSpan[] = [];
+
+  for (const match of content.matchAll(new RegExp(PAREN_LABEL_FIELD_SOURCE, 'gu'))) {
+    const start = match.index ?? 0;
+    const inner = match[1].trim();
+    if (!inner) continue;
+
+    const label = labelBeforeParenthesis(content, start);
+    if (!label) continue;
+
+    const normalizedLabel = normalizeWord(label);
+    if (normalizedLabel.length < 3) continue;
+    if (normalizedLabel !== normalizeWord(inner)) continue;
+
+    result.push({ start, end: start + match[0].length, inner });
+  }
+
+  return result;
+}
+
+/**
+ * Sammelt alle Feld-Bereiche einer Vorlage: `[name]` (eckige Klammern) und
+ * beschriftungs-wiederholende `(Name)` (runde Klammern), nach Position sortiert.
+ */
+function collectFieldSpans(content: string): FieldSpan[] {
+  const spans: FieldSpan[] = [];
+
+  for (const match of content.matchAll(new RegExp(PLACEHOLDER_SOURCE, 'g'))) {
+    const start = match.index ?? 0;
+    const inner = match[1].trim();
+    if (!inner) continue;
+    spans.push({ start, end: start + match[0].length, inner });
+  }
+
+  spans.push(...findParenLabelFields(content));
+  spans.sort((a, b) => a.start - b.start);
+
+  // Überlappungen verwerfen (z. B. Feld innerhalb einer Optionsklammer).
+  const nonOverlapping: FieldSpan[] = [];
+  for (const span of spans) {
+    const previous = nonOverlapping[nonOverlapping.length - 1];
+    if (previous && span.start < previous.end) continue;
+    nonOverlapping.push(span);
+  }
+
+  return nonOverlapping;
+}
 
 /** Triggerwörter, die einen Vorlagen-Aufruf einleiten. */
 const TRIGGER_SOURCE = '\\b(?:vorlage|textbaustein|baustein)\\b';
@@ -161,15 +300,10 @@ export function parseTemplatePlaceholders(
 
   const seen = new Set<string>();
   const occurrenceBy = new Map<string, number>();
-  const regex = new RegExp(PLACEHOLDER_SOURCE, 'g');
-  let match: RegExpExecArray | null;
 
-  while ((match = regex.exec(content)) !== null) {
-    const inner = match[1].trim();
-    if (!inner) continue;
-
-    const eq = inner.indexOf('=');
-    const rawName = (eq >= 0 ? inner.slice(0, eq) : inner).trim();
+  for (const span of collectFieldSpans(content)) {
+    const eq = span.inner.indexOf('=');
+    const rawName = (eq >= 0 ? span.inner.slice(0, eq) : span.inner).trim();
     if (!rawName) continue;
 
     const name = normalizeName(rawName);
@@ -184,10 +318,10 @@ export function parseTemplatePlaceholders(
     result.push({
       name,
       rawName,
-      defaultValue: eq >= 0 ? inner.slice(eq + 1).trim() : undefined,
+      defaultValue: eq >= 0 ? span.inner.slice(eq + 1).trim() : undefined,
       occurrence,
-      start: match.index,
-      end: match.index + match[0].length,
+      start: span.start,
+      end: span.end,
     });
   }
 
@@ -202,7 +336,7 @@ export function placeholderValueKey(placeholder: Pick<TemplatePlaceholder, 'name
   return placeholder.occurrence > 1 ? `${placeholder.name}#${placeholder.occurrence}` : placeholder.name;
 }
 
-/** true, wenn der Vorlageninhalt mindestens ein Eingabefeld `[…]` enthält. */
+/** true, wenn der Vorlageninhalt mindestens ein Eingabefeld enthält. */
 export function hasTemplatePlaceholders(content: string): boolean {
   return parseTemplatePlaceholders(content).length > 0;
 }
@@ -457,29 +591,70 @@ export function convertTemplateMarkdownBold(
 export function fillTemplateContent(content: string, values: Record<string, string>): string {
   if (!content) return content;
 
-  const regex = new RegExp(PLACEHOLDER_SOURCE, 'g');
+  const replacements: { start: number; end: number; text: string }[] = [];
   const occurrenceBy = new Map<string, number>();
 
-  return content.replace(regex, (full, innerRaw: string) => {
-    const inner = String(innerRaw).trim();
-    if (!inner) return full;
-
-    const eq = inner.indexOf('=');
-    const rawName = (eq >= 0 ? inner.slice(0, eq) : inner).trim();
-    if (!rawName) return full;
+  for (const span of collectFieldSpans(content)) {
+    const eq = span.inner.indexOf('=');
+    const rawName = (eq >= 0 ? span.inner.slice(0, eq) : span.inner).trim();
+    if (!rawName) continue;
 
     const key = normalizeName(rawName);
+    if (!key) continue;
+
     const occurrence = (occurrenceBy.get(key) ?? 0) + 1;
     occurrenceBy.set(key, occurrence);
 
     const provided = values[occurrence > 1 ? `${key}#${occurrence}` : key] ?? values[key];
-    if (provided !== undefined && provided.trim() !== '') return provided.trim();
+    if (provided !== undefined && provided.trim() !== '') {
+      replacements.push({ start: span.start, end: span.end, text: provided.trim() });
+      continue;
+    }
 
-    const defaultValue = eq >= 0 ? inner.slice(eq + 1).trim() : undefined;
-    if (defaultValue !== undefined && defaultValue !== '') return defaultValue;
+    const defaultValue = eq >= 0 ? span.inner.slice(eq + 1).trim() : undefined;
+    if (defaultValue !== undefined && defaultValue !== '') {
+      replacements.push({ start: span.start, end: span.end, text: defaultValue });
+    }
+  }
 
-    return full;
-  });
+  // Von hinten ersetzen, damit die Indizes der übrigen Felder gültig bleiben.
+  let result = content;
+  for (let i = replacements.length - 1; i >= 0; i--) {
+    const replacement = replacements[i];
+    result = result.slice(0, replacement.start) + replacement.text + result.slice(replacement.end);
+  }
+
+  return result;
+}
+
+/**
+ * Entfernt ein vorangestelltes Beschriftungswort aus einem Wert.
+ *
+ * Beim Füllen **der Reihe nach** steht das gesprochene Beschriftungswort noch im
+ * Wert („schober 5“ → Wert „5“). Wird der Name verhört („schuber 5“), gehört er
+ * trotzdem nur zur Zuordnung – in den Befund kommt ausschließlich die Angabe.
+ * Deshalb werden führende Wörter, die dem Feldnamen entsprechen oder sehr
+ * ähneln, verworfen.
+ *
+ * Bleibt nichts übrig („nur der Name gesagt“), liefert die Funktion einen leeren
+ * String – das Feld bleibt dann sichtbar offen.
+ */
+function stripLeadingFieldLabel(chunk: string, rawName: string): string {
+  const labelTokens = nameTokens(rawName);
+  const parts = chunk.trim().split(/\s+/).filter(Boolean);
+  if (labelTokens.length === 0 || parts.length === 0) return chunk.trim();
+
+  let index = 0;
+  while (
+    index < parts.length &&
+    index < labelTokens.length &&
+    isSimilarWord(parts[index], labelTokens[index])
+  ) {
+    index += 1;
+  }
+
+  if (index === 0) return chunk.trim();
+  return parts.slice(index).join(' ').trim();
 }
 
 /** Bereinigt einen erkannten Wert (Füllwörter und Rand-Satzzeichen entfernen). */
@@ -600,8 +775,18 @@ function extractNamedValues(
  * Sucht einen Feld-/Beschriftungsnamen im diktierten Text. Bindestriche und
  * Unterstriche werden dabei zu beliebigen Trennzeichen: `[Kinn-Jugulum]` findet
  * „kinn jugulum“ und „Kinn-Jugulum“.
+ *
+ * Passt der Name exakt nicht, wird er **tolerant** gesucht
+ * (`findFuzzyNameInText`): Ein verhörtes Wort wie „Schuber“ wird dann dem Feld
+ * „Schober“ zugeordnet – der Verhörer dient nur der Zuordnung und landet nicht
+ * als Inhalt im Text.
  */
 function findNameInText(rawName: string, text: string): { start: number; length: number } | null {
+  return findExactNameInText(rawName, text) ?? findFuzzyNameInText(rawName, text);
+}
+
+/** Exakte Namenssuche (Groß-/Kleinschreibung egal, Trennzeichen tolerant). */
+function findExactNameInText(rawName: string, text: string): { start: number; length: number } | null {
   const escaped = rawName
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean)
@@ -614,6 +799,28 @@ function findNameInText(rawName: string, text: string): { start: number; length:
   if (!found || found.index === undefined) return null;
 
   return { start: found.index + found[0].indexOf(found[1]), length: found[1].length };
+}
+
+/**
+ * Tolerante Namenssuche für **verhörte** Wörter: Ein einteiliger Feldname wird
+ * auch dann gefunden, wenn das Wort um höchstens eine Editier-Operation
+ * abweicht („Schuber“ → `Schober`, „Ort“ → `Ott`).
+ *
+ * Mehrteilige Namen (`[Kinn-Jugulum]`) werden bewusst **nicht** tolerant
+ * gesucht – dort wären Fehltreffer zu wahrscheinlich.
+ */
+function findFuzzyNameInText(rawName: string, text: string): { start: number; length: number } | null {
+  const parts = rawName.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (parts.length !== 1) return null;
+
+  const target = parts[0];
+  for (const match of text.matchAll(/[\p{L}\p{N}][\p{L}\p{N}\-]*/gu)) {
+    if (!isSimilarWord(match[0], target)) continue;
+    const start = match.index ?? 0;
+    return { start, length: match[0].length };
+  }
+
+  return null;
 }
 
 /** Findet den längsten Vorlagennamen, der am Anfang von `text` steht. */
@@ -725,7 +932,11 @@ export function parseTemplateVoiceCommand(
     const key = placeholderValueKey(occurrence);
     if (values[key] !== undefined) continue;
     const chunk = pool.shift();
-    if (chunk) values[key] = chunk;
+    if (!chunk) continue;
+    // Ein vorangestelltes (ggf. verhörtes) Beschriftungswort gehört nicht in den
+    // Text: „schuber 5“ → „5“. Bleibt nichts übrig, bleibt das Feld offen.
+    const value = stripLeadingFieldLabel(chunk, occurrence.rawName);
+    if (value) values[key] = value;
   }
 
   // Reste trennen: Wertartige Angaben (mit Ziffer) werden NICHT angehängt,
@@ -751,6 +962,37 @@ export function parseTemplateVoiceCommand(
   const unusedChunks = needsIntegration ? [] : pool.filter(isValueChunk);
   const proseChunks = pool.filter((chunk) => !isValueChunk(chunk));
 
+  // Anzeige-Sicht auf das Ergebnis: welche Felder die Vorlage erwartet und was
+  // davon gefüllt wurde, sowie der Auflösungsstatus der Optionsklammern.
+  // Bewusst hier und nicht in der UI berechnet – so kann die Anzeige nicht von
+  // dem abweichen, was tatsächlich eingesetzt wurde.
+  const fields: TemplateVoiceFieldInfo[] = occurrences.map((occurrence) => {
+    const key = placeholderValueKey(occurrence);
+    const value = values[key];
+    const filled = value !== undefined && value.trim() !== '';
+    return {
+      key,
+      label: occurrence.occurrence > 1
+        ? `${occurrence.rawName} (${occurrence.occurrence}. Vorkommen)`
+        : occurrence.rawName,
+      filled,
+      value: filled ? value : undefined,
+    };
+  });
+
+  const optionKey = (bracket: TemplateOptionBracket) =>
+    bracket.options.map((option) => option.name).join('|');
+
+  // Eine aufgelöste Klammer verschwindet aus dem Text. Was danach noch als
+  // Klammer in `filledContent` steht, wurde nicht aufgelöst (bleibt offen).
+  const openOptionKeys = new Set(parseTemplateOptionBrackets(filledContent).map(optionKey));
+  const optionGroups: TemplateVoiceOptionGroupInfo[] = parseTemplateOptionBrackets(markdown.text)
+    .map((bracket) => ({
+      options: bracket.options.map((option) => option.raw),
+      multiple: bracket.multiple,
+      open: openOptionKeys.has(optionKey(bracket)),
+    }));
+
   return {
     templateId: match.template.id,
     templateName: match.template.name,
@@ -764,5 +1006,7 @@ export function parseTemplateVoiceCommand(
     valueText: remainingValues,
     formatRanges,
     values,
+    fields,
+    optionGroups,
   };
 }

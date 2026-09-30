@@ -27,6 +27,12 @@ export interface ToolsPanelSection {
   icon: string;
   /** Beschriftung, u. a. als Tooltip in der eingeklappten Leiste. */
   label: string;
+  /**
+   * Hebt den Eintrag in der eingeklappten Icon-Leiste hervor. Gedacht für
+   * Abschnitte, die gerade etwas Neues anzeigen (z. B. ein erkannter Baustein),
+   * damit das bei eingeklappter Leiste nicht übersehen wird.
+   */
+  highlight?: boolean;
 }
 
 interface RightToolsPanelProps {
@@ -281,9 +287,19 @@ export default function RightToolsPanel({ children, sections }: RightToolsPanelP
               onClick={() => expandToSection(section.id)}
               title={`${section.label} einblenden`}
               aria-label={`${section.label} einblenden`}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-gray-200 bg-white text-base transition-colors hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:hover:bg-gray-700"
+              className={`relative flex h-9 w-9 items-center justify-center rounded-lg border bg-white text-base transition-colors hover:bg-gray-50 dark:bg-gray-800 dark:hover:bg-gray-700 ${
+                section.highlight
+                  ? 'border-emerald-400 ring-2 ring-emerald-200 dark:border-emerald-500 dark:ring-emerald-900'
+                  : 'border-gray-200 dark:border-gray-700'
+              }`}
             >
               <span aria-hidden="true">{section.icon}</span>
+              {section.highlight && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-500"
+                />
+              )}
             </button>
           ))}
         </div>

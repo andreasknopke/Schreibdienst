@@ -82,6 +82,7 @@ const SETTINGS_CHANGED_EVENT = 'schreibdienst:settings-changed';
 // Leiste springt damit zum gewünschten Abschnitt.
 const KI_PANEL_SECTION_ID = 'tools-panel-section-ki';
 const TEMPLATES_PANEL_SECTION_ID = 'tools-panel-section-templates';
+const TEMPLATE_RECOGNITION_PANEL_SECTION_ID = 'tools-panel-section-recognition';
 // Linkes Panel „Verfügbare Bausteine" (Multi-Baustein-Modus) vorerst ausblenden.
 const SHOW_BAUSTEIN_PALETTE = false;
 const UNRECOGNIZED_UTTERANCE_PLACEHOLDER = '[nicht verstanden]';
@@ -7855,14 +7856,6 @@ export default function HomePage() {
                     {vad.isSpeaking ? '🎙️ Sprache erkannt...' : '⏳ Transkribiere...'}
                   </div>
                 )}
-                {templateRecognition && (
-                  <div className="mt-2">
-                    <TemplateRecognitionCard
-                      recognition={templateRecognition}
-                      onClose={() => setTemplateRecognition(null)}
-                    />
-                  </div>
-                )}
               </div>
           </div>
 
@@ -8144,14 +8137,6 @@ export default function HomePage() {
                     {vad.isSpeaking ? '🎙️ Sprache erkannt...' : '⏳ Transkribiere...'}
                   </div>
                 )}
-                {templateRecognition && (
-                  <div className="mt-1">
-                    <TemplateRecognitionCard
-                      recognition={templateRecognition}
-                      onClose={() => setTemplateRecognition(null)}
-                    />
-                  </div>
-                )}
               </div>
             </div>
           </div>
@@ -8312,10 +8297,28 @@ export default function HomePage() {
       {mounted && document.getElementById('ki-tools-panel-slot') && createPortal(
         <RightToolsPanel
           sections={[
+            // Erkannter Baustein steht ganz oben – er ist zeitkritisch (der Arzt
+            // will wissen, ob die Werte angekommen sind) und verschwindet wieder.
+            ...(templateRecognition
+              ? [{
+                  id: TEMPLATE_RECOGNITION_PANEL_SECTION_ID,
+                  icon: '📋',
+                  label: `Baustein „${templateRecognition.name}“`,
+                  highlight: true,
+                }]
+              : []),
             { id: KI_PANEL_SECTION_ID, icon: '✨', label: 'KI-Assistent' },
             { id: TEMPLATES_PANEL_SECTION_ID, icon: '📁', label: 'Vorlagen' },
           ]}
         >
+          {templateRecognition && (
+            <div id={TEMPLATE_RECOGNITION_PANEL_SECTION_ID}>
+              <TemplateRecognitionCard
+                recognition={templateRecognition}
+                onClose={() => setTemplateRecognition(null)}
+              />
+            </div>
+          )}
           <div id={KI_PANEL_SECTION_ID} className="card">
             <div className="card-body py-3">
               <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100">

@@ -76,6 +76,11 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     { id: number; name: string; templateCount: number } | null
   >(null);
   const [folderBusy, setFolderBusy] = useState(false);
+  /**
+   * Anlegen-Formular in der Verwaltungsansicht ein-/ausblenden.
+   * Im `create`-Modus ist es immer sichtbar.
+   */
+  const [showCreateForm, setShowCreateForm] = useState(false);
 
   // ── Drag & Drop im Baum ──────────────────────────────────────────────────
   /** Gerade gezogener Baustein/Komplexbrief bzw. Ordner (Schlüssel-Präfixe t-/c-/f-). */
@@ -349,6 +354,9 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
         setField('befund');
         setFolderId(null);
         setSelectedGroupIds(new Set());
+        // In der Verwaltungsansicht schließt sich das Formular, damit der Baum
+        // (mit dem neuen Baustein) wieder sichtbar ist.
+        setShowCreateForm(false);
         await fetchTemplates();
         // Event senden um andere Komponenten zu aktualisieren
         window.dispatchEvent(new CustomEvent('templates-changed'));
@@ -359,6 +367,18 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     } finally {
       setAdding(false);
     }
+  };
+
+  /** Anlegen-Formular zurücksetzen und schließen (Verwaltungsansicht). */
+  const handleCancelCreate = () => {
+    setShowCreateForm(false);
+    setName('');
+    setContent('');
+    setContentFormats([]);
+    setField('befund');
+    setFolderId(null);
+    setSelectedGroupIds(new Set());
+    setError('');
   };
 
   const handleEdit = (template: Template) => {
@@ -1251,59 +1271,82 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     return <div className="text-center py-4">Lade Textbausteine...</div>;
   }
 
+  /**
+   * Formular „Neuer Textbaustein“. Wird im `create`-Modus oben angezeigt und in
+   * der Verwaltungsansicht über den Knopf „＋ Neuer Baustein“ eingeblendet.
+   */
+  const renderCreateForm = () => (
+    <form
+      id="tm-create-form"
+      onSubmit={handleAdd}
+      className="flex flex-col flex-1 min-h-0 gap-3 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg"
+    >
+      <h3 className="font-medium text-sm flex-shrink-0">Neuer Textbaustein</h3>
+      <div id="tm-create-name-row" className="flex gap-2 flex-shrink-0">
+        <input
+          type="text"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Name (z.B. CCT, MRT Knie)"
+          className="flex-1 px-3 py-1.5 text-sm border rounded dark:bg-gray-700 dark:border-gray-600"
+          required
+          autoFocus
+        />
+        <select
+          value={field}
+          onChange={(e) => setField(e.target.value as any)}
+          className="px-2 py-1.5 text-sm border rounded dark:bg-gray-700 dark:border-gray-600"
+        >
+          <option value="methodik">Methodik</option>
+          <option value="befund">Befund</option>
+          <option value="beurteilung">Beurteilung</option>
+        </select>
+        {apiFetch && (
+          <FolderSelect
+            value={folderId}
+            onChange={setFolderId}
+            apiFetch={apiFetch}
+          />
+        )}
+      </div>
+      <TemplateRichTextEditor
+        value={content}
+        formats={contentFormats}
+        onChange={(value, formats) => {
+          setContent(value);
+          setContentFormats(formats);
+        }}
+        placeholder="Textbaustein-Inhalt..."
+        className="w-full px-3 py-2 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 bg-white flex-1 min-h-0 overflow-y-auto"
+        disabled={adding}
+      />
+
+      <div className="flex gap-2 flex-shrink-0">
+        <button
+          type="submit"
+          disabled={adding || !name.trim() || !content.trim()}
+          className="flex-1 px-3 py-1.5 text-sm bg-blue-500 text-white rounded hover:bg-blue-600 disabled:opacity-50"
+        >
+          {adding ? 'Speichere...' : '+ Textbaustein hinzufügen'}
+        </button>
+        {mode === 'manage' && (
+          <button
+            type="button"
+            onClick={handleCancelCreate}
+            disabled={adding}
+            className="px-3 py-1.5 text-sm bg-gray-200 dark:bg-gray-700 rounded hover:bg-gray-300 dark:hover:bg-gray-600 disabled:opacity-50"
+          >
+            Abbrechen
+          </button>
+        )}
+      </div>
+    </form>
+  );
+
   return (
     <div id="templates-manager-root" className="flex min-h-0 flex-1 flex-col">
-      {/* Add form – nur im 'create'-Modus */}
-      {mode === 'create' && (
-        <form id="tm-create-form" onSubmit={handleAdd} className="flex flex-col flex-1 min-h-0 gap-3 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg">
-          <h3 className="font-medium text-sm flex-shrink-0">Neuer Textbaustein</h3>
-          <div id="tm-create-name-row" className="flex gap-2 flex-shrink-0">
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Name (z.B. CCT, MRT Knie)"
-              className="flex-1 px-3 py-1.5 text-sm border rounded dark:bg-gray-700 dark:border-gray-600"
-              required
-            />
-            <select
-              value={field}
-              onChange={(e) => setField(e.target.value as any)}
-              className="px-2 py-1.5 text-sm border rounded dark:bg-gray-700 dark:border-gray-600"
-            >
-              <option value="methodik">Methodik</option>
-              <option value="befund">Befund</option>
-              <option value="beurteilung">Beurteilung</option>
-            </select>
-            {apiFetch && (
-              <FolderSelect
-                value={folderId}
-                onChange={setFolderId}
-                apiFetch={apiFetch}
-              />
-            )}
-          </div>
-          <TemplateRichTextEditor
-            value={content}
-            formats={contentFormats}
-            onChange={(value, formats) => {
-              setContent(value);
-              setContentFormats(formats);
-            }}
-            placeholder="Textbaustein-Inhalt..."
-            className="w-full px-3 py-2 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 bg-white flex-1 min-h-0 overflow-y-auto"
-            disabled={adding}
-          />
-
-          <button
-            type="submit"
-            disabled={adding || !name.trim() || !content.trim()}
-            className="w-full px-3 py-1.5 text-sm bg-blue-500 text-white rounded hover:bg-blue-600 disabled:opacity-50 flex-shrink-0"
-          >
-            {adding ? 'Speichere...' : '+ Textbaustein hinzufügen'}
-          </button>
-        </form>
-      )}
+      {/* Add form – im 'create'-Modus immer sichtbar */}
+      {mode === 'create' && renderCreateForm()}
 
       {error && (
         <div id="tm-error" className="p-2 text-sm text-red-600 bg-red-50 dark:bg-red-900/20 rounded flex-shrink-0">
@@ -1322,13 +1365,34 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
         <div id="tm-manage-root" className="flex flex-1 min-h-0 gap-4">
           {/* ── Linke Spalte: meine Bausteine / Komplexbriefe ── */}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <h3 className="font-medium text-sm text-gray-600 dark:text-gray-400 flex-shrink-0">
-            Meine Textbausteine ({templates.length})
-            {SHOW_COMPLEX_TEMPLATES && complexTemplates.length > 0 && ` · Komplexbriefe (${complexTemplates.length})`}
-          </h3>
-        
-        {templates.length === 0 && complexTemplates.length === 0 ? (
-          <p className="text-sm text-gray-500 italic">Noch keine Textbausteine vorhanden</p>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <h3 className="font-medium text-sm text-gray-600 dark:text-gray-400">
+              Meine Textbausteine ({templates.length})
+              {SHOW_COMPLEX_TEMPLATES && complexTemplates.length > 0 && ` · Komplexbriefe (${complexTemplates.length})`}
+            </h3>
+            {editingId === null && !showCreateForm && (
+              <button
+                id="tm-new-template"
+                type="button"
+                onClick={() => {
+                  setShowCreateForm(true);
+                  setError('');
+                  setSuccess('');
+                }}
+                className="ml-auto shrink-0 rounded-lg border border-gray-300 px-2 py-1 text-xs text-gray-600 transition-colors hover:bg-gray-100 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
+                title="Neuen Textbaustein anlegen"
+              >
+                ＋ Neuer Baustein
+              </button>
+            )}
+          </div>
+
+        {showCreateForm ? (
+          renderCreateForm()
+        ) : templates.length === 0 && complexTemplates.length === 0 ? (
+          <p className="text-sm text-gray-500 italic">
+            Noch keine Textbausteine vorhanden – mit „＋ Neuer Baustein“ anlegen.
+          </p>
         ) : editingId !== null ? (
           /* Nur den gerade editierten Baustein anzeigen, vollflächig */
           <div id="tm-edit-container" className="flex flex-col flex-1 min-h-0">

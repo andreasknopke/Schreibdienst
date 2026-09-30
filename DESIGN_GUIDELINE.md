@@ -488,6 +488,14 @@ sind (kein Einklappen, keine Umschalt-Buttons):
 - **Regel:** Neue Vorlagen-Aktionen gehören in dieses Panel; kein zweiter,
   eigener Ordner-Baum. `FolderExplorer` und `lib/complexBriefFolders.ts`
   (`buildFolderTreeFromFlat`, `buildFolderPathMap`) sind dafür die Bausteine.
+- **Baustein anlegen:** Rechts neben der Ordner-Auswahl schaltet ein kompakter
+  `＋`-Knopf das Anlegen-Formular im Panel ein/aus (Name, Feld, `FolderSelect`
+  mit `compact`, `TemplateRichTextEditor` in fester Höhe `h-32`, „＋ Anlegen“,
+  „✕“). Gespeichert wird per `POST /api/templates` über `apiFetch`
+  (Auth-Header inklusive); Formatierung geht als `formatRanges` mit. Danach
+  `onTemplatesChanged()` + `templates-changed`. Freigabe für die Abteilung und
+  das Einsortieren in Gruppen-Ordner bleiben der zentralen Verwaltung
+  vorbehalten.
 
 #### Zentrale Ansicht „Meine Textbausteine verwalten“ (`TemplatesManager`)
 
@@ -515,6 +523,12 @@ sind (kein Einklappen, keine Umschalt-Buttons):
   verschieben“ an. Danach `fetchFolders()` + `fetchTemplates()` und
   `templates-changed` feuern, damit die Werkzeugleiste mitzieht.
 - Die virtuelle Gruppe „Ohne Ordner“ (`ORPHAN_GROUP_KEY`) hat keine Aktionen.
+- **Baustein anlegen:** `＋ Neuer Baustein` über der Baumspalte blendet das
+  Anlegen-Formular **in der linken Spalte** ein (statt des Baums) – Name, Feld,
+  `FolderSelect`, `TemplateRichTextEditor`, „+ Textbaustein hinzufügen“ /
+  „Abbrechen“. Dasselbe Formular ist im `mode="create"` oben sichtbar
+  (`renderCreateForm()`); nach erfolgreichem Anlegen schließt es sich und der
+  Baum zeigt den neuen Baustein. Die rechte Spalte bleibt unverändert sichtbar.
 - **Drag & Drop** (wie im Werkzeugleisten-Panel): Bausteine sind ziehbar
   (`text/x-template` = `{ templateId, scope }`; `scope: 'complex'` = Komplexbrief
   → `PATCH /api/templates/complex`) und werden auf eine Ordnerzeile oder

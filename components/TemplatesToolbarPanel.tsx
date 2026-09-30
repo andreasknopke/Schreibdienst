@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import FolderExplorer, { type FolderNode } from './FolderExplorer';
+import FolderSelect from './FolderSelect';
+import TemplateRichTextEditor from './TemplateRichTextEditor';
 import { buildFolderTreeFromFlat } from '@/lib/complexBriefFolders';
+import { normalizeRichTextRanges, type RichTextFormatRange } from '@/lib/richTextFormatting';
 import { SHOW_SHARED_TEMPLATES, SHOW_COMPLEX_TEMPLATES } from '@/lib/templateScope';
 
 export interface ToolbarTemplate {
@@ -44,7 +47,6 @@ interface TemplatesToolbarPanelProps {
   /** Nach Ordner-Operationen die Bausteine neu laden. */
   onTemplatesChanged?: () => Promise<void>;
 }
-
 /**
  * Ordner-Baum aus der flachen API-Antwort aufbauen (mit `parentId`,
  * damit der Knoten direkt zu `FolderExplorer.FolderNode` passt).
@@ -83,6 +85,63 @@ export default function TemplatesToolbarPanel({
   const [groupFolders, setGroupFolders] = useState<GroupFolders[]>([]);
   const [search, setSearch] = useState('');
   const [draggingId, setDraggingId] = useState<number | null>(null);
+
+  // ── Neuen Baustein anlegen (kompaktes Formular im Panel) ──────────────────
+  const [showCreate, setShowCreate] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newField, setNewField] = useState<'methodik' | 'befund' | 'beurteilung'>('befund');
+  const [newFolderId, setNewFolderId] = useState<number | null>(null);
+  const [newContent, setNewContent] = useState('');
+  const [newFormats, setNewFormats] = useState<RichTextFormatRange[]>([]);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+
+  const resetCreateForm = useCallback(() => {
+    setNewName('');
+    setNewField('befund');
+    setNewFolderId(null);
+    setNewContent('');
+    setNewFormats([]);
+    setCreateError(null);
+  }, []);
+
+  /**
+   * Legt einen neuen persönlichen Baustein an. Formatierung wird als
+   * `formatRanges` mitgespeichert; Gruppenfreigabe läuft über die zentrale
+   * Verwaltung („Alle Vorlagen verwalten“).
+   */
+  const handleCreateTemplate = useCallback(async () => {
+    if (!apiFetch || !newName.trim() || !newContent.trim()) return;
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const content = newContent.trim();
+      const res = await apiFetch('/api/templates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: newName.trim(),
+          content,
+          field: newField,
+          folderId: newFolderId,
+          formatRanges: normalizeRichTextRanges(newFormats, content.length),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setCreateError(data.error || 'Baustein konnte nicht angelegt werden');
+        return;
+      }
+      resetCreateForm();
+      setShowCreate(false);
+      await onTemplatesChanged?.();
+      window.dispatchEvent(new CustomEvent('templates-changed'));
+    } catch {
+      setCreateError('Netzwerkfehler');
+    } finally {
+      setCreating(false);
+    }
+  }, [apiFetch, newName, newContent, newField, newFolderId, newFormats, onTemplatesChanged, resetCreateForm]);
 
   // ── Ordner laden und verwalten ────────────────────────────────────────────
   const loadFolders = useCallback(async () => {
@@ -386,7 +445,98 @@ export default function TemplatesToolbarPanel({
               ✕
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              setShowCreate((prev) => !prev);
+              setCreateError(null);
+            }}
+            aria-expanded={showCreate}
+            title="Neuen Baustein anlegen"
+            aria-label="Neuen Baustein anlegen"
+            className={`shrink-0 rounded-lg border px-2 py-1 text-xs transition-colors ${
+              showCreate
+                ? 'border-blue-400 bg-blue-50 text-blue-600 dark:border-blue-500 dark:bg-blue-900/30 dark:text-blue-300'
+                : 'border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800'
+            }`}
+          >
+            ＋
+          </button>
         </div>
+
+      {showCreate && (
+        <div
+          id="templates-toolbar-create"
+          className="flex flex-col gap-1.5 rounded-lg border border-gray-200 p-2 dark:border-gray-700"
+        >
+          <input
+            type="text"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="Name (z. B. MRT Knie)"
+            aria-label="Name des neuen Bausteins"
+            autoFocus
+            className="input px-2 py-1 text-xs"
+          />
+          <div className="flex items-center gap-1">
+            <select
+              value={newField}
+              onChange={(e) => setNewField(e.target.value as typeof newField)}
+              aria-label="Feld des neuen Bausteins"
+              className="input px-1 py-1 text-xs"
+            >
+              <option value="methodik">Methodik</option>
+              <option value="befund">Befund</option>
+              <option value="beurteilung">Beurteilung</option>
+            </select>
+            {apiFetch && (
+              <div className="min-w-0 flex-1">
+                <FolderSelect value={newFolderId} onChange={setNewFolderId} apiFetch={apiFetch} compact />
+              </div>
+            )}
+          </div>
+          <TemplateRichTextEditor
+            value={newContent}
+            formats={newFormats}
+            onChange={(value, formats) => {
+              setNewContent(value);
+              setNewFormats(formats);
+            }}
+            placeholder="Inhalt des Bausteins..."
+            className="h-32 w-full overflow-y-auto rounded border border-gray-200 px-2 py-1 text-xs dark:border-gray-600 dark:bg-gray-700"
+            disabled={creating}
+          />
+          {createError && (
+            <p className="text-[11px] text-red-600 dark:text-red-400">{createError}</p>
+          )}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => void handleCreateTemplate()}
+              disabled={creating || !newName.trim() || !newContent.trim()}
+              className="flex-1 rounded-lg bg-blue-500 px-2 py-1 text-xs text-white transition-colors hover:bg-blue-600 disabled:opacity-50"
+            >
+              {creating ? 'Speichere...' : '＋ Anlegen'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                resetCreateForm();
+                setShowCreate(false);
+              }}
+              disabled={creating}
+              className="rounded-lg px-2 py-1 text-xs text-gray-500 transition-colors hover:text-gray-700 disabled:opacity-50 dark:text-gray-400 dark:hover:text-gray-200"
+              title="Abbrechen"
+            >
+              ✕
+            </button>
+          </div>
+          <p className="text-[10px] leading-tight text-gray-400 dark:text-gray-500">
+            Wird als eigener Baustein angelegt. Bearbeiten, Sortieren und
+            Formatieren geht unter „Alle Vorlagen verwalten“.
+          </p>
+        </div>
+      )}
 
         {folderPanelOpen && (
           <div className="max-h-56 overflow-y-auto rounded-lg border border-gray-200 p-1 shadow-sm dark:border-gray-700">

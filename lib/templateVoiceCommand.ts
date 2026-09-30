@@ -63,6 +63,12 @@ export interface TemplatePlaceholder {
   rawName: string;
   /** Standardwert aus `[name=Standard]`. */
   defaultValue?: string;
+  /**
+   * 1-basiertes Vorkommen dieses Namens in der Vorlage. Mehrfach verwendete
+   * Felder („Bei Aufnahme [Wert], vor Entlassung [Wert]“) bekommen ihre Werte
+   * der Reihe nach: `wert`, `wert#2`, `wert#3` …
+   */
+  occurrence: number;
   /** Startindex von `[` im Vorlageninhalt. */
   start: number;
   /** Endindex direkt hinter `]`. */
@@ -139,14 +145,22 @@ function nameTokens(value: string): string[] {
 
 /**
  * Liest alle `[name]` / `[name=Standard]`-Felder aus einem Vorlageninhalt.
- * Doppelte Namen werden nur einmal geliefert (der erste Treffer bestimmt Position
- * und Standardwert). Optionsklammern (`[a/b]`, `[[a/b]]`) werden übersprungen.
+ * Optionsklammern (`[a/b]`, `[[a/b]]`) werden übersprungen.
+ *
+ * @param options.duplicates Ohne diese Option wird ein mehrfach verwendeter Name
+ *   (z. B. `[Wert]` an zwei Stellen) nur einmal geliefert – ausreichend für die
+ *   Namenszuordnung. Für das **der Reihe nach** Füllen aller Vorkommen werden
+ *   alle gebraucht.
  */
-export function parseTemplatePlaceholders(content: string): TemplatePlaceholder[] {
+export function parseTemplatePlaceholders(
+  content: string,
+  options: { duplicates?: boolean } = {},
+): TemplatePlaceholder[] {
   const result: TemplatePlaceholder[] = [];
   if (!content) return result;
 
   const seen = new Set<string>();
+  const occurrenceBy = new Map<string, number>();
   const regex = new RegExp(PLACEHOLDER_SOURCE, 'g');
   let match: RegExpExecArray | null;
 
@@ -159,19 +173,33 @@ export function parseTemplatePlaceholders(content: string): TemplatePlaceholder[
     if (!rawName) continue;
 
     const name = normalizeName(rawName);
-    if (!name || seen.has(name)) continue;
+    if (!name) continue;
+
+    const occurrence = (occurrenceBy.get(name) ?? 0) + 1;
+    occurrenceBy.set(name, occurrence);
+
+    if (!options.duplicates && seen.has(name)) continue;
     seen.add(name);
 
     result.push({
       name,
       rawName,
       defaultValue: eq >= 0 ? inner.slice(eq + 1).trim() : undefined,
+      occurrence,
       start: match.index,
       end: match.index + match[0].length,
     });
   }
 
   return result;
+}
+
+/**
+ * Schlüssel für ein Vorkommen: das erste Vorkommen nutzt den nackten Namen,
+ * weitere werden mit `#2`, `#3` … unterschieden.
+ */
+export function placeholderValueKey(placeholder: Pick<TemplatePlaceholder, 'name' | 'occurrence'>): string {
+  return placeholder.occurrence > 1 ? `${placeholder.name}#${placeholder.occurrence}` : placeholder.name;
 }
 
 /** true, wenn der Vorlageninhalt mindestens ein Eingabefeld `[…]` enthält. */
@@ -248,6 +276,38 @@ export function parseTemplateOptionBrackets(content: string): TemplateOptionBrac
   }
 
   return result.sort((a, b) => a.start - b.start);
+}
+
+/** Beschriftung vor einer Optionsklammer (z. B. „Mennell-Zeichen:“). */
+export interface TemplateOptionLabel {
+  /** Normalisierter Name. */
+  name: string;
+  /** Ursprüngliche Schreibweise. */
+  rawName: string;
+}
+
+/**
+ * Liest die Beschriftungen vor Optionsklammern (z. B. „Mennell-Zeichen:“ vor
+ * `[positiv/negativ]`).
+ *
+ * Sie bekommen beim Einarbeiten keinen Wert, dienen aber als **Endmarke** für
+ * benannte Werte: Ohne sie würde „Kinn-Jugulum 12, Mennell-Zeichen positiv“ den
+ * ganzen Rest als Wert von `[Kinn-Jugulum]` auffassen.
+ */
+export function parseOptionLabels(content: string): TemplateOptionLabel[] {
+  const labels: TemplateOptionLabel[] = [];
+  if (!content) return labels;
+
+  for (const bracket of parseTemplateOptionBrackets(content)) {
+    const lineStart = content.lastIndexOf('\n', bracket.start - 1) + 1;
+    const before = content.slice(lineStart, bracket.start);
+    const colon = before.lastIndexOf(':');
+    const raw = (colon >= 0 ? before.slice(0, colon) : before).trim();
+    const name = normalizeName(raw);
+    if (name.length >= 3) labels.push({ name, rawName: raw });
+  }
+
+  return labels;
 }
 
 /**
@@ -388,7 +448,8 @@ export function convertTemplateMarkdownBold(
 /**
  * Setzt die Werte in eine Vorlage ein.
  *
- * - Wert aus `values` hat Vorrang.
+ * - Wert aus `values` hat Vorrang; für mehrfach verwendete Namen wird zuerst der
+ *   vorkommensspezifische Schlüssel (`name#2`) probiert, sonst der einfache.
  * - Sonst greift der Standardwert `[name=Standard]`.
  * - Ist beides nicht vorhanden, bleibt das Feld `[name]` stehen, damit
  *   die Lücke sichtbar ist und manuell gefüllt werden kann.
@@ -397,6 +458,8 @@ export function fillTemplateContent(content: string, values: Record<string, stri
   if (!content) return content;
 
   const regex = new RegExp(PLACEHOLDER_SOURCE, 'g');
+  const occurrenceBy = new Map<string, number>();
+
   return content.replace(regex, (full, innerRaw: string) => {
     const inner = String(innerRaw).trim();
     if (!inner) return full;
@@ -406,7 +469,10 @@ export function fillTemplateContent(content: string, values: Record<string, stri
     if (!rawName) return full;
 
     const key = normalizeName(rawName);
-    const provided = values[key];
+    const occurrence = (occurrenceBy.get(key) ?? 0) + 1;
+    occurrenceBy.set(key, occurrence);
+
+    const provided = values[occurrence > 1 ? `${key}#${occurrence}` : key] ?? values[key];
     if (provided !== undefined && provided.trim() !== '') return provided.trim();
 
     const defaultValue = eq >= 0 ? inner.slice(eq + 1).trim() : undefined;
@@ -472,50 +538,82 @@ export function splitTemplateValues(valueText: string): string[] {
 
 /**
  * Ordnet benannte Werte zu ("systolisch 120 diastolisch 80") und gibt den
- * übrig gebliebenen Text zurück (alles vor dem ersten benannten Feld).
+ * übrig gebliebenen Text zurück (alles vor dem ersten benannten Feld sowie die
+ * Abschnitte hinter einer Beschriftung).
+ *
+ * `anchors` sind Beschriftungen vor Optionsklammern (z. B. „Mennell-Zeichen“ vor
+ * `[positiv/negativ]`). Sie bekommen **keinen** Wert, wirken aber als Endmarke –
+ * sonst würde der Wert des vorherigen Feldes die nächste Zeile mitfressen. Der
+ * Text hinter einer Beschriftung bleibt für die Optionsauflösung übrig.
  */
 function extractNamedValues(
   valueText: string,
   placeholders: TemplatePlaceholder[],
+  anchors: TemplateOptionLabel[] = [],
 ): { values: Record<string, string>; remaining: string } {
   const values: Record<string, string> = {};
-  const matches: { index: number; start: number; length: number }[] = [];
+  const matches: { index: number; start: number; length: number; isAnchor: boolean }[] = [];
   const claimed = new Set<string>();
 
   for (let i = 0; i < placeholders.length; i++) {
     const placeholder = placeholders[i];
     if (claimed.has(placeholder.name)) continue;
-    const escaped = placeholder.rawName
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-      .join('\\s+');
-    if (!escaped) continue;
+    const found = findNameInText(placeholder.rawName, valueText);
+    if (!found) continue;
 
-    const regex = new RegExp(`(?:^|[^\\p{L}\\p{N}])(${escaped})(?![\\p{L}\\p{N}])`, 'iu');
-    const found = regex.exec(valueText);
-    if (!found || found.index === undefined) continue;
-
-    const nameStart = found.index + found[0].indexOf(found[1]);
-    matches.push({ index: i, start: nameStart, length: found[1].length });
+    matches.push({ index: i, start: found.start, length: found.length, isAnchor: false });
     claimed.add(placeholder.name);
+  }
+
+  for (const anchor of anchors) {
+    const found = findNameInText(anchor.rawName, valueText);
+    if (!found) continue;
+    matches.push({ index: -1, start: found.start, length: found.length, isAnchor: true });
   }
 
   if (matches.length === 0) return { values, remaining: valueText };
 
   matches.sort((a, b) => a.start - b.start);
 
-  const firstStart = matches[0].start;
+  // Text vor dem ersten Treffer bleibt immer erhalten.
+  let remaining = valueText.slice(0, matches[0].start);
+
   for (let m = 0; m < matches.length; m++) {
     const match = matches[m];
     const nextStart = m + 1 < matches.length ? matches[m + 1].start : valueText.length;
-    const raw = valueText.slice(match.start + match.length, nextStart);
-    const cleaned = cleanValue(raw);
+    const cleaned = cleanValue(valueText.slice(match.start + match.length, nextStart));
     if (!cleaned) continue;
+
+    if (match.isAnchor) {
+      // Beschriftung: kein Wert, aber der Rest bleibt für die Optionen übrig.
+      remaining = `${remaining} ${cleaned}`;
+      continue;
+    }
+
     values[placeholders[match.index].name] = cleaned;
   }
 
-  return { values, remaining: valueText.slice(0, firstStart) };
+  return { values, remaining: remaining.trim() };
+}
+
+/**
+ * Sucht einen Feld-/Beschriftungsnamen im diktierten Text. Bindestriche und
+ * Unterstriche werden dabei zu beliebigen Trennzeichen: `[Kinn-Jugulum]` findet
+ * „kinn jugulum“ und „Kinn-Jugulum“.
+ */
+function findNameInText(rawName: string, text: string): { start: number; length: number } | null {
+  const escaped = rawName
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[^\\p{L}\\p{N}]+');
+  if (!escaped) return null;
+
+  const regex = new RegExp(`(?:^|[^\\p{L}\\p{N}])(${escaped})(?![\\p{L}\\p{N}])`, 'iu');
+  const found = regex.exec(text);
+  if (!found || found.index === undefined) return null;
+
+  return { start: found.index + found[0].indexOf(found[1]), length: found[1].length };
 }
 
 /** Findet den längsten Vorlagennamen, der am Anfang von `text` steht. */
@@ -590,14 +688,22 @@ export function parseTemplateVoiceCommand(
   const valueText = templateText;
 
   // Schritt 1: benannte Werte („systolisch 120“) zuordnen – noch am Rohtext,
-  // weil dafür Namen und Werte zusammen betrachtet werden müssen.
+  // weil dafür Namen und Werte zusammen betrachtet werden müssen. Beschriftungen
+  // vor Optionsklammern beenden den Wert der vorherigen Zeile und halten ihren
+  // eigenen Text für die Optionsauflösung frei.
   const initialPlaceholders = parseTemplatePlaceholders(markdown.text);
+  const optionLabels = parseOptionLabels(markdown.text);
   const values: Record<string, string> = {};
   let leftoverText = valueText;
 
   if (initialPlaceholders.length > 0 && valueText) {
-    const named = extractNamedValues(valueText, initialPlaceholders);
+    const named = extractNamedValues(valueText, initialPlaceholders, optionLabels);
     Object.assign(values, named.values);
+    leftoverText = named.remaining;
+  } else if (optionLabels.length > 0 && valueText) {
+    // Keine Felder, nur Optionen: Beschriftungen trotzdem als Endmarken nutzen,
+    // damit nur der Text hinter der Beschriftung in die Option fließt.
+    const named = extractNamedValues(valueText, [], optionLabels);
     leftoverText = named.remaining;
   }
 
@@ -611,11 +717,15 @@ export function parseTemplateVoiceCommand(
   const workingRanges = remapRichTextRangesByContent(markdown.text, workingContent, markdown.ranges);
 
   // Schritt 3: verbleibende Werte der Reihe nach in die Eingabefelder `[name]`.
+  // Mehrfach vorkommende Namen („Bei Aufnahme [Wert], vor Entlassung [Wert]“)
+  // werden der Reihe nach gefüllt: `wert`, `wert#2`, `wert#3` …
+  const occurrences = parseTemplatePlaceholders(workingContent, { duplicates: true });
   const placeholders = parseTemplatePlaceholders(workingContent);
-  for (const placeholder of placeholders) {
-    if (values[placeholder.name] !== undefined) continue;
+  for (const occurrence of occurrences) {
+    const key = placeholderValueKey(occurrence);
+    if (values[key] !== undefined) continue;
     const chunk = pool.shift();
-    if (chunk) values[placeholder.name] = chunk;
+    if (chunk) values[key] = chunk;
   }
 
   // Reste trennen: Wertartige Angaben (mit Ziffer) werden NICHT angehängt,

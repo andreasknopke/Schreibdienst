@@ -1,7 +1,10 @@
 import {
   parseTemplateOptionBrackets,
+  parseTemplatePlaceholders,
+  placeholderValueKey,
   resolveTemplateOptions,
   convertTemplateMarkdownBold,
+  fillTemplateContent,
   parseTemplateVoiceCommand,
   type VoiceTemplate,
 } from '@/lib/templateVoiceCommand';
@@ -111,5 +114,91 @@ describe('parseTemplateVoiceCommand – Mammakarzinom', () => {
     // Ohne passende Option bleibt die Klammer stehen, der Wert geht ins Feld.
     expect(result!.filledContent).toBe('Beschreibung:\nPosition: [links/rechts]\nDurchmesser: 7 mm');
     expect(result!.values).toEqual({ wert: '7 mm' });
+  });
+});
+
+describe('Mehrere Werte in einer Vorlage', () => {
+  const basfi: VoiceTemplate = {
+    id: 20,
+    name: 'BASFI',
+    content: '**BASFI:**\nBei Aufnahme [Wert], vor Entlassung [Wert].',
+  };
+
+  const wirbelsaeule: VoiceTemplate = {
+    id: 21,
+    name: 'Funktionswerte',
+    content: [
+      '**Funktionswerte Wirbelsäule:**',
+      'Schober: [Schober] cm',
+      'Ott: [Ott] cm',
+      'Atembreite: [Atembreite] cm.',
+      'Kinn-Jugulum-Abstand: [Kinn-Jugulum] cm.',
+      'Mennell-Zeichen: [positiv/negativ]',
+    ].join('\n'),
+  };
+
+  it('zählt mehrfach verwendete Feldnamen als Vorkommen', () => {
+    const placeholders = parseTemplatePlaceholders('A [Wert] B [Wert]', { duplicates: true });
+    expect(placeholders.map((p) => placeholderValueKey(p))).toEqual(['wert', 'wert#2']);
+    // Standard (ohne duplicates) liefert nur das erste Vorkommen.
+    expect(parseTemplatePlaceholders('A [Wert] B [Wert]').map((p) => p.name)).toEqual(['wert']);
+  });
+
+  it('setzt mehrere Vorkommen des gleichen Feldes der Reihe nach', () => {
+    const result = parseTemplateVoiceCommand('Vorlage BASFI 8 9', [basfi]);
+    expect(result!.filledContent).toBe('BASFI:\nBei Aufnahme 8, vor Entlassung 9.');
+    expect(result!.values).toEqual({ wert: '8', 'wert#2': '9' });
+    expect(result!.unused).toBe('');
+  });
+
+  it('füllt benannte Felder unabhängig von der Reihenfolge', () => {
+    const result = parseTemplateVoiceCommand(
+      'Vorlage Funktionswerte Ott 7, Schober 5, Atembreite 14',
+      [wirbelsaeule],
+    );
+    expect(result!.filledContent).toContain('Schober: 5 cm');
+    expect(result!.filledContent).toContain('Ott: 7 cm');
+    expect(result!.filledContent).toContain('Atembreite: 14 cm.');
+  });
+
+  it('findet Feldnamen auch mit Bindestrich oder getrennt geschrieben', () => {
+    const mitBindestrich = parseTemplateVoiceCommand(
+      'Vorlage Funktionswerte Kinn-Jugulum 12',
+      [wirbelsaeule],
+    );
+    expect(mitBindestrich!.filledContent).toContain('Kinn-Jugulum-Abstand: 12 cm.');
+
+    const getrennt = parseTemplateVoiceCommand(
+      'Vorlage Funktionswerte kinn jugulum 12',
+      [wirbelsaeule],
+    );
+    expect(getrennt!.filledContent).toContain('Kinn-Jugulum-Abstand: 12 cm.');
+  });
+
+  it('kombiniert benannte Felder mit einer Optionsklammer', () => {
+    const result = parseTemplateVoiceCommand(
+      'Vorlage Funktionswerte Kinn-Jugulum 12, Mennell-Zeichen positiv',
+      [wirbelsaeule],
+    );
+    expect(result!.filledContent).toContain('Mennell-Zeichen: positiv');
+    expect(result!.filledContent).not.toContain('[positiv/negativ]');
+  });
+
+  it('setzt Wert und Einheit aus dem Diktat zusammen', () => {
+    const result = parseTemplateVoiceCommand('Vorlage Funktionswerte Schober 5', [wirbelsaeule]);
+    expect(result!.filledContent).toContain('Schober: 5 cm');
+  });
+
+  it('lässt ungefüllte Felder sichtbar stehen', () => {
+    const result = parseTemplateVoiceCommand('Vorlage Funktionswerte Schober 5', [wirbelsaeule]);
+    expect(result!.filledContent).toContain('Ott: [Ott] cm');
+    expect(result!.filledContent).toContain('Mennell-Zeichen: [positiv/negativ]');
+  });
+});
+
+describe('fillTemplateContent – Vorkommen', () => {
+  it('nutzt vorkommensspezifische Schlüssel und fällt auf den einfachen zurück', () => {
+    expect(fillTemplateContent('[Wert]/[Wert]', { wert: '1', 'wert#2': '2' })).toBe('1/2');
+    expect(fillTemplateContent('[Wert]/[Wert]', { wert: '1' })).toBe('1/1');
   });
 });

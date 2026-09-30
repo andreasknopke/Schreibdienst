@@ -107,6 +107,23 @@ Regeln:
   - `[[morgens/abends]]` → alle passenden Optionen, verbunden mit „ und “.
   - Ein Optionsname darf als **Wort-Präfix** in einem Wert stecken: bei
     „links 5 cm“ wird „links“ verbraucht und „5 cm“ bleibt für die Felder übrig.
+- **Mehrere Werte in einer Vorlage** – zwei Möglichkeiten:
+  1. **Benannte Felder** (Empfehlung bei mehreren Werten): Feldnamen in die
+     Vorlage schreiben und im Diktat nennen.
+     ```
+     Schober: [Schober] cm        Ansage: „… schober 5, ott 7, atembreite 14“
+     Ott: [Ott] cm                → Schober: 5 cm · Ott: 7 cm · Atembreite: 14 cm
+     ```
+     Namen werden auch mit Bindestrich/getrennt gefunden (`[Kinn-Jugulum]` →
+     „kinn jugulum“, „Kinn-Jugulum“). Einheiten nicht doppelt sprechen, wenn die
+     Vorlage sie schon enthält.
+  2. **Mehrfach gleicher Feldname** → Werte der Reihe nach:
+     `Bei Aufnahme [Wert], vor Entlassung [Wert]` + „8 9“ → „8“ und „9“.
+     Intern über Vorkommens-Schlüssel (`wert`, `wert#2`, …).
+- **Beschriftungen vor Optionsklammern** (z. B. „Mennell-Zeichen:“) beenden den
+  Wert der vorherigen Zeile und halten ihren eigenen Text für die Option frei.
+  Eine Optionsklammer und ein Wertfeld in **derselben** Zeile zusammen sind nicht
+  vorgesehen – dort das Feld benennen (z. B. `[Seitneigung]`).
 - **Markdown-Fett im Baustein** (`**Beschreibung:**`) wird in echte
   Fett-Formatierung umgewandelt, die Sternchen verschwinden.
 - **Zwei Wege (Hybrid):**

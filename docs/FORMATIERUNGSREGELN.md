@@ -101,6 +101,14 @@ Regeln:
 - Der Befehl greift **nur**, wenn direkt danach ein **bekannter** Vorlagenname
   folgt (längster Treffer gewinnt). Sonst bleibt die Äußerung normaler Diktattext
   – schützt vor Fehlauslösungen wie „in der Vorlage steht …“.
+- **Optionsklammern werden deterministisch aufgelöst** (nach denselben Regeln wie
+  der Options-Modus der Baustein-Anpassung):
+  - `[links/rechts]` → nur bei **genau einer** passenden Option, sonst unverändert.
+  - `[[morgens/abends]]` → alle passenden Optionen, verbunden mit „ und “.
+  - Ein Optionsname darf als **Wort-Präfix** in einem Wert stecken: bei
+    „links 5 cm“ wird „links“ verbraucht und „5 cm“ bleibt für die Felder übrig.
+- **Markdown-Fett im Baustein** (`**Beschreibung:**`) wird in echte
+  Fett-Formatierung umgewandelt, die Sternchen verschwinden.
 - **Zwei Wege (Hybrid):**
   1. Hat die Vorlage `[name]`-Felder, werden die Werte **deterministisch**
      eingesetzt (`needsIntegration === false`) – kein LLM.

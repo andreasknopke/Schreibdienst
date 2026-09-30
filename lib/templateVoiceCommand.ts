@@ -179,6 +179,212 @@ export function hasTemplatePlaceholders(content: string): boolean {
   return parseTemplatePlaceholders(content).length > 0;
 }
 
+/** Eine Optionsklammer `[a/b]` bzw. `[[a/b/c]]` im Vorlageninhalt. */
+export interface TemplateOptionBracket {
+  /** Startindex der Klammer. */
+  start: number;
+  /** Endindex direkt hinter der Klammer. */
+  end: number;
+  /** Optionen in Reihenfolge der Nennung. */
+  options: { raw: string; name: string }[];
+  /** `true` = `[[…]]` (mehrere Optionen möglich), `false` = `[…]`. */
+  multiple: boolean;
+}
+
+/** Inhalt einer doppelten Klammer (Mehrfachauswahl). */
+const MULTI_OPTION_SOURCE = '\\[\\[([^\\[\\]\\n]+?)\\]\\]';
+
+/** Optionstrenner innerhalb einer Klammer. */
+const OPTION_SEPARATOR = /[/|]/;
+
+/**
+ * Liest alle Optionsklammern aus einem Vorlageninhalt.
+ *
+ * - `[[a/b]]` → Mehrfachauswahl (`multiple: true`)
+ * - `[a/b]`, `[a|b]` → Einfachauswahl (`multiple: false`)
+ * - `[name]` ohne Trenner ist ein **Eingabefeld** (siehe
+ *   `parseTemplatePlaceholders`) und wird hier NICHT geliefert.
+ */
+export function parseTemplateOptionBrackets(content: string): TemplateOptionBracket[] {
+  const result: TemplateOptionBracket[] = [];
+  if (!content) return result;
+
+  const toOptions = (inner: string) =>
+    inner
+      .split(OPTION_SEPARATOR)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map((raw) => ({ raw, name: normalizeName(raw) }))
+      .filter((option) => option.name.length > 0);
+
+  const collect = (regex: RegExp, multiple: boolean) => {
+    for (const match of content.matchAll(regex)) {
+      const options = toOptions(match[1]);
+      if (options.length < 2) continue; // kein Trenner → Eingabefeld
+      const start = match.index ?? 0;
+      result.push({ start, end: start + match[0].length, options, multiple });
+    }
+  };
+
+  // Doppelte Klammern zuerst und deren Inhalt beim einfachen Muster ausblenden,
+  // damit `[[a/b]]` nicht zusätzlich als `[a/b]` erscheint (Lookbehind greift nur
+  // am Anfang, nicht für das innere Paar).
+  const multiSpans: { start: number; end: number }[] = [];
+  for (const match of content.matchAll(new RegExp(MULTI_OPTION_SOURCE, 'g'))) {
+    const start = match.index ?? 0;
+    const options = toOptions(match[1]);
+    if (options.length < 2) continue;
+    multiSpans.push({ start, end: start + match[0].length });
+    result.push({ start, end: start + match[0].length, options, multiple: true });
+  }
+
+  const insideMulti = (index: number) => multiSpans.some((span) => index > span.start && index < span.end);
+  for (const match of content.matchAll(new RegExp('(?<!\\[)\\[([^\\[\\]\\n]+?)\\]', 'g'))) {
+    const start = match.index ?? 0;
+    if (insideMulti(start)) continue;
+    const options = toOptions(match[1]);
+    if (options.length < 2) continue; // kein Trenner → Eingabefeld
+    result.push({ start, end: start + match[0].length, options, multiple: false });
+  }
+
+  return result.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * Prüft, ob ein angesagter Wert mit einer Option beginnt, und liefert den Rest.
+ *
+ * Der Wertesplitter hält Zahlengruppen zusammen, deshalb ist „links 5 cm“ EIN
+ * Wert („links“ hat keine Ziffer, die 5 wird angehängt). Für die Optionszuordnung
+ * muss der Optionsname als Wort-Präfix abgetrennt werden – der Rest („5 cm“)
+ * steht danach wieder für Eingabefelder zur Verfügung.
+ *
+ * @returns Rest-String (ggf. leer) bei Treffer, sonst `null`.
+ */
+function stripOptionPrefix(optionName: string, value: string): string | null {
+  const words = value.trim().split(/\s+/).filter(Boolean);
+  let accumulated = '';
+
+  for (let index = 0; index < words.length; index += 1) {
+    accumulated = accumulated
+      ? `${accumulated} ${normalizeName(words[index])}`
+      : normalizeName(words[index]);
+
+    if (accumulated === optionName) {
+      return words.slice(index + 1).join(' ');
+    }
+    if (!optionName.startsWith(`${accumulated} `)) {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Löst Optionsklammern mit den angesagten Werten auf – deterministisch und
+ * nach denselben Regeln wie der Options-Modus der Baustein-Anpassung:
+ *
+ * - `[a/b]` (Einfachauswahl): nur wenn **genau eine** Option exakt passt, sonst
+ *   bleibt die Klammer unverändert.
+ * - `[[a/b/c]]` (Mehrfachauswahl): alle passenden Optionen, verbunden mit „ und “.
+ *
+ * Passende Werte werden aus dem Pool entfernt, damit sie nicht zusätzlich in ein
+ * Eingabefeld `[name]` rutschen.
+ *
+ * @param content Vorlageninhalt
+ * @param values  angesagte Wertgruppen (z. B. `["links", "5 cm"]`)
+ */
+export function resolveTemplateOptions(
+  content: string,
+  values: string[],
+): { content: string; remaining: string[] } {
+  const pool = [...values];
+  let currentPool = pool;
+  let result = content;
+
+  // Nach jeder Ersetzung verschieben sich die Indizes → neu einlesen.
+  for (;;) {
+    let replaced = false;
+
+    for (const bracket of parseTemplateOptionBrackets(result)) {
+      const matches: { index: number; option: string }[] = [];
+      for (const option of bracket.options) {
+        const index = currentPool.findIndex((value) => stripOptionPrefix(option.name, value) !== null);
+        if (index >= 0) matches.push({ index, option: option.name });
+      }
+      if (matches.length === 0) continue;
+      // Einfachauswahl: nur bei exakt einem Treffer auflösen (wie im Prompt).
+      if (!bracket.multiple && matches.length > 1) continue;
+
+      // Verbrauchte Werte entfernen; ein abgetrennter Rest bleibt im Pool.
+      const consumed = new Map<number, string>();
+      for (const { index, option } of matches) {
+        consumed.set(index, stripOptionPrefix(option, currentPool[index]) ?? '');
+      }
+      currentPool = currentPool.flatMap((value, index) => {
+        if (!consumed.has(index)) return [value];
+        const rest = consumed.get(index)!;
+        return rest ? [rest] : [];
+      });
+
+      const replacement = matches.map((entry) => entry.option).join(' und ');
+      result = result.slice(0, bracket.start) + replacement + result.slice(bracket.end);
+      replaced = true;
+      break;
+    }
+
+    if (!replaced) break;
+  }
+
+  return { content: result, remaining: currentPool };
+}
+
+/**
+ * Wandelt Markdown-Fett (`**Text**`) im Vorlageninhalt in echte Formate um und
+ * entfernt die Sternchen. Viele Bausteine wurden als Markdown gepflegt; ohne
+ * diese Umwandlung erschienen die `**` beim Diktieren wörtlich im Text.
+ *
+ * Vorhandene Format-Bereiche bleiben erhalten (inhaltsbasiertes Remap).
+ */
+export function convertTemplateMarkdownBold(
+  content: string,
+  ranges: RichTextFormatRange[] = [],
+): { text: string; ranges: RichTextFormatRange[] } {
+  if (!content || !content.includes('**')) {
+    return { text: content, ranges };
+  }
+
+  const boldSpans: { start: number; end: number }[] = [];
+  let text = '';
+  let lastIndex = 0;
+  let consumed = false;
+
+  for (const match of content.matchAll(/\*\*([^*\n]+?)\*\*/g)) {
+    const matchIndex = match.index ?? 0;
+    text += content.slice(lastIndex, matchIndex);
+    const start = text.length;
+    text += match[1];
+    boldSpans.push({ start, end: text.length });
+    lastIndex = matchIndex + match[0].length;
+    consumed = true;
+  }
+
+  if (!consumed) return { text: content, ranges };
+
+  text += content.slice(lastIndex);
+
+  const remapped = remapRichTextRangesByContent(content, text, ranges);
+  const boldRanges: RichTextFormatRange[] = boldSpans.map((span) => ({
+    start: span.start,
+    end: span.end,
+    bold: true,
+    italic: false,
+    underline: false,
+  }));
+
+  return { text, ranges: [...remapped, ...boldRanges] };
+}
+
 /**
  * Setzt die Werte in eine Vorlage ein.
  *
@@ -373,22 +579,42 @@ export function parseTemplateVoiceCommand(
   const match = matchTemplateByPrefix(afterTrigger, templates);
   if (!match) return null;
 
-  const valueText = afterTrigger.slice(match.valueStart).trim();
-  const placeholders = parseTemplatePlaceholders(match.template.content);
+  const templateText = afterTrigger.slice(match.valueStart).trim();
 
+  // Schritt 0: Markdown-Fett des Bausteins in echte Formate umwandeln
+  // (`**Beschreibung:**` → fett, ohne Sternchen im Text).
+  const markdown = convertTemplateMarkdownBold(
+    match.template.content,
+    match.template.formatRanges ?? [],
+  );
+  const valueText = templateText;
+
+  // Schritt 1: benannte Werte („systolisch 120“) zuordnen – noch am Rohtext,
+  // weil dafür Namen und Werte zusammen betrachtet werden müssen.
+  const initialPlaceholders = parseTemplatePlaceholders(markdown.text);
   const values: Record<string, string> = {};
-  let remainingValueText = valueText;
+  let leftoverText = valueText;
 
-  if (placeholders.length > 0 && valueText) {
-    const named = extractNamedValues(valueText, placeholders);
+  if (initialPlaceholders.length > 0 && valueText) {
+    const named = extractNamedValues(valueText, initialPlaceholders);
     Object.assign(values, named.values);
-    remainingValueText = named.remaining;
+    leftoverText = named.remaining;
   }
 
-  const leftoverChunks = placeholders.length > 0 ? splitTemplateValues(remainingValueText) : [];
+  // Schritt 2: Optionsklammern auflösen (`[links/rechts]` → „links“). Passende
+  // Werte werden dabei verbraucht, damit sie nicht zusätzlich in ein Feld rutschen.
+  let pool = splitTemplateValues(leftoverText);
+  const initialPoolSize = pool.length;
+  const optionResolved = resolveTemplateOptions(markdown.text, pool);
+  let workingContent = optionResolved.content;
+  pool = optionResolved.remaining;
+  const workingRanges = remapRichTextRangesByContent(markdown.text, workingContent, markdown.ranges);
+
+  // Schritt 3: verbleibende Werte der Reihe nach in die Eingabefelder `[name]`.
+  const placeholders = parseTemplatePlaceholders(workingContent);
   for (const placeholder of placeholders) {
     if (values[placeholder.name] !== undefined) continue;
-    const chunk = leftoverChunks.shift();
+    const chunk = pool.shift();
     if (chunk) values[placeholder.name] = chunk;
   }
 
@@ -396,18 +622,24 @@ export function parseTemplateVoiceCommand(
   // sondern gemeldet – für sie ist eine Zahl im Fließtext nicht brauchbar.
   // Übriger Fließtext bleibt im Textfluss erhalten.
   const isValueChunk = (chunk: string) => /\d/.test(chunk);
-  const unusedChunks = leftoverChunks.filter(isValueChunk);
-  const proseChunks = leftoverChunks.filter((chunk) => !isValueChunk(chunk));
 
-  // Ohne Felder ist der gesamte Rest-Text freier Anhang.
   const hasPlaceholders = placeholders.length > 0;
-  const filledContent = fillTemplateContent(match.template.content, values).trim();
+  const filledContent = fillTemplateContent(workingContent, values).trim();
   // Formate des Bausteins auf den gefüllten Text übertragen (inhaltsbasiert,
   // damit Einschübe durch Werte die Bereiche nicht verschieben).
-  const templateFormats = match.template.formatRanges ?? [];
-  const formatRanges = templateFormats.length > 0
-    ? remapRichTextRangesByContent(match.template.content, filledContent, templateFormats)
+  const formatRanges = workingRanges.length > 0
+    ? remapRichTextRangesByContent(workingContent, filledContent, workingRanges)
     : [];
+
+  // Für die KI-Integration zählen nur die noch nicht verbrauchten Angaben.
+  // Wurde nichts verbraucht, bleibt der Originalwortlaut erhalten („120 zu 80“
+  // statt „120 80“) – das ist für das Modell die bessere Eingabe.
+  const remainingValues = (pool.length === initialPoolSize ? leftoverText : pool.join(' ')).trim();
+  const needsIntegration = !hasPlaceholders && remainingValues.length > 0;
+
+  // Was die KI noch einbaut, ist NICHT „nicht eingebaut“.
+  const unusedChunks = needsIntegration ? [] : pool.filter(isValueChunk);
+  const proseChunks = pool.filter((chunk) => !isValueChunk(chunk));
 
   return {
     templateId: match.template.id,
@@ -418,8 +650,8 @@ export function parseTemplateVoiceCommand(
     // nicht als Fließtext angehängt.
     after: hasPlaceholders ? proseChunks.join(' ') : '',
     unused: unusedChunks.join(' '),
-    needsIntegration: !hasPlaceholders && valueText.length > 0,
-    valueText,
+    needsIntegration,
+    valueText: remainingValues,
     formatRanges,
     values,
   };

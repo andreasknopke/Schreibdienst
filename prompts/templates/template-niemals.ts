@@ -9,7 +9,8 @@ AUSGABEFORMAT:
   {"adaptedText":"...","unusedText":"..."}
 - adaptedText enthält den vollständigen angepassten Textbaustein
 - unusedText enthält nur die diktierten Textteile, die inhaltlich NICHT sinnvoll in den Baustein eingebaut werden konnten
-- Wenn alles sinnvoll eingebaut wurde, setze unusedText auf einen leeren String
-- KEINE Einleitungen wie "Der angepasste Text lautet:"
+- Wenn alles sinnvoll eingebaut wurde, setze unusedText auf einen leeren String- Jeder nicht eingebaute Teil steht im unusedText HÖCHSTENS EINMAL. Keine
+  Wiederholungen, keine Schleifen, keine mehrfach aufgeführten Wörter.
+- unusedText ist nie länger als die diktierten Änderungen selbst.- KEINE Einleitungen wie "Der angepasste Text lautet:"
 - KEINE Erklärungen oder Kommentare
 - KEINE Markdown-Codeblöcke oder zusätzlichen Markierungen`;

@@ -57,6 +57,8 @@ export default function HelpPanel() {
               <div className="grid grid-cols-1 gap-1.5 text-xs">
                 <CommandRow command={<CommandChip>"neuer Absatz"</CommandChip>} result={<span>Absatzumbruch</span>} />
                 <CommandRow command={<CommandChip>"neue Zeile"</CommandChip>} result={<span>Zeilenumbruch</span>} />
+                <CommandRow command={<CommandChip>"neue Zeilen"</CommandChip>} result={<span>Zeilenumbruch</span>} />
+                <CommandRow command={<CommandChip>"5 Zeilen"</CommandChip>} result={<span>fünf Leerzeilen</span>} />
                 <CommandRow command={<CommandChip className="font-bold">"Auswahl fett"</CommandChip>} result={<strong>markierten Text fett formatieren</strong>} />
                 <CommandRow command={<CommandChip className="font-bold">"Wort fett"</CommandChip>} result={<strong>letztes Wort fett formatieren</strong>} />
                 <CommandRow command={<CommandChip className="font-bold">"letztes Wort fett"</CommandChip>} result={<strong>letztes Wort fett formatieren</strong>} />

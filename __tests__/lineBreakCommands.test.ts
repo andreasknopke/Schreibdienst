@@ -1,0 +1,50 @@
+/**
+ * Tests für die Zeilenbefehle im Diktat.
+ *
+ * Regression: „neue Zeilen“ und „9 Zeilen“ wurden nicht als Befehl erkannt
+ * (nur der Singular „neue Zeile“). Der Text landete als Fließtext im Diktat und
+ * wurde bei der Baustein-Anpassung als sinnlose „Änderung“ ans LLM geschickt.
+ */
+import { applyFormattingControlWords, applyOnlineUtteranceToText } from '@/lib/textFormatting';
+
+describe('Online-Pfad: Zeilenbefehle', () => {
+  it('erkennt den Singular (unverändert)', () => {
+    expect(applyOnlineUtteranceToText('Befund', 'neue Zeile')).toBe('Befund\n');
+  });
+
+  it('erkennt den Plural „neue Zeilen“', () => {
+    expect(applyOnlineUtteranceToText('Befund', 'neue Zeilen.')).toBe('Befund\n');
+  });
+
+  it('erkennt den Plural „nächste Zeilen“', () => {
+    expect(applyOnlineUtteranceToText('Befund', 'nächste Zeilen')).toBe('Befund\n');
+  });
+
+  it('setzt „9 Zeilen“ in neun Zeilenumbrüche um', () => {
+    expect(applyOnlineUtteranceToText('Befund', '9 Zeilen')).toBe(`Befund${'\n'.repeat(9)}`);
+  });
+
+  it('lässt gewöhnlichen Text unberührt', () => {
+    expect(applyOnlineUtteranceToText('Befund', 'unauffällige Darstellung')).toBe(
+      'Befund unauffällige Darstellung',
+    );
+  });
+});
+
+describe('Batch-Pfad: Zeilenbefehle', () => {
+  it('erkennt den Plural „neue Zeilen“', () => {
+    expect(applyFormattingControlWords('Befund neue Zeilen')).toBe('Befund\n');
+  });
+
+  it('setzt „3 Zeilen“ in drei Zeilenumbrüche um', () => {
+    expect(applyFormattingControlWords('Befund 3 Zeilen')).toBe(`Befund${'\n'.repeat(3)}`);
+  });
+
+  it('kappt übertriebene Zeilenangaben bei 20', () => {
+    expect(applyFormattingControlWords('Befund 99 Zeilen')).toBe(`Befund${'\n'.repeat(20)}`);
+  });
+
+  it('behandelt „100 Zeilen“ nicht als Befehl (nur 1–2 Ziffern)', () => {
+    expect(applyFormattingControlWords('Befund 100 Zeilen')).toBe('Befund 100 Zeilen');
+  });
+});

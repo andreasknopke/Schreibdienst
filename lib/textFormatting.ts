@@ -286,10 +286,15 @@ function findNextOnlineCommand(text: string, startIndex: number): OnlineCommandM
     if (!match || match.index === undefined) continue;
 
     const absoluteIndex = startIndex + match.index;
+    // Nur der Zeilenbefehl kennt eine Anzahl ("3 Zeilen" → 3 Umbrüche).
+    const count = type === 'lineBreak' && match[1] && /^\d+$/.test(match[1])
+      ? Number(match[1])
+      : undefined;
     const candidate: OnlineCommandMatch = {
       type,
       index: absoluteIndex,
       length: match[0].length,
+      ...(count !== undefined ? { count } : {}),
     };
 
     if (!bestMatch || absoluteIndex < bestMatch.index) {
@@ -313,7 +318,7 @@ function appendOnlineText(currentText: string, textSegment: string): string {
   return combineFormattedText(currentText, formattedSegment);
 }
 
-function applyOnlineCommand(currentText: string, type: OnlineCommandType): string {
+function applyOnlineCommand(currentText: string, type: OnlineCommandType, count?: number): string {
   switch (type) {
     case 'deleteWord':
       return deleteLastWordFromText(currentText);
@@ -321,8 +326,10 @@ function applyOnlineCommand(currentText: string, type: OnlineCommandType): strin
       return deleteLastSentenceFromText(currentText);
     case 'deleteParagraph':
       return deleteLastParagraphFromText(currentText);
-    case 'lineBreak':
-      return `${currentText.replace(/[^\S\n]*$/, '')}\n`;
+    case 'lineBreak': {
+      const repeats = Math.max(1, Math.min(20, count ?? 1));
+      return `${currentText.replace(/[^\S\n]*$/, '')}${'\n'.repeat(repeats)}`;
+    }
     case 'paragraphBreak':
       return `${currentText.replace(/[^\S\n]*$/, '')}\n\n`;
     case 'bulletPoint':
@@ -347,17 +354,23 @@ function cleanupFormattingPreserveTrailingBreaks(text: string): string {
   return `${cleaned}${trailingBreaks}`;
 }
 
-function cleanupFormattingPreserveEdgeBreaks(text: string): string {
+/**
+ * `collapseBreaks === false` behält mehrfache Leerzeilen bei. Das ist nur für
+ * explizit angesagte Zeilen ("9 Zeilen") gedacht, nicht für den Normalfall.
+ */
+function cleanupFormattingPreserveEdgeBreaks(text: string, collapseBreaks = true): string {
   if (!text) return text;
 
   const leadingBreaks = text.match(/^\n+/)?.[0] ?? '';
   const trailingBreaks = text.match(/\n+$/)?.[0] ?? '';
-  const cleaned = cleanupFormatting(text);
-  const normalizedLeadingBreaks = leadingBreaks.replace(/\n{3,}/g, '\n\n');
-  const normalizedTrailingBreaks = trailingBreaks.replace(/\n{3,}/g, '\n\n');
+  const cleaned = cleanupFormatting(text, collapseBreaks);
+  const normalizedLeadingBreaks = collapseBreaks ? leadingBreaks.replace(/\n{3,}/g, '\n\n') : leadingBreaks;
+  const normalizedTrailingBreaks = collapseBreaks ? trailingBreaks.replace(/\n{3,}/g, '\n\n') : trailingBreaks;
 
   if (!cleaned) {
-    const edgeBreaks = `${normalizedLeadingBreaks}${normalizedTrailingBreaks}`.replace(/\n{3,}/g, '\n\n');
+    const edgeBreaks = collapseBreaks
+      ? `${normalizedLeadingBreaks}${normalizedTrailingBreaks}`.replace(/\n{3,}/g, '\n\n')
+      : `${normalizedLeadingBreaks}${normalizedTrailingBreaks}`;
     return edgeBreaks;
   }
 
@@ -435,6 +448,9 @@ export function applyOnlineUtteranceToText(
 
   let result = currentText;
   let cursor = 0;
+  // Explizit angesagte Zeilen ("9 Zeilen") dürfen nicht vom Edge-Cleanup auf
+  // eine Leerzeile zusammengezogen werden.
+  let hasExplicitLineRun = false;
 
   while (cursor < utteranceText.length) {
     const nextCommand = findNextOnlineCommand(utteranceText, cursor);
@@ -463,7 +479,10 @@ export function applyOnlineUtteranceToText(
 
     const commandText = utteranceText.slice(nextCommand.index, nextCommand.index + nextCommand.length);
     const before = result;
-    result = applyOnlineCommand(result, nextCommand.type);
+    if (nextCommand.type === 'lineBreak' && (nextCommand.count ?? 1) > 1) {
+      hasExplicitLineRun = true;
+    }
+    result = applyOnlineCommand(result, nextCommand.type, nextCommand.count);
     onDebugStep?.({
       kind: 'command',
       input: commandText,
@@ -473,7 +492,7 @@ export function applyOnlineUtteranceToText(
     cursor = nextCommand.index + nextCommand.length;
   }
 
-  return cleanupFormattingPreserveEdgeBreaks(result);
+  return cleanupFormattingPreserveEdgeBreaks(result, !hasExplicitLineRun);
 }
 
 /**
@@ -602,7 +621,10 @@ export function applyFormattingControlWordsWithStats(text: string, disabledIds?:
   }
   
   // Step 3: Clean up formatting
-  result = cleanupFormattingPreserveEdgeBreaks(result);
+  // Explizit angesagte Zeilen ("9 Zeilen") dürfen nicht auf eine Leerzeile
+  // zusammengezogen werden.
+  const hasExplicitLineRun = /\b\d{1,2}\s*zeilen\b/i.test(text);
+  result = cleanupFormattingPreserveEdgeBreaks(result, !hasExplicitLineRun);
   
   // Log if any control words were applied
   if (stats.total > 0) {
@@ -815,8 +837,8 @@ function handleDeleteCommands(text: string): string {
 /**
  * Clean up formatting artifacts
  */
-function cleanupFormatting(text: string): string {
-  return text
+function cleanupFormatting(text: string, collapseBreaks = true): string {
+  let result = text
     // Remove multiple spaces (but keep newlines)
     .replace(/[^\S\n]+/g, ' ')
     // Remove space before punctuation
@@ -835,12 +857,15 @@ function cleanupFormatting(text: string): string {
     .replace(/,\s*\(/g, ' (')
     // Remove comma after closing parenthesis if followed by comma: "), " → ") " - no double comma
     .replace(/\),\s*,/g, '),')
-    // Max 2 newlines (one empty line)
-    .replace(/\n{3,}/g, '\n\n')
     // Remove trailing whitespace from lines
-    .replace(/[^\S\n]+$/gm, '')
-    // Trim overall
-    .trim();
+    .replace(/[^\S\n]+$/gm, '');
+
+  // Max 2 newlines (one empty line) – außer bei explizit angesagten Zeilen.
+  if (collapseBreaks) {
+    result = result.replace(/\n{3,}/g, '\n\n');
+  }
+
+  return result.trim();
 }
 
 /**

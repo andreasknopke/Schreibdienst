@@ -15,7 +15,13 @@ Alle Befehle werden in `lib/textFormatting.ts` verarbeitet (geladen aus `formatt
 | Gesprochen | Ersetzung | Fundort |
 |-----------|-----------|---------|
 | `neuer Absatz` / `nächster Absatz` / `Absatz` | `\n\n` (Leerzeile) | `formattings/control-words.ts:16-18` |
-| `neue Zeile` / `nächste Zeile` / `Zeilenumbruch` | `\n` | `formattings/control-words.ts:19-20` |
+| `neue Zeile` / `nächste Zeile` / **`neue Zeilen` / `nächste Zeilen`** / `Zeilenumbruch` | `\n` | `formattings/control-words.ts:19-22` |
+| **`3 Zeilen`** (1–2-stellige Zahl) | `\n` × Anzahl (max. 20) | `formattings/control-words.ts:23-24` |
+
+> **Hinweis zu „n Zeilen":** Explizit angesagte Zeilen werden im Live-Pfad
+> (`applyOnlineUtteranceToText`) und im Batch-Pfad nicht auf eine Leerzeile
+> zusammengezogen (`cleanupFormatting(..., collapseBreaks=false)`). Bei allen
+> übrigen Befehlen gilt weiterhin: maximal eine Leerzeile in Folge.
 
 ### 1.2 Aufzählungen
 

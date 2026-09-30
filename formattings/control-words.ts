@@ -22,8 +22,10 @@ export const CONTROL_WORD_REPLACEMENTS: ControlWordEntry[] = [
   { commands: ['neuer Absatz'],            pattern: /[.,;\s]*\bneuer\s*absatz\b[.,;\s]*/gi, replacement: '\n\n' },
   { commands: ['nächster Absatz'],         pattern: /[.,;\s]*\bnächster\s*absatz\b[.,;\s]*/gi, replacement: '\n\n' },
   { commands: ['Absatz'],                  pattern: /[.,;\s]*\babsatz\b[.,;\s]*/gi, replacement: '\n\n' },
-  { commands: ['neue Zeile'],              pattern: /[.,;\s]*\bneue\s*zeile\b[.,;\s]*/gi, replacement: '\n' },
-  { commands: ['nächste Zeile'],           pattern: /[.,;\s]*\bnächste\s*zeile\b[.,;\s]*/gi, replacement: '\n' },
+  { commands: ['neue Zeile', 'neue Zeilen'],       pattern: /[.,;\s]*\bneue\s*zeilen?\b[.,;\s]*/gi, replacement: '\n' },
+  { commands: ['nächste Zeile', 'nächste Zeilen'],  pattern: /[.,;\s]*\bnächste\s*zeilen?\b[.,;\s]*/gi, replacement: '\n' },
+  // Zahlwort davor: "3 Zeilen" → 3 Zeilenumbrüche (max. 20).
+  { commands: ['3 Zeilen'],                pattern: /[.,;\s]*\b(\d{1,2})\s*zeilen\b[.,;\s]*/gi, replacement: (_match: string, num: string) => '\n'.repeat(Math.max(1, Math.min(20, parseInt(num, 10) || 1))) },
 
   // --- Einrückungen ---
   { commands: ['nächster Punkt eingerückt'], pattern: /[.,;\s]*\bnächster\s*punkt\s*eingerückt\b[.,;\s]*/gi, replacement: '\n  - ' },

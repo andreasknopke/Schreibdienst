@@ -11,6 +11,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { fetchWithDbToken } from '@/lib/fetchWithDbToken';
 import { ChangeIndicator, ChangeWarningBanner } from '@/components/ChangeIndicator';
 import { applyDeleteCommands, applyFormattingControlWords, applyAbbreviations, applyOnlineDictationControlWords, applyOnlineUtteranceToText, combineFormattedText, fixConcatenatedPunkt, preprocessTranscription, type OnlineUtteranceApplicationDebugStep } from '@/lib/textFormatting';
+import { looksLikeRawJson } from '@/lib/adaptTextGuard';
 import { enforceAbbreviations } from '@/lib/abbreviationGuard';
 import { buildPhoneticIndex, applyPhoneticCorrections, applyPhoneticCorrectionsDetailed, areWordsPhoneticallySimilar, type PhoneticReplacementOperation } from '@/lib/phoneticMatch';
 import { mergeWithStandardDictionary } from '@/lib/standardDictionary';
@@ -2189,6 +2190,17 @@ export default function HomePage() {
       let nextText = baseText;
 
       if (changesText) {
+        // Schutz gegen Rückkopplung: Enthält der „Änderungs"-Text JSON-Reste,
+        // ist eine frühere Adaption schiefgelaufen (Rohtext landete im Feld).
+        // Den Müll NICHT erneut ans LLM schicken – das verstärkt den Fehler nur.
+        if (looksLikeRawJson(changesText) || looksLikeRawJson(baseText)) {
+          console.error('[Template] Feldinhalt enthält technische Reste – Adaption übersprungen.');
+          setError(
+            'Der Feldinhalt enthält technische Reste einer früheren KI-Antwort. Bitte den Text zurücksetzen („Zurücksetzen") und neu diktieren.',
+          );
+          return false;
+        }
+
         console.log('[Template] Adapting template:', template.name);
         console.log('[Template] Changes:', changesText);
 
@@ -2211,12 +2223,22 @@ export default function HomePage() {
 
         if (!res.ok) {
           const errorData = await res.json();
-          throw new Error(errorData.error || 'Template-Anpassung fehlgeschlagen');
+          // `details` enthält die konkrete Ursache (z. B. Abschneiden am
+          // Token-Limit) und ist für den Nutzer hilfreicher als `error`.
+          throw new Error(errorData.details || errorData.error || 'Template-Anpassung fehlgeschlagen');
         }
 
         const data = await res.json();
         if (!data.adaptedText) {
           throw new Error('Template-Anpassung lieferte keinen Text zurück');
+        }
+
+        // Serverseitiger Plausibilitäts-Schutz als zweite Verteidigungslinie:
+        // technische Reste dürfen nie in das Diktatfeld gelangen.
+        if (looksLikeRawJson(data.adaptedText)) {
+          throw new Error(
+            'Die KI-Antwort enthielt technische Reste und wurde verworfen. Bitte erneut versuchen.',
+          );
         }
 
         nextText = data.adaptedText;
@@ -2313,6 +2335,12 @@ export default function HomePage() {
 
     // Baustein: LLM-Adaption aufrufen
     const baseText = activeBlock.currentText || activeBlock.originalContent;
+    // Schutz gegen Rückkopplung (siehe applyTemplateChanges).
+    if (looksLikeRawJson(baseText) || looksLikeRawJson(spoken)) {
+      console.error('[BlockDictation] Text enthält technische Reste – Adaption übersprungen.');
+      setError('Der Baustein enthält technische Reste einer früheren KI-Antwort. Bitte neu laden.');
+      return;
+    }
     try {
       const res = await fetch('/api/templates/adapt', {
         method: 'POST',
@@ -2333,11 +2361,14 @@ export default function HomePage() {
 
       if (!res.ok) {
         const errorData = await res.json();
-        throw new Error(errorData.error || 'Template-Anpassung fehlgeschlagen');
+        throw new Error(errorData.details || errorData.error || 'Template-Anpassung fehlgeschlagen');
       }
 
       const data = await res.json();
       const nextText = data.adaptedText || baseText;
+      if (looksLikeRawJson(nextText)) {
+        throw new Error('Die KI-Antwort enthielt technische Reste und wurde verworfen.');
+      }
       const serverFormats = data.formatRanges as RichTextFormatRange[] | undefined;
       const nextFormats = serverFormats ?? remapRichTextRanges(baseText, nextText, activeBlock.formatRanges);
 

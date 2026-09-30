@@ -34,4 +34,7 @@ UNUSED-TEXT (SEHR WICHTIG):
 - Diktierte Aenderungen, die in KEINE der vorhandenen Optionen passen, MUESSEN im unusedText
   landen. Sie duerfen NICHT eigenmaechtig als Freitext in den Baustein eingefuegt werden.
 - Nur wenn eine Aenderung eindeutig einer Option zugeordnet werden kann, wird sie eingebaut.
-- Bei Unsicherheit: lieber in unusedText als eine falsche Option zu waehlen.`;
+- Bei Unsicherheit: lieber in unusedText als eine falsche Option zu waehlen.
+- Jeder nicht eingebaute Teil steht im unusedText HOECHSTENS EINMAL. Keine
+  Wiederholungen, keine Schleifen, keine mehrfach aufgeführten Wörter.
+- unusedText ist nie länger als die diktierten Aenderungen selbst.`;

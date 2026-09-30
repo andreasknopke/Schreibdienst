@@ -133,7 +133,7 @@ export async function resolveConfig(req: NextRequest): Promise<LLMConfig> {
  *  - Authorization-Header nur bei openai/mistral
  *  - max_tokens: nur bei lmstudio, außer `opts.maxTokens` ist explizit gesetzt
  *  - response_format json_object: nur bei openai
- *  - finish_reason === 'length' → Truncation-Warnung
+ *  - finish_reason === 'length' → Truncation-Warnung + `finishReason` im Ergebnis
  *  - Prompt-Logging nur bei `opts.meta`
  */
 export async function chat(
@@ -141,7 +141,7 @@ export async function chat(
   messages: LlmMessage[],
   opts: ChatOptions = {},
   deps: ChatDeps = {},
-): Promise<{ content: string; tokens?: LlmTokens }> {
+): Promise<{ content: string; tokens?: LlmTokens; finishReason?: string }> {
   const doFetch = deps.fetch ?? fetch;
   const isLMStudio = config.provider === 'lmstudio';
   const temperature = opts.temperature ?? 0.1;
@@ -238,7 +238,11 @@ export async function chat(
       : undefined;
 
     if (logId !== undefined) updateLlmPromptLog(logId, content, elapsed, 'success');
-    return { content, tokens };
+    return {
+      content,
+      tokens,
+      finishReason: typeof finishReason === 'string' ? finishReason : undefined,
+    };
   } catch (error: any) {
     if (timeoutId !== undefined) clearTimeout(timeoutId);
     if (error?.name === 'AbortError') {

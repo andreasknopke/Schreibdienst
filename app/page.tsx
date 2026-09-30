@@ -70,7 +70,14 @@ import {
 import { buildFolderTreeFromFlat, buildFolderPathMap, assembleBlocksWithFolderHeadings } from '@/lib/complexBriefFolders';
 import { type DictionarySet, readDictionarySet, DICTIONARY_SET_CHANGED_EVENT } from '@/lib/dictionarySet';
 import { templatesListUrl, SHOW_COMPLEX_TEMPLATES } from '@/lib/templateScope';
-import { parseTemplateVoiceCommand } from '@/lib/templateVoiceCommand';
+import { parseTemplateVoiceCommand, type TemplateVoiceCommandResult } from '@/lib/templateVoiceCommand';
+import {
+  applyFillUtterance,
+  isFillComplete,
+  isFillIdle,
+  startFillSession,
+  type TemplateFillSession,
+} from '@/lib/templateFillSession';
 
 const DICTIONARY_CHANGED_EVENT = 'schreibdienst:dictionary-changed';
 
@@ -272,6 +279,15 @@ function findInsertedTemplateBlock(
     last = { start: match.index, end: match.index + match[0].length };
   }
   return last;
+}
+
+/**
+ * Hängt einen fertigen Baustein an den laufenden Diktattext an.
+ * Ein Trennzeichen nur, wenn der bisherige Text nicht schon mit Leerraum endet.
+ */
+function appendVoiceBlock(base: string, inserted: string): string {
+  const separator = !base || /[\s]$/.test(base) ? '' : ' ';
+  return `${base}${separator}${inserted}`;
 }
 
 function fieldToStateKey(field: TextInsertionTarget): TextStateKey {
@@ -2064,6 +2080,13 @@ export default function HomePage() {
    * Reine Anzeige – der Diktattext wird davon nicht berührt.
    */
   const [templateRecognition, setTemplateRecognition] = useState<TemplateRecognition | null>(null);
+  /**
+   * Laufender Füll-Modus (siehe lib/templateFillSession.ts): Der Arzt hat einen
+   * Baustein genannt, dessen Werte noch fehlen, und sagt sie jetzt nacheinander
+   * an. Das Feld bleibt dabei unverändert – erst am Ende wird der Baustein
+   * eingesetzt.
+   */
+  const templateFillSessionRef = useRef<TemplateFillSession | null>(null);
   const [pendingTemplateInsertChoice, setPendingTemplateInsertChoice] = useState<PendingTemplateInsertChoice | null>(null);
   const [activeTemplateContext, setActiveTemplateContext] = useState<Template | null>(null);
   // Aktueller Vorlagenstand für den Vorlagen-Sprachbefehl im VAD-Commit (siehe
@@ -3892,11 +3915,127 @@ export default function HomePage() {
     username,
   ]);
 
+  /**
+   * Setzt einen erkannten Vorlagen-Befehl in den Diktatfluss um: bereitet den
+   * Block (samt Formaten) für `combineTextForField` vor, meldet nicht
+   * zuordenbare Angaben, aktualisiert die Werte-Karte und protokolliert.
+   *
+   * Gibt den anzuhängenden Text zurück (Baustein plus Prosa davor/danach) –
+   * **angefügt wird er vom Aufrufer**, weil nur der dort den laufenden Diktattext
+   * kennt. `seq` dient nur dem Log (beim Füll-Modus gibt es keine Äußerungs-Nr.).
+   */
+  const commitVoiceTemplate = useCallback((
+    command: TemplateVoiceCommandResult,
+    seq: number | undefined,
+    suffix: string,
+    original: string,
+  ): string => {
+    const inserted = [command.before, command.filledContent, command.after]
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .join(' ');
+
+    // Vorlage ohne Eingabefelder: Der Baustein wird roh eingesetzt, die Werte
+    // baut das LLM danach an die passende Stelle ein. Im Baustein-/Multi-Block-
+    // Modus übernimmt die Einarbeitung bereits der jeweilige Pfad.
+    const usePlainField =
+      !(autoIntegrateTemplateAudioRef.current && activeTemplateContextRef.current)
+      && !(showMultiBausteinModeRef.current && activeBlockIdRef.current);
+    if (usePlainField) {
+      // Baustein + Formate für `combineTextForField` bereitstellen: dort wird
+      // der Baustein verbatim eingesetzt und die Formate übernommen.
+      pendingTemplateInsertsRef.current.push({
+        text: command.filledContent.trim(),
+        ranges: command.formatRanges,
+      });
+    }
+
+    if (command.needsIntegration && usePlainField) {
+      pendingVoiceTemplateJobsRef.current.push({
+        templateName: command.templateName,
+        templateContent: command.filledContent,
+        values: command.valueText,
+        field: mode === 'befund' ? activeFieldRef.current : 'transcript',
+        ranges: command.formatRanges,
+      });
+    }
+
+    // Nicht zuordenbare Wertangaben werden NICHT angehängt, sondern im Feld
+    // „Nicht eingebaut“ gemeldet.
+    if (command.unused) {
+      setTemplateUnusedText((prev) => (prev ? `${prev}\n${command.unused}` : command.unused));
+    }
+
+    // Welche Felder/Optionen erwartet der Baustein, und was davon ist gefüllt?
+    // Reine Anzeige für den Arzt.
+    setTemplateRecognition({
+      name: command.templateName,
+      fields: command.fields,
+      optionGroups: command.optionGroups,
+      unused: command.unused,
+      needsIntegration: command.needsIntegration,
+      content: command.filledContent,
+      fillMode: false,
+    });
+
+    appendAdminConsoleEntry('pipeline', `${seq === undefined ? '' : `VAD #${seq}: `}Vorlage „${command.templateName}“ ${suffix}`, formatPipelineDetails({
+      original,
+      eingefügt: getVadLogPreview(inserted),
+      werte: JSON.stringify(command.values),
+      modus: command.needsIntegration ? 'KI-Einbau' : 'Felder',
+      nichtEingebaut: command.unused,
+    }));
+
+    return inserted;
+  }, [appendAdminConsoleEntry, formatPipelineDetails, getVadLogPreview, mode]);
+
+  /** Werte-Karte während des Füll-Modus aktualisieren (ohne Textänderung). */
+  const publishFillRecognition = useCallback((session: TemplateFillSession) => {
+    setTemplateRecognition({
+      name: session.result.templateName,
+      fields: session.result.fields,
+      optionGroups: session.result.optionGroups,
+      unused: session.unusedText || session.result.unused,
+      needsIntegration: false,
+      content: session.result.filledContent,
+      fillMode: true,
+    });
+  }, []);
+
+  /**
+   * Beendet einen laufenden Füll-Modus und setzt den Baustein mit den bisher
+   * angesagten Werten ein; offene Felder bleiben sichtbar stehen.
+   */
+  const finalizeTemplateFillSession = useCallback((suffix: string) => {
+    const session = templateFillSessionRef.current;
+    if (!session) return;
+    templateFillSessionRef.current = null;
+
+    const inserted = commitVoiceTemplate(session.result, undefined, suffix, '');
+    if (!inserted) return;
+
+    const previous = committedUtterancesRef.current.join(' ');
+    const next = appendVoiceBlock(previous, inserted);
+    committedUtterancesRef.current = next.trim() ? [next] : [];
+    setCommittedUtterances(committedUtterancesRef.current);
+
+    const targetField: TextInsertionTarget = mode === 'befund' ? activeFieldRef.current : 'transcript';
+    replaceTextAtEndOrInsertDelta(targetField, next, getIncrementalTranscript(previous, next));
+  }, [commitVoiceTemplate, mode, replaceTextAtEndOrInsertDelta]);
+
   // Drainiert fertige Ergebnisse in der korrekten Reihenfolge in den committed-State.
   // Garantiert dass Utterances NIE in falscher Reihenfolge erscheinen oder verloren gehen.
   const drainVadCommitQueue = useCallback(() => {    let didCommit = false;
     let combinedCommittedText = committedUtterancesRef.current.join(' ');
     const previousCommittedText = combinedCommittedText;
+
+    /** Hängt einen fertig gefüllten Baustein an den laufenden Text an. */
+    const appendBlock = (inserted: string) => {
+      if (!inserted) return;
+      const before = combinedCommittedText;
+      combinedCommittedText = appendVoiceBlock(combinedCommittedText, inserted);
+      if (combinedCommittedText !== before) didCommit = true;
+    };
     while (vadPendingResultsRef.current.has(vadNextCommitSeqRef.current)) {
       const seq = vadNextCommitSeqRef.current;
       const entry = vadPendingResultsRef.current.get(seq)!;
@@ -3917,72 +4056,78 @@ export default function HomePage() {
         continue;
       }
 
+      // Füll-Modus: Der Arzt ergänzt gerade die Werte eines bereits erkannten
+      // Bausteins („Vorlage Wirbelsäule“ … Pause … „Schober 5“). Jede Äußerung
+      // wird zuerst dagegen geprüft; gehört sie nicht dazu, wird der Baustein
+      // eingesetzt und die Äußerung normal weiterverarbeitet.
+      const fillSession = templateFillSessionRef.current;
+      if (fillSession) {
+        const now = Date.now();
+        const startsNewCommand = parseTemplateVoiceCommand(entry.text, templatesRef.current) !== null;
+        const idle = isFillIdle(fillSession, now);
+
+        if (startsNewCommand || idle) {
+          // Beenden und die Äußerung normal weiterlaufen lassen (ggf. neuer Baustein).
+          templateFillSessionRef.current = null;
+          appendBlock(commitVoiceTemplate(
+            fillSession.result,
+            seq,
+            idle ? 'Füll-Modus beendet (Leerlauf)' : 'Füll-Modus beendet (neuer Baustein)',
+            entry.text,
+          ));
+        } else {
+          const outcome = applyFillUtterance(fillSession, entry.text, now);
+          if (outcome.kind === 'collect') {
+            templateFillSessionRef.current = outcome.session;
+            publishFillRecognition(outcome.session);
+            appendAdminConsoleEntry('pipeline', `VAD #${seq}: Füll-Modus – Wert übernommen`, formatPipelineDetails({
+              gesagt: entry.text,
+              werte: JSON.stringify(outcome.session.result.values),
+              offen: outcome.session.result.fields.filter((f) => !f.filled).map((f) => f.label).join(', '),
+            }));
+            continue;
+          }
+
+          // complete / abort / leave: Baustein mit dem bisherigen Stand einsetzen.
+          templateFillSessionRef.current = null;
+          const suffix = outcome.kind === 'complete'
+            ? 'Füll-Modus abgeschlossen'
+            : outcome.kind === 'abort'
+              ? 'Füll-Modus abgebrochen'
+              : 'Füll-Modus beendet (Themenwechsel)';
+          appendBlock(commitVoiceTemplate(outcome.session.result, seq, suffix, entry.text));
+          // Nur beim Themenwechsel gehört die Äußerung noch dem normalen Diktat.
+          if (outcome.kind !== 'leave') continue;
+        }
+      }
+
       // Vorlagen-Sprachbefehl („Vorlage Blutdruck 120 zu 80“): deterministisch
       // erkennen und den vorbefüllten Baustein direkt in den Textstrom einsetzen.
       // Kein LLM, keine Rückfrage – greift nur bei einem bekannten Vorlagennamen.
       const voiceCommand = parseTemplateVoiceCommand(entry.text, templatesRef.current);
       if (voiceCommand) {
-        const inserted = [voiceCommand.before, voiceCommand.filledContent, voiceCommand.after]
-          .map((part) => part.trim())
-          .filter(Boolean)
-          .join(' ');
-        const beforeVoice = combinedCommittedText;
-        // Bausteine NICHT durch `combineFormattedText` schicken: dessen
-        // Diktat-Bereinigung normalisiert Umbrüche und würde das Layout der
-        // Vorlage verändern. Der Block wird verbatim angehängt.
-        const voiceSeparator = !combinedCommittedText || /[\s]$/.test(combinedCommittedText) ? '' : ' ';
-        combinedCommittedText = `${combinedCommittedText}${voiceSeparator}${inserted}`;
-
-        // Vorlage ohne […] -Felder: Der Baustein wird roh eingesetzt, die Werte
-        // baut das LLM danach an die passende Stelle ein (Auftrag für den
-        // Durchlauf nach dem Commit). Im Baustein-/Multi-Block-Modus übernimmt
-        // die Einarbeitung bereits der jeweilige Pfad.
-        const usePlainField =
-          !(autoIntegrateTemplateAudioRef.current && activeTemplateContextRef.current)
-          && !(showMultiBausteinModeRef.current && activeBlockIdRef.current);
-        if (usePlainField) {
-          // Baustein + Formate für `combineTextForField` bereitstellen: dort wird
-          // der Baustein verbatim eingesetzt und die Formate übernommen.
-          pendingTemplateInsertsRef.current.push({
-            text: voiceCommand.filledContent.trim(),
-            ranges: voiceCommand.formatRanges,
-          });
+        // Offene Eingabefelder? Dann nicht sofort einen unvollständigen Baustein
+        // einsetzen, sondern den Füll-Modus starten: Der Arzt sieht in der
+        // Werkzeugleiste, was fehlt, und sagt die Werte nacheinander an.
+        if (voiceCommand.fields.length > 0 && !isFillComplete(voiceCommand)) {
+          const template = templatesRef.current.find((t) => t.id === voiceCommand.templateId);
+          const session = template ? startFillSession(template, voiceCommand.rawValueText, Date.now()) : null;
+          if (session) {
+            templateFillSessionRef.current = session;
+            publishFillRecognition(session);
+            // Prosa VOR dem Befehl gehört zum Diktat und wird sofort übernommen;
+            // der Baustein selbst erst am Ende des Füll-Modus.
+            appendBlock(voiceCommand.before.trim());
+            appendAdminConsoleEntry('pipeline', `VAD #${seq}: Füll-Modus für „${voiceCommand.templateName}“ gestartet`, formatPipelineDetails({
+              original: entry.text,
+              offen: voiceCommand.fields.filter((f) => !f.filled).map((f) => f.label).join(', '),
+            }));
+            continue;
+          }
         }
 
-        if (voiceCommand.needsIntegration && usePlainField) {
-          pendingVoiceTemplateJobsRef.current.push({
-            templateName: voiceCommand.templateName,
-            templateContent: voiceCommand.filledContent,
-            values: voiceCommand.valueText,
-            field: mode === 'befund' ? activeFieldRef.current : 'transcript',
-            ranges: voiceCommand.formatRanges,
-          });
-        }
-
-        // Nicht zuordenbare Wertangaben werden NICHT angehängt, sondern im Feld
-        // „Nicht eingebaut“ gemeldet.
-        if (voiceCommand.unused) {
-          setTemplateUnusedText((prev) => (prev ? `${prev}\n${voiceCommand.unused}` : voiceCommand.unused));
-        }
-
-        // Welche Felder/Optionen erwartet der Baustein, und was davon ist
-        // gefüllt? Reine Anzeige für den Arzt – der Text ist hier schon fertig.
-        setTemplateRecognition({
-          name: voiceCommand.templateName,
-          fields: voiceCommand.fields,
-          optionGroups: voiceCommand.optionGroups,
-          unused: voiceCommand.unused,
-          needsIntegration: voiceCommand.needsIntegration,
-        });
-
-        appendAdminConsoleEntry('pipeline', `VAD #${seq}: Vorlage „${voiceCommand.templateName}“ eingefügt`, formatPipelineDetails({
-          original: entry.text,
-          eingefügt: getVadLogPreview(inserted),
-          werte: JSON.stringify(voiceCommand.values),
-          modus: voiceCommand.needsIntegration ? 'KI-Einbau' : 'Felder',
-          nichtEingebaut: voiceCommand.unused,
-        }));
-        if (combinedCommittedText !== beforeVoice) didCommit = true;
+        // Alles gefüllt (oder Vorlage ohne Felder): wie bisher einsetzen.
+        appendBlock(commitVoiceTemplate(voiceCommand, seq, 'eingefügt', entry.text));
         continue;
       }
 
@@ -4125,7 +4270,7 @@ export default function HomePage() {
         }
       }
     }
-  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs]);
+  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, commitVoiceTemplate, publishFillRecognition]);
 
   // VAD Utterance Handler: Reiht Utterance reihenfolgetreu ein, retried bei Fehlern.
   // GARANTIE: Eine Utterance geht NIE verloren – bei permanentem Fehler wird ein
@@ -4511,6 +4656,7 @@ export default function HomePage() {
     setAutoIntegrateTemplateAudio(false);
     setTemplateUnusedText('');
     setTemplateRecognition(null);
+    templateFillSessionRef.current = null;
     setPendingTemplateInsertChoice(null);
     templateAudioBufferRef.current = '';
     pendingTemplateIntegrationRef.current = false;
@@ -5743,6 +5889,9 @@ export default function HomePage() {
       } else if (!pendingTemplateIntegrationRef.current) {
         setTentativeText('');
       }
+      // Füll-Modus beim Stoppen abschließen: Der Baustein wird mit den bisher
+      // angesagten Werten eingesetzt, offene Felder bleiben sichtbar stehen.
+      finalizeTemplateFillSession('Füll-Modus beendet (Aufnahme-Stopp)');
       setPendingCorrection(true);
       return;
     }
@@ -8315,7 +8464,14 @@ export default function HomePage() {
             <div id={TEMPLATE_RECOGNITION_PANEL_SECTION_ID}>
               <TemplateRecognitionCard
                 recognition={templateRecognition}
-                onClose={() => setTemplateRecognition(null)}
+                onClose={() => {
+                  // Während des Füll-Modus beendet das Schließen die Ansage: der
+                  // Baustein wird mit dem bisherigen Stand eingesetzt.
+                  if (templateFillSessionRef.current) {
+                    finalizeTemplateFillSession('Füll-Modus beendet (geschlossen)');
+                  }
+                  setTemplateRecognition(null);
+                }}
               />
             </div>
           )}

@@ -96,10 +96,15 @@ export interface TemplateVoiceFieldInfo {
   key: string;
   /** Anzeigename aus der Vorlage (bei Mehrfachfeldern mit Vorkommens-Hinweis). */
   label: string;
-  /** `true`, wenn ein Wert eingesetzt wurde (oder der Standardwert griff). */
+  /** `true`, wenn ein Wert eingesetzt wurde. */
   filled: boolean;
   /** Der eingesetzte Wert, falls vorhanden. */
   value?: string;
+  /**
+   * Standardwert aus `[name=Standard]`. Ein Feld mit Standardwert ist auch ohne
+   * Ansage versorgt – es darf deshalb keinen Füll-Modus auslösen.
+   */
+  defaultValue?: string;
 }
 
 /** Eine Optionsklammer der Vorlage (für Vorschau/Anzeige). */
@@ -136,6 +141,13 @@ export interface TemplateVoiceCommandResult {
   needsIntegration: boolean;
   /** Die angesagten Werte im Original (Eingabe für die LLM-Integration). */
   valueText: string;
+  /**
+   * Der Wertetext direkt nach dem Vorlagennamen, **unverändert** und vollständig
+   * (inkl. bereits verbrauchter Werte). Grundlage für den Füll-Modus, der den
+   * Text über mehrere Äußerungen hinweg erneut parst – siehe
+   * `lib/templateFillSession.ts`.
+   */
+  rawValueText: string;
   /**
    * Formate des Bausteins, relativ zu `filledContent`. Beim Einfügen müssen sie
    * um die Position des Bausteins im Feld verschoben werden.
@@ -970,6 +982,7 @@ export function parseTemplateVoiceCommand(
     const key = placeholderValueKey(occurrence);
     const value = values[key];
     const filled = value !== undefined && value.trim() !== '';
+    const defaultValue = occurrence.defaultValue?.trim() ? occurrence.defaultValue.trim() : undefined;
     return {
       key,
       label: occurrence.occurrence > 1
@@ -977,6 +990,7 @@ export function parseTemplateVoiceCommand(
         : occurrence.rawName,
       filled,
       value: filled ? value : undefined,
+      defaultValue,
     };
   });
 
@@ -1004,6 +1018,7 @@ export function parseTemplateVoiceCommand(
     unused: unusedChunks.join(' '),
     needsIntegration,
     valueText: remainingValues,
+    rawValueText: valueText,
     formatRanges,
     values,
     fields,

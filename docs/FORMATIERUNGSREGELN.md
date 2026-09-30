@@ -82,7 +82,7 @@ ein. Fundort: `lib/templateVoiceCommand.ts`, verdrahtet im VAD-Commit
 | `Vorlage Blutdruck 120 zu 80` | Werte der Reihe nach: `Blutdruck 120/80 mmHg.` |
 | `Vorlage Blutdruck systolisch 120 diastolisch 80` | benannte Zuordnung zu `[systolisch]` / `[diastolisch]` |
 | `Vorlage Puls` | Standardwert `[puls=72]` → `Puls 72/min.` |
-| `Vorlage Wirbelsäule Schober 5 Ott 10` | Beschriftungs-Klammern: `Schober: 5 cm` · `Ott: 10 cm` |
+| `Vorlage Wirbelsäule` … *Pause* … `Schober 5` `Ott 10` | **Füll-Modus**: Karte zeigt die offenen Felder, Baustein kommt erst am Ende |
 | `Vorlage Standardbefund 120 zu 80` | Vorlage **ohne** Felder → Werte per LLM einbauen |
 
 **Klammersystem (EIN System, vier Bedeutungen):**
@@ -110,6 +110,26 @@ Regeln:
 - Der Befehl greift **nur**, wenn direkt danach ein **bekannter** Vorlagenname
   folgt (längster Treffer gewinnt). Sonst bleibt die Äußerung normaler Diktattext
   – schützt vor Fehlauslösungen wie „in der Vorlage steht …“.
+- **Füll-Modus (wenn Felder offen sind):** Nennt der Arzt nur den Namen und macht
+  eine Pause (die die VAD-Äußerung beendet), wird der Baustein **noch nicht**
+  eingesetzt. Stattdessen zeigt die Werkzeugleiste eine Karte mit den erwarteten
+  Feldern, der Arzt sagt die Werte nacheinander an, und der Baustein wird erst
+  eingesetzt, wenn alle Felder versorgt sind. Details:
+  - **Benannte Ansage** („Schober 5“, auch verhört „Schuber 5“) ordnet über den
+    Parser zu und darf ein bereits gefülltes Feld **überschreiben** (Korrektur).
+  - **Ansage ohne Namen** („10“) füllt **der Reihe nach** das nächste offene
+    Feld – umgesetzt über eine reduzierte Vorlage, damit nichts an einem
+    bereits gefüllten Feld hängen bleibt.
+  - **Ende** bei: alle Felder versorgt · `fertig` / `einfügen` · `abbrechen` ·
+    30 s ohne neuen Wert · Themenwechsel (zusammenhängender Text ohne Ziffer) ·
+    Aufnahme-Stopp · Schließen der Karte. Danach wird der Baustein mit dem
+    bisherigen Stand eingesetzt, offene Felder bleiben sichtbar stehen.
+  - Vorlagen **ohne** Felder oder mit **Standardwerten** (die also sofort
+    vollständig sind) laufen weiterhin sofort ein.
+  - Im Füll-Modus wird während der Ansage **kein** Text an die Ziel-App
+    übertragen (Live-Injektion pausiert), und es läuft **kein** LLM.
+  - Vorlagen mit Feldern *und* Optionsklammern sind hier nicht vorgesehen;
+    nicht genannte Optionsklammern bleiben sichtbar stehen.
 - **Optionsklammern werden deterministisch aufgelöst** (nach denselben Regeln wie
   der Options-Modus der Baustein-Anpassung):
   - `[links/rechts]` → nur bei **genau einer** passenden Option, sonst unverändert.
@@ -276,6 +296,7 @@ Whisper-Output
 | `formattings/number-words.ts` | Zahlwort→Ziffer-Mapping für Aufzählungen |
 | `formattings/online-commands.ts` | Befehlsmuster für Live/VAD-Pfad |
 | `lib/templateVoiceCommand.ts` | Vorlagen-Sprachbefehl: Felder, Werte, Optionen (deterministisch) |
+| `lib/templateFillSession.ts` | Füll-Modus: Werte über mehrere Äußerungen einsammeln (deterministisch) |
 | `lib/wordSimilarity.ts` | Toleranter Wortvergleich für verhörte Beschriftungen (1 Editier-Operation) |
 | `lib/adaptTextGuard.ts` | Absicherung der LLM-Antwort (JSON-Rettung, Vorlagen-Echos entfernen) |
 | `prompts/correct/system-prompt.ts` | Zahlen, Einheiten, Fachbegriffe (Einzelfeld) |

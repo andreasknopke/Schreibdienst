@@ -6945,7 +6945,12 @@ export default function HomePage() {
       {/* Zentrale Ansicht: Vorlagen bearbeiten — ersetzt Dashboard und Diktat,
           statt als Overlay darüber zu liegen. */}
       {centralView === 'templates' && (
-        <div className="card flex min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))] flex-col">
+        /* Höhe bewusst nach oben begrenzt (= gleicher Ausdruck wie min-h): Sonst
+           zieht die lange Spalte „Abteilung (geteilt)" die Karte in die Länge,
+           der Speichern-Knopf rutscht aus dem Sichtfeld und man muss die ganze
+           Seite scrollen. Mit begrenzter Höhe scrollen Baum und Abteilungsliste
+           intern (`overflow-y-auto`), links bleibt der Speichern-Knopf stehen. */
+        <div className="card flex min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))] max-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))] flex-col overflow-hidden">
           <CentralViewHeader
             title="Meine Textbausteine verwalten"
             onClose={() => setCentralView('diktat')}

@@ -1252,7 +1252,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
   }
 
   return (
-    <div id="templates-manager-root" className="flex flex-col flex-1 min-h-0 h-full">
+    <div id="templates-manager-root" className="flex min-h-0 flex-1 flex-col">
       {/* Add form – nur im 'create'-Modus */}
       {mode === 'create' && (
         <form id="tm-create-form" onSubmit={handleAdd} className="flex flex-col flex-1 min-h-0 gap-3 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg">
@@ -1291,7 +1291,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
               setContentFormats(formats);
             }}
             placeholder="Textbaustein-Inhalt..."
-            className="w-full px-3 py-2 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 bg-white h-full min-h-0"
+            className="w-full px-3 py-2 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 bg-white flex-1 min-h-0 overflow-y-auto"
             disabled={adding}
           />
 
@@ -1366,7 +1366,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
                       setEditContent(value);
                       setEditContentFormats(formats);
                     }}
-                    className="w-full px-2 py-1 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 bg-white h-full min-h-0"
+                    className="w-full px-2 py-1 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 bg-white flex-1 min-h-0 overflow-y-auto"
                   />
                   {template.scope === 'group' ? (
                     <div className="flex items-center gap-2 text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 px-2 py-1 rounded flex-shrink-0">

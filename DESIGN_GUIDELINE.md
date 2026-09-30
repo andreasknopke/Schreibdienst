@@ -529,6 +529,18 @@ sind (kein Einklappen, keine Umschalt-Buttons):
   `FolderSelect` im Bearbeiten-Formular; danach wird `fetchTemplates()` neu geladen.
 - `TemplatesToolbarPanel` hört ebenfalls auf `templates-changed` und lädt nur
   `loadFolders()` nach, damit die Ordnerbäume in beiden Ansichten synchron sind.
+- **Höhe begrenzt, intern scrollen:** Die Karte dieser Ansicht trägt zusätzlich
+  `max-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))]` + `overflow-hidden`
+  (gleicher Ausdruck wie `min-h`). Ohne die Obergrenze zieht die lange Spalte
+  „Abteilung (geteilt)“ die Karte in die Länge und der Speichern-Knopf rutscht
+  aus dem Sichtfeld. Mit begrenzter Höhe scrollen Baum
+  (`overflow-y-auto flex-1`) und Abteilungsliste intern; die Baum-Container
+  brauchen die Kette `flex-1 min-h-0` bis zur Wurzel (`#templates-manager-root`
+  deshalb **ohne** `h-full`, sonst ist `height: 100%` undefiniert).
+- **Bearbeiten-Formular:** Der Rich-Text-Editor ist `flex-1 min-h-0 overflow-y-auto`
+  (NICHT `h-full`) – mit `h-full` addieren sich Namenszeile und Aktionszeile
+  zusätzlich und der Inhalt läuft über. Die Aktionszeile (`Speichern`/`Abbrechen`)
+  ist `flex-shrink-0` am Ende der Spalte und dadurch immer sichtbar.
 
 **Split-View: geteilte Abteilung (read-only)**
 

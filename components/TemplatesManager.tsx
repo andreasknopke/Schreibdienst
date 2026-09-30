@@ -7,7 +7,7 @@ import FolderSelect from './FolderSelect';
 import { normalizeRichTextRanges, type RichTextFormatRange } from '@/lib/richTextFormatting';
 import { templatesListUrl } from '@/lib/templateScope';
 import { SHOW_COMPLEX_TEMPLATES } from '@/lib/templateScope';
-import { buildFolderTreeFromFlat, type FolderTreeNode } from '@/lib/complexBriefFolders';
+import { buildFolderTreeFromFlat, buildFolderCopyPlan, type FolderTreeNode } from '@/lib/complexBriefFolders';
 
 /** Schlüssel der Gruppe „Ohne Ordner“ im Klapp-Zustand. */
 const ORPHAN_GROUP_KEY = -1;
@@ -717,6 +717,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
 
   /**
    * Schlichte, nicht bearbeitbare Ordnerzeile (für die geteilte Spalte).
+   * Mit `onCopy` erscheint rechts ein Kopier-Symbol (ganzer Ordner).
    */
   const renderFolderHeader = (
     name: string,
@@ -724,9 +725,10 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     expandable: boolean,
     isCollapsed: boolean,
     onToggle: () => void,
+    onCopy?: () => void,
   ) => (
     <div
-      className="flex items-center gap-1.5 rounded px-1 py-1 text-sm hover:bg-gray-100 dark:hover:bg-gray-800/60"
+      className="group/folder flex items-center gap-1.5 rounded px-1 py-1 text-sm hover:bg-gray-100 dark:hover:bg-gray-800/60"
       style={{ paddingLeft: `${depth * 16 + 4}px` }}
     >
       <button
@@ -747,6 +749,21 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
       >
         {name}
       </button>
+      {onCopy && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onCopy(); }}
+          disabled={folderBusy}
+          className="shrink-0 rounded p-0.5 text-gray-400 hover:text-blue-600 disabled:opacity-40"
+          title={`Ordner „${name}“ mit allen Bausteinen in meine Bausteine kopieren`}
+          aria-label={`Ordner ${name} in meine Bausteine kopieren`}
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <rect x="9" y="9" width="13" height="13" rx="2" />
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+          </svg>
+        </button>
+      )}
     </div>
   );
 
@@ -989,48 +1006,130 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
   // ── Geteilte Bausteine (rechte Spalte) ──────────────────────────────────
 
   /**
-   * Kopiert einen geteilten Baustein in die eigenen Bausteine.
+   * Legt eine Kopie eines geteilten Bausteins in den eigenen Bausteinen an.
    * Bei Namenskonflikt wird automatisch „ (Kopie)“ angehängt.
+   */
+  const copyTemplateToPersonal = useCallback(async (
+    template: { name: string; content: string; field: Template['field']; formatRanges?: RichTextFormatRange[] },
+    folderId: number | null,
+  ): Promise<{ ok: boolean; name?: string; error?: string }> => {
+    const baseName = template.name;
+    const candidates = [baseName, ...Array.from({ length: 9 }, (_, i) => `${baseName} (Kopie${i === 0 ? '' : ` ${i + 1}`})`)];
+    for (const name of candidates) {
+      const response = await fetch('/api/templates', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': getAuthHeader(),
+          ...getDbTokenHeader()
+        },
+        body: JSON.stringify({
+          name,
+          content: template.content,
+          field: template.field,
+          formatRanges: template.formatRanges ?? [],
+          folderId,
+        }),
+      });
+      const data = await response.json();
+      if (response.ok && data.success) return { ok: true, name };
+      // Nur bei Namenskonflikt weiterprobieren, sonst abbrechen.
+      if (!String(data.error || '').includes('existiert bereits')) {
+        return { ok: false, error: data.error || 'Kopieren fehlgeschlagen' };
+      }
+    }
+    return { ok: false, error: 'Zu viele gleichnamige Bausteine' };
+  }, [getAuthHeader, getDbTokenHeader]);
+
+  /**
+   * Kopiert einen geteilten Baustein in die eigenen Bausteine.
    */
   const handleCopySharedTemplate = async (template: Template) => {
     setError('');
     setSuccess('');
-    const baseName = template.name;
-    const candidates = [baseName, ...Array.from({ length: 9 }, (_, i) => `${baseName} (Kopie${i === 0 ? '' : ` ${i + 1}`})`)];
     try {
-      for (const name of candidates) {
-        const response = await fetch('/api/templates', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': getAuthHeader(),
-            ...getDbTokenHeader()
-          },
-          body: JSON.stringify({
-            name,
-            content: template.content,
-            field: template.field,
-            formatRanges: template.formatRanges ?? [],
-            folderId: null,
-          }),
-        });
-        const data = await response.json();
-        if (response.ok && data.success) {
-          setSuccess(`„${name}“ in meine Bausteine kopiert`);
-          setTimeout(() => setSuccess(''), 3000);
-          await fetchTemplates();
-          window.dispatchEvent(new CustomEvent('templates-changed'));
-          return;
-        }
-        // Nur bei Namenskonflikt weiterprobieren, sonst abbrechen.
-        if (!String(data.error || '').includes('existiert bereits')) {
-          setError(data.error || 'Kopieren fehlgeschlagen');
-          return;
-        }
+      const result = await copyTemplateToPersonal(template, null);
+      if (!result.ok) {
+        setError(`Kopieren fehlgeschlagen: ${result.error || 'unbekannter Fehler'}`);
+        return;
       }
-      setError('Kopieren fehlgeschlagen: zu viele gleichnamige Bausteine');
+      setSuccess(`„${result.name}“ in meine Bausteine kopiert`);
+      setTimeout(() => setSuccess(''), 3000);
+      await fetchTemplates();
+      window.dispatchEvent(new CustomEvent('templates-changed'));
     } catch {
       setError('Netzwerkfehler');
+    }
+  };
+
+  /** Legt einen eigenen Ordner an und liefert die neue Ordner-ID (null = Fehler). */
+  const createPersonalFolder = useCallback(async (name: string, parentId: number | null): Promise<number | null> => {
+    const response = await fetch('/api/templates/folders', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': getAuthHeader(),
+        ...getDbTokenHeader()
+      },
+      body: JSON.stringify({ name, parentId }),
+    });
+    const data = await response.json();
+    if (response.ok && data.success && data.folder?.id) return Number(data.folder.id);
+    return null;
+  }, [getAuthHeader, getDbTokenHeader]);
+
+  /**
+   * Kopiert einen kompletten Gruppen-Ordner in die eigenen Bausteine:
+   * der Ordner samt Unterordnern (gleiche Namen, gleiche Struktur) und aller
+   * darin enthaltenen Bausteine. Namenskonflikte bei Bausteinen werden wie
+   * beim Einzel-Kopieren mit „ (Kopie)“ aufgelöst.
+   */
+  const handleCopySharedFolder = async (
+    folder: FolderTreeNode,
+    byFolder: Map<number, Template[]>,
+  ) => {
+    const plan = buildFolderCopyPlan(folder, byFolder);
+    const templateTotal = plan.reduce((sum, step) => sum + step.items.length, 0);
+    if (!confirm(
+      `Ordner „${folder.name}“ in meine Bausteine kopieren?\n\n` +
+      `${templateTotal} Baustein(e) in ${plan.length} Ordner(n) werden übernommen.`
+    )) return;
+
+    setError('');
+    setSuccess('');
+    setFolderBusy(true);
+    try {
+      let copiedTemplates = 0;
+      let failedTemplates = 0;
+      /** neue Ordner-ID je Plan-Schritt */
+      const newFolderIds: (number | null)[] = [];
+
+      for (const step of plan) {
+        const parentId = step.parentIndex === null ? null : newFolderIds[step.parentIndex];
+        const newFolderId = await createPersonalFolder(step.name, parentId ?? null);
+        newFolderIds.push(newFolderId);
+        if (newFolderId === null) throw new Error(`Ordner „${step.name}“ konnte nicht angelegt werden`);
+
+        for (const template of step.items) {
+          const result = await copyTemplateToPersonal(template, newFolderId);
+          if (result.ok) copiedTemplates++;
+          else failedTemplates++;
+        }
+      }
+
+      await Promise.all([fetchFolders(), fetchTemplates()]);
+      window.dispatchEvent(new CustomEvent('templates-changed'));
+
+      if (failedTemplates > 0) {
+        setError(`Ordner kopiert, aber ${failedTemplates} Baustein(e) konnten nicht übernommen werden.`);
+      } else {
+        setSuccess(`Ordner „${folder.name}“ kopiert: ${copiedTemplates} Baustein(e) in ${plan.length} Ordner(n)`);
+        setTimeout(() => setSuccess(''), 4000);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Ordner konnte nicht kopiert werden');
+    } finally {
+      setFolderBusy(false);
     }
   };
 
@@ -1130,7 +1229,14 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     const own = byFolder.get(folder.id) ?? [];
     return (
       <div key={`shared-folder-${folder.id}`}>
-        {renderFolderHeader(folder.name, depth, folder.children.length > 0 || own.length > 0, isCollapsed, () => toggleFolder(folder.id))}
+        {renderFolderHeader(
+          folder.name,
+          depth,
+          folder.children.length > 0 || own.length > 0,
+          isCollapsed,
+          () => toggleFolder(folder.id),
+          () => void handleCopySharedFolder(folder, byFolder),
+        )}
         {!isCollapsed && (
           <div className="space-y-1 pb-1">
             {folder.children.map((child) => renderSharedFolderNode(child, byFolder, depth + 1))}
@@ -1347,7 +1453,8 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
               </h3>
               <p className="mt-0.5 shrink-0 text-[10px] leading-tight text-gray-400 dark:text-gray-500">
                 Bausteine aus meinen Gruppen – nur ansehen. Mit dem Kopier-Symbol
-                landen sie in meinen eigenen Bausteinen.
+                landen einzelne Bausteine in meinen eigenen; das Symbol an einem
+                Ordner übernimmt den ganzen Ordner inkl. Unterordner.
               </p>
               <div className="mt-2 flex-1 space-y-0.5 overflow-y-auto rounded-lg p-1">
                 {sharedTree.map((group) => (

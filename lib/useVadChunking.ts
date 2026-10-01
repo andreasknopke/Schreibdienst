@@ -3,6 +3,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMicrophone } from '@/lib/MicrophoneContext';
 import { resumeVadAudioContext } from '@/lib/vadAudioContext';
 
+// ── [REC-DBG] Temporäre Diagnose für Aufnahme-Initialisierung ───────────
+// Prefix [REC-DBG] -> mit grep wieder entfernbar. Zaehlt empfangene
+// VAD-Frames und loggt Meilensteine mit Zeitstempel, um zu unterscheiden:
+// "VAD laeuft, aber es kommen keine Frames" (AudioContext suspendiert /
+// Stream liefert nichts) vs. "Frames kommen, aber VAD triggert nicht".
+let recDbgFrameCount = 0;
+let recDbgLastFrameLog = 0;
+function recDbg(msg: string, extra?: Record<string, unknown>) {
+  if (typeof console === 'undefined') return;
+  const t = new Date().toISOString().slice(11, 23);
+  console.log(`[REC-DBG ${t}] [VAD] ${msg}`, extra || {});
+}
+
 /**
  * VAD-basiertes Utterance-Chunking für Online-Diktat.
  * 
@@ -139,6 +152,7 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
   const doFirstStart = useCallback(async (onReady: () => Promise<void>) => {
     if (firstStartDoneRef.current) return;
     firstStartDoneRef.current = true;
+    recDbg('doFirstStart: beginn (warm-stream, MicVAD.new, start, pre-roll)');
 
     // Stream vorwärmen
     try {
@@ -178,7 +192,7 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
       onSpeechStart: () => { if (isPausedRef.current) return; const isCont = pendingContinuationRef.current && (Date.now() - stopFlushAtRef.current <= CONTINUATION_WINDOW_MS); pendingContinuationRef.current = false; activeContinuationRef.current = isCont; if (isCont) console.log('[VAD] Speech start treated as continuation of flushed sentence'); setIsSpeaking(true); isSpeechActiveRef.current = true; speechFramesRef.current = preSpeechFramesRef.current.map(f => new Float32Array(f)); speechStartTimeRef.current = Date.now(); samplesAlreadySentRef.current = 0; onSpeechStart?.(); },
       onSpeechEnd: (audio: Float32Array) => { if (isPausedRef.current) return; setIsSpeaking(false); isSpeechActiveRef.current = false; speechFramesRef.current = []; preSpeechFramesRef.current = []; speechStartTimeRef.current = 0; const padSamples = Math.round(0.45 * 16000); const padded = new Float32Array(audio.length + padSamples); padded.set(audio, 0); const blob = new Blob([utils.encodeWAV(padded)], { type: 'audio/wav' }); const cont = activeContinuationRef.current; activeContinuationRef.current = false; console.log(`[VAD] Speech end -> utterance ${estimateWavDurationSeconds(blob.size).toFixed(2)}s, ${blob.size} bytes${cont ? ' (continuation)' : ''}`); onUtterance(blob, cont); },
       onVADMisfire: () => { if (isPausedRef.current) return; setIsSpeaking(false); isSpeechActiveRef.current = false; speechFramesRef.current = []; preSpeechFramesRef.current = []; speechStartTimeRef.current = 0; samplesAlreadySentRef.current = 0; console.warn('[VAD] Misfire - discarded'); },
-      onFrameProcessed: (_probs: any, frame: Float32Array) => { if (isPausedRef.current) return; const frameCopy = new Float32Array(frame); preSpeechFramesRef.current.push(frameCopy); if (preSpeechFramesRef.current.length > PRE_SPEECH_PAD_FRAMES) { preSpeechFramesRef.current.shift(); } if (isSpeechActiveRef.current && speechStartTimeRef.current > 0) { speechFramesRef.current.push(frameCopy); } if (onAudioLevel) { let sumSquares = 0; for (let i = 0; i < frame.length; i++) { sumSquares += frame[i] * frame[i]; } const rms = Math.sqrt(sumSquares / frame.length); onAudioLevel(Math.min(100, rms * 320)); } },
+      onFrameProcessed: (_probs: any, frame: Float32Array) => { if (isPausedRef.current) return; recDbgFrameCount++; { const now = Date.now(); if (now - recDbgLastFrameLog > 2000) { recDbgLastFrameLog = now; recDbg(`frames laufen, gesamt=${recDbgFrameCount}`); } } const frameCopy = new Float32Array(frame); preSpeechFramesRef.current.push(frameCopy); if (preSpeechFramesRef.current.length > PRE_SPEECH_PAD_FRAMES) { preSpeechFramesRef.current.shift(); } if (isSpeechActiveRef.current && speechStartTimeRef.current > 0) { speechFramesRef.current.push(frameCopy); } if (onAudioLevel) { let sumSquares = 0; for (let i = 0; i < frame.length; i++) { sumSquares += frame[i] * frame[i]; } const rms = Math.sqrt(sumSquares / frame.length); onAudioLevel(Math.min(100, rms * 320)); } },
     });
 
     vadRef.current = vad;
@@ -200,6 +214,12 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     // der Pegel bleibt auf 0 und der Pre-Roll laeuft in den Timeout. Innerhalb
     // einer Geste (Record-Klick/F9) weckt resume() ihn zuverlaessig auf.
     await resumeVadAudioContext(vad);
+    recDbg('doFirstStart: nach vad.start()+resume', {
+      ctxState: (vad as any)?._audioContext?.state ?? 'kein ctx',
+      processorType: (vad as any)?._audioProcessorAdapterType ?? '?',
+      listening: (vad as any)?.listening,
+      init: (vad as any)?.initializationState,
+    });
 
     // Pre-Roll (wartet bis Buffer mit echtem Audio gefüllt)
     isPausedRef.current = false;
@@ -246,6 +266,7 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
 
     // prewarm hat schon aufgebaut → nur Resume
     if (prewarmedVadRef.current) {
+      recDbg('start(): Resume-Pfad (prewarmed)');
       vadRef.current = prewarmedVadRef.current;
       prewarmedVadRef.current = null;
       isPausedRef.current = false;
@@ -256,12 +277,17 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
       try { await vadRef.current!.start(); } catch (err: any) { console.error('[VAD] resume (prewarmed) failed:', err?.message || err); firstStartDoneRef.current = false; vadRef.current = null; return start(); }
       await resumeVadAudioContext(vadRef.current);
       await new Promise(r => setTimeout(r, 50));
+      recDbg('start(): Resume (prewarmed) fertig', {
+        ctxState: (vadRef.current as any)?._audioContext?.state ?? 'kein ctx',
+        listening: (vadRef.current as any)?.listening,
+        init: (vadRef.current as any)?.initializationState,
+      });
       setIsListening(true);
       return;
     }
 
     // Erster Start ohne prewarm → kompletter Durchlauf
-    if (!firstStartDoneRef.current) { await doFirstStart(async () => { setIsListening(true); }); return; }
+    if (!firstStartDoneRef.current) { recDbg('start(): kompletter Aufbau (kein Prewarm vorhanden)'); await doFirstStart(async () => { setIsListening(true); }); return; }
 
     // Folge-Aufruf (nach stop) → Resume
     const currentVad = vadRef.current;
@@ -270,11 +296,17 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     try { await currentVad.start(); } catch (err: any) { console.error('[VAD] resume failed:', err?.message || err); firstStartDoneRef.current = false; vadRef.current = null; return start(); }
     await resumeVadAudioContext(currentVad);
     await new Promise(r => setTimeout(r, 50));
+    recDbg('start(): Resume (Folge) fertig', {
+      ctxState: (currentVad as any)?._audioContext?.state ?? 'kein ctx',
+      listening: (currentVad as any)?.listening,
+      init: (currentVad as any)?.initializationState,
+    });
     setIsListening(true);
   }, [doFirstStart, getMicStream]);
 
   // ── stop() ─────────────────────────────────────────────────────
   const stop = useCallback(() => {
+    recDbg('stop(): aufgerufen', { framesGesamt: recDbgFrameCount });
     // VAD-Callbacks sofort stummschalten, damit keine neuen Frames mehr
     // gesammelt werden. Die bereits gesammelten werden im Stop-Flush unten
     // noch als Utterance gesendet.

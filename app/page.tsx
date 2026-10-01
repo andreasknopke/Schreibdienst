@@ -4733,6 +4733,24 @@ export default function HomePage() {
   // Aufnahme. So bleibt das Toggle-Verhalten fuer den Nutzer intuitiv.
   const pendingToggleAfterStopRef = useRef(false);
 
+  // ── [REC-DBG] Diagnose-Logging für Aufnahme-Initialisierung ──────────
+  // Temporäre Instrumentierung: protokolliert jeden Record-Trigger und jeden
+  // Start/Stopp-Übergang mit dem vollständigen Ref-Zustand, um die flaky
+  // "Knopf reagiert erst nach mehrfachem Drücken / Aufnahme mal ja mal nein"
+  // einzugrenzen. Prefix [REC-DBG] -> mit grep wieder entfernbar.
+  const recPressCountRef = useRef(0);
+  const recDbg = useCallback((msg: string, extra?: Record<string, unknown>) => {
+    if (typeof console === 'undefined') return;
+    const t = new Date().toISOString().slice(11, 23);
+    const state = {
+      rec: recordingRef.current,
+      startRun: startRecordingRunningRef.current,
+      stopRun: stopRecordingRunningRef.current,
+      pend: pendingToggleAfterStopRef.current,
+    };
+    console.log(`[REC-DBG ${t}] ${msg}`, { ...state, ...(extra || {}) });
+  }, []);
+
   const isFrontendVisibleForInjector = useCallback(() => {
     if (typeof document === 'undefined') {
       return true;
@@ -4926,6 +4944,9 @@ export default function HomePage() {
         return;
       }
 
+      recPressCountRef.current += 1;
+      recDbg(`HID keydown record #${recPressCountRef.current} (source=${detail.source}, device=${detail.deviceName})`, { source: detail.source });
+
       // Re-Entrancy-Schutz: Wenn gerade ein Stopp laeuft (VAD-Flush kann bis zu
       // 15 s dauern), ignorieren wir den Toggle-Click nicht still, sondern merken
       // ihn als "nach Stopp sofort wieder starten" vor. Ohne diese Sperre wuerde
@@ -4933,6 +4954,7 @@ export default function HomePage() {
       // was zu Desync zwischen UI-Zustand und echtem Recorder fuehrt.
       if (stopRecordingRunningRef.current) {
         pendingToggleAfterStopRef.current = true;
+        recDbg('HID keydown waehrend stopRecording – als Pending gemerkt');
         appendAdminConsoleEntry(
           'hid',
           'HID keydown waehrend stopRecording – als Pending gemerkt',
@@ -4942,8 +4964,10 @@ export default function HomePage() {
       }
 
       if (recordingRef.current) {
+        recDbg('HID keydown -> stopRecording()');
         void stopRecording();
       } else {
+        recDbg('HID keydown -> startRecording()');
         void startRecording();
       }
     };
@@ -5232,13 +5256,19 @@ export default function HomePage() {
     // Siehe Deklaration von startRecordingRunningRef: schuetzt gegen doppelte
     // nahezu gleichzeitige Trigger (z. B. HID-Geraet mit zwei Collections), die
     // sonst vad.start() zweimal parallel anstossen wuerden.
+    recDbg(`startRecording() aufgerufen #${recPressCountRef.current}`, { press: recPressCountRef.current });
     if (startRecordingRunningRef.current || recordingRef.current) {
       console.log('[startRecording] bereits laufend oder schon aktiv – ignoriert (Doppel-Trigger-Schutz)');
+      recDbg('startRecording() VERWORFEN (Doppel-Trigger-Schutz)');
       return;
     }
     startRecordingRunningRef.current = true;
     try {
       await startRecordingImpl();
+      recDbg('startRecordingImpl() abgeschlossen');
+    } catch (err: any) {
+      recDbg('startRecordingImpl() FEHLER', { err: String(err?.message || err) });
+      throw err;
     } finally {
       startRecordingRunningRef.current = false;
     }

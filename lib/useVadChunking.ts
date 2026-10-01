@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMicrophone } from '@/lib/MicrophoneContext';
+import { resumeVadAudioContext } from '@/lib/vadAudioContext';
 
 /**
  * VAD-basiertes Utterance-Chunking für Online-Diktat.
@@ -185,6 +186,13 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     while (startAttempts < 3) { try { await vad.start(); break; } catch (err) { startAttempts++; if (startAttempts >= 3) throw err; await new Promise(r => setTimeout(r, 400)); } }
     if (sessionIdRef.current !== sessionId) { await vad.destroy(); vadRef.current = null; return; }
 
+    // vad-web erzeugt seinen AudioContext erst in vad.start() (oben) und ruft
+    // NIE resume() auf. Ausserhalb einer Nutzer-Geste (prewarm laeuft im
+    // setTimeout) startet der Context suspendiert – dann fliessen keine Frames,
+    // der Pegel bleibt auf 0 und der Pre-Roll laeuft in den Timeout. Innerhalb
+    // einer Geste (Record-Klick/F9) weckt resume() ihn zuverlaessig auf.
+    await resumeVadAudioContext(vad);
+
     // Pre-Roll (wartet bis Buffer mit echtem Audio gefüllt)
     isPausedRef.current = false;
     { const deadline = Date.now() + 3000; while (preSpeechFramesRef.current.length < PRE_SPEECH_PAD_FRAMES) { if (Date.now() > deadline) { console.warn(`[VAD] Pre-roll timeout – ${preSpeechFramesRef.current.length}/${PRE_SPEECH_PAD_FRAMES} frames`); break; } await new Promise(r => setTimeout(r, 50)); } console.log(`[VAD] First-start pre-roll done: ${preSpeechFramesRef.current.length} frames`); }
@@ -219,7 +227,12 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
       vadRef.current = prewarmedVadRef.current;
       prewarmedVadRef.current = null;
       isPausedRef.current = false;
+      // Der prewarm lief ohne Nutzer-Geste → der vad-web AudioContext kann
+      // noch suspendiert sein. Hier (innerhalb Klick/F9) zuverlaessig aufwecken,
+      // bevor Frames durch die Kette muessen.
+      await resumeVadAudioContext(vadRef.current);
       try { await vadRef.current!.start(); } catch (err: any) { console.error('[VAD] resume (prewarmed) failed:', err?.message || err); firstStartDoneRef.current = false; vadRef.current = null; return start(); }
+      await resumeVadAudioContext(vadRef.current);
       await new Promise(r => setTimeout(r, 50));
       setIsListening(true);
       return;
@@ -233,6 +246,7 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     if (!currentVad) { firstStartDoneRef.current = false; return start(); }
     isPausedRef.current = false;
     try { await currentVad.start(); } catch (err: any) { console.error('[VAD] resume failed:', err?.message || err); firstStartDoneRef.current = false; vadRef.current = null; return start(); }
+    await resumeVadAudioContext(currentVad);
     await new Promise(r => setTimeout(r, 50));
     setIsListening(true);
   }, [doFirstStart, getMicStream]);

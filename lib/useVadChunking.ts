@@ -94,7 +94,7 @@ export interface UseVadChunkingReturn {
 
 export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingReturn {
   const { onUtterance, onSpeechStart, onAudioLevel, vadThreshold = 0.42 } = options;
-  const { getStream: getMicStream } = useMicrophone();
+  const { getStream: getMicStream, resumeMicContext } = useMicrophone();
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   // Startet bei true (mount), damit die Startup-Anzeige sofort sichtbar ist –
@@ -172,14 +172,22 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
   // oder nachdem er gestorben ist) neu an. Da getMicStream die Gain-/Limiter-
   // Kette aufhaengt, bleibt der Software-Boost erhalten.
   const ensureWarmStream = useCallback(async (): Promise<MediaStream> => {
+    // Der aufgenommene Stream ist der dest.stream der Verstaerker-Kette. Ist
+    // deren AudioContext suspendiert, liefert er Stille (VAD bekommt Nullen,
+    // Pegel 0, keine Erkennung). Beim Start (Klick/F9/HID = Nutzer-Geste)
+    // zuverlaessig aufwecken – auch wenn der Stream bereits warm ist.
+    await resumeMicContext();
     const existing = warmStreamRef.current;
     if (existing && existing.getAudioTracks().some(t => t.readyState === 'live')) {
       return existing;
     }
     const fresh = await getMicStream({ channelCount: 1, echoCancellation: true, autoGainControl: true, noiseSuppression: true });
     warmStreamRef.current = fresh;
+    // Nach dem Neuaufbau erneut aufwecken: getMicStream hat ggf. einen frischen
+    // Context erzeugt, der ausserhalb einer Geste suspendiert starten kann.
+    await resumeMicContext();
     return fresh;
-  }, [getMicStream]);
+  }, [getMicStream, resumeMicContext]);
 
   // Wechselt das Mikrofon (getMicStream-Identitaet aendert sich), muss der
   // Warm-Stream verworfen werden, damit ensureWarmStream einen fuer das neue
@@ -199,6 +207,9 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
 
     // Warm-Stream anlegen (bleibt am Leben, wird NICHT gestoppt).
     try { await ensureWarmStream(); } catch { /* optional */ }
+    // Verstaerker-Ketten-Context aufwecken, damit der aufgenommene Stream nicht
+    // zu Stille wird (s. ensureWarmStream).
+    await resumeMicContext();
 
     const sessionId = sessionIdRef.current + 1;
     sessionIdRef.current = sessionId;

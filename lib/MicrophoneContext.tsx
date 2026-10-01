@@ -29,6 +29,17 @@ interface MicrophoneContextValue {
    */
   prewarmMic: () => Promise<void>;
   /**
+   * Weckt den AudioContext der Software-Verstaerker-Kette (audioCtxRef) explizit
+   * auf. Dieser Context erzeugt den `dest.stream`, den der VAD aufnimmt. Ist er
+   * suspendiert (Chrome-Autoplay-Policy ausserhalb einer Nutzer-Geste), liefert
+   * der Stream STILLE -> der VAD erhaelt Frames, aber nur Nullen: Pegel bleibt 0,
+   * keine Spracherkennung, obwohl der Record-Knopf aktiv ist. Der Keydown-Handler
+   * allein reicht nicht, weil HID-Record-Tasten per WebSocket als Synthetic Event
+   * ankommen und KEIN echtes Keydown ausloesen. Deshalb muss der Record-Start
+   * diesen Context explizit (await) aufwecken.
+   */
+  resumeMicContext: () => Promise<void>;
+  /**
    * Software-Boost aktiv? Wenn ja, wird das Mikrofon um BOOST_GAIN (2×)
    * verstärkt. Hilft bei Mikrofonen, die systemseitig sehr leise aufnehmen
    * und bei denen sich in den Betriebssystem-Einstellungen nichts mehr
@@ -50,6 +61,7 @@ const MicrophoneContext = createContext<MicrophoneContextValue>({
   favoriteDeviceId: null,
   setFavoriteDeviceId: () => {},
   prewarmMic: async () => {},
+  resumeMicContext: async () => {},
   micBoost: false,
   setMicBoost: () => {},
 });
@@ -264,6 +276,18 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
     }
   }, [deviceId]);
 
+  // Weckt den AudioContext der Verstaerker-Kette zuverlaessig auf (await statt
+  // fire-and-forget). Wird vom VAD-Start (Record-Klick/F9/HID) aufgerufen, damit
+  // der aufgenommene dest.stream nicht durch einen suspendierten Context zu
+  // Stille wird. Siehe Interface-Doku von resumeMicContext.
+  const resumeMicContext = useCallback(async (): Promise<void> => {
+    const ctx = audioCtxRef.current;
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      try { await ctx.resume(); } catch { /* ignore – naechste Geste versucht erneut */ }
+    }
+  }, []);
+
   // Mikrofon-Prewarm: Stream kurz öffnen und halten, damit USB-Treiber
   // (insbesondere Nordic VID=0x1915) Zeit haben, ihre Audio-Pipeline zu
   // initialisieren. Ohne Prewarm fehlen beim ersten getUserMedia-Aufruf
@@ -366,6 +390,7 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
       favoriteDeviceId,
       setFavoriteDeviceId,
       prewarmMic,
+      resumeMicContext,
       micBoost,
       setMicBoost,
     }}>

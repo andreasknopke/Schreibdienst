@@ -154,6 +154,41 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
   // geht nicht, spaet druecken geht".
   const prewarmPromiseRef = useRef<Promise<void> | null>(null);
 
+  // Persistenter Mikrofon-Stream, der WAHREND der gesamten Sitzung warm
+  // gehalten wird. vad-web wirft seinen Stream beim pause() standardmaessig
+  // weg (pauseStream -> track.stop()) und holt beim naechsten start() per
+  // resumeStream -> getUserMedia einen KOMPLETT NEUEN. Genau dieser frische
+  // getUserMedia-Handshake (kalter Browser-Audio-Stack + USB-Einschwingzeit)
+  // ist die Ursache der ~2s beim ERSTEN Record-Druck – spaetere Resumes sind
+  // schnell, weil der Audio-Stack dann schon warm ist.
+  //
+  // Loesung: Wir halten EINEN Stream dauerhaft am Leben und geben ihn bei
+  // getStream/resumeStream immer zurueck (ensureWarmStream); pauseStream ist
+  // ein No-Op. Der erste Druck nutzt damit denselben warmen Stream wie jeder
+  // spaetere -> erste Aufnahme genauso schnell wie die folgenden.
+  const warmStreamRef = useRef<MediaStream | null>(null);
+
+  // Liefert den persistenten Warm-Stream, legt ihn bei Bedarf (erstes Mal,
+  // oder nachdem er gestorben ist) neu an. Da getMicStream die Gain-/Limiter-
+  // Kette aufhaengt, bleibt der Software-Boost erhalten.
+  const ensureWarmStream = useCallback(async (): Promise<MediaStream> => {
+    const existing = warmStreamRef.current;
+    if (existing && existing.getAudioTracks().some(t => t.readyState === 'live')) {
+      return existing;
+    }
+    const fresh = await getMicStream({ channelCount: 1, echoCancellation: true, autoGainControl: true, noiseSuppression: true });
+    warmStreamRef.current = fresh;
+    return fresh;
+  }, [getMicStream]);
+
+  // Wechselt das Mikrofon (getMicStream-Identitaet aendert sich), muss der
+  // Warm-Stream verworfen werden, damit ensureWarmStream einen fuer das neue
+  // Geraet anlegt.
+  useEffect(() => {
+    const s = warmStreamRef.current;
+    if (s) { s.getTracks().forEach(t => t.stop()); warmStreamRef.current = null; }
+  }, [getMicStream]);
+
   // ── Erster Start: MicVAD + Stream + Pre-Roll ──────────────────
   // Gemeinsame Routine für prewarm() und start(). onReady wird nach dem
   // Pre-Roll aufgerufen – prewarm() pausiert, start() schaltet live.
@@ -162,12 +197,8 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     firstStartDoneRef.current = true;
     recDbg('doFirstStart: beginn (warm-stream, MicVAD.new, start, pre-roll)');
 
-    // Stream vorwärmen
-    try {
-      const warmStream = await getMicStream({ channelCount: 1, echoCancellation: true, autoGainControl: true, noiseSuppression: true });
-      await new Promise(r => setTimeout(r, 600));
-      warmStream.getTracks().forEach(t => t.stop());
-    } catch { /* optional */ }
+    // Warm-Stream anlegen (bleibt am Leben, wird NICHT gestoppt).
+    try { await ensureWarmStream(); } catch { /* optional */ }
 
     const sessionId = sessionIdRef.current + 1;
     sessionIdRef.current = sessionId;
@@ -177,15 +208,17 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
 
     const vad = await MicVAD.new({
       baseAssetPath: '/', onnxWASMBasePath: '/', model: 'v5',
-      getStream: () => getMicStream({ channelCount: 1, echoCancellation: true, autoGainControl: true, noiseSuppression: true }),
-      // WICHTIG: vad-web nutzt beim Resume (pause -> start) standardmaessig
-      // eine EIGENE resumeStream, die navigator.mediaDevices.getUserMedia direkt
-      // aufruft – NICHT unser getStream. Ohne diese Override waere der Stream
-      // nach dem ersten Prewarm-Pause ein ROHER Stream ohne Software-Gain,
-      // wodurch der Verstaerkungs-Regler wirkungslos bleibt. Deshalb holen wir
-      // den Stream auch beim Resume ueber getMicStream (mit Gain-Kette).
-      resumeStream: async () => getMicStream({ channelCount: 1, echoCancellation: true, autoGainControl: true, noiseSuppression: true }),
-      pauseStream: async (stream: MediaStream) => { stream.getTracks().forEach(t => t.stop()); },
+      // Alle drei Stream-Callbacks nutzen denselben persistenten Warm-Stream
+      // (ensureWarmStream). vad-web ruft getStream nur beim allerersten start()
+      // und resumeStream bei jedem spaeteren Resume auf – beide bekommen jetzt
+      // denselben, bereits warmen Stream zurueck, statt per getUserMedia einen
+      // neuen zu holen. pauseStream ist ein bewusstes No-Op: wir stoppen die
+      // Tracks NICHT, damit der Stream zwischen Aufnahmen warm bleibt. Das
+      // eigentliche "nicht aufnehmen" steuert isPausedRef (Frame-Callbacks
+      // werden verworfen), nicht das Beenden des Streams.
+      getStream: () => ensureWarmStream(),
+      resumeStream: async () => ensureWarmStream(),
+      pauseStream: async () => { /* No-Op: Stream warm halten – s. oben */ },
       startOnLoad: false,
       positiveSpeechThreshold: vadThresholdRef.current,
       negativeSpeechThreshold: Math.max(0.1, vadThresholdRef.current - 0.07),
@@ -234,7 +267,7 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     { const deadline = Date.now() + 3000; while (preSpeechFramesRef.current.length < PRE_SPEECH_PAD_FRAMES) { if (Date.now() > deadline) { console.warn(`[VAD] Pre-roll timeout – ${preSpeechFramesRef.current.length}/${PRE_SPEECH_PAD_FRAMES} frames`); break; } await new Promise(r => setTimeout(r, 50)); } console.log(`[VAD] First-start pre-roll done: ${preSpeechFramesRef.current.length} frames`); }
 
     await onReady();
-  }, [getMicStream, onSpeechStart, onAudioLevel]);
+  }, [getMicStream, ensureWarmStream, onSpeechStart, onAudioLevel]);
 
   // ── prewarm: Hintergrund-Setup, dann sofort pausieren ─────────
   const prewarm = useCallback(async () => {
@@ -385,6 +418,12 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     analyserRef.current = null;
     speechFramesRef.current = [];
     preSpeechFramesRef.current = [];
+    // Persistenten Warm-Stream endgueltig freigeben (nur bei echtem Cleanup,
+    // nicht beim blosen stop()/pause – dort bleibt er bewusst am Leben).
+    if (warmStreamRef.current) {
+      warmStreamRef.current.getTracks().forEach(t => t.stop());
+      warmStreamRef.current = null;
+    }
     setIsListening(false);
     setIsSpeaking(false);
     setIsWarmingUp(false);

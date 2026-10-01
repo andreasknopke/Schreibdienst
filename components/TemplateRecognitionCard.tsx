@@ -68,6 +68,17 @@ export default function TemplateRecognitionCard({
   // Ein Standardwert versorgt das Feld auch ohne Ansage – es gilt nicht als offen.
   const openFields = fields.filter((field) => !field.filled && !field.defaultValue);
 
+  // Felder und Optionsklammern in der Reihenfolge der Vorlage anzeigen – nicht
+  // erst alle Felder, dann alle Optionen. Dafür tragen beide Anzeige-Typen eine
+  // `position` aus dem Vorlageninhalt.
+  type RecognitionItem =
+    | { kind: 'field'; position: number; field: TemplateVoiceFieldInfo }
+    | { kind: 'option'; position: number; group: TemplateVoiceOptionGroupInfo };
+  const items: RecognitionItem[] = [
+    ...fields.map((field): RecognitionItem => ({ kind: 'field', position: field.position, field })),
+    ...optionGroups.map((group): RecognitionItem => ({ kind: 'option', position: group.position, group })),
+  ].sort((a, b) => a.position - b.position);
+
   return (
     <div
       className={`rounded-lg border p-3 ${
@@ -116,48 +127,48 @@ export default function TemplateRecognitionCard({
         </p>
       )}
 
-      {fields.length > 0 && (
+      {items.length > 0 && (
         <ul className="space-y-1 text-sm">
-          {fields.map((field) => {
-            const done = field.filled || field.defaultValue !== undefined;
+          {items.map((item, index) => {
+            if (item.kind === 'field') {
+              const field = item.field;
+              const done = field.filled || field.defaultValue !== undefined;
+              return (
+                <li key={`field-${field.key}`} className="flex items-start gap-2">
+                  <StatusCheckbox done={done} />
+                  <span className="sr-only">{done ? 'ausgefüllt' : 'noch nicht ausgefüllt'}</span>
+                  <span className="text-gray-700 dark:text-gray-200">{field.label}</span>
+                  {done && (
+                    <span
+                      className="ml-auto text-right font-medium text-emerald-800 dark:text-emerald-200"
+                      title={!field.filled && field.defaultValue ? 'Standardwert' : undefined}
+                    >
+                      {field.filled ? field.value : `${field.defaultValue} (Standard)`}
+                    </span>
+                  )}
+                </li>
+              );
+            }
+
+            const group = item.group;
             return (
-              <li key={field.key} className="flex items-start gap-2">
-                <StatusCheckbox done={done} />
-                <span className="sr-only">{done ? 'ausgefüllt' : 'noch nicht ausgefüllt'}</span>
-                <span className="text-gray-700 dark:text-gray-200">{field.label}</span>
-                {done && (
-                  <span
-                    className="ml-auto text-right font-medium text-emerald-800 dark:text-emerald-200"
-                    title={!field.filled && field.defaultValue ? 'Standardwert' : undefined}
-                  >
-                    {field.filled ? field.value : `${field.defaultValue} (Standard)`}
-                  </span>
-                )}
+              <li key={`option-${index}`} className="flex items-start gap-2">
+                <StatusCheckbox done={!group.open} />
+                <span className="sr-only">{group.open ? 'noch nicht ausgefüllt' : 'ausgefüllt'}</span>
+                <span className="text-gray-700 dark:text-gray-200">
+                  {group.label && (
+                    <span className="font-medium text-gray-900 dark:text-gray-100">
+                      {group.label}:{' '}
+                    </span>
+                  )}
+                  {group.options.join(' / ')}
+                  {group.multiple && (
+                    <span className="text-gray-500 dark:text-gray-400"> (Mehrfachauswahl)</span>
+                  )}
+                </span>
               </li>
             );
           })}
-        </ul>
-      )}
-
-      {optionGroups.length > 0 && (
-        <ul className="mt-2 space-y-1 text-sm">
-          {optionGroups.map((group, index) => (
-            <li key={index} className="flex items-start gap-2">
-              <StatusCheckbox done={!group.open} />
-              <span className="sr-only">{group.open ? 'noch nicht ausgefüllt' : 'ausgefüllt'}</span>
-              <span className="text-gray-700 dark:text-gray-200">
-                {group.label && (
-                  <span className="font-medium text-gray-900 dark:text-gray-100">
-                    {group.label}:{' '}
-                  </span>
-                )}
-                {group.options.join(' / ')}
-                {group.multiple && (
-                  <span className="text-gray-500 dark:text-gray-400"> (Mehrfachauswahl)</span>
-                )}
-              </span>
-            </li>
-          ))}
         </ul>
       )}
 

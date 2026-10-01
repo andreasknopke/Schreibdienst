@@ -335,10 +335,10 @@ describe('parseTemplateVoiceCommand', () => {
 
     expect(
       parseTemplateVoiceCommand('Vorlage Schwellung rechts', [schwellung])!.optionGroups,
-    ).toEqual([{ options: ['links', 'rechts'], multiple: false, open: false }]);
+    ).toMatchObject([{ options: ['links', 'rechts'], multiple: false, open: false }]);
 
     // Keine Option genannt → Klammer bleibt stehen, Gruppe gilt als offen.
-    expect(parseTemplateVoiceCommand('Vorlage Schwellung', [schwellung])!.optionGroups).toEqual([
+    expect(parseTemplateVoiceCommand('Vorlage Schwellung', [schwellung])!.optionGroups).toMatchObject([
       { options: ['links', 'rechts'], multiple: false, open: true },
     ]);
   });
@@ -351,7 +351,7 @@ describe('parseTemplateVoiceCommand', () => {
     };
 
     const result = parseTemplateVoiceCommand('Vorlage Beschwerden morgens und abends', [beschwerden]);
-    expect(result!.optionGroups).toEqual([
+    expect(result!.optionGroups).toMatchObject([
       { options: ['morgens', 'abends'], multiple: true, open: false },
     ]);
     expect(result!.filledContent).toBe('Beschwerden morgens und abends');

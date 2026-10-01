@@ -106,6 +106,12 @@ export interface TemplateVoiceFieldInfo {
    * Ansage versorgt – es darf deshalb keinen Füll-Modus auslösen.
    */
   defaultValue?: string;
+  /**
+   * Startindex im Vorlageninhalt (nach Markdown-Umwandlung). Damit kann die
+   * Anzeige Felder und Optionsklammern in der Reihenfolge der Vorlage
+   * darstellen, statt alle Felder vor allen Optionen zu zeigen.
+   */
+  position: number;
 }
 
 /** Eine Optionsklammer der Vorlage (für Vorschau/Anzeige). */
@@ -121,6 +127,8 @@ export interface TemplateVoiceOptionGroupInfo {
    * Optionen in der Anzeige. `undefined`, wenn die Vorlage keine nennt.
    */
   label?: string;
+  /** Startindex der Klammer im Vorlageninhalt (für die Anzeige-Reihenfolge). */
+  position: number;
 }
 
 export interface TemplateVoiceCommandResult {
@@ -510,30 +518,38 @@ export function parseOptionLabels(content: string): TemplateOptionLabel[] {
 }
 
 /**
- * Prüft, ob ein angesagter Wert mit einer Option beginnt, und liefert den Rest.
+ * Prüft, ob ein angesagter Wert eine Option enthält, und liefert den Rest.
  *
  * Der Wertesplitter hält Zahlengruppen zusammen, deshalb ist „links 5 cm“ EIN
  * Wert („links“ hat keine Ziffer, die 5 wird angehängt). Für die Optionszuordnung
- * muss der Optionsname als Wort-Präfix abgetrennt werden – der Rest („5 cm“)
- * steht danach wieder für Eingabefelder zur Verfügung.
+ * muss der Optionsname als Wortfolge abgetrennt werden – der Rest („5 cm“) steht
+ * danach wieder für Eingabefelder zur Verfügung.
+ *
+ * Die Optionswörter dürfen an **jeder** Stelle stehen, nicht nur am Anfang:
+ * „rechts 15“ und „15 rechts“ sind gleichwertig (der Arzt kann die Zahl vor oder
+ * nach der Auswahl nennen). Verglichen wird wortweise, damit „rechtsseitig“
+ * nicht als Option „rechts“ gilt.
  *
  * @returns Rest-String (ggf. leer) bei Treffer, sonst `null`.
  */
 function stripOptionPrefix(optionName: string, value: string): string | null {
+  const optionTokens = optionName.split(' ').filter(Boolean);
+  if (optionTokens.length === 0) return null;
+
   const words = value.trim().split(/\s+/).filter(Boolean);
-  let accumulated = '';
+  if (words.length < optionTokens.length) return null;
 
-  for (let index = 0; index < words.length; index += 1) {
-    accumulated = accumulated
-      ? `${accumulated} ${normalizeName(words[index])}`
-      : normalizeName(words[index]);
+  for (let start = 0; start + optionTokens.length <= words.length; start += 1) {
+    let matches = true;
+    for (let offset = 0; offset < optionTokens.length; offset += 1) {
+      if (normalizeName(words[start + offset]) !== optionTokens[offset]) {
+        matches = false;
+        break;
+      }
+    }
+    if (!matches) continue;
 
-    if (accumulated === optionName) {
-      return words.slice(index + 1).join(' ');
-    }
-    if (!optionName.startsWith(`${accumulated} `)) {
-      return null;
-    }
+    return [...words.slice(0, start), ...words.slice(start + optionTokens.length)].join(' ').trim();
   }
 
   return null;
@@ -1019,6 +1035,11 @@ export function parseTemplateVoiceCommand(
   pool = optionResolved.remaining;
   const workingRanges = remapRichTextRangesByContent(markdown.text, workingContent, markdown.ranges);
 
+  // Positionen der Felder im **Original**-Inhalt: `workingContent` verschiebt die
+  // Indizes durch die Optionsauflösung, die Anzeige soll aber mit den
+  // Optionspositionen (beide in `markdown.text`) sortierbar sein.
+  const sourceOccurrences = parseTemplatePlaceholders(markdown.text, { duplicates: true });
+
   // Schritt 3: verbleibende Werte der Reihe nach in die Eingabefelder `[name]`.
   // Mehrfach vorkommende Namen („Bei Aufnahme [Wert], vor Entlassung [Wert]“)
   // werden der Reihe nach gefüllt: `wert`, `wert#2`, `wert#3` …
@@ -1065,7 +1086,7 @@ export function parseTemplateVoiceCommand(
   // davon gefüllt wurde, sowie der Auflösungsstatus der Optionsklammern.
   // Bewusst hier und nicht in der UI berechnet – so kann die Anzeige nicht von
   // dem abweichen, was tatsächlich eingesetzt wurde.
-  const fields: TemplateVoiceFieldInfo[] = occurrences.map((occurrence) => {
+  const fields: TemplateVoiceFieldInfo[] = occurrences.map((occurrence, index) => {
     const key = placeholderValueKey(occurrence);
     const value = values[key];
     const filled = value !== undefined && value.trim() !== '';
@@ -1078,6 +1099,7 @@ export function parseTemplateVoiceCommand(
       filled,
       value: filled ? value : undefined,
       defaultValue,
+      position: sourceOccurrences[index]?.start ?? occurrence.start,
     };
   });
 
@@ -1093,6 +1115,7 @@ export function parseTemplateVoiceCommand(
       multiple: bracket.multiple,
       open: openOptionKeys.has(optionKey(bracket)),
       label: bracket.label,
+      position: bracket.start,
     }));
 
   return {

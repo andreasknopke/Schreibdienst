@@ -87,6 +87,18 @@ describe('resolveTemplateOptions', () => {
     expect(result.content).toBe('rechts und unten');
     expect(result.remaining).toEqual([]);
   });
+
+  it('erkennt eine Option auch HINTER dem Wert (Reihenfolge beim Ansagen egal)', () => {
+    const result = resolveTemplateOptions('Position: [links/rechts]', ['15 rechts']);
+    expect(result.content).toBe('Position: rechts');
+    expect(result.remaining).toEqual(['15']);
+  });
+
+  it('trennt ein Optionswort aus der Mitte des Werts ab', () => {
+    const result = resolveTemplateOptions('Position: [links/rechts]', ['5 cm rechts']);
+    expect(result.content).toBe('Position: rechts');
+    expect(result.remaining).toEqual(['5 cm']);
+  });
 });
 
 describe('convertTemplateMarkdownBold', () => {
@@ -227,7 +239,7 @@ describe('Mehrere Werte in einer Vorlage', () => {
 
   it('gibt die Beschriftung der Optionsklammer für die Anzeige mit', () => {
     const offen = parseTemplateVoiceCommand('Vorlage Funktionswerte Schober 5', [wirbelsaeule]);
-    expect(offen!.optionGroups).toEqual([
+    expect(offen!.optionGroups).toMatchObject([
       { options: ['positiv', 'negativ'], multiple: false, open: true, label: 'Mennell-Zeichen' },
     ]);
 
@@ -286,5 +298,37 @@ describe('Leere Zeilen am Vorlagenanfang', () => {
     };
     const result = parseTemplateVoiceCommand('Vorlage Eingerückt stabil', [eingerückt]);
     expect(result!.filledContent).toBe('\nBefund: stabil');
+  });
+});
+
+describe('Anzeige-Reihenfolge und Optionsstellung', () => {
+  const mammakarzinom: VoiceTemplate = {
+    id: 50,
+    name: 'Mammakarzinom',
+    content: '**Mammakarzinom:**\nPosition: [links/rechts]\nDurchmesser: [Durchmesser] cm',
+  };
+
+  it('füllt eine Option auch, wenn der Wert davor gesagt wird ("15 rechts")', () => {
+    const result = parseTemplateVoiceCommand('Vorlage Mammakarzinom 15 rechts', [mammakarzinom]);
+    expect(result).not.toBeNull();
+    expect(result!.filledContent).toBe('Mammakarzinom:\nPosition: rechts\nDurchmesser: 15 cm');
+    expect(result!.unused).toBe('');
+  });
+
+  it('füllt genauso bei "rechts 15"', () => {
+    const result = parseTemplateVoiceCommand('Vorlage Mammakarzinom rechts 15', [mammakarzinom]);
+    expect(result!.filledContent).toBe('Mammakarzinom:\nPosition: rechts\nDurchmesser: 15 cm');
+    expect(result!.unused).toBe('');
+  });
+
+  it('liefert Felder und Optionsklammern mit Position in Vorlagen-Reihenfolge', () => {
+    const result = parseTemplateVoiceCommand('Vorlage Mammakarzinom', [mammakarzinom]);
+    const ordered = [
+      ...result!.fields.map((f) => ({ kind: 'field' as const, position: f.position })),
+      ...result!.optionGroups.map((g) => ({ kind: 'option' as const, position: g.position })),
+    ].sort((a, b) => a.position - b.position);
+
+    // Option "Position" steht in der Vorlage VOR dem Feld "Durchmesser".
+    expect(ordered.map((item) => item.kind)).toEqual(['option', 'field']);
   });
 });

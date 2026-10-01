@@ -210,6 +210,7 @@ export function recomputeFillResult(
       filled,
       value: filled ? value : undefined,
       defaultValue,
+      position: placeholder.start,
     };
   });
 
@@ -224,6 +225,7 @@ export function recomputeFillResult(
       multiple: bracket.multiple,
       open: openOptionKeys.has(optionKey(bracket)),
       label: bracket.label,
+      position: bracket.start,
     }));
 
   return {

@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { NextRequest } from 'next/server';
 import { query, execute, getPoolForRequest } from './db';
 import { getCustomFormattingsForUser, saveCustomFormattingsForUser } from './promptOverrides';
+import { getPasswordPolicyError } from './passwordPolicy';
 
 export interface User {
   username: string;
@@ -80,8 +81,9 @@ export async function createUser(username: string, password: string, isAdmin: bo
     return { success: false, error: 'Benutzername "root" ist reserviert' };
   }
 
-  if (password.length < 4) {
-    return { success: false, error: 'Passwort muss mindestens 4 Zeichen haben' };
+  const passwordError = getPasswordPolicyError(password);
+  if (passwordError) {
+    return { success: false, error: passwordError };
   }
 
   try {
@@ -145,8 +147,9 @@ export async function changePassword(username: string, newPassword: string): Pro
     return { success: false, error: 'Root-Passwort kann nur über Umgebungsvariable geändert werden' };
   }
 
-  if (newPassword.length < 4) {
-    return { success: false, error: 'Passwort muss mindestens 4 Zeichen haben' };
+  const passwordError = getPasswordPolicyError(newPassword);
+  if (passwordError) {
+    return { success: false, error: passwordError };
   }
 
   try {
@@ -367,7 +370,7 @@ export async function getUserSettingsWithRequest(
 export async function updateUserSettingsWithRequest(
   request: NextRequest,
   username: string,
-  settings: { autoCorrect?: boolean; dictionarySet?: 'alltag' | 'medical'; disabledFormattings?: string[]; disabledAbbreviations?: string[]; customFormattings?: Record<string, CustomFormattingOverride> }
+  settings: { autoCorrect?: boolean; defaultMode?: 'befund' | 'arztbrief'; dictionarySet?: 'alltag' | 'medical'; disabledFormattings?: string[]; disabledAbbreviations?: string[]; customFormattings?: Record<string, CustomFormattingOverride> }
 ): Promise<{ success: boolean; error?: string }> {
   // Save customFormattings to config table (works for ALL users, no migration needed)
   if (settings.customFormattings !== undefined) {
@@ -397,6 +400,11 @@ export async function updateUserSettingsWithRequest(
     if (settings.autoCorrect !== undefined) {
       updates.push('auto_correct = ?');
       params.push(settings.autoCorrect);
+    }
+
+    if (settings.defaultMode !== undefined) {
+      updates.push('default_mode = ?');
+      params.push(settings.defaultMode);
     }
 
     if (settings.dictionarySet !== undefined) {
@@ -437,7 +445,7 @@ export async function updateUserSettingsWithRequest(
       // nicht existieren: entferne sie aus dem UPDATE und versuche es erneut.
       if (updateError?.code === 'ER_BAD_FIELD_ERROR') {
         const safeUpdates = updates.filter(u =>
-          !u.startsWith('disabled_formattings') && !u.startsWith('disabled_abbreviations')
+          !u.startsWith('disabled_formattings') && !u.startsWith('disabled_abbreviations') && !u.startsWith('default_mode')
         );
         const safeParams = params.filter((_, i) =>
           i < updates.length && safeUpdates.includes(updates[i])
@@ -507,8 +515,9 @@ export async function createUserWithRequest(
     return { success: false, error: 'Benutzername "root" ist reserviert' };
   }
 
-  if (password.length < 4) {
-    return { success: false, error: 'Passwort muss mindestens 4 Zeichen haben' };
+  const passwordError = getPasswordPolicyError(password);
+  if (passwordError) {
+    return { success: false, error: passwordError };
   }
 
   try {
@@ -576,8 +585,9 @@ export async function changePasswordWithRequest(request: NextRequest, username: 
     return { success: false, error: 'Root-Passwort kann nur über Umgebungsvariable geändert werden' };
   }
 
-  if (newPassword.length < 4) {
-    return { success: false, error: 'Passwort muss mindestens 4 Zeichen haben' };
+  const passwordError = getPasswordPolicyError(newPassword);
+  if (passwordError) {
+    return { success: false, error: passwordError };
   }
 
   try {

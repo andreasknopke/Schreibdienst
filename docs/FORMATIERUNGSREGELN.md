@@ -15,7 +15,13 @@ Alle Befehle werden in `lib/textFormatting.ts` verarbeitet (geladen aus `formatt
 | Gesprochen | Ersetzung | Fundort |
 |-----------|-----------|---------|
 | `neuer Absatz` / `nächster Absatz` / `Absatz` | `\n\n` (Leerzeile) | `formattings/control-words.ts:16-18` |
-| `neue Zeile` / `nächste Zeile` / `Zeilenumbruch` | `\n` | `formattings/control-words.ts:19-20` |
+| `neue Zeile` / `nächste Zeile` / **`neue Zeilen` / `nächste Zeilen`** / `Zeilenumbruch` | `\n` | `formattings/control-words.ts:19-22` |
+| **`3 Zeilen`** (1–2-stellige Zahl) | `\n` × Anzahl (max. 20) | `formattings/control-words.ts:23-24` |
+
+> **Hinweis zu „n Zeilen":** Explizit angesagte Zeilen werden im Live-Pfad
+> (`applyOnlineUtteranceToText`) und im Batch-Pfad nicht auf eine Leerzeile
+> zusammengezogen (`cleanupFormatting(..., collapseBreaks=false)`). Bei allen
+> übrigen Befehlen gilt weiterhin: maximal eine Leerzeile in Folge.
 
 ### 1.2 Aufzählungen
 
@@ -64,6 +70,130 @@ Alle Befehle werden in `lib/textFormatting.ts` verarbeitet (geladen aus `formatt
 | `lösche das letzte Wort` / `letztes Wort löschen` | Wort entfernen | `formattings/delete-patterns.ts:12-16` |
 | `lösche den letzten Satz` / `letzten Satz löschen` | Satz entfernen | `formattings/delete-patterns.ts:19-21` |
 | `lösche den letzten Absatz` | Absatz entfernen | `formattings/delete-patterns.ts:24-25` |
+
+### 1.7 Vorlagen-Sprachbefehl (Baustein wie eine Funktion aufrufen)
+
+Fügt eine gespeicherte Vorlage mit eingesetzten Werten direkt in den Diktatfluss
+ein. Fundort: `lib/templateVoiceCommand.ts`, verdrahtet im VAD-Commit
+(`app/page.tsx`, `drainVadCommitQueue`).
+
+| Gesprochen | Ergebnis |
+|-----------|----------|
+| `Vorlage Blutdruck 120 zu 80` | Werte der Reihe nach: `Blutdruck 120/80 mmHg.` |
+| `Vorlage Blutdruck systolisch 120 diastolisch 80` | benannte Zuordnung zu `[systolisch]` / `[diastolisch]` |
+| `Vorlage Puls` | Standardwert `[puls=72]` → `Puls 72/min.` |
+| `Vorlage Wirbelsäule` … *Pause* … `Schober 5` `Ott 10` | **Füll-Modus**: Karte zeigt die offenen Felder, Baustein kommt erst am Ende |
+| `Vorlage Standardbefund 120 zu 80` | Vorlage **ohne** Felder → Werte per LLM einbauen |
+
+**Klammersystem (EIN System, vier Bedeutungen):**
+
+| Schreibweise | Bedeutung |
+|---|---|
+| `[[a/b/c]]` | Mehrfachauswahl – mehrere Optionen können zutreffen |
+| `[a/b]` (mit `/` oder `\|`) | Einfachauswahl – genau eine Option |
+| `[name]` / `[name=Standard]` | **Eingabefeld** für angesagte Werte |
+| `Schober: (Schober)` | **Eingabefeld** – runde Klammer, die ihre eigene Term-Beschriftung wiederholt |
+
+Die runde Schreibweise ist eine in Befunden verbreitete Ausfüll-Form. Sie gilt
+nur als Feld, wenn der Inhalt der Klammer (normalisiert) **identisch** mit der
+Beschriftung des Terms ist – normale Klammerzusätze („Befund (unauffällig)
+erhoben“) bleiben Fließtext und werden nie gefüllt. Der Vorteil: solche Vorlagen
+brauchen **kein LLM**, und ein verhörtes Beschriftungswort kann gar nicht erst in
+den Text rutschen.
+
+`{…}` wird **nicht** mehr verwendet (der frühere Wiederholungs-Absatzmarker ist
+im Multi-Baustein-Modus abgeschafft, der Code dazu ist tot).
+
+Regeln:
+
+- **Trigger**: `Vorlage` / `Textbaustein` / `Baustein`.
+- Der Befehl greift **nur**, wenn direkt danach ein **bekannter** Vorlagenname
+  folgt (längster Treffer gewinnt). Sonst bleibt die Äußerung normaler Diktattext
+  – schützt vor Fehlauslösungen wie „in der Vorlage steht …“.
+- **Füll-Modus (wenn Felder offen sind):** Nennt der Arzt nur den Namen und macht
+  eine Pause (die die VAD-Äußerung beendet), wird der Baustein **noch nicht**
+  eingesetzt. Stattdessen zeigt die Werkzeugleiste eine Karte mit den erwarteten
+  Feldern, der Arzt sagt die Werte nacheinander an, und der Baustein wird erst
+  eingesetzt, wenn alle Felder versorgt sind. Details:
+  - **Benannte Ansage** („Schober 5“, auch verhört „Schuber 5“) ordnet über den
+    Parser zu und darf ein bereits gefülltes Feld **überschreiben** (Korrektur).
+  - **Ansage ohne Namen** („10“) füllt **der Reihe nach** das nächste offene
+    Feld – umgesetzt über eine reduzierte Vorlage, damit nichts an einem
+    bereits gefüllten Feld hängen bleibt.
+  - **Ende** bei: alle Felder versorgt · `fertig` / `einfügen` · `abbrechen` ·
+    30 s ohne neuen Wert · Themenwechsel (zusammenhängender Text ohne Ziffer) ·
+    Aufnahme-Stopp · Schließen der Karte. Danach wird der Baustein mit dem
+    bisherigen Stand eingesetzt, offene Felder bleiben sichtbar stehen.
+  - Vorlagen **ohne** Felder oder mit **Standardwerten** (die also sofort
+    vollständig sind) laufen weiterhin sofort ein.
+  - Im Füll-Modus wird während der Ansage **kein** Text an die Ziel-App
+    übertragen (Live-Injektion pausiert), und es läuft **kein** LLM.
+  - Vorlagen mit Feldern *und* Optionsklammern sind hier nicht vorgesehen;
+    nicht genannte Optionsklammern bleiben sichtbar stehen.
+- **Optionsklammern werden deterministisch aufgelöst** (nach denselben Regeln wie
+  der Options-Modus der Baustein-Anpassung):
+  - `[links/rechts]` → nur bei **genau einer** passenden Option, sonst unverändert.
+  - `[[morgens/abends]]` → alle passenden Optionen, verbunden mit „ und “.
+  - Ein Optionsname darf als **Wort-Präfix** in einem Wert stecken: bei
+    „links 5 cm“ wird „links“ verbraucht und „5 cm“ bleibt für die Felder übrig.
+- **Mehrere Werte in einer Vorlage** – zwei Möglichkeiten:
+  1. **Benannte Felder** (Empfehlung bei mehreren Werten): Feldnamen in die
+     Vorlage schreiben und im Diktat nennen.
+     ```
+     Schober: [Schober] cm        Ansage: „… schober 5, ott 7, atembreite 14“
+     Ott: [Ott] cm                → Schober: 5 cm · Ott: 7 cm · Atembreite: 14 cm
+     ```
+     Namen werden auch mit Bindestrich/getrennt gefunden (`[Kinn-Jugulum]` →
+     „kinn jugulum“, „Kinn-Jugulum“). Einheiten nicht doppelt sprechen, wenn die
+     Vorlage sie schon enthält.
+     Die Kurzform `Schober: (Schober) cm` ist gleichbedeutend (siehe
+     Klammersystem) und spart die eckigen Klammern.
+  2. **Mehrfach gleicher Feldname** → Werte der Reihe nach:
+     `Bei Aufnahme [Wert], vor Entlassung [Wert]` + „8 9“ → „8“ und „9“.
+     Intern über Vorkommens-Schlüssel (`wert`, `wert#2`, …).
+- **Verhörte Beschriftungswörter** („Schuber“ statt „Schober“, „Ort“ statt
+  „Ott“) werden dem passenden Feld **zugeordnet** und **nicht** in den Text
+  geschrieben. Umgesetzt in `lib/wordSimilarity.ts` (max. eine Editier-Operation,
+  nur einteilige Namen ab drei Zeichen). Gelingt auch die tolerante Zuordnung
+  nicht, wird ein führendes Wort, das dem Feldnamen ähnelt, beim Einsetzen
+  verworfen – das Feld bleibt dann ggf. sichtbar offen.
+- **Beschriftungen vor Optionsklammern** (z. B. „Mennell-Zeichen:“) beenden den
+  Wert der vorherigen Zeile und halten ihren eigenen Text für die Option frei.
+  Eine Optionsklammer und ein Wertfeld in **derselben** Zeile zusammen sind nicht
+  vorgesehen – dort das Feld benennen (z. B. `[Seitneigung]`).
+- **Markdown-Fett im Baustein** (`**Beschreibung:**`) wird in echte
+  Fett-Formatierung umgewandelt, die Sternchen verschwinden.
+- **Zwei Wege (Hybrid):**
+  1. Hat die Vorlage `[name]`-Felder, werden die Werte **deterministisch**
+     eingesetzt (`needsIntegration === false`) – kein LLM.
+  2. Hat sie keine Felder, wird der rohe Vorlagentext eingefügt und die Angaben
+     per `POST /api/templates/adapt` an die passende Stelle eingebaut
+     (`needsIntegration === true`). Der Aufruf läuft **nach** dem Commit-Durchlauf
+     (der Durchlauf ist synchron) und ersetzt den eingefügten Block im Feld.
+     Im Auto-Einarbeiten- und Multi-Baustein-Modus entfällt der Weg – dort
+     arbeitet bereits der Baustein-Pfad ein.
+     Auf diesem Weg darf das Modell **kein Wort der Vorlage ändern**: Der Prompt
+     (`prompts/templates/adapt-base.ts`) schreibt die Schreibweise der Vorlage
+     verbindlich vor, und `stripCorruptedTemplateEchoes`
+     (`lib/adaptTextGuard.ts`) entfernt anschließend ein verhörtes Diktatwort,
+     das direkt neben seinem gleichlautenden Vorlagenwort steht
+     („Schober:Schuber 5 cm“ → „Schober: 5 cm“).
+- **Eingabefelder** in der Vorlage: `[name]`, Standardwert `[name=Standard]`,
+  sowie runde Beschriftungs-Klammern (`Schober: (Schober)`).
+  Ohne Wert und ohne Standard bleibt `[name]` sichtbar stehen. Optionsklammern
+  (`/` bzw. `|`) werden **nicht** als Feld behandelt.
+- **Werte-Trenner**: `zu`, `und`, `bis`, `durch`, `auf`, `plus`, `sowie`, `/`, `,`, `;`
+  sowie Zahlgrenzen (`120 80` → zwei Werte; `500 mg` bleibt zusammen).
+- **Nicht zuordenbare Angaben** (Zahl-haltige Reste) werden **nicht** angehängt,
+  sondern im Feld „Nicht eingebaute Angaben“ angezeigt (`unused`, bzw. bei der
+  KI-Integration `unusedText` der Antwort). Übriger Fließtext bleibt im Textfluss.
+- Text **vor** dem Befehl bleibt erhalten.
+- **Layout und Formatierung der Vorlage bleiben erhalten:** Der Baustein läuft
+  **nicht** durch die Diktat-Nachbearbeitung (die gesprochenen Text normalisiert
+  und Absätze zusammenzieht). Er wird verbatim eingesetzt, die
+  `format_ranges` des Bausteins (fett/kursiv/unterstrichen) werden um die
+  Einfügeposition verschoben mit übernommen. Bei der KI-Integration (Weg 2)
+  werden die Formate inhaltlich auf den neu formulierten Block übertragen.
 
 ---
 
@@ -165,6 +295,10 @@ Whisper-Output
 | `formattings/delete-patterns.ts` | Löschbefehle für Wort/Satz/Absatz |
 | `formattings/number-words.ts` | Zahlwort→Ziffer-Mapping für Aufzählungen |
 | `formattings/online-commands.ts` | Befehlsmuster für Live/VAD-Pfad |
+| `lib/templateVoiceCommand.ts` | Vorlagen-Sprachbefehl: Felder, Werte, Optionen (deterministisch) |
+| `lib/templateFillSession.ts` | Füll-Modus: Werte über mehrere Äußerungen einsammeln (deterministisch) |
+| `lib/wordSimilarity.ts` | Toleranter Wortvergleich für verhörte Beschriftungen (1 Editier-Operation) |
+| `lib/adaptTextGuard.ts` | Absicherung der LLM-Antwort (JSON-Rettung, Vorlagen-Echos entfernen) |
 | `prompts/correct/system-prompt.ts` | Zahlen, Einheiten, Fachbegriffe (Einzelfeld) |
 | `prompts/correct/chunk-system-prompt.ts` | Zahlen, Einheiten, Fachbegriffe (Chunks) |
 | `prompts/correct/befund-system-prompt.ts` | Zahlen, Einheiten, Fachbegriffe (3 Felder) |

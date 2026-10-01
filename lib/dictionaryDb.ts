@@ -227,7 +227,7 @@ export function convertSpokenPunctuation(text: string): string {
     [/\bzitat ende\b/gi, '"'],
     
     // Line breaks
-    [/\bneue zeile\b/gi, '\n'],
+    [/\bneue zeilen?\b/gi, '\n'],
     [/\bneuer absatz\b/gi, '\n\n'],
     [/\babsatz\b/gi, '\n\n'],
     [/\bzeilenumbruch\b/gi, '\n'],

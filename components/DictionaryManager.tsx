@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { useAuth } from './AuthProvider';
 import { areWordsPhoneticallySimilar } from '../lib/phoneticMatch';
 import { addDictionaryEntry } from '@/lib/dictionaryApi';
+import { type DictionarySet, readDictionarySet, writeDictionarySet, DICTIONARY_SET_CHANGED_EVENT } from '@/lib/dictionarySet';
 
 interface DictionaryEntry {
   wrong: string;
@@ -35,6 +36,20 @@ export default function DictionaryManager({ initialWrong = '' }: DictionaryManag
   const [correct, setCorrect] = useState('');
   const [addToGroup, setAddToGroup] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [dictionarySet, setDictionarySet] = useState<DictionarySet>('medical');
+
+  useEffect(() => {
+    setDictionarySet(readDictionarySet());
+    const handleChange = () => setDictionarySet(readDictionarySet());
+    window.addEventListener(DICTIONARY_SET_CHANGED_EVENT, handleChange);
+    return () => window.removeEventListener(DICTIONARY_SET_CHANGED_EVENT, handleChange);
+  }, []);
+
+  const handleToggleDictionarySet = () => {
+    const next: DictionarySet = dictionarySet === 'medical' ? 'alltag' : 'medical';
+    writeDictionarySet(next);
+    setDictionarySet(next);
+  };
 
   const fetchEntries = async () => {
     try {
@@ -172,6 +187,35 @@ export default function DictionaryManager({ initialWrong = '' }: DictionaryManag
           {warning}
         </div>
       )}
+
+      {/* Fachwörter-Modus: steuert, ob die medizinischen Wörterbücher angewendet werden */}
+      <div className="flex items-start justify-between gap-3 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+        <div className="min-w-0">
+          <div className="text-sm font-medium">Medizinische Fachwörter</div>
+          <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+            {dictionarySet === 'medical'
+              ? 'Aktiv: alle phonetischen Wörterbücher (Standard, Abteilung, persönlich) werden angewendet.'
+              : 'Aus: Diktat läuft in Alltagssprache, ohne die medizinischen Wörterbücher.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleToggleDictionarySet}
+          className={`shrink-0 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+            dictionarySet === 'medical'
+              ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
+              : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'
+          }`}
+          aria-pressed={dictionarySet === 'medical'}
+          title={
+            dictionarySet === 'medical'
+              ? 'Medizinische Fachwörter sind aktiv. Klicken zum Umschalten auf Alltagssprache.'
+              : 'Alltagssprache ist aktiv. Klicken zum Umschalten auf Medizinische Fachwörter.'
+          }
+        >
+          {dictionarySet === 'medical' ? 'Medizinisch' : 'Alltagssprache'}
+        </button>
+      </div>
 
       {/* Add Entry Form */}
       <form onSubmit={handleAdd} className="space-y-3 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg">

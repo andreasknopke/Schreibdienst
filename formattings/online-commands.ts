@@ -33,6 +33,11 @@ export interface OnlineCommandMatch {
   type: OnlineCommandType;
   index: number;
   length: number;
+  /**
+   * Anzahl der Wiederholungen, wenn der Befehl eine Zahl nennt
+   * (z. B. "3 Zeilen" → 3 Zeilenumbrüche). Standard 1.
+   */
+  count?: number;
 }
 
 export const ONLINE_COMMAND_PATTERNS: OnlineCommandPattern[] = [
@@ -47,7 +52,10 @@ export const ONLINE_COMMAND_PATTERNS: OnlineCommandPattern[] = [
 
   // --- Absätze & Zeilenumbrüche ---
   { commands: ['neuer Absatz', 'nächster Absatz', 'Absatz'], type: 'paragraphBreak', pattern: /\b(?:neuer\s*|nächster\s*)?absatz\b[.,;:!?]*/i },
-  { commands: ['neue Zeile', 'nächste Zeile'],      type: 'lineBreak', pattern: /\b(?:neue|nächste)\s*zeile\b[.,;:!?]*/i },
+  // Singular UND Plural ("neue Zeile" / "neue Zeilen") → ein Umbruch.
+  { commands: ['neue Zeile', 'nächste Zeile', 'neue Zeilen', 'nächste Zeilen'], type: 'lineBreak', pattern: /\b(?:neue|nächste)s?\s*zeilen?\b[.,;:!?]*/i },
+  // Zahlwort davor: "3 Zeilen" → 3 Zeilenumbrüche.
+  { commands: ['3 Zeilen'],                          type: 'lineBreak', pattern: /\b(\d{1,2})\s*zeilen\b[.,;:!?]*/i },
   { commands: ['Zeilenumbruch'],                    type: 'lineBreak', pattern: /\bzeilenumbruch\b[.,;:!?]*/i },
 
   // --- Aufzählungen ---

@@ -131,6 +131,11 @@ export interface RuntimeConfig {
   autoGenerateOpenaiModel?: string;
   autoGenerateMistralModel?: string;
 
+  // --- Custom-Action LLM (Aktions-Buttons und „Frag die lokale KI…") ---
+  customActionLlmProvider?: 'openai' | 'lmstudio' | 'mistral';
+  customActionOpenaiModel?: string;
+  customActionMistralModel?: string;
+
   // Double Precision Pipeline
   doublePrecisionEnabled?: boolean;
   doublePrecisionMode?: 'parallel' | 'sequential';
@@ -189,6 +194,9 @@ const DEFAULT_CONFIG: RuntimeConfig = {
   autoGenerateLlmProvider: undefined,
   autoGenerateOpenaiModel: undefined,
   autoGenerateMistralModel: undefined,
+  customActionLlmProvider: undefined,
+  customActionOpenaiModel: undefined,
+  customActionMistralModel: undefined,
   doublePrecisionEnabled: false,
   doublePrecisionSecondProvider: 'elevenlabs',
   doublePrecisionService: 'elevenlabs',
@@ -285,6 +293,17 @@ export async function getRuntimeConfig(): Promise<RuntimeConfig> {
           break;
         case 'autoGenerateMistralModel':
           config.autoGenerateMistralModel = row.config_value;
+          break;
+        case 'customActionLlmProvider':
+          if (['openai', 'lmstudio', 'mistral'].includes(row.config_value)) {
+            config.customActionLlmProvider = row.config_value as any;
+          }
+          break;
+        case 'customActionOpenaiModel':
+          config.customActionOpenaiModel = row.config_value;
+          break;
+        case 'customActionMistralModel':
+          config.customActionMistralModel = row.config_value;
           break;
       }
     }
@@ -436,6 +455,17 @@ export async function getRuntimeConfigWithRequest(request: NextRequest): Promise
           break;
         case 'autoGenerateMistralModel':
           config.autoGenerateMistralModel = row.config_value;
+          break;
+        case 'customActionLlmProvider':
+          if (['openai', 'lmstudio', 'mistral'].includes(row.config_value)) {
+            config.customActionLlmProvider = row.config_value as any;
+          }
+          break;
+        case 'customActionOpenaiModel':
+          config.customActionOpenaiModel = row.config_value;
+          break;
+        case 'customActionMistralModel':
+          config.customActionMistralModel = row.config_value;
           break;
       }
     }

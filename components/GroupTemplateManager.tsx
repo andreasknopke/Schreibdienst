@@ -130,7 +130,7 @@ export default function GroupTemplateManager() {
         method: 'POST', headers: jsonHeaders(),
         body: JSON.stringify({
           action: 'add-entry', groupId: selectedGroupId,
-          name: entryName.trim(), content: entryContent.trim(),
+          name: entryName.trim(), content: entryContent.replace(/^[^\S\n]+/, '').replace(/[^\S\n]+$/, ''),
           field: entryField, formatRanges: normalizeRichTextRanges(entryFormats, entryContent.length),
         }),
       });

@@ -1,6 +1,8 @@
 "use client";
 import { useState, useEffect } from 'react';
 import { useAuth } from './AuthProvider';
+import PasswordRequirements from './PasswordRequirements';
+import { isPasswordValid } from '@/lib/passwordPolicy';
 
 
 interface User {
@@ -76,6 +78,11 @@ export default function UserManagement() {
     e.preventDefault();
     setError('');
     setSuccess('');
+
+    if (!isPasswordValid(newPassword)) {
+      setError('Das Passwort erfüllt nicht alle Anforderungen.');
+      return;
+    }
 
     setCreating(true);
 
@@ -214,8 +221,8 @@ export default function UserManagement() {
   };
 
   const handlePasswordReset = async (username: string) => {
-    if (!editNewPassword || editNewPassword.length < 4) {
-      setError('Passwort muss mindestens 4 Zeichen haben');
+    if (!isPasswordValid(editNewPassword)) {
+      setError('Das Passwort erfüllt nicht alle Anforderungen.');
       return;
     }
 
@@ -347,13 +354,13 @@ export default function UserManagement() {
             <input
               type="password"
               className="input text-sm"
-              placeholder="Passwort (min. 4 Zeichen)"
+              placeholder="Passwort"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               required
-              minLength={4}
             />
           </div>
+          <PasswordRequirements password={newPassword} />
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-4">
               <label className="flex items-center gap-2 text-sm">
@@ -506,16 +513,18 @@ export default function UserManagement() {
                           className="input text-sm flex-1"
                           value={editNewPassword}
                           onChange={(e) => setEditNewPassword(e.target.value)}
-                          placeholder="Min. 4 Zeichen"
-                          minLength={4}
+                          placeholder="Neues Passwort"
                         />
                         <button
                           onClick={() => handlePasswordReset(user.username)}
                           className="btn btn-secondary text-xs"
-                          disabled={savingEdit || !editNewPassword || editNewPassword.length < 4}
+                          disabled={savingEdit || !isPasswordValid(editNewPassword)}
                         >
                           {savingEdit ? '...' : 'Passwort setzen'}
                         </button>
+                      </div>
+                      <div className="mt-2">
+                        <PasswordRequirements password={editNewPassword} />
                       </div>
                     </div>
 

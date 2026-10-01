@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { query, execute, getPoolForRequest } from './db';
 import { normalizeRichTextRanges, type RichTextFormatRange } from './richTextFormatting';
+import { trimHorizontalWhitespace } from './textStructure';
 import { getEntriesForUserTemplateGroupsWithRequest, getUserTemplateGroupIds, upsertTemplateGroupEntryWithRequest } from './templateGroupDb';
 
 export interface Template {
@@ -182,7 +183,9 @@ export async function addTemplateWithRequest(
   }
 
   const nameTrimmed = name.trim();
-  const contentTrimmed = content.trim();
+  // Nur horizontale Ränder trimmen: Bewusst definierte leere Zeilen am Anfang
+  // eines Bausteins (damit er mit einem Absatz beginnt) müssen erhalten bleiben.
+  const contentTrimmed = trimHorizontalWhitespace(content);
 
   try {
     const pool = await getPoolForRequest(request);
@@ -242,6 +245,8 @@ export async function updateTemplateWithRequest(
     return { success: false, error: 'Name und Inhalt müssen ausgefüllt sein' };
   }
 
+  const contentTrimmed = trimHorizontalWhitespace(content);
+
   try {
     const pool = await getPoolForRequest(request);
     
@@ -267,7 +272,7 @@ export async function updateTemplateWithRequest(
     
     await pool.execute(
       'UPDATE templates SET name = ?, content = ?, field = ?, format_ranges = ?, folder_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-      [name.trim(), content.trim(), field, serializeFormatRanges(content.trim(), formatRanges), folderId, id]
+      [name.trim(), contentTrimmed, field, serializeFormatRanges(contentTrimmed, formatRanges), folderId, id]
     );
     
     console.log('[Templates] Updated template', id, 'for', username);

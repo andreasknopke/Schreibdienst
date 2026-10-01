@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { getPoolForRequest } from './db';
+import { trimHorizontalWhitespace } from './textStructure';
 import type { Template } from './templatesDb';
 
 export interface TemplateGroup {
@@ -292,7 +293,9 @@ export async function upsertTemplateGroupEntryWithRequest(
   addedBy: string
 ): Promise<{ success: boolean; id?: number; error?: string }> {
   const nameTrimmed = name?.trim();
-  const contentTrimmed = content?.trim();
+  // Nur horizontale Ränder trimmen – bewusst definierte leere Zeilen am Anfang
+  // eines Bausteins sollen erhalten bleiben.
+  const contentTrimmed = content === undefined ? content : trimHorizontalWhitespace(content);
   if (!nameTrimmed || !contentTrimmed) return { success: false, error: 'Name und Inhalt müssen ausgefüllt sein' };
 
   try {

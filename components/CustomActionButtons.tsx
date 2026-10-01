@@ -19,6 +19,20 @@ interface CustomActionButtonsProps {
   disabled?: boolean;
   onManageClick: () => void;
   layout?: 'vertical' | 'horizontal';
+  /**
+   * Wo die Knöpfe stehen — und damit, welche Aktionen hier erscheinen:
+   * - `panel`: rechte Werkzeugleiste. Nur Aktionen für „Aktives Feld“ und
+   *   „Alle Felder“; Aktionen für ein bestimmtes Feld gehören in das Feld.
+   * - `field`: Kopf eines Diktatfeldes. Nur die Aktionen, die genau für dieses
+   *   Feld definiert wurden — sie wirken ausschließlich auf diesen Text.
+   */
+  scope?: 'panel' | 'field';
+  /**
+   * Wird aufgerufen, wenn der Nutzer nach einer freien Anfrage „Aktion für
+   * später speichern?“ mit Ja beantwortet. Der Aufrufer öffnet damit den
+   * Verwalten-Dialog mit vorbelegtem Prompt.
+   */
+  onSavePrompt?: (draft: { prompt: string; targetField: CustomAction['targetField'] }) => void;
 }
 
 export default function CustomActionButtons({
@@ -28,7 +42,9 @@ export default function CustomActionButtons({
   onResult,
   disabled,
   onManageClick,
-  layout = 'vertical'
+  layout = 'vertical',
+  scope = 'panel',
+  onSavePrompt
 }: CustomActionButtonsProps) {
   const { getAuthHeader, getDbTokenHeader, username } = useAuth();
   const [actions, setActions] = useState<CustomAction[]>([]);
@@ -36,6 +52,11 @@ export default function CustomActionButtons({
   const [executing, setExecuting] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [resultModal, setResultModal] = useState<{ action: CustomAction; result: string } | null>(null);
+  // Freie Anfrage („Frag die lokale KI…“) – wird nicht gespeichert.
+  const [askText, setAskText] = useState('');
+  const [asking, setAsking] = useState(false);
+  /** Prompt der letzten freien Anfrage – Basis für „Aktion für später speichern?“ */
+  const [saveOffer, setSaveOffer] = useState<string | null>(null);
 
   const fetchActions = useCallback(async () => {
     if (!username) return;
@@ -71,6 +92,11 @@ export default function CustomActionButtons({
     return () => window.removeEventListener('custom-actions-changed', handleChange);
   }, [fetchActions]);
 
+  const isFieldScope = scope === 'field';
+  // Im Arztbrief-Modus heißt das Hauptfeld intern 'transcript', die Aktionen
+  // sind aber unter 'befund' definiert.
+  const mappedCurrentField = currentField === 'transcript' ? 'befund' : currentField;
+
   const executeAction = async (action: CustomAction) => {
     setExecuting(action.id);
     setError(null);
@@ -78,8 +104,12 @@ export default function CustomActionButtons({
     try {
       let text = '';
       let fieldName = currentField;
-      
-      if (action.targetField === 'all' && getAllTexts) {
+
+      if (isFieldScope) {
+        // Feld-Knopf: wirkt immer genau auf das Feld, in dem er steht.
+        text = getText();
+        fieldName = mappedCurrentField;
+      } else if (action.targetField === 'all' && getAllTexts) {
         const texts = getAllTexts();
         text = `Methodik:\n${texts.methodik}\n\nBefund:\n${texts.befund}\n\nBeurteilung:\n${texts.beurteilung}`;
         fieldName = 'all' as any;
@@ -132,22 +162,88 @@ export default function CustomActionButtons({
       setResultModal(null);
     }
   };
-
   const handleCopyResult = () => {
     if (resultModal) {
       navigator.clipboard.writeText(resultModal.result);
     }
   };
 
-  // Filter actions relevant to current field
+  /**
+   * Führt eine frei eingetippte Anweisung auf dem gerade aktiven Feld aus.
+   * Das Ergebnis wird wie bei den gespeicherten Aktionen in einem Dialog
+   * gezeigt und erst per „Übernehmen“ in den Text geschrieben.
+   */
+  const askAi = async () => {
+    const prompt = askText.trim();
+    if (!prompt) return;
+
+    const text = getText();
+    if (!text.trim()) {
+      setError('Kein Text zum Verarbeiten vorhanden');
+      return;
+    }
+
+    setAsking(true);
+    setError(null);
+    setSaveOffer(null);
+
+    try {
+      const response = await fetch('/api/custom-actions/execute', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': getAuthHeader(),
+          ...getDbTokenHeader()
+        },
+        body: JSON.stringify({ prompt, text, fieldName: mappedCurrentField })
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Fehler bei der Ausführung');
+      }
+
+      const pseudAction: CustomAction = {
+        id: -1,
+        name: 'Frag die lokale KI',
+        icon: '❓',
+        prompt,
+        targetField: 'current',
+      };
+      setResultModal({ action: pseudAction, result: data.result });
+      // Nach der Ausführung anbieten, die Anweisung dauerhaft zu speichern.
+      setSaveOffer(prompt);
+      setAskText('');
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setAsking(false);
+    }
+  };
+
+  const handleSaveOffer = (accept: boolean) => {
+    const prompt = saveOffer;
+    setSaveOffer(null);
+    if (accept && prompt && onSavePrompt) {
+      onSavePrompt({ prompt, targetField: 'current' });
+    }
+  };
+
+  // Nur die Aktionen anzeigen, die an diesen Ort gehören (siehe `scope`).
   const relevantActions = actions.filter(action => {
+    if (isFieldScope) return action.targetField === mappedCurrentField;
     if (action.targetField === 'current' || action.targetField === 'all') return true;
-    // Map 'transcript' to 'befund' for arztbrief mode
-    const mappedField = currentField === 'transcript' ? 'befund' : currentField;
-    return action.targetField === mappedField;
+    // Arztbrief-Modus: Es gibt nur EIN Textfeld und damit keine Feldkarten –
+    // dort würde eine Feld-Aktion sonst nirgends mehr auftauchen.
+    return currentField === 'transcript' && action.targetField === mappedCurrentField;
   });
 
   if (!username) return null;
+
+  // Im Feldkopf nichts rendern, solange nichts zu zeigen ist – sonst
+  // entstünden leere Lücken und ein unnötiger Platzhalter-Spinner.
+  if (isFieldScope && (loading || relevantActions.length === 0)) return null;
 
   const isHorizontal = layout === 'horizontal';
 
@@ -161,7 +257,8 @@ export default function CustomActionButtons({
             onClick={() => executeAction(action)}
             disabled={disabled || executing !== null}
             className={`
-              flex items-center gap-1.5 px-2 py-1.5 text-xs rounded-lg
+              flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs rounded-lg
+              text-center
               border border-gray-200 dark:border-gray-700
               bg-white dark:bg-gray-800
               hover:bg-gray-50 dark:hover:bg-gray-700
@@ -174,34 +271,90 @@ export default function CustomActionButtons({
             {executing === action.id ? (
               <Spinner size={12} />
             ) : (
-              <span>{action.icon}</span>
+              <span aria-hidden="true">{action.icon}</span>
             )}
-            <span className="truncate max-w-[80px]">{action.name}</span>
+            <span className="min-w-0 truncate">{action.name}</span>
           </button>
         ))}
         
         {/* Loading state */}
-        {loading && (
+        {loading && !isFieldScope && (
           <div className={`flex items-center justify-center ${isHorizontal ? '' : 'py-2'}`}>
             <Spinner size={14} />
           </div>
         )}
-        
-        {/* Manage button */}
-        <button
-          onClick={onManageClick}
-          className="flex items-center gap-1.5 px-2 py-1.5 text-xs rounded-lg
-            border border-dashed border-gray-300 dark:border-gray-600
-            text-gray-500 dark:text-gray-400
-            hover:bg-gray-50 dark:hover:bg-gray-800
-            hover:border-gray-400 dark:hover:border-gray-500
-            transition-colors"
-          title="Aktionen verwalten"
-        >
-          <span>⚙️</span>
-          <span>Aktionen</span>
-        </button>
-        
+
+        {/* Freie Anfrage an die KI – wird nicht gespeichert und wirkt immer auf
+            das gerade aktive Feld. Das Zahnrad daneben ist der Verwalten-Knopf. */}
+        {!isFieldScope && (
+          <form
+            className="flex items-center gap-1.5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void askAi();
+            }}
+          >
+            <input
+              type="text"
+              value={askText}
+              onChange={(event) => setAskText(event.target.value)}
+              placeholder="Frag die lokale KI…"
+              aria-label="Anweisung an die lokale KI"
+              className="input min-w-0 flex-1 px-2 py-1 text-xs"
+              disabled={disabled || asking}
+            />
+            <button
+              type="submit"
+              disabled={disabled || asking || !askText.trim()}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 transition-colors hover:bg-gray-50 hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+              title="Anweisung ausführen"
+              aria-label="Anweisung ausführen"
+            >
+              {asking ? (
+                <Spinner size={13} />
+              ) : (
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                  <polyline points="12 5 19 12 12 19" />
+                </svg>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onManageClick}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 transition-colors hover:bg-gray-50 hover:text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+              title="Aktionen verwalten"
+              aria-label="Aktionen verwalten"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+              </svg>
+            </button>
+          </form>
+        )}
+
+        {/* Nach einer freien Anfrage: anbieten, sie dauerhaft zu speichern. */}
+        {!isFieldScope && saveOffer && (
+          <div className="flex items-center gap-2 rounded-lg bg-blue-50 px-2 py-1.5 text-xs text-blue-800 dark:bg-blue-900/30 dark:text-blue-200">
+            <span className="min-w-0 flex-1">Aktion für später speichern?</span>
+            <button
+              type="button"
+              onClick={() => handleSaveOffer(true)}
+              className="shrink-0 rounded-md px-2 py-0.5 font-medium text-blue-700 hover:bg-blue-100 dark:text-blue-300 dark:hover:bg-blue-900/60"
+            >
+              Ja
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSaveOffer(false)}
+              className="shrink-0 rounded-md px-2 py-0.5 text-blue-700/80 hover:bg-blue-100 dark:text-blue-300/80 dark:hover:bg-blue-900/60"
+            >
+              Nein
+            </button>
+          </div>
+        )}
+
         {/* Error display */}
         {error && (
           <div className={`text-xs text-red-500 px-1 ${isHorizontal ? '' : 'mt-1'}`}>

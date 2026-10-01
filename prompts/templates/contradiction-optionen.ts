@@ -27,6 +27,12 @@ VERGLEICH:
   "Beschwerden [[morgens/abends/nachts]]" + Diktat "morgens und abends" → "Beschwerden morgens und abends"
   "Beschwerden [[morgens/abends/nachts]]" + Diktat "abends" → "Beschwerden abends"
 
+EINGABEFELDER (Klammer OHNE Schraegstrich und ohne "|"):
+  "RR [systolisch]/[diastolisch] mmHg" + Diktat "120 zu 80" → "RR 120/80 mmHg"
+  "Puls [puls=72]/min" + Diktat "88" → "Puls 88/min"
+  "Puls [puls=72]/min" ohne Wert → "Puls 72/min" (Standardwert)
+  - Die Klammern werden entfernt, der Wert wird eingesetzt.
+
 - Widerspruchsprufung ist in diesem Modus NICHT noetig – die Optionen definieren die
   gueltigen Alternativen bereits
 
@@ -34,4 +40,7 @@ UNUSED-TEXT (SEHR WICHTIG):
 - Diktierte Aenderungen, die in KEINE der vorhandenen Optionen passen, MUESSEN im unusedText
   landen. Sie duerfen NICHT eigenmaechtig als Freitext in den Baustein eingefuegt werden.
 - Nur wenn eine Aenderung eindeutig einer Option zugeordnet werden kann, wird sie eingebaut.
-- Bei Unsicherheit: lieber in unusedText als eine falsche Option zu waehlen.`;
+- Bei Unsicherheit: lieber in unusedText als eine falsche Option zu waehlen.
+- Jeder nicht eingebaute Teil steht im unusedText HOECHSTENS EINMAL. Keine
+  Wiederholungen, keine Schleifen, keine mehrfach aufgeführten Wörter.
+- unusedText ist nie länger als die diktierten Aenderungen selbst.`;

@@ -373,7 +373,11 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
   
   // Correction Log Viewer modal
   const [showCorrectionLog, setShowCorrectionLog] = useState(false);
-  
+
+  // Mehrfachauswahl für Sammelaktionen (Löschen / Erneut versuchen / Archivieren)
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<number>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+
   // Text selection for dictionary feature
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   
@@ -1091,6 +1095,102 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
     }
   };
 
+  // ---- Sammelaktionen (Mehrfachauswahl) ----
+  const toggleBulkSelection = useCallback((id: number) => {
+    setBulkSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const clearBulkSelection = useCallback(() => {
+    setBulkSelectedIds(new Set());
+  }, []);
+
+  // Auswahl bereinigen, wenn Diktate die Liste verlassen (gelöscht/archiviert/gefiltert)
+  useEffect(() => {
+    setBulkSelectedIds(prev => {
+      if (prev.size === 0) return prev;
+      const available = new Set(dictations.map(d => d.id));
+      const next = new Set<number>();
+      let changed = false;
+      prev.forEach(id => {
+        if (available.has(id)) next.add(id);
+        else changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [dictations]);
+
+  type BulkResult = { failed: number; total: number };
+
+  const runBulkAction = useCallback(async (
+    ids: number[],
+    run: (id: number) => Promise<Response>,
+    failureText: (failed: number, total: number) => string
+  ): Promise<BulkResult> => {
+    setBulkBusy(true);
+    try {
+      const results = await Promise.allSettled(ids.map(run));
+      const failed = results.filter(r => r.status === 'rejected' || !r.value.ok).length;
+      setSelectedId(current => (current !== null && ids.includes(current) ? null : current));
+      setBulkSelectedIds(new Set());
+      await loadDictations();
+      if (failed > 0) setError(failureText(failed, ids.length));
+      return { failed, total: ids.length };
+    } finally {
+      setBulkBusy(false);
+    }
+  }, [loadDictations]);
+
+  const handleBulkRetry = async () => {
+    const ids = dictations.filter(d => bulkSelectedIds.has(d.id) && d.status === 'error').map(d => d.id);
+    if (ids.length === 0) return;
+    if (!confirm(`${ids.length} fehlgeschlagene(s) Diktat(e) erneut verarbeiten?`)) return;
+
+    const { failed, total } = await runBulkAction(
+      ids,
+      (id) => fetchWithDbToken('/api/offline-dictations', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, action: 'retry' })
+      }),
+      (f, t) => `${f} von ${t} Diktat(en) konnten nicht erneut gestartet werden.`
+    );
+
+    if (failed < total) triggerWorker();
+  };
+
+  const handleBulkArchive = async () => {
+    const ids = dictations.filter(d => bulkSelectedIds.has(d.id) && d.status === 'completed').map(d => d.id);
+    if (ids.length === 0) return;
+    if (!confirm(`${ids.length} Diktat(e) archivieren? Sie werden aus der Warteschlange entfernt und sind dann nur noch im Archiv sichtbar.`)) return;
+
+    await runBulkAction(
+      ids,
+      (id) => fetchWithDbToken('/api/archive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, archivedBy: username })
+      }),
+      (f, t) => `${f} von ${t} Diktat(en) konnten nicht archiviert werden.`
+    );
+  };
+
+  const handleBulkDelete = async () => {
+    const ids = [...bulkSelectedIds];
+    if (ids.length === 0) return;
+    if (!confirm(`${ids.length} Diktat(e) vollständig löschen? Audio und Text werden unwiderruflich entfernt.`)) return;
+
+    await runBulkAction(
+      ids,
+      (id) => fetchWithDbToken(`/api/offline-dictations?id=${id}`, { method: 'DELETE' }),
+      (f, t) => `${f} von ${t} Diktat(en) konnten nicht gelöscht werden.`
+    );
+  };
+
   // Copy text to clipboard
   const handleCopy = async (text: string, id: number) => {
     await navigator.clipboard.writeText(text);
@@ -1512,8 +1612,29 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
   const pendingCount = dictations.filter(d => d.status === 'pending').length;
   const processingCount = dictations.filter(d => d.status === 'processing').length;
 
+  // Mehrfachauswahl: Kennzahlen für Sammelaktionen
+  const bulkSelectedDictations = dictations.filter(d => bulkSelectedIds.has(d.id));
+  const bulkRetryableCount = bulkSelectedDictations.filter(d => d.status === 'error').length;
+  const bulkArchiveableCount = bulkSelectedDictations.filter(d => d.status === 'completed').length;
+  const allVisibleSelected = filteredAndSortedDictations.length > 0 &&
+    filteredAndSortedDictations.every(d => bulkSelectedIds.has(d.id));
+
+  // Kein useCallback: liegt hinter dem early return und würde die Hook-Reihenfolge brechen.
+  const toggleSelectVisible = () => {
+    setBulkSelectedIds(prev => {
+      const next = new Set(prev);
+      const allSelected = filteredAndSortedDictations.length > 0 &&
+        filteredAndSortedDictations.every(d => next.has(d.id));
+      filteredAndSortedDictations.forEach(d => {
+        if (allSelected) next.delete(d.id);
+        else next.add(d.id);
+      });
+      return next;
+    });
+  };
+
   return (
-    <div className="flex flex-col h-full space-y-4">
+    <div className="flex flex-1 flex-col h-full min-h-0 space-y-4">
       {/* View Toggle Tabs */}
       <div className="card">
         <div className="card-body py-2">
@@ -1699,10 +1820,64 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
 
       {error && <div className="alert alert-error">{error}</div>}
 
+      {/* Sammelaktionen für Mehrfachauswahl */}
+      {bulkSelectedIds.size > 0 && (
+        <div className="card border-blue-300 bg-blue-50 dark:border-blue-800 dark:bg-blue-900/20 flex-shrink-0">
+          <div className="card-body py-3 flex items-center gap-3 flex-wrap">
+            <span className="text-sm font-medium text-blue-800 dark:text-blue-200">
+              ☑️ {bulkSelectedIds.size} Diktat(e) ausgewählt
+            </span>
+            <button
+              className="btn btn-sm btn-outline"
+              onClick={handleBulkRetry}
+              disabled={bulkBusy || bulkRetryableCount === 0}
+              title={bulkRetryableCount === 0
+                ? 'Keine fehlgeschlagenen Diktate in der Auswahl'
+                : 'Ausgewählte fehlgeschlagene Diktate erneut verarbeiten'}
+            >
+              🔄 Erneut versuchen{bulkRetryableCount > 0 ? ` (${bulkRetryableCount})` : ''}
+            </button>
+            <button
+              className="btn btn-sm btn-outline"
+              onClick={handleBulkArchive}
+              disabled={bulkBusy || bulkArchiveableCount === 0}
+              title={bulkArchiveableCount === 0
+                ? 'Nur fertige Diktate können archiviert werden'
+                : 'Ausgewählte Diktate archivieren'}
+            >
+              📦 Archivieren{bulkArchiveableCount > 0 ? ` (${bulkArchiveableCount})` : ''}
+            </button>
+            <button
+              className="btn btn-sm btn-outline text-red-600"
+              onClick={handleBulkDelete}
+              disabled={bulkBusy}
+              title="Ausgewählte Diktate vollständig löschen"
+            >
+              🗑️ Löschen ({bulkSelectedIds.size})
+            </button>
+            <button
+              className="btn btn-sm btn-outline"
+              onClick={clearBulkSelection}
+              disabled={bulkBusy}
+              title="Auswahl aufheben"
+            >
+              ✕ Auswahl aufheben
+            </button>
+            {bulkBusy && (
+              <span className="flex items-center gap-2 text-sm text-blue-800 dark:text-blue-200">
+                <Spinner size={14} /> Verarbeite...
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Dictation List */}
       {filteredAndSortedDictations.length === 0 ? (
-        <div className="card">
-          <div className="card-body text-center py-8 text-gray-500">
+        /* Leerer Zustand füllt die verbleibende Höhe – wie die Tabelle unten,
+           damit die Seite nicht mit einer Lücke endet. */
+        <div className="card flex-1 flex flex-col min-h-0">
+          <div className="card-body flex flex-1 items-center justify-center text-gray-500">
             Keine Diktate in der Warteschlange
           </div>
         </div>
@@ -1714,6 +1889,16 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
             <table className="w-full text-sm">
               <thead className="bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
                 <tr>
+                  <th className="w-10 px-2 py-2 text-center font-medium text-gray-600 dark:text-gray-400">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 cursor-pointer accent-blue-600"
+                      checked={allVisibleSelected}
+                      onChange={toggleSelectVisible}
+                      title="Alle sichtbaren auswählen"
+                      aria-label="Alle sichtbaren Diktate auswählen"
+                    />
+                  </th>
                   <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Auftrag</th>
                   <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Benutzer</th>
                   <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Status</th>
@@ -1750,6 +1935,15 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                       }
                     }}
                   >
+                    <td className="px-2 py-2 text-center" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 cursor-pointer accent-blue-600"
+                        checked={bulkSelectedIds.has(d.id)}
+                        onChange={() => toggleBulkSelection(d.id)}
+                        aria-label={`Diktat ${d.order_number} auswählen`}
+                      />
+                    </td>
                     <td className="px-3 py-2 font-medium">{d.order_number}</td>
                     <td className="px-3 py-2">
                       <span className="px-2 py-0.5 rounded-full text-xs bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
@@ -2268,6 +2462,16 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* List */}
           <div className="space-y-2">
+            <div className="flex items-center gap-2 px-1 py-1 text-sm text-gray-600 dark:text-gray-400">
+              <input
+                type="checkbox"
+                className="h-4 w-4 cursor-pointer accent-blue-600"
+                checked={allVisibleSelected}
+                onChange={toggleSelectVisible}
+                aria-label="Alle sichtbaren Diktate auswählen"
+              />
+              <span>Alle auswählen ({filteredAndSortedDictations.length})</span>
+            </div>
             {filteredAndSortedDictations.map((d) => (
               (() => {
                 const isSelected = selectedId === d.id;
@@ -2293,6 +2497,14 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
               >
                 <div className="card-body py-3">
                   <div className="flex items-start justify-between gap-2">
+                    <input
+                      type="checkbox"
+                      className="mt-1 h-4 w-4 flex-shrink-0 cursor-pointer accent-blue-600"
+                      checked={bulkSelectedIds.has(d.id)}
+                      onChange={() => toggleBulkSelection(d.id)}
+                      onClick={(e) => e.stopPropagation()}
+                      aria-label={`Diktat ${d.order_number} auswählen`}
+                    />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-medium">{d.order_number}</span>

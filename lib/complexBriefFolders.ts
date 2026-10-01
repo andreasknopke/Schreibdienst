@@ -8,6 +8,8 @@ import type { RichTextFormatRange } from '@/lib/richTextFormatting';
 
 export interface FolderTreeNode {
   id: number;
+  /** Eltern-Ordner (null = oberste Ebene) – wird u. a. vom FolderExplorer gebraucht. */
+  parentId: number | null;
   name: string;
   children: FolderTreeNode[];
 }
@@ -28,7 +30,7 @@ export function buildFolderTreeFromFlat(flatList: FlatFolderItem[]): FolderTreeN
   const roots: FolderTreeNode[] = [];
 
   for (const item of flatList) {
-    map.set(item.id, { id: item.id, name: item.name, children: [] });
+    map.set(item.id, { id: item.id, parentId: item.parentId ?? null, name: item.name, children: [] });
   }
 
   for (const item of flatList) {
@@ -66,6 +68,48 @@ export function buildFolderPathMap(
 
   walk(trees, prefix ?? '');
   return map;
+}
+
+/** Ein Schritt beim Kopieren eines Ordner-Strangs (siehe `buildFolderCopyPlan`). */
+export interface FolderCopyStep<T> {
+  /** Ordner-ID im Quellbaum. */
+  sourceFolderId: number;
+  /** Name des Ordners (wird 1:1 für die Kopie verwendet). */
+  name: string;
+  /** Index des Eltern-Schritts in der Liste (`null` = oberste Ebene). */
+  parentIndex: number | null;
+  /** Elemente, die direkt in diesem Ordner liegen. */
+  items: T[];
+}
+
+/**
+ * Plant das Kopieren eines kompletten Ordners samt Unterordnern.
+ *
+ * Die Schritte kommen in Tiefensuche-Reihenfolge (Eltern immer vor Kindern),
+ * sodass der Aufrufer sie nacheinander anlegen kann und dabei `parentIndex`
+ * auf die bereits erzeugte Kopie des Eltern-Ordners abbilden kann.
+ */
+export function buildFolderCopyPlan<T>(
+  folder: FolderTreeNode,
+  itemsByFolder: ReadonlyMap<number, T[]>,
+): FolderCopyStep<T>[] {
+  const steps: FolderCopyStep<T>[] = [];
+
+  const walk = (node: FolderTreeNode, parentIndex: number | null) => {
+    const index = steps.length;
+    steps.push({
+      sourceFolderId: node.id,
+      name: node.name,
+      parentIndex,
+      items: itemsByFolder.get(node.id) ?? [],
+    });
+    for (const child of node.children) {
+      walk(child, index);
+    }
+  };
+
+  walk(folder, null);
+  return steps;
 }
 
 export interface BriefBlockLike {

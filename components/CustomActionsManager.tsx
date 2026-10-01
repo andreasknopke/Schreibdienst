@@ -11,14 +11,92 @@ interface CustomAction {
   targetField: 'current' | 'methodik' | 'befund' | 'beurteilung' | 'all';
 }
 
-// Emoji-Auswahl für Buttons
-const EMOJI_OPTIONS = ['⚡', '🔍', '📝', '✨', '🎯', '💡', '🔬', '📊', '🏥', '💊', '🩺', '📋', '✅', '⚠️', '🔄', '📌'];
+// Symbol-Auswahl für Buttons (medizinisch + allgemein)
+const EMOJI_OPTIONS = [
+  '⚡', '✨', '🎯', '💡', '🔍', '📝', '🔄', '📌',
+  '🩺', '🫀', '🧠', '🦴', '🫁', '👁️', '👂', '🦷',
+  '💊', '💉', '🧪', '🔬', '🧬', '🩹', '🏥', '🚑',
+  '📊', '📈', '📋', '📄', '📁', '🗂️', '🔖', '📎',
+  '✅', '⚠️', '❗', '❓', '🕐', '📅', '👤', '👥',
+];
+
+/** Eingebettete Symbol-Auswahl: Raster + Feld für ein eigenes Zeichen. */
+function EmojiPicker({
+  value,
+  onChange,
+  onClose,
+}: {
+  value: string;
+  onChange: (emoji: string) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="space-y-2 rounded-lg border border-gray-200 p-2 dark:border-gray-600">
+      <div className="flex items-center gap-2">
+        <span className="text-xs text-gray-500 dark:text-gray-400">Eigenes Zeichen:</span>
+        <input
+          type="text"
+          value={value}
+          onChange={e => onChange(e.target.value.slice(0, 4) || '⚡')}
+          className="input input-sm w-16 text-center text-lg"
+          aria-label="Eigenes Symbol eingeben"
+          maxLength={4}
+        />
+        <button type="button" onClick={onClose} className="btn btn-sm btn-ghost ml-auto">
+          Fertig
+        </button>
+      </div>
+      <div className="grid grid-cols-8 gap-1">
+        {EMOJI_OPTIONS.map(emoji => (
+          <button
+            key={emoji}
+            type="button"
+            onClick={() => onChange(emoji)}
+            aria-label={`Symbol ${emoji} wählen`}
+            className={`h-8 w-8 rounded text-lg transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 ${
+              value === emoji ? 'bg-blue-50 ring-2 ring-blue-500 dark:bg-blue-900/40' : ''
+            }`}
+          >
+            {emoji}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Ablageort des Knopfes. `current`/`all` = rechte Werkzeugleiste (KI-Assistent),
+ * die drei Felder = direkt im Kopf des jeweiligen Diktatfeldes.
+ */
+const TARGET_FIELD_OPTIONS: { value: CustomAction['targetField']; label: string }[] = [
+  { value: 'current', label: 'Werkzeugleiste: aktives Feld' },
+  { value: 'all', label: 'Werkzeugleiste: alle Felder' },
+  { value: 'methodik', label: 'Im Feld: Methodik' },
+  { value: 'befund', label: 'Im Feld: Befund' },
+  { value: 'beurteilung', label: 'Im Feld: Zusammenfassung' },
+];
 
 interface CustomActionsManagerProps {
   onClose: () => void;
+  /**
+   * Bereits ausgeführter Prompt (aus „Frag die lokale KI…“). Ist er gesetzt,
+   * öffnet sich der Dialog direkt im Anlege-Formular mit vorbefülltem Prompt –
+   * es fehlt nur noch ein Titel.
+   */
+  initialPrompt?: string;
+  /** Feld, auf das der Prompt angewendet wurde – wird als Ablageort vorbelegt. */
+  initialTargetField?: CustomAction['targetField'];
+  /** Optionaler Vorschlag für den Titel (z. B. der Prompt-Anfang). */
+  initialName?: string;
 }
 
-export default function CustomActionsManager({ onClose }: CustomActionsManagerProps) {
+export default function CustomActionsManager({
+  onClose,
+  initialPrompt,
+  initialTargetField,
+  initialName,
+}: CustomActionsManagerProps) {
   const { getAuthHeader, getDbTokenHeader } = useAuth();
   const [actions, setActions] = useState<CustomAction[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,6 +118,17 @@ export default function CustomActionsManager({ onClose }: CustomActionsManagerPr
   const [newTargetField, setNewTargetField] = useState<CustomAction['targetField']>('current');
   
   const [showEmojiPicker, setShowEmojiPicker] = useState<'new' | 'edit' | null>(null);
+  const [prefilled, setPrefilled] = useState(false);
+
+  // „Aktion für später speichern?“ → Formular mit dem ausgeführten Prompt öffnen.
+  useEffect(() => {
+    if (prefilled || !initialPrompt?.trim()) return;
+    setShowNewForm(true);
+    setNewPrompt(initialPrompt.trim());
+    if (initialTargetField) setNewTargetField(initialTargetField);
+    if (initialName) setNewName(initialName);
+    setPrefilled(true);
+  }, [prefilled, initialPrompt, initialTargetField, initialName]);
 
   const fetchActions = useCallback(async () => {
     try {
@@ -208,16 +297,8 @@ export default function CustomActionsManager({ onClose }: CustomActionsManagerPr
     setEditTargetField('current');
   };
 
-  const getTargetFieldLabel = (field: CustomAction['targetField']) => {
-    switch (field) {
-      case 'current': return 'Aktives Feld';
-      case 'methodik': return 'Methodik';
-      case 'befund': return 'Befund';
-      case 'beurteilung': return 'Beurteilung';
-      case 'all': return 'Alle Felder';
-      default: return field;
-    }
-  };
+  const getTargetFieldLabel = (field: CustomAction['targetField']) =>
+    TARGET_FIELD_OPTIONS.find(option => option.value === field)?.label ?? field;
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
@@ -254,28 +335,16 @@ export default function CustomActionsManager({ onClose }: CustomActionsManagerPr
                         // Edit form
                         <div className="space-y-3">
                           <div className="flex gap-2">
-                            <div className="relative">
-                              <button
-                                type="button"
-                                onClick={() => setShowEmojiPicker(showEmojiPicker === 'edit' ? null : 'edit')}
-                                className="w-10 h-10 text-xl border dark:border-gray-600 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800"
-                              >
-                                {editIcon}
-                              </button>
-                              {showEmojiPicker === 'edit' && (
-                                <div className="absolute top-full left-0 mt-1 bg-white dark:bg-gray-800 border dark:border-gray-600 rounded-lg p-2 shadow-lg z-10 grid grid-cols-8 gap-1">
-                                  {EMOJI_OPTIONS.map(emoji => (
-                                    <button
-                                      key={emoji}
-                                      onClick={() => { setEditIcon(emoji); setShowEmojiPicker(null); }}
-                                      className="w-8 h-8 text-lg hover:bg-gray-100 dark:hover:bg-gray-700 rounded"
-                                    >
-                                      {emoji}
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setShowEmojiPicker(showEmojiPicker === 'edit' ? null : 'edit')}
+                              title="Symbol wählen"
+                              aria-label="Symbol wählen"
+                              aria-expanded={showEmojiPicker === 'edit'}
+                              className="flex h-10 w-12 shrink-0 items-center justify-center gap-1 rounded-lg border text-xl hover:bg-gray-100 dark:border-gray-600 dark:hover:bg-gray-800"
+                            >
+                              <span>{editIcon}</span>
+                            </button>
                             <input
                               type="text"
                               value={editName}
@@ -286,15 +355,21 @@ export default function CustomActionsManager({ onClose }: CustomActionsManagerPr
                             <select
                               value={editTargetField}
                               onChange={e => setEditTargetField(e.target.value as CustomAction['targetField'])}
-                              className="input input-sm w-32"
+                              title="Wo der Knopf erscheint"
+                              className="input input-sm w-56"
                             >
-                              <option value="current">Aktives Feld</option>
-                              <option value="methodik">Methodik</option>
-                              <option value="befund">Befund</option>
-                              <option value="beurteilung">Beurteilung</option>
-                              <option value="all">Alle Felder</option>
+                              {TARGET_FIELD_OPTIONS.map(option => (
+                                <option key={option.value} value={option.value}>{option.label}</option>
+                              ))}
                             </select>
                           </div>
+                          {showEmojiPicker === 'edit' && (
+                            <EmojiPicker
+                              value={editIcon}
+                              onChange={setEditIcon}
+                              onClose={() => setShowEmojiPicker(null)}
+                            />
+                          )}
                           <textarea
                             value={editPrompt}
                             onChange={e => setEditPrompt(e.target.value)}
@@ -353,30 +428,26 @@ export default function CustomActionsManager({ onClose }: CustomActionsManagerPr
               {/* New Action Form */}
               {showNewForm ? (
                 <div className="border-2 border-dashed border-blue-300 dark:border-blue-700 rounded-lg p-4 space-y-3">
-                  <h3 className="text-sm font-medium text-blue-600 dark:text-blue-400">Neue Aktion erstellen</h3>
+                  <h3 className="text-sm font-medium text-blue-600 dark:text-blue-400">
+                    {prefilled ? 'Aktion für später speichern' : 'Neue Aktion erstellen'}
+                  </h3>
+                  {prefilled && (
+                    <p className="rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">
+                      Der Prompt ist schon übernommen – es fehlt nur noch ein Titel,
+                      unter dem der Knopf später erscheint.
+                    </p>
+                  )}
                   <div className="flex gap-2">
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => setShowEmojiPicker(showEmojiPicker === 'new' ? null : 'new')}
-                        className="w-10 h-10 text-xl border dark:border-gray-600 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800"
-                      >
-                        {newIcon}
-                      </button>
-                      {showEmojiPicker === 'new' && (
-                        <div className="absolute top-full left-0 mt-1 bg-white dark:bg-gray-800 border dark:border-gray-600 rounded-lg p-2 shadow-lg z-10 grid grid-cols-8 gap-1">
-                          {EMOJI_OPTIONS.map(emoji => (
-                            <button
-                              key={emoji}
-                              onClick={() => { setNewIcon(emoji); setShowEmojiPicker(null); }}
-                              className="w-8 h-8 text-lg hover:bg-gray-100 dark:hover:bg-gray-700 rounded"
-                            >
-                              {emoji}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowEmojiPicker(showEmojiPicker === 'new' ? null : 'new')}
+                      title="Symbol wählen"
+                      aria-label="Symbol wählen"
+                      aria-expanded={showEmojiPicker === 'new'}
+                      className="flex h-10 w-12 shrink-0 items-center justify-center rounded-lg border text-xl hover:bg-gray-100 dark:border-gray-600 dark:hover:bg-gray-800"
+                    >
+                      {newIcon}
+                    </button>
                     <input
                       type="text"
                       value={newName}
@@ -387,15 +458,26 @@ export default function CustomActionsManager({ onClose }: CustomActionsManagerPr
                     <select
                       value={newTargetField}
                       onChange={e => setNewTargetField(e.target.value as CustomAction['targetField'])}
-                      className="input input-sm w-32"
+                      title="Wo der Knopf erscheint"
+                      className="input input-sm w-56"
                     >
-                      <option value="current">Aktives Feld</option>
-                      <option value="methodik">Methodik</option>
-                      <option value="befund">Befund</option>
-                      <option value="beurteilung">Beurteilung</option>
-                      <option value="all">Alle Felder</option>
+                      {TARGET_FIELD_OPTIONS.map(option => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
                     </select>
                   </div>
+                  {showEmojiPicker === 'new' && (
+                    <EmojiPicker
+                      value={newIcon}
+                      onChange={setNewIcon}
+                      onClose={() => setShowEmojiPicker(null)}
+                    />
+                  )}
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    „Werkzeugleiste“ = die Knöpfe stehen im KI-Assistenten rechts.
+                    „Im Feld“ = der Knopf steht im Kopf des Feldes (Methodik, Befund
+                    oder Zusammenfassung) und wirkt ausschließlich auf dessen Text.
+                  </p>
                   <textarea
                     value={newPrompt}
                     onChange={e => setNewPrompt(e.target.value)}

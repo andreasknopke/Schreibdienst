@@ -1,26 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRuntimeConfigWithRequest } from '@/lib/configDb';
-import { addLlmPromptLog, updateLlmPromptLog } from '@/lib/llmPromptLog';
+import { chat, type LLMConfig } from '@/lib/llmClient';
 import { TEMPLATE_ADAPT_BASE } from '@/prompts/templates/adapt-base';
 import { CONTRADICTION_OPTIONEN } from '@/prompts/templates/contradiction-optionen';
 import { TEMPLATE_NIEMALS } from '@/prompts/templates/template-niemals';
 import { getEffectivePrompt } from '@/lib/promptOverrides';
 import { remapRichTextRangesByContent, normalizeRichTextRanges, type RichTextFormatRange } from '@/lib/richTextFormatting';
+// Parsen/Absichern des LLM-Ergebnisses liegt in lib/adaptTextGuard (auch
+// clientseitig genutzt, damit sich Fehler nicht selbst verstärken können).
+import { looksLikeRawJson, parseAdaptResult, stripCorruptedTemplateEchoes } from '@/lib/adaptTextGuard';
 
 export const runtime = 'nodejs';
 
-type LLMProvider = 'openai' | 'lmstudio' | 'mistral';
+/**
+ * Token-Limit für lokale Modelle. Cloud-Provider nutzen ihr Modell-Default.
+ * Höher als früher (4000), weil ein langer Befund samt JSON-Hülle sonst
+ * abgeschnitten wird – das LLM liefert dann unvollständiges JSON.
+ */
+const ADAPT_MAX_TOKENS = 8000;
 
-function hasUsableApiKey(value: string | undefined): value is string {
-  if (!value) {
-    return false;
-  }
+/** Obergrenze für `unusedText`, damit Wiederholungsschleifen nicht ins Feld laufen. */
+const MAX_UNUSED_TEXT_LENGTH = 2000;
 
-  const normalized = value.trim().toLowerCase();
-  return normalized !== '' && normalized !== 'not set' && normalized !== '(not set)' && normalized !== 'undefined' && normalized !== 'null';
-}
-
-async function getLLMConfig(req: NextRequest): Promise<{ provider: LLMProvider; baseUrl: string; apiKey: string; model: string }> {
+async function getLLMConfig(req: NextRequest): Promise<LLMConfig> {
   const runtimeConfig = await getRuntimeConfigWithRequest(req);
 
   if (runtimeConfig.llmProvider === 'lmstudio') {
@@ -56,144 +58,10 @@ async function getLLMConfig(req: NextRequest): Promise<{ provider: LLMProvider; 
   };
 }
 
-interface LLMMessage {
-  role: 'system' | 'user' | 'assistant';
-  content: string;
-}
-
-interface LLMCallOptions {
-  temperature?: number;
-  maxTokens?: number;
-}
-
-interface LLMConfig {
-  provider: LLMProvider;
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-}
-
-async function callLLM(
-  config: LLMConfig,
-  messages: LLMMessage[],
-  options: LLMCallOptions = {},
-  meta?: { endpoint: string; username?: string },
-): Promise<{ content: string; tokens?: { input: number; output: number } }> {
-  const { temperature = 0.3, maxTokens = 2000 } = options;
-
-  // Prompt-Log erfassen (für Admin-Konsole)
-  const systemPrompt = messages.find((m) => m.role === 'system')?.content || '';
-  const userMessage = messages.find((m) => m.role === 'user')?.content || '';
-  const logId = addLlmPromptLog(
-    meta?.endpoint || 'templates-adapt',
-    meta?.username || 'unknown',
-    config.provider,
-    config.model,
-    systemPrompt,
-    userMessage,
-  );
-  
-  try {
-    if (config.provider === 'openai' && !hasUsableApiKey(config.apiKey)) {
-      throw new Error('OPENAI_API_KEY not configured');
-    }
-
-    if (config.provider === 'mistral' && !hasUsableApiKey(config.apiKey)) {
-      throw new Error('MISTRAL_API_KEY not configured');
-    }
-
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-
-    if (config.provider === 'openai' || config.provider === 'mistral') {
-      headers.Authorization = `Bearer ${config.apiKey}`;
-    }
-
-    const body: Record<string, unknown> = {
-      model: config.model,
-      messages,
-      temperature,
-    };
-
-    if (config.provider === 'lmstudio') {
-      body.max_tokens = maxTokens;
-    }
-
-    const startTime = Date.now();
-    const endpoint = `${config.baseUrl.replace(/\/+$/, '')}/v1/chat/completions`;
-    
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-    });
-
-    const elapsed = Date.now() - startTime;
-
-    if (!response.ok) {
-      const error = await response.text();
-      updateLlmPromptLog(logId, '', elapsed, 'error', `LLM API error: ${response.status} - ${error}`);
-      throw new Error(`LLM API error: ${response.status} - ${error}`);
-    }
-
-    const data = await response.json();
-    const content = data.choices[0]?.message?.content || '';
-    
-    updateLlmPromptLog(logId, content, elapsed, 'success');
-    
-    return {
-      content,
-      tokens: data.usage ? {
-        input: data.usage.prompt_tokens,
-        output: data.usage.completion_tokens
-      } : undefined
-    };
-  } catch (error) {
-    console.error('[Template Adapt] LLM call error:', error);
-    throw error;
-  }
-}
-
 // Prompt definitions moved to prompts/templates/
-
-function tryParseTemplateAdaptJson(raw: string): { adaptedText: string; unusedText: string } | null {
-  const trimmed = raw.trim();
-  const withoutFence = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-
-  const candidates = [trimmed, withoutFence];
-  for (const candidate of candidates) {
-    try {
-      const parsed = JSON.parse(candidate);
-      if (parsed && typeof parsed.adaptedText === 'string') {
-        return {
-          adaptedText: parsed.adaptedText,
-          unusedText: typeof parsed.unusedText === 'string' ? parsed.unusedText : '',
-        };
-      }
-    } catch {
-      // continue
-    }
-  }
-
-  const jsonStart = withoutFence.indexOf('{');
-  const jsonEnd = withoutFence.lastIndexOf('}');
-  if (jsonStart >= 0 && jsonEnd > jsonStart) {
-    try {
-      const parsed = JSON.parse(withoutFence.slice(jsonStart, jsonEnd + 1));
-      if (parsed && typeof parsed.adaptedText === 'string') {
-        return {
-          adaptedText: parsed.adaptedText,
-          unusedText: typeof parsed.unusedText === 'string' ? parsed.unusedText : '',
-        };
-      }
-    } catch {
-      // continue
-    }
-  }
-
-  return null;
-}
+// Der LLM-Call läuft über `chat()` aus lib/llmClient (Provider-Eigenheiten,
+// Prompt-Logging und Truncation-Erkennung liegen dort). Parsen und Absichern
+// des Ergebnisses liegt in `lib/adaptTextGuard.ts`.
 
 // Entfernt Markdown-Auszeichnungen aus dem LLM-Ergebnis, die im Original-Baustein
 // nicht vorkamen. So bleibt das Layout des Bausteins erhalten, falls das Modell
@@ -308,6 +176,7 @@ AUSGABEFORMAT:
 - adaptedText enthält den vollständigen angepassten Textbaustein
 - unusedText enthält nur die diktierten Textteile, die inhaltlich NICHT sinnvoll in den Baustein eingebaut werden konnten
 - Wenn alles sinnvoll eingebaut wurde, setze unusedText auf einen leeren String
+- Jeder nicht eingebaute Teil steht im unusedText HÖCHSTENS EINMAL (keine Wiederholungen)
 - KEINE Einleitungen wie "Der angepasste Text lautet:"
 - KEINE Erklärungen oder Kommentare
 - KEINE Markdown-Codeblöcke oder zusätzlichen Markierungen`;
@@ -346,19 +215,68 @@ Gib den vollständigen angepassten Text zurück:`;
     console.log(userMessage);
     console.log('\n--- END PROMPT ---\n');
 
-    const result = await callLLM(llmConfig, 
+    const result = await chat(
+      llmConfig,
       [
         { role: 'system', content: systemPrompt },
-        { role: 'user', content: userMessage }
+        { role: 'user', content: userMessage },
       ],
-      { temperature: 0.2, maxTokens: 4000 },
-      { endpoint: 'templates-adapt', username }
+      {
+        temperature: 0.2,
+        // max_tokens nur bei lokalen Modellen – Cloud-Provider nutzen ihr Default.
+        maxTokens: llmConfig.provider === 'lmstudio' ? ADAPT_MAX_TOKENS : undefined,
+        meta: { endpoint: 'templates-adapt', username },
+      },
     );
-    
-    const parsedResult = tryParseTemplateAdaptJson(result.content || '');
-    let adaptedText = parsedResult?.adaptedText || result.content || template;
-    let unusedText = parsedResult?.unusedText || '';
-    
+
+    // Abgeschnittene Antwort ist unbrauchbar: Das JSON ist unvollständig und
+    // würde sonst als Rohtext ins Feld geschrieben.
+    if (result.finishReason === 'length') {
+      console.error('[Template] Antwort am Token-Limit abgeschnitten – kein Einbau.');
+      return NextResponse.json(
+        {
+          error: 'Template-Anpassung fehlgeschlagen',
+          details:
+            'Die KI-Antwort wurde am Token-Limit abgeschnitten. Bitte erneut versuchen oder weniger auf einmal diktieren.',
+        },
+        { status: 502 },
+      );
+    }
+
+    const rawContent = result.content || '';
+
+    // Kein stiller Fallback auf den rohen LLM-Text: Wenn kein gültiges JSON
+    // vorliegt, enthält die Antwort JSON-Hülle und Escape-Sequenzen (`\n`) als
+    // sichtbaren Text. Lieber ein sichtbarer Fehler als Müll im Befund.
+    const parsedResult = parseAdaptResult(rawContent);
+    if (!parsedResult) {
+      console.error('[Template] Antwort nicht als JSON lesbar – kein Einbau. Rohantwort:');
+      console.error(rawContent.slice(0, 500));
+      return NextResponse.json(
+        {
+          error: 'Template-Anpassung fehlgeschlagen',
+          details: 'Die KI-Antwort war kein gültiges Ergebnis. Bitte erneut versuchen.',
+        },
+        { status: 502 },
+      );
+    }
+
+    let adaptedText = parsedResult.adaptedText;
+    let unusedText = parsedResult.unusedText;
+
+    // Plausibilitäts-Schutz: Falls doch JSON-Reste durchrutschen, abbrechen.
+    if (looksLikeRawJson(adaptedText)) {
+      console.error('[Template] adaptedText enthält JSON-Reste – kein Einbau. Auszug:');
+      console.error(adaptedText.slice(0, 300));
+      return NextResponse.json(
+        {
+          error: 'Template-Anpassung fehlgeschlagen',
+          details: 'Die KI-Antwort enthielt technische Reste. Bitte erneut versuchen.',
+        },
+        { status: 502 },
+      );
+    }
+
     // Clean up common LLM artifacts
     adaptedText = adaptedText
       .replace(/^["']|["']$/g, '')  // Remove surrounding quotes
@@ -371,7 +289,24 @@ Gib den vollständigen angepassten Text zurück:`;
     // wieder entfernen, damit das ursprüngliche Layout des Bausteins erhalten bleibt
     // (z. B. "**Teil 1**" -> "Teil 1").
     adaptedText = stripIntroducedMarkdown(template, adaptedText);
+
+    // Wörtlichkeits-Schutz: Verhörte Diktatwörter, die das Modell direkt neben
+    // dem gleichlautenden Wort der Vorlage wiederholt hat („Schober:Schuber 5 cm“),
+    // werden entfernt – die Vorlage gibt die Schreibweise vor.
+    const withoutEchoes = stripCorruptedTemplateEchoes(template, adaptedText);
+    if (withoutEchoes !== adaptedText) {
+      console.warn('[Template] Verhörte Wiederholung eines Vorlagenworts entfernt.');
+      adaptedText = withoutEchoes;
+    }
+
     unusedText = unusedText.trim();
+
+    // Wiederholungsschleifen des Modells kappen: Der unusedText soll nur die
+    // nicht eingebauten Diktat-Teile enthalten, nicht seitenweise Wiederholungen.
+    if (unusedText.length > MAX_UNUSED_TEXT_LENGTH) {
+      console.warn(`[Template] unusedText gekürzt (${unusedText.length} → ${MAX_UNUSED_TEXT_LENGTH} Zeichen).`);
+      unusedText = `${unusedText.slice(0, MAX_UNUSED_TEXT_LENGTH).trimEnd()} …`;
+    }
     
     // Format-Ranges fuer den adaptierten Text berechnen
     const inputFormats = (formatRanges as RichTextFormatRange[] | undefined) ?? [];

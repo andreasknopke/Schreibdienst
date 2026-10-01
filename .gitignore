@@ -29,3 +29,6 @@ tmp/
 native-host/build-mingw/
 native-host/installer/*.zip
 native-host/installer/cli-deploy/
+
+# Build-Artefakte des Injector-Workflows (werden im CI erzeugt und ans Release gehängt)
+schreibdienst-injector-windows.zip

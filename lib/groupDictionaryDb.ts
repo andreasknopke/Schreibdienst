@@ -281,6 +281,37 @@ export async function getUserGroupIds(request: NextRequest, username: string): P
   return rows.map((row) => Number(row.group_id)).filter((groupId) => Number.isFinite(groupId));
 }
 
+/**
+ * Setzt die Gruppen-Zugehörigkeit eines einzelnen Benutzers (Selbstbedienung in
+ * den Einstellungen). groupId === null entfernt die Zugehörigkeit.
+ * Andere Mitglieder der gewählten Gruppe bleiben unberührt.
+ */
+export async function setUserGroupMembershipWithRequest(
+  request: NextRequest,
+  username: string,
+  groupId: number | null
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    await ensureGroupDictionaryTables(request);
+    const db = await getPoolForRequest(request);
+    await db.execute(
+      'DELETE FROM dictionary_group_members WHERE LOWER(username) = ?',
+      [username.toLowerCase()]
+    );
+
+    if (groupId != null) {
+      await db.execute(
+        'INSERT IGNORE INTO dictionary_group_members (group_id, username) VALUES (?, ?)',
+        [groupId, username]
+      );
+    }
+    return { success: true };
+  } catch (error) {
+    console.error('[GroupDictionary] Set user group membership error:', error);
+    return { success: false, error: 'Datenbankfehler' };
+  }
+}
+
 export async function setDictionaryGroupMembersWithRequest(
   request: NextRequest,
   groupId: number,

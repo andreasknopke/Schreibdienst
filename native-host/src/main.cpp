@@ -342,6 +342,10 @@ struct HidDeviceState {
     uint16_t vendorId = 0;
     uint16_t productId = 0;
     bool recordPressed = false;
+    // Zeitpunkt (GetTickCount) des zuletzt dispatchten Press-Ereignisses.
+    // Dient dem Zeitfenster-Debounce gegen doppelte Reports desselben Drucks
+    // (z. B. ein Geraet, das sich als zwei HID-Collections meldet).
+    DWORD lastPressDispatchTick = 0;
 };
 
 std::vector<HidDeviceState> g_hidDevices;
@@ -1927,26 +1931,55 @@ void handleRawInputRecordPress(HRAWINPUT hRawInput) {
         hidDiagnostic("handleRawInput: recordPressed=%d (vor Debounce)", recordPressed ? 1 : 0);
     }
 
-    // Debounce: nur bei Zustandsänderung reagieren
-    HidDeviceState* deviceState = nullptr;
+    // Debounce: Zeitfenster statt reiner Zustandsvergleich.
+    //
+    // Der fruehere Zustands-Debounce (recordPressed == recordPressed ->
+    // verwerfen) hatte einen Klemm-Fehler: verliert das Geraet ein Release
+    // (0x0000) oder sendet es – wie viele Consumer-Control-Mikrofone – gar
+    // kein explizites Release, bleibt recordPressed dauerhaft auf true. Jeder
+    // weitere Druck wurde dann als "Doppel-Press" verworfen und der
+    // Record-Knopf reagierte erst wieder, wenn zufaellig ein Release
+    // durchkam oder der Rechner das Geraet neu enumerierte. Genau das
+    // beobachtete "mehrfach an/aus bis es doch geht".
+    //
+    // Stattdessen: Ein Press wird nur dann als Doppel-Report desselben Drucks
+    // verworfen, wenn er innerhalb eines kurzen Zeitfensters nach dem letzten
+    // dispatchten Press eintrifft (fasst Doppel-Collections desselben Drucks
+    // zusammen). Releases werden immer durchgereicht – das Frontend schaltet
+    // nur bei keydown um, ein zusaetzliches keyup ist harmlos und verhindert
+    // den Klemm-Zustand.
+    //
+    // Die gesamte Entscheidung laeuft innerhalb EINES Locks: der alte Code
+    // las den Zustand ausserhalb des Locks ueber einen rohen Zeiger auf ein
+    // Element von g_hidDevices; GIDC_REMOVAL loesst diesen Vector parallel
+    // (clear()) und haette den Zeiger gueltig entlassen koennen
+    // (Use-after-free).
+    constexpr DWORD PRESS_DEBOUNCE_WINDOW_MS = 250;
+    const DWORD nowTick = GetTickCount();
+    bool dispatch = false;
     {
         std::lock_guard<std::mutex> lock(g_hidMutex);
-        deviceState = findOrCreateHidDeviceState(vendorId, productId, deviceName);
-    }
-
-    if (deviceState && deviceState->recordPressed == recordPressed) {
-        // Nur loggen, wenn es ein unerwarteter Doppel-Press ist (recordPressed=1).
-        // Releases (recordPressed=0) sind immer der erwartete Folgezustand.
+        HidDeviceState* state = findOrCreateHidDeviceState(vendorId, productId, deviceName);
         if (recordPressed) {
-            hidDiagnostic("handleRawInput: Debounce – Doppel-Press ignoriert");
+            const bool duplicatePress =
+                state->recordPressed &&
+                (nowTick - state->lastPressDispatchTick) < PRESS_DEBOUNCE_WINDOW_MS;
+            if (!duplicatePress) {
+                state->recordPressed = true;
+                state->lastPressDispatchTick = nowTick;
+                dispatch = true;
+            } else if (recordPressed) {
+                hidDiagnostic("handleRawInput: Debounce – Doppel-Press ignoriert");
+            }
+        } else {
+            // Release: immer durchreichen und Zustand zuruecksetzen.
+            state->recordPressed = false;
+            dispatch = true;
         }
-        return;
     }
 
-    {
-        std::lock_guard<std::mutex> lock(g_hidMutex);
-        deviceState = findOrCreateHidDeviceState(vendorId, productId, deviceName);
-        deviceState->recordPressed = recordPressed;
+    if (!dispatch) {
+        return;
     }
 
     hidDiagnostic("handleRawInput: Event dispatch – device=\"%ls\" phase=%s",

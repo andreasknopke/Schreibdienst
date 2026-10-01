@@ -254,7 +254,7 @@ export default function TemplateRichTextEditor({
           }}
           disabled={disabled}
           className="inline-flex h-7 items-center gap-1 rounded border border-gray-300 bg-white px-2 text-xs text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
-          title="Markierten Text in [Optionen] setzen"
+          title={'Markierten Text in [ ] setzen – als Option („links/rechts“) oder als Eingabefeld („systolisch“, „puls=72“)'}
         >
           <span className="bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300 rounded px-0.5 font-medium">[ ]</span>
           Optionen

@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { getPasswordPolicyError } from './passwordPolicy';
 
 // Use DATA_DIR env var if set (for Railway volume), otherwise use cache/
 const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), 'cache');
@@ -107,8 +108,13 @@ export function createUser(username: string, password: string, isAdmin: boolean,
     return { success: false, error: 'Benutzername erforderlich' };
   }
 
-  if (!password || password.length < 4) {
-    return { success: false, error: 'Passwort muss mindestens 4 Zeichen haben' };
+  if (!password) {
+    return { success: false, error: 'Passwort erforderlich' };
+  }
+
+  const passwordError = getPasswordPolicyError(password);
+  if (passwordError) {
+    return { success: false, error: passwordError };
   }
 
   if (username.toLowerCase() === 'root') {
@@ -157,8 +163,13 @@ export function changePassword(username: string, newPassword: string): { success
     return { success: false, error: 'Root-Passwort kann nur in .env.local geändert werden' };
   }
 
-  if (!newPassword || newPassword.length < 4) {
-    return { success: false, error: 'Passwort muss mindestens 4 Zeichen haben' };
+  if (!newPassword) {
+    return { success: false, error: 'Passwort erforderlich' };
+  }
+
+  const passwordError = getPasswordPolicyError(newPassword);
+  if (passwordError) {
+    return { success: false, error: passwordError };
   }
 
   const data = loadUsers();

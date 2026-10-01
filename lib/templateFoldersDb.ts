@@ -232,7 +232,11 @@ export async function deleteFolder(
   request: NextRequest,
   folderId: number,
   deleteTemplates?: boolean,
-): Promise<{ success: boolean; error?: string; templateCount?: { personal: number; group: number } }> {
+): Promise<{
+  success: boolean;
+  error?: string;
+  templateCount?: { personal: number; group: number; complex: number };
+}> {
   await ensureTemplateFoldersTable(request);
   const db = await getPoolForRequest(request);
 
@@ -265,9 +269,21 @@ export async function deleteFolder(
     `SELECT COUNT(*) as count FROM template_group_entries WHERE folder_id IN (${placeholders})`,
     ids,
   );
+  // Komplexbriefe liegen in einer eigenen Tabelle, die evtl. noch nicht existiert.
+  let complexCount = 0;
+  try {
+    const [complexRows] = await db.execute<any[]>(
+      `SELECT COUNT(*) as count FROM complex_templates WHERE folder_id IN (${placeholders})`,
+      ids,
+    );
+    complexCount = Number((complexRows as any[])[0]?.count || 0);
+  } catch {
+    // Tabelle fehlt → 0 Komplexbriefe
+  }
   const templateCount = {
     personal: Number((personal as any[])[0]?.count || 0),
     group: Number((group as any[])[0]?.count || 0),
+    complex: complexCount,
   };
 
   // Nur Vorschau (noch nicht löschen)
@@ -283,6 +299,17 @@ export async function deleteFolder(
     // Bausteine in "Ohne Ordner" verschieben
     await db.execute(`UPDATE templates SET folder_id = NULL WHERE folder_id IN (${placeholders})`, ids);
     await db.execute(`UPDATE template_group_entries SET folder_id = NULL WHERE folder_id IN (${placeholders})`, ids);
+  }
+
+  // Komplexbriefe genauso behandeln (behalten ihre Bausteine unabhängig davon).
+  try {
+    if (deleteTemplates) {
+      await db.execute(`DELETE FROM complex_templates WHERE folder_id IN (${placeholders})`, ids);
+    } else {
+      await db.execute(`UPDATE complex_templates SET folder_id = NULL WHERE folder_id IN (${placeholders})`, ids);
+    }
+  } catch {
+    // Tabelle fehlt → nichts zu tun
   }
 
   // Alle Ordner (inkl. Unterordner) löschen

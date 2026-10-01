@@ -4407,11 +4407,12 @@ export default function HomePage() {
 
   // VAD im Hintergrund vorwärmen, sobald die Seite geladen ist.
   // Der Prewarm startet den Mikrofon-Stream, initialisiert die VAD und
-  // macht den Pre-Roll im Hintergrund – komplett still, der Nutzer merkt
-  // nichts davon. Wenn der Nutzer dann das erste Mal Record drückt, ist
-  // alles warm und die Aufnahme beginnt sofort (keine 3s Wartezeit).
+  // macht den Pre-Roll im Hintergrund. Wir starten ihn SOFORT (kein 2s-Delay),
+  // damit das Warmup so früh wie möglich fertig ist. Solange es läuft, zeigt
+  // die zentrierte Overlay-Anzeige (vad.isWarmingUp) den Fortschritt – sie
+  // verschwindet erst, wenn die Aufnahme wirklich sofort bereit ist.
   useEffect(() => {
-    const t = setTimeout(() => { vad.prewarm(); }, 2000);
+    const t = setTimeout(() => { vad.prewarm(); }, 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -7203,6 +7204,23 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
 
   return (
     <div className="space-y-3 min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))]" onContextMenu={handleContextMenu}>
+      {/* Zentrierte Warmup-Anzeige: bleibt sichtbar, bis das Hintergrund-Prewarm
+          (Modell + MicVAD + Mikrofon-Stream + Pre-Roll) abgeschlossen ist. Erst
+          dann ist ein Record-Druck sofort bereit. So sieht der Nutzer beim
+          App-Start, wann es losgehen kann, statt blind zu drücken. */}
+      {vad.isWarmingUp && !recording && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm">
+          <div className="card mx-4 flex max-w-sm flex-col items-center gap-4 px-8 py-7 text-center shadow-xl">
+            <Spinner size={40} />
+            <div>
+              <p className="text-base font-semibold">Mikrofon wird vorbereitet…</p>
+              <p className="mt-1 text-sm text-[rgb(var(--muted))]">
+                Einen Moment – die Aufnahme ist gleich sofort bereit.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Zentrale Ansicht: Einstellungen — Nutzerinfo und Aktionen. Die Dialoge
           (Passwort, Bug, Formatierungen) liegen weiterhin in der Kopfleiste und
           werden über Events geöffnet. */}

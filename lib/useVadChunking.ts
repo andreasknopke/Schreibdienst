@@ -74,6 +74,10 @@ export interface UseVadChunkingOptions {
 export interface UseVadChunkingReturn {
   isListening: boolean;
   isSpeaking: boolean;
+  /** true, solange das Hintergrund-Warmup (Prewarm: Modell + MicVAD + Stream +
+   *  Pre-Roll) noch laeuft. Fuer die zentrierte Startup-Anzeige, die erst
+   *  verschwindet, wenn die Aufnahme sofort bereit ist. */
+  isWarmingUp: boolean;
   /** Aufnahme starten (erster Aufruf: Stream+Prewarm+MicVAD+Pre-Roll; danach: nur Resume) */
   start: () => Promise<void>;
   /** Aufnahme pausieren (Stream läuft weiter, kein destroy – schnelles Wieder-Anschalten) */
@@ -93,6 +97,10 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
   const { getStream: getMicStream } = useMicrophone();
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  // Startet bei true (mount), damit die Startup-Anzeige sofort sichtbar ist –
+  // auch in der kurzen Luecke vor dem eigentlichen prewarm()-Aufruf. Faellt auf
+  // false, sobald das Warmup abgeschlossen (oder fehlgeschlagen) ist.
+  const [isWarmingUp, setIsWarmingUp] = useState(true);
   const vadRef = useRef<any>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const animFrameRef = useRef<number | null>(null);
@@ -246,6 +254,7 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     });
     prewarmPromiseRef.current = run;
     await run;
+    setIsWarmingUp(false);
   }, [doFirstStart]);
 
   // ── start() ────────────────────────────────────────────────────
@@ -378,6 +387,7 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     preSpeechFramesRef.current = [];
     setIsListening(false);
     setIsSpeaking(false);
+    setIsWarmingUp(false);
   }, []);
 
   // Cleanup bei Unmount
@@ -385,5 +395,5 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     return () => { destroy(); };
   }, [destroy]);
 
-  return { isListening, isSpeaking, start, stop, prewarm, destroy };
+  return { isListening, isSpeaking, isWarmingUp, start, stop, prewarm, destroy };
 }

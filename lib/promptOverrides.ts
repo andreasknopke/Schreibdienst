@@ -9,6 +9,27 @@
 import { NextRequest } from 'next/server';
 import { getPoolForRequest } from '@/lib/db';
 
+// Default-Inhalte werden direkt aus den Prompt-Modulen importiert, statt sie zur
+// Laufzeit per `fs.readFileSync` aus dem `prompts/`-Ordner zu lesen. Grund: Im
+// Next.js-Standalone-Build (`output: 'standalone'`, siehe Dockerfile) wird der
+// `prompts/`-Ordner nicht mit in den Runner kopiert – die Datei-Lesung schlug
+// dort fehl und die Admin-UI zeigte nur "(Datei nicht gefunden)".
+import { SYSTEM_PROMPT } from '@/prompts/correct/system-prompt';
+import { CHUNK_SYSTEM_PROMPT } from '@/prompts/correct/chunk-system-prompt';
+import { BEFUND_SYSTEM_PROMPT } from '@/prompts/correct/befund-system-prompt';
+import { BEURTEILUNG_SUGGEST_PROMPT } from '@/prompts/correct/beurteilung-suggest-prompt';
+import { RECORRECT_BASE_PROMPT } from '@/prompts/offline/recorrect-system-prompt';
+import { TEMPLATE_ADAPT_BASE } from '@/prompts/templates/adapt-base';
+import { CONTRADICTION_GENAU } from '@/prompts/templates/contradiction-genau';
+import { CONTRADICTION_EINFACH } from '@/prompts/templates/contradiction-einfach';
+import { CONTRADICTION_CHECK } from '@/prompts/templates/contradiction-check';
+import { CONTRADICTION_OPTIONEN } from '@/prompts/templates/contradiction-optionen';
+import { DOCUMENT_CONTRADICTION_ANALYZE } from '@/prompts/document-contradiction/analyze';
+import { DOCUMENT_CONTRADICTION_CHECK } from '@/prompts/document-contradiction/check';
+import { TEMPLATE_NIEMALS } from '@/prompts/templates/template-niemals';
+import { DICTATION_PROCESSOR_PROMPT } from '@/prompts/worker/dictation-processor-prompt';
+import { DICTATION_PROCESSOR_CHUNK_PROMPT } from '@/prompts/worker/dictation-processor-chunk-prompt';
+
 /** Metadaten einer Prompt-Vorlage */
 export interface PromptTemplateMeta {
   /** Eindeutige ID (z. B. "correct/system-prompt") */
@@ -17,9 +38,9 @@ export interface PromptTemplateMeta {
   label: string;
   /** Gruppe (z. B. "Korrektur", "Textbausteine", "Worker") */
   group: string;
-  /** Dateipfad relativ zu prompts/ (für Info-Zwecke) */
+  /** Dateipfad relativ zu prompts/ (nur Info-Zwecke in der UI) */
   file: string;
-  /** Standard-Inhalt (aus der Datei) */
+  /** Standard-Inhalt (gebündelt aus dem Prompt-Modul) */
   defaultContent: string;
 }
 
@@ -30,110 +51,110 @@ const PROMPT_TEMPLATES: PromptTemplateMeta[] = [
     label: 'System-Prompt (Korrektur)',
     group: 'Korrektur',
     file: 'prompts/correct/system-prompt.ts',
-    defaultContent: '',
+    defaultContent: SYSTEM_PROMPT,
   },
   {
     id: 'correct/chunk-system-prompt',
     label: 'Chunk-System-Prompt (LM Studio)',
     group: 'Korrektur',
     file: 'prompts/correct/chunk-system-prompt.ts',
-    defaultContent: '',
+    defaultContent: CHUNK_SYSTEM_PROMPT,
   },
   {
     id: 'correct/befund-system-prompt',
     label: 'Befund-System-Prompt',
     group: 'Korrektur',
     file: 'prompts/correct/befund-system-prompt.ts',
-    defaultContent: '',
+    defaultContent: BEFUND_SYSTEM_PROMPT,
   },
   {
     id: 'correct/beurteilung-suggest-prompt',
     label: 'Beurteilung-Suggest-Prompt',
     group: 'Korrektur',
     file: 'prompts/correct/beurteilung-suggest-prompt.ts',
-    defaultContent: '',
+    defaultContent: BEURTEILUNG_SUGGEST_PROMPT,
   },
   {
     id: 'offline/recorrect-system-prompt',
     label: 'Offline-Nachkorrektur-Prompt',
     group: 'Offline',
     file: 'prompts/offline/recorrect-system-prompt.ts',
-    defaultContent: '',
+    defaultContent: RECORRECT_BASE_PROMPT,
   },
   {
     id: 'templates/adapt-base',
     label: 'Textbaustein-Anpassung (Basis)',
     group: 'Textbausteine',
     file: 'prompts/templates/adapt-base.ts',
-    defaultContent: '',
+    defaultContent: TEMPLATE_ADAPT_BASE,
   },
   {
     id: 'templates/contradiction-genau',
     label: 'Widerspruchsprüfung (genau) — nicht mehr verwendet',
     group: 'Textbausteine',
     file: 'prompts/templates/contradiction-genau.ts',
-    defaultContent: '',
+    defaultContent: CONTRADICTION_GENAU,
   },
   {
     id: 'templates/contradiction-einfach',
     label: 'Widerspruchsprüfung (einfach) — nicht mehr verwendet',
     group: 'Textbausteine',
     file: 'prompts/templates/contradiction-einfach.ts',
-    defaultContent: '',
+    defaultContent: CONTRADICTION_EINFACH,
   },
   {
     id: 'templates/contradiction-check',
     label: 'Textliche Konsistenzprüfung (separater Check)',
     group: 'Textbausteine',
     file: 'prompts/templates/contradiction-check.ts',
-    defaultContent: '',
+    defaultContent: CONTRADICTION_CHECK,
   },
   {
     id: 'templates/contradiction-optionen',
     label: 'Widerspruchsprüfung (Optionen)',
     group: 'Textbausteine',
     file: 'prompts/templates/contradiction-optionen.ts',
-    defaultContent: '',
+    defaultContent: CONTRADICTION_OPTIONEN,
   },
   {
     id: 'document-contradiction/analyze',
     label: 'Dokument-Check (textliche Inkonsistenzen): Analyse',
     group: 'Textliche Konsistenzprüfung',
     file: 'prompts/document-contradiction/analyze.ts',
-    defaultContent: '',
+    defaultContent: DOCUMENT_CONTRADICTION_ANALYZE,
   },
   {
     id: 'document-contradiction/check',
     label: 'Dokument-Check (textliche Inkonsistenzen): Fokus-Check',
     group: 'Textliche Konsistenzprüfung',
     file: 'prompts/document-contradiction/check.ts',
-    defaultContent: '',
+    defaultContent: DOCUMENT_CONTRADICTION_CHECK,
   },
   {
     id: 'templates/template-niemals',
     label: 'Textbaustein-Verbotsregeln',
     group: 'Textbausteine',
     file: 'prompts/templates/template-niemals.ts',
-    defaultContent: '',
+    defaultContent: TEMPLATE_NIEMALS,
   },
   {
     id: 'worker/dictation-processor-prompt',
     label: 'Worker-Diktatverarbeitung (Batch)',
     group: 'Worker',
     file: 'prompts/worker/dictation-processor-prompt.ts',
-    defaultContent: '',
+    defaultContent: DICTATION_PROCESSOR_PROMPT,
   },
   {
     id: 'worker/dictation-processor-chunk-prompt',
     label: 'Worker-Diktatverarbeitung (Chunk)',
     group: 'Worker',
     file: 'prompts/worker/dictation-processor-chunk-prompt.ts',
-    defaultContent: '',
+    defaultContent: DICTATION_PROCESSOR_CHUNK_PROMPT,
   },
 ];
 
-export function getPromptTemplateList(): Omit<PromptTemplateMeta, 'defaultContent'>[] {
-  return PROMPT_TEMPLATES.map(({ id, label, group, file }) => ({ id, label, group, file }));
+export function getPromptTemplateList(): PromptTemplateMeta[] {
+  return PROMPT_TEMPLATES.map((t) => ({ ...t }));
 }
 
 /** Config-Key für User-spezifische customFormattings */

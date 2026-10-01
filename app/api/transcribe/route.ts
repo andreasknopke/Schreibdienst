@@ -696,9 +696,10 @@ async function transcribeWithVoxtralLocal(file: Blob, filename: string, promptCo
   formData.append('language', 'de');
   // Online-Chunk-Modus: Nur Text benötigt, keine Segmente/Timestamps
   formData.append('response_format', 'json');
-  // temperature bewusst NICHT gesetzt -> vLLM-Server-Default. Greedy (0.0)
-  // hat bei seltenen Fachwoertern wie "Gonalgie" zum Snap auf gaengigere
-  // Begriffe ("Gonarthrose") gefuehrt; der Default decodiert weniger hart.
+  // temperature 0.3: Greedy (0.0) und Server-Default schnappen bei seltenen
+  // Fachwoertern auf gaengige Begriffe ('Gonalgie' -> 'Gonarthrose'); ein
+  // moderater Wert decodiert weniger hart.
+  formData.append('temperature', '0.3');
   
   // Wörterbuch-Begriffe werden bewusst NICHT gesendet: Bei Voxtral Mini 3B
   // verursacht das prompt-Feld Halluzinationen und Kommentare. Das 3B-Modell
@@ -706,14 +707,6 @@ async function transcribeWithVoxtralLocal(file: Blob, filename: string, promptCo
   // Für größere Voxtral-Modelle (>7B) könnte man das wieder aktivieren.
   // (dictionaryTerms bleibt hier ungenutzt.)
   void dictionaryTerms;
-
-  // Ausnahme: einzelne, gezielt gewählte seltene Fachbegriffe als kurzes
-  // Vokabular-Priming. Das 3B-Modell snappt bei Greedy/Default-Decoding sonst
-  // auf gaengigere Begriffe (z. B. "Gonalgie" -> "Gonarthrose"). Die Liste
-  // bleibt bewusst minimal (keine 30-Wort-Liste), um das aus dem alten
-  // Kommentar bekannte Halluzinations-Risiko gering zu halten.
-  const VOCAB_HINTS = ['Gonalgie'];
-  formData.append('prompt', VOCAB_HINTS.join(', '));
 
   const res = await fetch(`${baseUrl}/v1/audio/transcriptions`, {
     method: 'POST',

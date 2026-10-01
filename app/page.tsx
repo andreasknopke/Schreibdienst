@@ -4713,6 +4713,13 @@ export default function HomePage() {
   // bringen. stopRecordingRunningRef blockiert weitere Toggle-Versuche, bis der
   // erste Stopp komplett abgearbeitet ist.
   const stopRecordingRunningRef = useRef(false);
+  // Re-Entrancy-Sperre fuer startRecording(): Manche Diktiermikrofone (z. B. das
+  // Digta SonicMic) melden sich am Browser als zwei getrennte HID-Collections fuer
+  // dasselbe physische Geraet – ein einzelner Tastendruck kann dadurch zweimal
+  // als "record"-Event ankommen. Ohne Sperre liefe vad.start() dann zweimal fast
+  // gleichzeitig (sichtbar als "start called while initializing" im VAD-Log) und
+  // die allererste Aufnahme nach einem Reload blieb leer (0 Utterances).
+  const startRecordingRunningRef = useRef(false);
   // Pending stop-Request: Wenn ein Toggle-Click waehrend des Stopp-Phasen-Fixups
   // ankommt, merken wir ihn uns und starten nach dem Stopp automatisch eine neue
   // Aufnahme. So bleibt das Toggle-Verhalten fuer den Nutzer intuitiv.
@@ -5214,6 +5221,22 @@ export default function HomePage() {
   }, [mode, activeField, applyDictionaryToText, quickCorrectWithLLM, replaceTextAtEndOrInsertDelta]);
 
   async function startRecording() {
+    // Siehe Deklaration von startRecordingRunningRef: schuetzt gegen doppelte
+    // nahezu gleichzeitige Trigger (z. B. HID-Geraet mit zwei Collections), die
+    // sonst vad.start() zweimal parallel anstossen wuerden.
+    if (startRecordingRunningRef.current || recordingRef.current) {
+      console.log('[startRecording] bereits laufend oder schon aktiv – ignoriert (Doppel-Trigger-Schutz)');
+      return;
+    }
+    startRecordingRunningRef.current = true;
+    try {
+      await startRecordingImpl();
+    } finally {
+      startRecordingRunningRef.current = false;
+    }
+  }
+
+  async function startRecordingImpl() {
     // `runtimeConfig` laedt asynchron ueber /api/config. Direkt nach einem Reload
     // kann der allererste Record-Klick schneller sein als diese Antwort – ohne
     // diese Wartephase wuerde die Aufnahme dann faelschlich den Legacy-

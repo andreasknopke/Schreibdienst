@@ -707,6 +707,14 @@ async function transcribeWithVoxtralLocal(file: Blob, filename: string, promptCo
   // (dictionaryTerms bleibt hier ungenutzt.)
   void dictionaryTerms;
 
+  // Ausnahme: einzelne, gezielt gewählte seltene Fachbegriffe als kurzes
+  // Vokabular-Priming. Das 3B-Modell snappt bei Greedy/Default-Decoding sonst
+  // auf gaengigere Begriffe (z. B. "Gonalgie" -> "Gonarthrose"). Die Liste
+  // bleibt bewusst minimal (keine 30-Wort-Liste), um das aus dem alten
+  // Kommentar bekannte Halluzinations-Risiko gering zu halten.
+  const VOCAB_HINTS = ['Gonalgie'];
+  formData.append('prompt', VOCAB_HINTS.join(', '));
+
   const res = await fetch(`${baseUrl}/v1/audio/transcriptions`, {
     method: 'POST',
     body: formData,

@@ -115,6 +115,11 @@ export interface TemplateVoiceOptionGroupInfo {
   multiple: boolean;
   /** `true`, wenn die Klammer nach dem Einsetzen noch offen im Text steht. */
   open: boolean;
+  /**
+   * Beschriftung vor der Klammer (z. B. „Mennell-Zeichen“) – Kontext für die
+   * Optionen in der Anzeige. `undefined`, wenn die Vorlage keine nennt.
+   */
+  label?: string;
 }
 
 export interface TemplateVoiceCommandResult {
@@ -363,6 +368,12 @@ export interface TemplateOptionBracket {
   options: { raw: string; name: string }[];
   /** `true` = `[[…]]` (mehrere Optionen möglich), `false` = `[…]`. */
   multiple: boolean;
+  /**
+   * Beschriftung vor der Klammer (z. B. „Mennell-Zeichen“ vor
+   * `[positiv/negativ]`). Nur für die Anzeige – sie hilft dem Arzt, die
+   * Optionen einzuordnen. `undefined`, wenn kein Doppelpunkt sie trennt.
+   */
+  label?: string;
 }
 
 /** Inhalt einer doppelten Klammer (Mehrfachauswahl). */
@@ -370,6 +381,35 @@ const MULTI_OPTION_SOURCE = '\\[\\[([^\\[\\]\\n]+?)\\]\\]';
 
 /** Optionstrenner innerhalb einer Klammer. */
 const OPTION_SEPARATOR = /[/|]/;
+
+/**
+ * Beschriftung direkt vor einer Optionsklammer („Mennell-Zeichen:“).
+ *
+ * Gesucht wird der letzte Doppelpunkt vor der Klammer auf derselben Zeile.
+ * Steht die Klammer allein am Zeilenanfang, gilt eine mit Doppelpunkt endende
+ * Vorzeile als Beschriftung. Ohne Doppelpunkt gibt es keine Beschriftung –
+ * normaler Fließtext vor einer Klammer ist kein Kontext.
+ */
+function optionLabelBefore(content: string, bracketStart: number): string | undefined {
+  const lineStart = content.lastIndexOf('\n', bracketStart - 1) + 1;
+  const before = content.slice(lineStart, bracketStart);
+  const colon = before.lastIndexOf(':');
+  if (colon >= 0) {
+    const label = before.slice(0, colon).trim();
+    if (label) return label;
+  }
+
+  if (before.trim() === '' && lineStart > 0) {
+    const previousLineStart = content.lastIndexOf('\n', lineStart - 2) + 1;
+    const previousLine = content.slice(previousLineStart, lineStart - 1).trim();
+    if (previousLine.endsWith(':')) {
+      const label = previousLine.slice(0, -1).trim();
+      if (label) return label;
+    }
+  }
+
+  return undefined;
+}
 
 /**
  * Liest alle Optionsklammern aus einem Vorlageninhalt.
@@ -391,12 +431,24 @@ export function parseTemplateOptionBrackets(content: string): TemplateOptionBrac
       .map((raw) => ({ raw, name: normalizeName(raw) }))
       .filter((option) => option.name.length > 0);
 
+  const build = (
+    start: number,
+    end: number,
+    options: TemplateOptionBracket['options'],
+    multiple: boolean,
+  ): TemplateOptionBracket => {
+    const bracket: TemplateOptionBracket = { start, end, options, multiple };
+    const label = optionLabelBefore(content, start);
+    if (label) bracket.label = label;
+    return bracket;
+  };
+
   const collect = (regex: RegExp, multiple: boolean) => {
     for (const match of content.matchAll(regex)) {
       const options = toOptions(match[1]);
       if (options.length < 2) continue; // kein Trenner → Eingabefeld
       const start = match.index ?? 0;
-      result.push({ start, end: start + match[0].length, options, multiple });
+      result.push(build(start, start + match[0].length, options, multiple));
     }
   };
 
@@ -409,7 +461,7 @@ export function parseTemplateOptionBrackets(content: string): TemplateOptionBrac
     const options = toOptions(match[1]);
     if (options.length < 2) continue;
     multiSpans.push({ start, end: start + match[0].length });
-    result.push({ start, end: start + match[0].length, options, multiple: true });
+    result.push(build(start, start + match[0].length, options, true));
   }
 
   const insideMulti = (index: number) => multiSpans.some((span) => index > span.start && index < span.end);
@@ -418,7 +470,7 @@ export function parseTemplateOptionBrackets(content: string): TemplateOptionBrac
     if (insideMulti(start)) continue;
     const options = toOptions(match[1]);
     if (options.length < 2) continue; // kein Trenner → Eingabefeld
-    result.push({ start, end: start + match[0].length, options, multiple: false });
+    result.push(build(start, start + match[0].length, options, false));
   }
 
   return result.sort((a, b) => a.start - b.start);
@@ -1005,6 +1057,7 @@ export function parseTemplateVoiceCommand(
       options: bracket.options.map((option) => option.raw),
       multiple: bracket.multiple,
       open: openOptionKeys.has(optionKey(bracket)),
+      label: bracket.label,
     }));
 
   return {

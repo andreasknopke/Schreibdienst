@@ -220,6 +220,7 @@ export function recomputeFillResult(
       options: bracket.options.map((option) => option.raw),
       multiple: bracket.multiple,
       open: openOptionKeys.has(optionKey(bracket)),
+      label: bracket.label,
     }));
 
   return {

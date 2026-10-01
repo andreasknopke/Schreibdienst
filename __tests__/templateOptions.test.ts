@@ -34,6 +34,21 @@ describe('parseTemplateOptionBrackets', () => {
     expect(brackets).toHaveLength(2);
     expect(brackets.every((b, i) => (i === 0 ? b.multiple : !b.multiple))).toBe(true);
   });
+
+  it('liest die Beschriftung vor der Klammer als Kontext', () => {
+    const brackets = parseTemplateOptionBrackets('Mennell-Zeichen: [positiv/negativ]');
+    expect(brackets[0].label).toBe('Mennell-Zeichen');
+  });
+
+  it('liefert ohne Doppelpunkt keine Beschriftung', () => {
+    const brackets = parseTemplateOptionBrackets('Schwellung [links/rechts]');
+    expect(brackets[0].label).toBeUndefined();
+  });
+
+  it('nutzt eine mit Doppelpunkt endende Vorzeile als Beschriftung', () => {
+    const brackets = parseTemplateOptionBrackets('Mennell-Zeichen:\n[positiv/negativ]');
+    expect(brackets[0].label).toBe('Mennell-Zeichen');
+  });
 });
 
 describe('resolveTemplateOptions', () => {
@@ -187,6 +202,19 @@ describe('Mehrere Werte in einer Vorlage', () => {
   it('setzt Wert und Einheit aus dem Diktat zusammen', () => {
     const result = parseTemplateVoiceCommand('Vorlage Funktionswerte Schober 5', [wirbelsaeule]);
     expect(result!.filledContent).toContain('Schober: 5 cm');
+  });
+
+  it('gibt die Beschriftung der Optionsklammer für die Anzeige mit', () => {
+    const offen = parseTemplateVoiceCommand('Vorlage Funktionswerte Schober 5', [wirbelsaeule]);
+    expect(offen!.optionGroups).toEqual([
+      { options: ['positiv', 'negativ'], multiple: false, open: true, label: 'Mennell-Zeichen' },
+    ]);
+
+    const gefuellt = parseTemplateVoiceCommand(
+      'Vorlage Funktionswerte Mennell-Zeichen positiv',
+      [wirbelsaeule],
+    );
+    expect(gefuellt!.optionGroups).toMatchObject([{ open: false, label: 'Mennell-Zeichen' }]);
   });
 
   it('lässt ungefüllte Felder sichtbar stehen', () => {

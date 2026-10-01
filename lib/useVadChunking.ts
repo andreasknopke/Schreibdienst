@@ -124,6 +124,14 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
   // ersten Record-Drück). Sobald start() das erste Mal aufgerufen wird,
   // geht das Eigentum an vadRef.current über.
   const prewarmedVadRef = useRef<any>(null);
+  // Der laufende (oder bereits abgeschlossene) prewarm()-Durchlauf. start()
+  // haengt sich an dieses Promise, statt an einem noch laufenden Prewarm
+  // vorbeizulaufen. Ohne diese Sperre startet ein frueher Record-Druck (waehrend
+  // der Prewarm noch Modell/MicVAD/Pre-Roll aufbaut) ein ZWEITES doFirstStart
+  // parallel -> zwei MicVAD.new/vad.start() gleichzeitig -> die erste Aufnahme
+  // bleibt stumm (kein Pegel, kein VAD). Genau das beobachtete "frueh druecken
+  // geht nicht, spaet druecken geht".
+  const prewarmPromiseRef = useRef<Promise<void> | null>(null);
 
   // ── Erster Start: MicVAD + Stream + Pre-Roll ──────────────────
   // Gemeinsame Routine für prewarm() und start(). onReady wird nach dem
@@ -203,8 +211,10 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
   // ── prewarm: Hintergrund-Setup, dann sofort pausieren ─────────
   const prewarm = useCallback(async () => {
     if (firstStartDoneRef.current) return;
+    // Bereits ein Prewarm am Laufen (oder fertig)? Dann nicht doppelt aufbauen.
+    if (prewarmPromiseRef.current) { await prewarmPromiseRef.current; return; }
     console.log('[VAD] prewarm starting (background)...');
-    await doFirstStart(async () => {
+    const run = doFirstStart(async () => {
       const v = vadRef.current;
       if (v) {
         prewarmedVadRef.current = v;
@@ -214,12 +224,24 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
         console.log('[VAD] prewarm complete – paused, ready for first start()');
       }
     });
+    prewarmPromiseRef.current = run;
+    await run;
   }, [doFirstStart]);
 
   // ── start() ────────────────────────────────────────────────────
   const start = useCallback(async () => {
     if (stopPromiseRef.current) {
       await Promise.race([stopPromiseRef.current, new Promise<void>((_, reject) => setTimeout(() => reject(new Error('Destroy-Timeout')), 5000))]).catch(() => { stopPromiseRef.current = null; });
+    }
+
+    // Laeuft gerade der Hintergrund-Prewarm? Dann darauf warten, statt an ihm
+    // vorbeizulaufen. Ein frueher Record-Druck (Klick/F9, waehrend prewarm noch
+    // Modell/MicVAD/Pre-Roll aufbaut) wuerde sonst ein zweites doFirstStart
+    // anstossen -> zwei parallele MicVAD-Pipelines -> die erste Aufnahme bleibt
+    // stumm. Nach dem Abwarten ist prewarmedVadRef gesetzt und der Resume-Pfad
+    // unten uebernimmt.
+    if (prewarmPromiseRef.current) {
+      await prewarmPromiseRef.current.catch(() => { /* Prewarm-Fehler: start() faellt unten auf den kompletten Aufbau zurueck */ });
     }
 
     // prewarm hat schon aufgebaut → nur Resume
@@ -310,6 +332,9 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     vadRef.current = null;
     prewarmedVadRef.current = null;
     firstStartDoneRef.current = false;
+    // Prewarm-Zustand zuruecksetzen, damit ein spaeteres prewarm()/start()
+    // (nach Reset) nicht an einem bereits erledigten alten Promise haengt.
+    prewarmPromiseRef.current = null;
     if (currentVad) {
       await Promise.race([
         currentVad.destroy(),

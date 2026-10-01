@@ -1055,6 +1055,16 @@ export default function HomePage() {
   
   // Fast Whisper WebSocket State
   const [runtimeConfig, setRuntimeConfig] = useState<RuntimeConfig | null>(null);
+  // Spiegelt `runtimeConfig` synchron in eine Ref: `startRecording` liest daraus
+  // (statt aus dem State), damit der Wert nach einem `await` auf den Lade-Promise
+  // aktuell bleibt – ein State-Closure würde sonst den Stand von vor dem Await zeigen.
+  const runtimeConfigRef = useRef<RuntimeConfig | null>(null);
+  runtimeConfigRef.current = runtimeConfig;
+  // Promise aus dem `/api/config`-Fetch (siehe Effect weiter unten). `startRecording`
+  // wartet darauf, falls auf den allerersten Klick (z. B. direkt nach einem Reload)
+  // die Konfiguration noch nicht geladen ist – sonst würde faelschlich der
+  // Legacy-MediaRecorder-Pfad statt des konfigurierten VAD-Pfads genommen.
+  const runtimeConfigReadyRef = useRef<Promise<void> | null>(null);
   const fastWhisperWsRef = useRef<WebSocket | null>(null);
   const fastWhisperAudioContextRef = useRef<AudioContext | null>(null);
   const fastWhisperProcessorRef = useRef<ScriptProcessorNode | null>(null);
@@ -3161,7 +3171,7 @@ export default function HomePage() {
         console.warn('[Config] Could not load runtime config');
       }
     };
-    loadConfig();
+    runtimeConfigReadyRef.current = loadConfig();
   }, []);
 
   // WhisperX Warmup beim Start - lädt Modell vor für minimale Latenz
@@ -5194,6 +5204,19 @@ export default function HomePage() {
   }, [mode, activeField, applyDictionaryToText, quickCorrectWithLLM, replaceTextAtEndOrInsertDelta]);
 
   async function startRecording() {
+    // `runtimeConfig` laedt asynchron ueber /api/config. Direkt nach einem Reload
+    // kann der allererste Record-Klick schneller sein als diese Antwort – ohne
+    // diese Wartephase wuerde die Aufnahme dann faelschlich den Legacy-
+    // MediaRecorder-Pfad statt des konfigurierten VAD-Pfads nehmen (`useVadMode`
+    // weiter unten).
+    if (!runtimeConfigRef.current && runtimeConfigReadyRef.current) {
+      await Promise.race([
+        runtimeConfigReadyRef.current,
+        new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+      ]);
+    }
+    const config = runtimeConfigRef.current;
+
     setError(null);
     appendAdminConsoleEntry('selection', 'Aufnahme START', formatPipelineDetails({
       transcript: formatCaretSelection(textSelectionsRef.current.transcript),
@@ -5216,7 +5239,7 @@ export default function HomePage() {
     }
 
     // Fast Whisper WebSocket Modus
-    if (runtimeConfig?.transcriptionProvider === 'fast_whisper' && runtimeConfig.fastWhisperWsUrl) {
+    if (config?.transcriptionProvider === 'fast_whisper' && config.fastWhisperWsUrl) {
       // Finale Text-Refs zurücksetzen für neue Session
       fastWhisperFinalTextRef.current = "";
       fastWhisperFinalMethodikRef.current = "";
@@ -5232,7 +5255,7 @@ export default function HomePage() {
       // Diktat-Modus: Erster Buchstabe groß (wie Satzanfang)
       fastWhisperEndsWithPeriodRef.current = true;
       
-      let wsUrl = runtimeConfig.fastWhisperWsUrl;
+      let wsUrl = config.fastWhisperWsUrl;
       
       // HTTPS-Seiten erfordern wss:// (WebSocket Secure)
       // Automatisch konvertieren wenn nötig
@@ -5375,9 +5398,9 @@ export default function HomePage() {
     
     // Voxtral Local Realtime WebSocket Modus
     if (
-      runtimeConfig?.transcriptionProvider === 'voxtral_local' &&
-      runtimeConfig.voxtralLocalOnlineMode !== 'chunk' &&
-      runtimeConfig.voxtralLocalWsUrl
+      config?.transcriptionProvider === 'voxtral_local' &&
+      config.voxtralLocalOnlineMode !== 'chunk' &&
+      config.voxtralLocalWsUrl
     ) {
       // Finale Text-Refs zurücksetzen für neue Session
       fastWhisperFinalTextRef.current = "";
@@ -5394,7 +5417,7 @@ export default function HomePage() {
       // Diktat-Modus: Erster Buchstabe groß
       fastWhisperEndsWithPeriodRef.current = true;
       
-      const wsUrl = runtimeConfig.voxtralLocalWsUrl;
+      const wsUrl = config.voxtralLocalWsUrl;
       console.log('[Voxtral] Starting Realtime WebSocket recording to', wsUrl);
       
       try {
@@ -5544,9 +5567,9 @@ export default function HomePage() {
     // Standard MediaRecorder Modus (für andere Provider)
     // VAD-Modus: Nutze Silero VAD für Utterance-basiertes Chunking 
     // (statt alle 2s den wachsenden Buffer komplett neu zu transkribieren)
-    const useVadMode = runtimeConfig?.transcriptionProvider === 'voxtral_local' 
-      || runtimeConfig?.transcriptionProvider === 'whisperx'
-      || runtimeConfig?.transcriptionProvider === 'mistral';
+const useVadMode = config?.transcriptionProvider === 'voxtral_local'
+      || config?.transcriptionProvider === 'whisperx'
+      || config?.transcriptionProvider === 'mistral';
     
     if (useVadMode) {
       // VAD-Modus: Kein MediaRecorder, VAD übernimmt Mikrofon und liefert Utterances

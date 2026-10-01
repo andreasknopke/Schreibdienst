@@ -115,7 +115,9 @@ export default function TemplatesToolbarPanel({
     setCreating(true);
     setCreateError(null);
     try {
-      const content = newContent.trim();
+      // Leere Zeilen am Anfang sind beabsichtigt (Baustein soll mit Absatz/neuer
+      // Zeile beginnen) und dürfen beim Speichern nicht wegfallen.
+      const content = newContent.replace(/^[^\S\n]+/, '').replace(/[^\S\n]+$/, '');
       const res = await apiFetch('/api/templates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

@@ -60,6 +60,7 @@
  */
 
 import { remapRichTextRangesByContent, type RichTextFormatRange } from '@/lib/richTextFormatting';
+import { trimHorizontalWhitespace } from '@/lib/textStructure';
 import { isSimilarWord, normalizeWord } from '@/lib/wordSimilarity';
 
 /** Vorlage, wie sie für die Erkennung benötigt wird (Teilmenge von `Template`). */
@@ -1040,7 +1041,10 @@ export function parseTemplateVoiceCommand(
   const isValueChunk = (chunk: string) => /\d/.test(chunk);
 
   const hasPlaceholders = placeholders.length > 0;
-  const filledContent = fillTemplateContent(workingContent, values).trim();
+  // Nur horizontale Ränder trimmen: leere Zeilen am Anfang der Vorlage sind
+  // Absicht ("Baustein soll mit einem Absatz beginnen") und müssen beim
+  // Einsetzen erhalten bleiben.
+  const filledContent = trimHorizontalWhitespace(fillTemplateContent(workingContent, values));
   // Formate des Bausteins auf den gefüllten Text übertragen (inhaltsbasiert,
   // damit Einschübe durch Werte die Bereiche nicht verschieben).
   const formatRanges = workingRanges.length > 0

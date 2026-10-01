@@ -37,6 +37,7 @@
 
 import { isSimilarWord } from '@/lib/wordSimilarity';
 import { remapRichTextRangesByContent } from '@/lib/richTextFormatting';
+import { trimHorizontalWhitespace } from '@/lib/textStructure';
 import {
   convertTemplateMarkdownBold,
   fillTemplateContent,
@@ -189,7 +190,9 @@ export function recomputeFillResult(
 ): TemplateVoiceCommandResult {
   const markdown = convertTemplateMarkdownBold(template.content, template.formatRanges ?? []);
   const placeholders = parseTemplatePlaceholders(markdown.text, { duplicates: true });
-  const filledContent = fillTemplateContent(markdown.text, values).trim();
+  // Nur horizontale Ränder trimmen, damit bewusst definierte leere Zeilen am
+  // Vorlagenanfang beim Einsetzen erhalten bleiben.
+  const filledContent = trimHorizontalWhitespace(fillTemplateContent(markdown.text, values));
   const formatRanges = markdown.ranges.length > 0
     ? remapRichTextRangesByContent(markdown.text, filledContent, markdown.ranges)
     : [];

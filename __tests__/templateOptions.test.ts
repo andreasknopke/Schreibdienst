@@ -251,3 +251,40 @@ describe('fillTemplateContent – Vorkommen', () => {
     expect(fillTemplateContent('[Wert]/[Wert]', { wert: '1' })).toBe('1/1');
   });
 });
+
+describe('Leere Zeilen am Vorlagenanfang', () => {
+  // Regression: Beim Einsetzen wurde der Bausteininhalt mit `.trim()` beschnitten,
+  // wodurch bewusst definierte leere Zeilen am Anfang verloren gingen – die Vorlage
+  // begann dann nicht (wie vom Nutzer beabsichtigt) mit einer neuen Zeile/Absatz.
+  const mitAbsatz: VoiceTemplate = {
+    id: 40,
+    name: 'Röntgen',
+    content: '\n\nRöntgen-Thorax: [Wert]',
+  };
+
+  const mitZeilenumbruch: VoiceTemplate = {
+    id: 41,
+    name: 'Zusatz',
+    content: '\nZusatzbefund: [Wert]',
+  };
+
+  it('behält einen führenden Absatz (zwei Umbrüche)', () => {
+    const result = parseTemplateVoiceCommand('Vorlage Röntgen unauffällig', [mitAbsatz]);
+    expect(result!.filledContent).toBe('\n\nRöntgen-Thorax: unauffällig');
+  });
+
+  it('behält einen führenden Zeilenumbruch', () => {
+    const result = parseTemplateVoiceCommand('Vorlage Zusatz ohne Befund', [mitZeilenumbruch]);
+    expect(result!.filledContent).toBe('\nZusatzbefund: ohne Befund');
+  });
+
+  it('entfernt weiterhin horizontale Einrückung an den Rändern', () => {
+    const eingerückt: VoiceTemplate = {
+      id: 42,
+      name: 'Eingerückt',
+      content: '  \nBefund: [Wert]  ',
+    };
+    const result = parseTemplateVoiceCommand('Vorlage Eingerückt stabil', [eingerückt]);
+    expect(result!.filledContent).toBe('\nBefund: stabil');
+  });
+});

@@ -283,10 +283,12 @@ function findInsertedTemplateBlock(
 
 /**
  * Hängt einen fertigen Baustein an den laufenden Diktattext an.
- * Ein Trennzeichen nur, wenn der bisherige Text nicht schon mit Leerraum endet.
+ * Kein Trennzeichen, wenn der bisherige Text schon mit Leerraum endet oder der
+ * Baustein selbst mit einem Umbruch beginnt – so kann eine Vorlage bewusst mit
+ * einer neuen Zeile bzw. einem Absatz anfangen.
  */
 function appendVoiceBlock(base: string, inserted: string): string {
-  const separator = !base || /[\s]$/.test(base) ? '' : ' ';
+  const separator = !base || /[\s]$/.test(base) || /^\s/.test(inserted) ? '' : ' ';
   return `${base}${separator}${inserted}`;
 }
 
@@ -2767,6 +2769,9 @@ export default function HomePage() {
   const handleCreateNewTemplate = useCallback(async () => {
     if (!newTemplateName.trim() || !newTemplateContent.trim()) return;
     setCreatingTemplate(true);
+    // Leere Zeilen am Anfang sind beabsichtigt (Baustein soll mit Absatz/neuer
+    // Zeile beginnen) und dürfen beim Speichern nicht wegfallen.
+    const content = trimHorizontalWhitespace(newTemplateContent);
     try {
       const field = mode === 'befund' ? activeField : 'befund';
       const response = await fetch('/api/templates', {
@@ -2778,8 +2783,8 @@ export default function HomePage() {
         },
         body: JSON.stringify({
           name: newTemplateName.trim(),
-          content: newTemplateContent.trim(),
-          formatRanges: normalizeRichTextRanges(newTemplateFormats, newTemplateContent.trim().length),
+          content,
+          formatRanges: normalizeRichTextRanges(newTemplateFormats, content.length),
           field,
           folderId: newTemplateFolderId,
         }),
@@ -3940,10 +3945,13 @@ export default function HomePage() {
     suffix: string,
     original: string,
   ): string => {
+    // Baustein + Prosa davor/danach zusammenfügen. `appendVoiceBlock` setzt
+    // keinen Trenner, wenn der Baustein mit einem Umbruch beginnt – so bleiben
+    // bewusst definierte leere Zeilen am Vorlagenanfang erhalten.
     const inserted = [command.before, command.filledContent, command.after]
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .join(' ');
+      .map((part) => trimHorizontalWhitespace(part))
+      .filter((part) => part !== '')
+      .reduce((acc, part) => appendVoiceBlock(acc, part), '');
 
     // Vorlage ohne Eingabefelder: Der Baustein wird roh eingesetzt, die Werte
     // baut das LLM danach an die passende Stelle ein. Im Baustein-/Multi-Block-
@@ -3955,7 +3963,7 @@ export default function HomePage() {
       // Baustein + Formate für `combineTextForField` bereitstellen: dort wird
       // der Baustein verbatim eingesetzt und die Formate übernommen.
       pendingTemplateInsertsRef.current.push({
-        text: command.filledContent.trim(),
+        text: trimHorizontalWhitespace(command.filledContent),
         ranges: command.formatRanges,
       });
     }

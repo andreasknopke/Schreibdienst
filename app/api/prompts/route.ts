@@ -6,8 +6,6 @@ import {
   getPromptOverridesFromDb,
   savePromptOverride,
 } from '@/lib/promptOverrides';
-import fs from 'fs';
-import path from 'path';
 
 export const runtime = 'nodejs';
 
@@ -23,22 +21,6 @@ async function authenticateAdmin(
     return { success: true, username: result.user.username };
   }
   return { success: false };
-}
-
-/**
- * Liest den Default-Content aus einer Prompt-Datei.
- * Extrahiert den Text zwischen `= ` und dem schließenden Backtick.
- */
-function readDefaultContent(relativePath: string): string {
-  try {
-    const fullPath = path.join(process.cwd(), relativePath);
-    const raw = fs.readFileSync(fullPath, 'utf-8');
-    // Match the first template literal after `= `
-    const match = raw.match(/=\s*`([\s\S]*?)`\s*(?:;|$)/);
-    return match ? match[1].trim() : '(Konnte nicht gelesen werden)';
-  } catch {
-    return '(Datei nicht gefunden)';
-  }
 }
 
 /**
@@ -59,7 +41,6 @@ export async function GET(request: NextRequest) {
 
   const result = templates.map((t) => ({
     ...t,
-    defaultContent: readDefaultContent(t.file),
     overrideContent: overrides[t.id] || '',
   }));
 

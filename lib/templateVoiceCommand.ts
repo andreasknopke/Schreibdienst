@@ -717,8 +717,19 @@ function stripLeadingFieldLabel(chunk: string, rawName: string): string {
     index += 1;
   }
 
-  if (index === 0) return chunk.trim();
-  return parts.slice(index).join(' ').trim();
+  if (index > 0) return parts.slice(index).join(' ').trim();
+
+  // Kein ähnlich klingendes Beschriftungswort erkannt. Steht trotzdem ein
+  // Wort ohne Ziffer vor einer Ziffer („Schrauber 5“ statt „Schober 5“), ist das
+  // fast immer ein zu stark verhörter Name – der beim Reihe-nach-Füllen sonst
+  // wörtlich im Befund landen würde.
+  if (!/\d/.test(parts[0]) && parts.slice(1).some((part) => /\d/.test(part))) {
+    let skip = 0;
+    while (skip < parts.length && !/\d/.test(parts[skip])) skip += 1;
+    return parts.slice(skip).join(' ').trim();
+  }
+
+  return chunk.trim();
 }
 
 /** Bereinigt einen erkannten Wert (Füllwörter und Rand-Satzzeichen entfernen). */
@@ -776,6 +787,13 @@ export function splitTemplateValues(valueText: string): string[] {
 }
 
 /**
+ * Grenze zwischen zwei Listenangaben: Komma/Semikolon + Leerzeichen + Buchstabe
+ * („... 5, Ott 7“). Ein Dezimal-Komma steht dagegen ohne Leerzeichen („5,5 cm“)
+ * und trennt hier deshalb nicht.
+ */
+const LIST_BOUNDARY = /[,;]\s+(?=\p{L})/u;
+
+/**
  * Ordnet benannte Werte zu ("systolisch 120 diastolisch 80") und gibt den
  * übrig gebliebenen Text zurück (alles vor dem ersten benannten Feld sowie die
  * Abschnitte hinter einer Beschriftung).
@@ -784,6 +802,13 @@ export function splitTemplateValues(valueText: string): string[] {
  * `[positiv/negativ]`). Sie bekommen **keinen** Wert, wirken aber als Endmarke –
  * sonst würde der Wert des vorherigen Feldes die nächste Zeile mitfressen. Der
  * Text hinter einer Beschriftung bleibt für die Optionsauflösung übrig.
+ *
+ * **Listengrenze:** Der Wert eines erkannten Feldes läuft nur bis zur nächsten
+ * `LIST_BOUNDARY`, nicht bis zum nächsten erkannten Namen (oder gar Textende).
+ * Wird ein folgender Name verhört und deshalb nicht erkannt („Kinnjugulumabstand“
+ * statt „Kinn-Jugulum-Abstand“), landet er sonst komplett im Wert des zuvor
+ * erkannten Feldes. Der abgetrennte Rest bleibt in `remaining` erhalten, damit
+ * Schritt 3 (der Reihe nach) ihn den übrigen offenen Feldern zuordnen kann.
  */
 function extractNamedValues(
   valueText: string,
@@ -820,16 +845,22 @@ function extractNamedValues(
   for (let m = 0; m < matches.length; m++) {
     const match = matches[m];
     const nextStart = m + 1 < matches.length ? matches[m + 1].start : valueText.length;
-    const cleaned = cleanValue(valueText.slice(match.start + match.length, nextStart));
-    if (!cleaned) continue;
+    const segment = valueText.slice(match.start + match.length, nextStart);
+    const boundary = LIST_BOUNDARY.exec(segment);
+    const ownSegment = boundary ? segment.slice(0, boundary.index) : segment;
+    const leftoverSegment = boundary ? segment.slice(boundary.index + boundary[0].length) : '';
+    const cleaned = cleanValue(ownSegment);
 
     if (match.isAnchor) {
       // Beschriftung: kein Wert, aber der Rest bleibt für die Optionen übrig.
-      remaining = `${remaining} ${cleaned}`;
-      continue;
+      if (cleaned) remaining = `${remaining} ${cleaned}`;
+    } else if (cleaned) {
+      values[placeholders[match.index].name] = cleaned;
     }
 
-    values[placeholders[match.index].name] = cleaned;
+    // Hinter der Listengrenze: nicht zugeordnet, aber nicht verloren – geht an
+    // die übrigen offenen Felder (Schritt 3) bzw. die Optionsauflösung.
+    if (leftoverSegment.trim()) remaining = `${remaining} ${leftoverSegment.trim()}`;
   }
 
   return { values, remaining: remaining.trim() };

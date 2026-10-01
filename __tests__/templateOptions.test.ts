@@ -190,6 +190,27 @@ describe('Mehrere Werte in einer Vorlage', () => {
     expect(getrennt!.filledContent).toContain('Kinn-Jugulum-Abstand: 12 cm.');
   });
 
+  it('lässt den Wert eines erkannten Feldes nicht bis zum Textende laufen, wenn ein folgender Name verhört wird', () => {
+    // "Kinnjugulumabstand" (ohne Bindestriche) wird nicht als "Kinn-Jugulum"
+    // erkannt – früher landete der Rest dann komplett im Wert von "Atembreite".
+    const result = parseTemplateVoiceCommand(
+      'Vorlage Funktionswerte Schober 5, Ott 7, Atembreite 13, Kinnjugulumabstand 16',
+      [wirbelsaeule],
+    );
+    expect(result!.filledContent).toContain('Atembreite: 13 cm.');
+    expect(result!.filledContent).not.toContain('Kinnjugulumabstand');
+    // Der abgetrennte Rest wird der Reihe nach dem nächsten offenen Feld zugeordnet.
+    expect(result!.filledContent).toContain('Kinn-Jugulum-Abstand: 16 cm.');
+  });
+
+  it('verwirft ein zu stark verhörtes Beschriftungswort vor einer Ziffer, statt es in den Befund zu übernehmen', () => {
+    // "Schrauber" statt "Schober" ist zu weit entfernt für die Ähnlichkeitsprüfung
+    // (mehr als eine Editier-Operation) – darf aber nicht als Text landen.
+    const result = parseTemplateVoiceCommand('Vorlage Funktionswerte Schrauber 5', [wirbelsaeule]);
+    expect(result!.filledContent).toContain('Schober: 5 cm');
+    expect(result!.filledContent).not.toContain('Schrauber');
+  });
+
   it('kombiniert benannte Felder mit einer Optionsklammer', () => {
     const result = parseTemplateVoiceCommand(
       'Vorlage Funktionswerte Kinn-Jugulum 12, Mennell-Zeichen positiv',

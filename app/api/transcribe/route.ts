@@ -696,7 +696,9 @@ async function transcribeWithVoxtralLocal(file: Blob, filename: string, promptCo
   formData.append('language', 'de');
   // Online-Chunk-Modus: Nur Text benötigt, keine Segmente/Timestamps
   formData.append('response_format', 'json');
-  formData.append('temperature', '0.0');
+  // temperature bewusst NICHT gesetzt -> vLLM-Server-Default. Greedy (0.0)
+  // hat bei seltenen Fachwoertern wie "Gonalgie" zum Snap auf gaengigere
+  // Begriffe ("Gonarthrose") gefuehrt; der Default decodiert weniger hart.
   
   // Wörterbuch-Begriffe werden bewusst NICHT gesendet: Bei Voxtral Mini 3B
   // verursacht das prompt-Feld Halluzinationen und Kommentare. Das 3B-Modell

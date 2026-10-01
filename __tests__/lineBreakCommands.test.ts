@@ -29,6 +29,22 @@ describe('Online-Pfad: Zeilenbefehle', () => {
       'Befund unauffällige Darstellung',
     );
   });
+
+  // Regression: Beginnt das Diktat direkt mit "neue Zeile"/"neuer Absatz" (noch
+  // kein Text davor), bestand das Ergebnis nur aus Zeilenumbrüchen. Ein Trim-Check
+  // an der Commit-Stelle (app/page.tsx) wertete das als "nichts gesagt" und verwarf
+  // den Umbruch komplett – der Befehl wirkte wie ignoriert.
+  it('führt "neue Zeile" auch ohne vorherigen Text aus', () => {
+    expect(applyOnlineUtteranceToText('', 'neue Zeile')).toBe('\n');
+  });
+
+  it('führt "neuer Absatz" auch ohne vorherigen Text aus', () => {
+    expect(applyOnlineUtteranceToText('', 'neuer Absatz')).toBe('\n\n');
+  });
+
+  it('setzt "3 Zeilen" auch ohne vorherigen Text korrekt um (keine Verdopplung)', () => {
+    expect(applyOnlineUtteranceToText('', '3 Zeilen')).toBe('\n\n\n');
+  });
 });
 
 describe('Batch-Pfad: Zeilenbefehle', () => {

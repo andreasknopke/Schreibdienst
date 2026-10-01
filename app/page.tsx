@@ -4189,7 +4189,11 @@ export default function HomePage() {
     }
 
     if (didCommit) {
-      const committed = combinedCommittedText.trim() ? [combinedCommittedText] : [];
+      // Bewusst nicht `.trim()`: Beginnt das Diktat mit "neue Zeile"/"neuer
+      // Absatz", besteht combinedCommittedText nur aus Zeilenumbrüchen – ein
+      // Trim würde das fälschlich als "nichts gesagt" werten und den gerade
+      // ausgeführten Befehl wieder verwerfen.
+      const committed = combinedCommittedText ? [combinedCommittedText] : [];
       committedUtterancesRef.current = committed;
       setCommittedUtterances(committed);
       // Prompt-Kontext: letzte 2 gelockte Sätze (max. 200 Zeichen)
@@ -5062,7 +5066,10 @@ export default function HomePage() {
       const targetField: TextInsertionTarget = mode === 'befund'
         ? (activeField === 'methodik' ? 'methodik' : activeField === 'beurteilung' ? 'beurteilung' : 'befund')
         : 'transcript';
-      const fullText = [existingRef.current, finalRef.current].filter(p => p.trim()).join(' ');
+      // Bewusst `Boolean` statt `.trim()`: Besteht finalRef.current nur aus
+      // Zeilenumbrüchen ("neue Zeile" als erste Ansage), würde ein Trim-Filter
+      // das als leer werten und den Umbruch verwerfen.
+      const fullText = [existingRef.current, finalRef.current].filter(Boolean).join(' ');
       replaceTextAtEndOrInsertDelta(targetField, fullText, '.');
       return; // Fertig, kein weiterer Text zu verarbeiten
     }
@@ -5174,7 +5181,10 @@ export default function HomePage() {
       const targetField: TextInsertionTarget = mode === 'befund'
         ? (activeField === 'methodik' ? 'methodik' : activeField === 'beurteilung' ? 'beurteilung' : 'befund')
         : 'transcript';
-      const fullText = [existingRef.current, finalRef.current].filter(p => p.trim()).join(' ');
+      // Bewusst `Boolean` statt `.trim()`: Besteht finalRef.current nur aus
+      // Zeilenumbrüchen ("neue Zeile" als erste Ansage), würde ein Trim-Filter
+      // das als leer werten und den Umbruch verwerfen.
+      const fullText = [existingRef.current, finalRef.current].filter(Boolean).join(' ');
       const incomingDelta = getIncrementalTranscript(previousFinalText, finalRef.current);
       replaceTextAtEndOrInsertDelta(targetField, fullText, incomingDelta);
     };

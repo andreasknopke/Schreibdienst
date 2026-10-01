@@ -361,6 +361,13 @@ function cleanupFormattingPreserveTrailingBreaks(text: string): string {
 function cleanupFormattingPreserveEdgeBreaks(text: string, collapseBreaks = true): string {
   if (!text) return text;
 
+  // Text besteht ausschließlich aus Zeilenumbrüchen (z. B. "neue Zeile" als
+  // allererste Äußerung, noch ohne Inhalt davor/danach): Leading- und
+  // Trailing-Regex würden sonst denselben Lauf doppelt zählen ("\n" → "\n\n").
+  if (/^\n+$/.test(text)) {
+    return collapseBreaks ? text.replace(/\n{3,}/g, '\n\n') : text;
+  }
+
   const leadingBreaks = text.match(/^\n+/)?.[0] ?? '';
   const trailingBreaks = text.match(/\n+$/)?.[0] ?? '';
   const cleaned = cleanupFormatting(text, collapseBreaks);

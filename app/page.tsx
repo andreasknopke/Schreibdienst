@@ -1028,6 +1028,13 @@ export default function HomePage() {
   }, [showMicSettings]);
 
   const [recording, setRecording] = useState(false);
+  // "Startet…"-Feedback: true, sobald ein Start-Trigger (Record-Klick/F9/HID)
+  // angenommen wurde, aber vad.start()/Prewarm-Warten noch laeuft. Der Button
+  // zeigt in dieser Phase sofort einen aktiven (amber) Zustand, damit der
+  // Nutzer nicht erneut drueckt – genau das war die Ursache fuer "erst nach
+  // 3x druecken reagiert der Knopf": der erste Druck war bereits korrekt, aber
+  // unsichtbar, weil setRecording(true) erst nach dem ~2s vad.start() griff.
+  const [startingRecording, setStartingRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [correcting, setCorrecting] = useState(false);
   const [dictionarySet, setDictionarySet] = useState<DictionarySet>('medical');
@@ -5263,6 +5270,11 @@ export default function HomePage() {
       return;
     }
     startRecordingRunningRef.current = true;
+    // Sofort sichtbares "Startet…"-Feedback, bevor das aufwaendige vad.start()
+    // (bzw. Warten auf den Hintergrund-Prewarm) beginnt. Ohne dieses Feedback
+    // bleibt der Button ~2s blau und der Nutzer drueckt erneut -> die weiteren
+    // Drucke laufen in den Doppel-Trigger-Schutz oben und wirken wie Ignorieren.
+    setStartingRecording(true);
     try {
       await startRecordingImpl();
       recDbg('startRecordingImpl() abgeschlossen');
@@ -5271,6 +5283,7 @@ export default function HomePage() {
       throw err;
     } finally {
       startRecordingRunningRef.current = false;
+      setStartingRecording(false);
     }
   }
 
@@ -6743,14 +6756,19 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
       <div className="flex gap-2 items-center">
         {!recording ? (
           <button 
-            className="w-16 h-16 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shadow-lg transition-all hover:scale-105" 
+            className={`w-16 h-16 rounded-full text-white flex items-center justify-center shadow-lg transition-all hover:scale-105 ${startingRecording ? 'bg-amber-500 animate-pulse' : 'bg-blue-600 hover:bg-blue-700'}`} 
             onClick={startRecording}
-            title="Aufnahme starten"
+            disabled={startingRecording}
+            title={startingRecording ? 'Aufnahme startet…' : 'Aufnahme starten'}
           >
-            <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
-              <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
-            </svg>
+            {startingRecording ? (
+              <Spinner size={28} />
+            ) : (
+              <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
+                <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
+              </svg>
+            )}
           </button>
         ) : (
           <button 
@@ -7022,14 +7040,19 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
       {!recording ? (
         <button 
           ref={recordButtonRef}
-          className={`${recordButtonSizeClass} rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shadow-md transition-all hover:scale-105`} 
+          className={`${recordButtonSizeClass} rounded-full text-white flex items-center justify-center shadow-md transition-all hover:scale-105 ${startingRecording ? 'bg-amber-500 animate-pulse' : 'bg-blue-600 hover:bg-blue-700'}`} 
           onClick={startRecording}
-          title="Aufnahme starten"
+          disabled={startingRecording}
+          title={startingRecording ? 'Aufnahme startet…' : 'Aufnahme starten'}
         >
-          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
-            <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
-          </svg>
+          {startingRecording ? (
+            <Spinner size={20} />
+          ) : (
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
+              <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
+            </svg>
+          )}
         </button>
       ) : (
         <button 

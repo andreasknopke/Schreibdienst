@@ -113,6 +113,9 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
   // MicVAD.new registriert und vergleichen gegen diese Ref statt gegen
   // eine eingefrorene sessionId-Closure.
   const isPausedRef = useRef(true);
+  // Verhindert, dass der Frame-Watchdog (s.u.) mehr als einmal pro start()
+  // einen Pipeline-Rebuild versucht (sonst Endlosschleife bei defektem Mikro).
+  const watchdogRebuildAttemptedRef = useRef(false);
 
   const vadThresholdRef = useRef(vadThreshold);
   vadThresholdRef.current = vadThreshold;
@@ -280,6 +283,66 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     await onReady();
   }, [getMicStream, ensureWarmStream, onSpeechStart, onAudioLevel]);
 
+  // ── Frame-Watchdog: erkennt einen haengengebliebenen AudioContext ──────
+  // Manche Browser resumen den AudioContext nur zuverlaessig, wenn resume()
+  // synchron im Call-Stack der Nutzer-Geste laeuft (Firefox/Safari sind hier
+  // strenger als Chrome). Da start() mehrere awaits durchlaeuft, bevor
+  // resumeVadAudioContext() greift, kann der Context in seltenen Faellen
+  // suspendiert bleiben: der Record-Knopf zeigt "aktiv", aber onFrameProcessed
+  // feuert nie (Stille, Pegel bleibt 0, keine Erkennung) – genau das Symptom
+  // "Record an, Mikro empfaengt nichts" nach einem Reload. Dieser Watchdog
+  // prueft kurz nach dem Start, ob ueberhaupt Frames ankommen, versucht einen
+  // erneuten Resume und baut die Pipeline im Notfall einmalig komplett neu auf,
+  // statt den Nutzer stumm ins Leere diktieren zu lassen.
+  const WATCHDOG_DELAY_MS = 1600;
+  const WATCHDOG_RETRY_DELAY_MS = 500;
+  const armFrameWatchdog = useCallback(() => {
+    const sessionId = sessionIdRef.current;
+    const framesAtArm = recDbgFrameCount;
+    setTimeout(async () => {
+      if (sessionIdRef.current !== sessionId || isPausedRef.current) return;
+      if (recDbgFrameCount > framesAtArm) return; // Frames kommen an – alles gut
+
+      console.warn('[VAD] Watchdog: keine Audio-Frames seit Start – versuche erneuten Resume');
+      recDbg('watchdog: keine Frames, Resume-Versuch');
+      try { await resumeMicContext(); } catch { /* ignore */ }
+      try { await resumeVadAudioContext(vadRef.current); } catch { /* ignore */ }
+
+      await new Promise(r => setTimeout(r, WATCHDOG_RETRY_DELAY_MS));
+      if (sessionIdRef.current !== sessionId || isPausedRef.current) return;
+      if (recDbgFrameCount > framesAtArm) return;
+
+      if (watchdogRebuildAttemptedRef.current) {
+        console.warn('[VAD] Watchdog: weiterhin keine Frames, Rebuild bereits versucht – gebe auf');
+        return;
+      }
+      watchdogRebuildAttemptedRef.current = true;
+
+      console.warn('[VAD] Watchdog: Resume ohne Wirkung – baue Aufnahme-Pipeline neu auf');
+      recDbg('watchdog: Rebuild');
+      isPausedRef.current = true;
+      const stale = vadRef.current;
+      vadRef.current = null;
+      firstStartDoneRef.current = false;
+      if (stale) {
+        await Promise.race([stale.destroy(), new Promise<void>(r => setTimeout(r, 2000))]).catch(() => { /* ignore */ });
+      }
+      const staleStream = warmStreamRef.current;
+      if (staleStream) { staleStream.getTracks().forEach(t => t.stop()); warmStreamRef.current = null; }
+      if (sessionIdRef.current !== sessionId) return; // waehrenddessen gestoppt
+
+      try {
+        await doFirstStart(async () => {
+          isPausedRef.current = false;
+          setIsListening(true);
+          armFrameWatchdog();
+        });
+      } catch (err: any) {
+        console.error('[VAD] Watchdog-Rebuild fehlgeschlagen:', err?.message || err);
+      }
+    }, WATCHDOG_DELAY_MS);
+  }, [doFirstStart, resumeMicContext]);
+
   // ── prewarm: Hintergrund-Setup, dann sofort pausieren ─────────
   const prewarm = useCallback(async () => {
     if (firstStartDoneRef.current) return;
@@ -303,6 +366,7 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
 
   // ── start() ────────────────────────────────────────────────────
   const start = useCallback(async () => {
+    watchdogRebuildAttemptedRef.current = false;
     if (stopPromiseRef.current) {
       await Promise.race([stopPromiseRef.current, new Promise<void>((_, reject) => setTimeout(() => reject(new Error('Destroy-Timeout')), 5000))]).catch(() => { stopPromiseRef.current = null; });
     }
@@ -336,11 +400,12 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
         init: (vadRef.current as any)?.initializationState,
       });
       setIsListening(true);
+      armFrameWatchdog();
       return;
     }
 
     // Erster Start ohne prewarm → kompletter Durchlauf
-    if (!firstStartDoneRef.current) { recDbg('start(): kompletter Aufbau (kein Prewarm vorhanden)'); await doFirstStart(async () => { setIsListening(true); }); return; }
+    if (!firstStartDoneRef.current) { recDbg('start(): kompletter Aufbau (kein Prewarm vorhanden)'); await doFirstStart(async () => { setIsListening(true); armFrameWatchdog(); }); return; }
 
     // Folge-Aufruf (nach stop) → Resume
     const currentVad = vadRef.current;
@@ -355,7 +420,8 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
       init: (currentVad as any)?.initializationState,
     });
     setIsListening(true);
-  }, [doFirstStart, getMicStream]);
+    armFrameWatchdog();
+  }, [doFirstStart, getMicStream, armFrameWatchdog]);
 
   // ── stop() ─────────────────────────────────────────────────────
   const stop = useCallback(() => {

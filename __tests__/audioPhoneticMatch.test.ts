@@ -8,11 +8,14 @@
 
 import {
   arbitrate,
+  applyAudioPhoneticHints,
   buildCandidateWords,
+  diagnoseArbitration,
   extractSuspiciousWords,
   isSuspiciousWord,
   normalizeWord,
   prefilterCandidates,
+  type AudioPhoneticOperation,
   type CandidateScore,
 } from '@/lib/audioPhoneticMatch';
 
@@ -166,5 +169,81 @@ describe('arbitrate', () => {
     expect(arbitrate({ text: 'Gonarthrose', candidateScores: [], terms: ['Gonalgie'] })).toEqual([]);
     expect(arbitrate({ text: 'Gonarthrose', candidateScores: gonalgie, terms: [] })).toEqual([]);
     expect(arbitrate({ text: '', candidateScores: gonalgie, terms: ['Gonalgie'] })).toEqual([]);
+  });
+
+  it('Regel D: Marge unter Schwelle wird verworfen (Gonalgie-Fall)', () => {
+    // Reale Messwerte: Gonalgie 0.43, Gonarthrose 0.40 → Marge 0.03
+    const ops = arbitrate({
+      text: 'Der Patient hat eine Gonarthrose',
+      candidateScores: scores([['Gonarthrose', 0.40], ['Gonalgie', 0.43]]),
+      terms: ['Gonalgie', 'Gonarthrose'],
+      mode: 'detect',
+      delta: 0.15,
+    });
+    expect(ops).toEqual([]);
+  });
+});
+
+describe('diagnoseArbitration', () => {
+  it('meldet auch verworfene Wörter mit Marge und Schwelle', () => {
+    const diag = diagnoseArbitration({
+      text: 'Der Patient hat eine Gonarthrose',
+      candidateScores: scores([['Gonarthrose', 0.40], ['Gonalgie', 0.43]]),
+      terms: ['Gonalgie', 'Gonarthrose'],
+      mode: 'detect',
+      delta: 0.15,
+    });
+    const d = diag.find((x) => x.word === 'Gonarthrose');
+    expect(d).toBeDefined();
+    expect(d!.term).toBe('Gonalgie');
+    expect(d!.margin).toBeCloseTo(0.03, 3);
+    expect(d!.passesThreshold).toBe(false);
+  });
+
+  it('markiert Wörter ohne akustischen Score', () => {
+    const diag = diagnoseArbitration({
+      text: 'Der Patient hat eine Gonarthrose',
+      candidateScores: scores([['Gonalgie', 0.65]]), // Gonarthrose fehlt
+      terms: ['Gonalgie'],
+      mode: 'detect',
+    });
+    expect(diag.find((x) => x.word === 'Gonarthrose')?.simWritten).toBeNull();
+  });
+});
+
+describe('applyAudioPhoneticHints', () => {
+  const hint = (over: Partial<AudioPhoneticOperation>): AudioPhoneticOperation => ({
+    originalText: 'Gonarthrose',
+    suggestedText: 'Gonalgie',
+    action: 'suggest',
+    similarityWritten: 0.4,
+    similarityCandidate: 0.43,
+    margin: 0.03,
+    atSeconds: 6.4,
+    ...over,
+  });
+
+  it('suggest → Klammer-Option [geschrieben/kandidat]', () => {
+    expect(applyAudioPhoneticHints('Eine Gonarthrose des Knies', [hint({})]))
+      .toBe('Eine [Gonarthrose/Gonalgie] des Knies');
+  });
+
+  it('mark → ebenfalls Klammer-Option (nie stille Ersetzung)', () => {
+    expect(applyAudioPhoneticHints('Eine Gonarthrose', [hint({ action: 'mark' })]))
+      .toBe('Eine [Gonarthrose/Gonalgie]');
+  });
+
+  it('replace → direkte Ersetzung', () => {
+    expect(applyAudioPhoneticHints('Eine Gonarthrose', [hint({ action: 'replace' })]))
+      .toBe('Eine Gonalgie');
+  });
+
+  it('respektiert Wortgrenzen', () => {
+    // "Gonarthrosexyz" darf nicht getroffen werden
+    expect(applyAudioPhoneticHints('Gonarthrosexyz', [hint({})])).toBe('Gonarthrosexyz');
+  });
+
+  it('leere Operationen ändern nichts', () => {
+    expect(applyAudioPhoneticHints('Eine Gonarthrose', [])).toBe('Eine Gonarthrose');
   });
 });

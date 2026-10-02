@@ -752,6 +752,11 @@ interface PhoneticHintOutcome {
   debug: string;
   /** true, wenn der Sidecar tatsächlich angefragt wurde. */
   ran: boolean;
+  /** Die akustisch erkannten Phone (IPA), damit im Client sichtbar ist, was der
+   *  Sidecar tatsächlich GEHÖRT hat. */
+  phones?: string[];
+  /** Kandidaten-Rangliste des Sidecars (Wort + Ähnlichkeit), absteigend. */
+  candidates?: Array<{ word: string; similarity: number }>;
 }
 
 async function computePhoneticHints(
@@ -794,11 +799,39 @@ async function computePhoneticHints(
     if (!result) {
       return done([], `Sidecar nicht erreichbar / kein Ergebnis (${took}ms, words=${words.length})`, true);
     }
+
+    // ── VOLLSTÄNDIGES PHONE-LOGGING ──────────────────────────────────────
+    // Zeigt, was das CTC-Modell akustisch erkannt hat – unabhängig von Voxtrals
+    // Text. So ist nachvollziehbar, ob die Akustik überhaupt "Gonalgie" enthält.
+    const phonesStr = result.phones.join(' ');
+    console.log(
+      `[Phone-Arbiter] Phone (${result.phones.length}, dur=${result.dur?.toFixed(2)}s, rtf=${result.rtf?.toFixed(3) ?? '?'}): ${phonesStr}`,
+    );
+    console.log(`[Phone-Arbiter] words gesendet (${words.length}): ${words.join(', ')}`);
+    if (result.candidates && result.candidates.length > 0) {
+      const sorted = [...result.candidates].sort((a, b) => (b.similarity ?? 0) - (a.similarity ?? 0));
+      console.log(
+        `[Phone-Arbiter] candidates (${sorted.length}, absteigend): ` +
+        sorted.slice(0, 25).map((c) => `${c.word}=${(c.similarity ?? 0).toFixed(3)}`).join(', ') +
+        (sorted.length > 25 ? ` … (+${sorted.length - 25})` : ''),
+      );
+    }
+
     if (result.candidatesError) {
-      return done([], `candidates_error: ${result.candidatesError} (${took}ms)`, true);
+      return {
+        operations: [],
+        debug: `candidates_error: ${result.candidatesError} (${took}ms)`,
+        ran: true,
+        phones: result.phones,
+      };
     }
     if (!result.candidates || result.candidates.length === 0) {
-      return done([], `keine candidates (${took}ms, phones=${result.phones.length}, words=${words.length})`, true);
+      return {
+        operations: [],
+        debug: `keine candidates (${took}ms, phones=${result.phones.length}, words=${words.length})`,
+        ran: true,
+        phones: result.phones,
+      };
     }
 
     const delta = phonemDelta();
@@ -814,13 +847,14 @@ async function computePhoneticHints(
         ).join(' | ');
 
     const debug = `${operations.length} Hinweis(e) (mode=${mode}, delta=${delta}, minSim=${minSim}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}, candidates=${result.candidates.length}). Bewertung: ${rating}`;
+    console.log(`[Phone-Arbiter] ${debug}`);
     if (operations.length > 0) {
-      console.log(`[Phone-Arbiter] ${debug}`);
       console.log(`[Phone-Arbiter] angewendet:`, operations.map((o) => `${o.originalText}→${o.suggestedText}[${o.action}]`).join(', '));
-    } else {
-      console.log(`[Phone-Arbiter] ${debug}`);
     }
-    return { operations, debug, ran: true };
+    const sortedCandidates = [...result.candidates]
+      .sort((a, b) => (b.similarity ?? 0) - (a.similarity ?? 0))
+      .map((c) => ({ word: c.word, similarity: c.similarity }));
+    return { operations, debug, ran: true, phones: result.phones, candidates: sortedCandidates };
   } catch (err: any) {
     console.warn('[Phone-Arbiter] Fehler (ignoriert):', err?.message || err);
     return { operations: [], debug: `Fehler: ${err?.message || err}`, ran: false };
@@ -1090,6 +1124,9 @@ export async function POST(request: NextRequest) {
       // der Client sichtbar machen kann, ob ein Phonem-Abgleich stattfand.
       phoneticDebug: phonemSidecarEnabled() ? phoneticOutcome.debug : undefined,
       phoneticHints: phoneticHints.length > 0 ? phoneticHints : undefined,
+      // Was der Sidecar akustisch gehört hat (IPA) + Kandidaten-Rangliste.
+      phoneticPhones: phonemSidecarEnabled() && phoneticOutcome.phones ? phoneticOutcome.phones : undefined,
+      phoneticCandidates: phonemSidecarEnabled() ? phoneticOutcome.candidates : undefined,
     });
     
   } catch (err: any) {

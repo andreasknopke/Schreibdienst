@@ -3736,6 +3736,15 @@ export default function HomePage() {
       if (data.phoneticDebug) {
         console.log(`[Phone-Arbiter] Status: ${data.phoneticDebug}`);
       }
+      if (Array.isArray(data.phoneticPhones) && data.phoneticPhones.length > 0) {
+        console.log(`[Phone-Arbiter] Phone (${data.phoneticPhones.length}): ${data.phoneticPhones.join(' ')}`);
+      }
+      if (Array.isArray(data.phoneticCandidates) && data.phoneticCandidates.length > 0) {
+        console.log(
+          '[Phone-Arbiter] candidates:',
+          data.phoneticCandidates.slice(0, 25).map((c: any) => `${c.word}=${Number(c.similarity).toFixed(3)}`).join(', '),
+        );
+      }
       if (Array.isArray(data.phoneticHints) && data.phoneticHints.length > 0) {
         console.log('[Phone-Arbiter] Hinweise:', data.phoneticHints);
         for (const h of data.phoneticHints) {
@@ -3810,6 +3819,15 @@ export default function HomePage() {
         const data = await res.json();
         if (data.phoneticDebug) {
           console.log(`[Phone-Arbiter] Status: ${data.phoneticDebug}`);
+        }
+        if (Array.isArray(data.phoneticPhones) && data.phoneticPhones.length > 0) {
+          console.log(`[Phone-Arbiter] Phone (${data.phoneticPhones.length}): ${data.phoneticPhones.join(' ')}`);
+        }
+        if (Array.isArray(data.phoneticCandidates) && data.phoneticCandidates.length > 0) {
+          console.log(
+            '[Phone-Arbiter] candidates:',
+            data.phoneticCandidates.slice(0, 25).map((c: any) => `${c.word}=${Number(c.similarity).toFixed(3)}`).join(', '),
+          );
         }
         if (Array.isArray(data.phoneticHints) && data.phoneticHints.length > 0) {
           console.log('[Phone-Arbiter] Hinweise:', data.phoneticHints);

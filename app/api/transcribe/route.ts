@@ -9,7 +9,7 @@ import { loadGroupDictionaryForUser } from '@/lib/groupDictionaryDb';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
 import { applyFormattingControlWords } from '@/lib/textFormatting';
 import { fetchPhonemize, phonemSidecarEnabled, phonemMode, phonemDelta } from '@/lib/phonemSidecar';
-import { arbitrate, buildCandidateWords, type AudioPhoneticOperation } from '@/lib/audioPhoneticMatch';
+import { arbitrate, buildCandidateWords, applyAudioPhoneticHints, diagnoseArbitration, type AudioPhoneticOperation } from '@/lib/audioPhoneticMatch';
 
 export const runtime = 'nodejs';
 
@@ -791,6 +791,22 @@ async function computePhoneticHints(
         `[Phone-Arbiter] ${operations.length} Hinweis(e) (mode=${mode}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}):`,
         operations.map((o) => `${o.originalText}→${o.suggestedText}[${o.action}] (marge ${o.margin})`).join(', '),
       );
+    } else {
+      // Nichts angewendet – WARUM? Diagnose über ALLE verdächtigen Wörter,
+      // auch die unter der Schwelle (Regel D). Zeigt Marge vs. PHONEM_DELTA.
+      const delta = phonemDelta();
+      const diag = diagnoseArbitration({ text, candidateScores: result.candidates, terms, mode, delta });
+      console.log(
+        `[Phone-Arbiter] 0 Hinweise (mode=${mode}, delta=${delta}, ${took}ms). ` +
+        `Kandidaten: ${result.candidates.length}. Bewertung: ` +
+        (diag.length === 0
+          ? 'keine verdächtigen Wörter im Text'
+          : diag.map((d) =>
+              d.term === null
+                ? `"${d.word}": ${d.simWritten === null ? 'kein akustischer Score (nicht gesendet)' : `kein Kandidat (s=${d.simWritten})`}`
+                : `"${d.word}" (s=${d.simWritten}) vs "${d.term}" (s=${d.simBest}) → Marge ${d.margin} ${d.passesThreshold ? '≥' : '<'} ${delta}${d.passesThreshold ? '' : ' → verworfen (Regel D)'}`,
+            ).join(' | ')),
+      );
     }
     return operations;
   } catch (err: any) {
@@ -1037,12 +1053,19 @@ export async function POST(request: NextRequest) {
     console.log('=== Transcription Request Complete ===\n');
 
     // Phone-Arbiter (optional): liefert Hinweise aus dem akustischen Kanal.
-    // Ändert den Text NICHT – nur zusätzliche Information für den Client.
+    // detect: als Klammer-Option [geschrieben/kandidat] in den Text (der Nutzer
+    //         entscheidet, nichts wird still geaendert)
+    // full:   Regel A (Nicht-Wort) wird direkt ersetzt.
     const phoneticHints = await computePhoneticHints(
       file,
       result.text || '',
       dictionaryCorrectWords,
     );
+    if (phoneticHints.length > 0) {
+      const before = result.text || '';
+      result.text = applyAudioPhoneticHints(before, phoneticHints);
+      console.log(`[Phone-Arbiter] Text angepasst: "${before.slice(0, 120)}" -> "${(result.text || '').slice(0, 120)}"`);
+    }
 
     return NextResponse.json({
       text: result.text,

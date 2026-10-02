@@ -181,12 +181,69 @@ export function buildCandidateWords(
  * erreicht. Reine Funktion – kein I/O, wirft nie.
  */
 export function arbitrate(input: AudioPhoneticArbiterInput): AudioPhoneticOperation[] {
+  const delta = typeof input.delta === 'number' ? input.delta : 0.15;
+  return evaluateArbitration(input)
+    .filter((d): d is WordEvaluation & { term: string; simWritten: number; simBest: number; action: AudioPhoneticAction } =>
+      d.margin >= delta && d.term !== null && d.simWritten !== null && d.simBest !== null && d.action !== null)
+    .map((d) => ({
+      originalText: d.word,
+      suggestedText: d.term,
+      action: d.action,
+      similarityWritten: round3(d.simWritten),
+      similarityCandidate: round3(d.simBest),
+      margin: round3(d.margin),
+      atSeconds: round3(d.at),
+    }));
+}
+
+export interface ArbitrationDiagnosis {
+  word: string;
+  /** Akustische Ähnlichkeit des geschriebenen Wortes (null wenn nicht gesendet). */
+  simWritten: number | null;
+  term: string | null;
+  simBest: number | null;
+  margin: number;
+  /** Würde die Aktion die Schwelle erreichen? */
+  passesThreshold: boolean;
+  action: AudioPhoneticAction | null;
+}
+
+/**
+ * Diagnose: bewertet ALLE verdächtigen Wörter und liefert auch diejenigen, die
+ * die Marge NICHT erreichen. Nur für Logging/Debug – ändert nichts.
+ */
+export function diagnoseArbitration(input: AudioPhoneticArbiterInput): ArbitrationDiagnosis[] {
+  return evaluateArbitration(input).map((d) => ({
+    word: d.word,
+    simWritten: d.simWritten === null ? null : round3(d.simWritten),
+    term: d.term,
+    simBest: d.simBest === null ? null : round3(d.simBest),
+    margin: round3(d.margin),
+    passesThreshold: d.margin >= (typeof input.delta === 'number' ? input.delta : 0.15),
+    action: d.action,
+  }));
+}
+
+interface WordEvaluation {
+  word: string;
+  simWritten: number | null;
+  term: string | null;
+  simBest: number | null;
+  margin: number;
+  at: number;
+  action: AudioPhoneticAction | null;
+}
+
+/**
+ * Gemeinsame Bewertung aller verdächtigen Wörter (ohne Schwellenfilter).
+ * Reine Funktion.
+ */
+function evaluateArbitration(input: AudioPhoneticArbiterInput): WordEvaluation[] {
   const { text, candidateScores, terms } = input;
   if (!text || !candidateScores || candidateScores.length === 0 || !terms || terms.length === 0) {
     return [];
   }
   const mode: 'detect' | 'full' = input.mode === 'full' ? 'full' : 'detect';
-  const delta = typeof input.delta === 'number' ? input.delta : 0.15;
   const limit = typeof input.candidateLimit === 'number' ? input.candidateLimit : 24;
   const floor = typeof input.candidateFloor === 'number' ? input.candidateFloor : 0.3;
 
@@ -199,7 +256,7 @@ export function arbitrate(input: AudioPhoneticArbiterInput): AudioPhoneticOperat
   }
 
   const termsNorm = new Set(terms.map(normalizeWord).filter(Boolean));
-  const operations: AudioPhoneticOperation[] = [];
+  const out: WordEvaluation[] = [];
   const handled = new Set<string>();
 
   for (const word of extractSuspiciousWords(text)) {
@@ -207,26 +264,26 @@ export function arbitrate(input: AudioPhoneticArbiterInput): AudioPhoneticOperat
     if (!normW || handled.has(normW)) continue;
 
     const written = scoreMap.get(normW);
-    if (!written) continue; // Kein akustischer Score → nicht beurteilbar
+    if (!written) {
+      // Kein akustischer Score → Wort wurde nicht mitgesendet; nicht beurteilbar.
+      out.push({ word, simWritten: null, term: null, simBest: null, margin: 0, at: 0, action: null });
+      continue;
+    }
     const simW = written.similarity;
 
-    const candidates = prefilterCandidates(word, terms, floor, limit);
     let best: { term: string; sim: number; at: number } | null = null;
-    for (const term of candidates) {
+    for (const term of prefilterCandidates(word, terms, floor, limit)) {
       const sc = scoreMap.get(normalizeWord(term));
       if (!sc) continue;
-      if (!best || sc.similarity > best.sim) {
-        best = { term, sim: sc.similarity, at: sc.at ?? 0 };
-      }
+      if (!best || sc.similarity > best.sim) best = { term, sim: sc.similarity, at: sc.at ?? 0 };
     }
-    if (!best) continue;
-
-    const margin = best.sim - simW;
-    if (margin < delta) continue; // Regel D
+    if (!best) {
+      out.push({ word, simWritten: simW, term: null, simBest: null, margin: 0, at: 0, action: null });
+      continue;
+    }
 
     const writtenAttested = termsNorm.has(normW);
     const candidateAttested = termsNorm.has(normalizeWord(best.term));
-
     let action: AudioPhoneticAction;
     if (writtenAttested && candidateAttested) {
       action = 'mark'; // Regel C: zwei Fachbegriffe → nie automatisch tauschen
@@ -237,17 +294,55 @@ export function arbitrate(input: AudioPhoneticArbiterInput): AudioPhoneticOperat
     }
     if (mode === 'detect' && action === 'replace') action = 'mark';
 
-    operations.push({
-      originalText: word,
-      suggestedText: best.term,
+    out.push({
+      word,
+      simWritten: simW,
+      term: best.term,
+      simBest: best.sim,
+      margin: best.sim - simW,
+      at: best.at,
       action,
-      similarityWritten: round3(simW),
-      similarityCandidate: round3(best.sim),
-      margin: round3(margin),
-      atSeconds: round3(best.at),
     });
     handled.add(normW);
   }
 
-  return operations;
+  return out;
+}
+
+// ── Anwendung der Hinweise auf den Text ──────────────────────────────────
+
+/** Unicode-sichere Wortgrenzen (wie im Wörterbuch-Matching). */
+function replaceWholeWord(text: string, word: string, replacement: string): string {
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(?<![A-ZÄÖÜa-zäöüß])${escaped}(?![A-ZÄÖÜa-zäöüß])`, 'g');
+  return text.replace(regex, replacement);
+}
+
+/**
+ * Wendet die Phone-Hinweise auf den Text an.
+ *
+ * - `replace` (nur Modus `full`, Regel A): Wort wird direkt ersetzt.
+ * - `suggest`/`mark`: das Wort wird durch eine Klammer-Option
+ *   `[geschrieben/kandidat]` ersetzt. Die bestehende Klammer-UI
+ *   (BracketHighlight / bracketOptionSplit, Trenner `/`) lässt den Nutzer
+ *   entscheiden – nichts wird still geändert. Regel C (zwei Fachbegriffe)
+ *   landet bewusst ebenfalls nur als Option im Text, nie als Ersetzung.
+ *
+ * Reine Funktion – kein I/O.
+ */
+export function applyAudioPhoneticHints(
+  text: string,
+  operations: AudioPhoneticOperation[],
+): string {
+  if (!text || !operations || operations.length === 0) return text;
+  let out = text;
+  for (const op of operations) {
+    if (!op.originalText || !op.suggestedText) continue;
+    if (op.originalText === op.suggestedText) continue;
+    const replacement = op.action === 'replace'
+      ? op.suggestedText
+      : `[${op.originalText}/${op.suggestedText}]`;
+    out = replaceWholeWord(out, op.originalText, replacement);
+  }
+  return out;
 }

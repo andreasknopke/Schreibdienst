@@ -90,5 +90,25 @@ Der Sidecar akzeptiert nur `.wav` – das Audio wird vorher mit
 
 ## Anzeige
 
-Der Client loggt Hinweise (`[Phone-Arbiter] …`). Die sichtbare Darstellung
-(`[W|T]`-Option, `[???]`-Markierung) folgt als eigener Schritt.
+Der Client loggt Hinweise (`[Phone-Arbiter] …`). Zusätzlich werden die Hinweise
+als **Klammer-Option** in den Text geschrieben – die bestehende Klammer-UI
+(`BracketHighlight` / `bracketOptionSplit`, Trenner `/`) lässt den Nutzer
+entscheiden:
+
+- `suggest` / `mark` → `[geschrieben/kandidat]`, z. B. `[Gonarthrose/Gonalgie]`
+- `replace` (nur Modus `full`) → direkte Ersetzung
+
+Der Server loggt bei **0 Hinweisen** eine Diagnose über alle verdächtigen
+Wörter (Marge vs. `PHONEM_DELTA`), damit nachvollziehbar ist, warum nichts
+passiert.
+
+### Warum ggf. nichts passiert (Regel D)
+
+Die Marge ist `s_phone(Kandidat) − s_phone(geschrieben)`. Für den Fall
+Gonalgie/Gonarthrose messen die Referenzdaten nur **≈ 0,03** (0,43 vs. 0,40) –
+also **unter** der Default-Schwelle `PHONEM_DELTA = 0.15`. Der Fall wird damit
+bewusst verworfen („zu dünn zum Auslösen"). Wer ihn zum Testen sehen will, muss
+`PHONEM_DELTA` senken (z. B. `0.02`) – steigende Falsch-Positiv-Rate in Kauf
+nehmend. Erst nach der im Konzept beschriebenen Matcher-Härtung (lokales
+Fenster, CTC-Posteriors) ist eine niedrige Schwelle belastbar.
+

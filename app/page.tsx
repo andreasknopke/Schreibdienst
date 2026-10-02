@@ -75,6 +75,7 @@ import { templatesListUrl, SHOW_COMPLEX_TEMPLATES } from '@/lib/templateScope';
 import { parseTemplateVoiceCommand, type TemplateVoiceCommandResult } from '@/lib/templateVoiceCommand';
 import {
   applyFillUtterance,
+  hasOpenFields,
   isFillComplete,
   isFillIdle,
   startFillSession,
@@ -4020,6 +4021,22 @@ export default function HomePage() {
       nichtEingebaut: command.unused,
     }));
 
+    // Bleiben noch Eingabefelder offen, wird der eingesetzte Baustein zum
+    // „aktiven Baustein“ (wie beim Öffnen per Klick): Weitere Diktat-Runden
+    // füllen dann genau die fehlenden Stellen über die LLM-Anpassung nach,
+    // statt den gesamten Baustein erneut einzusetzen.
+    if (hasOpenFields(command)) {
+      const template = templatesRef.current.find((candidate) => candidate.id === command.templateId);
+      if (template) {
+        setActiveTemplateContext({
+          ...template,
+          content: command.filledContent,
+          formatRanges: command.formatRanges,
+        });
+        setAutoIntegrateTemplateAudio(true);
+      }
+    }
+
     return inserted;
   }, [appendAdminConsoleEntry, formatPipelineDetails, getVadLogPreview, mode]);
 
@@ -4097,10 +4114,16 @@ export default function HomePage() {
       const fillSession = templateFillSessionRef.current;
       if (fillSession) {
         const now = Date.now();
-        const startsNewCommand = parseTemplateVoiceCommand(entry.text, templatesRef.current) !== null;
+        const fillCommand = parseTemplateVoiceCommand(entry.text, templatesRef.current);
+        // Derselbe Baustein erneut genannt („Vorlage Wirbelsäule … noch offene
+        // Werte“)? Dann die Sitzung weiterführen und nur die Werte übernehmen.
+        // Sonst würde der halb gefüllte Baustein eingesetzt und anschließend der
+        // vollständige erneut – eine Dopplung im Feld.
+        const continuesTemplate = fillCommand !== null && fillCommand.templateId === fillSession.template.id;
+        const startsNewCommand = fillCommand !== null && !continuesTemplate;
         const idle = isFillIdle(fillSession, now);
 
-        if (startsNewCommand || idle) {
+        if (startsNewCommand || (idle && !continuesTemplate)) {
           // Beenden und die Äußerung normal weiterlaufen lassen (ggf. neuer Baustein).
           templateFillSessionRef.current = null;
           appendBlock(commitVoiceTemplate(
@@ -4110,7 +4133,11 @@ export default function HomePage() {
             entry.text,
           ));
         } else {
-          const outcome = applyFillUtterance(fillSession, entry.text, now);
+          const outcome = applyFillUtterance(
+            fillSession,
+            continuesTemplate ? fillCommand!.rawValueText : entry.text,
+            now,
+          );
           if (outcome.kind === 'collect') {
             templateFillSessionRef.current = outcome.session;
             publishFillRecognition(outcome.session);
@@ -4140,6 +4167,24 @@ export default function HomePage() {
       // Kein LLM, keine Rückfrage – greift nur bei einem bekannten Vorlagennamen.
       const voiceCommand = parseTemplateVoiceCommand(entry.text, templatesRef.current);
       if (voiceCommand) {
+        // Läuft für dieselbe Vorlage bereits ein aktiver Baustein (z. B. weil
+        // nach dem Füll-Modus noch Felder offen sind), wird der Baustein NICHT
+        // erneut eingesetzt: Die genannten Werte gehören als Änderung in den
+        // aktiven Baustein – wie beim Öffnen per Klick.
+        const activeContext = activeTemplateContextRef.current;
+        if (
+          activeContext
+          && autoIntegrateTemplateAudioRef.current
+          && voiceCommand.templateId === activeContext.id
+        ) {
+          appendBlock(voiceCommand.rawValueText.trim());
+          appendAdminConsoleEntry('pipeline', `VAD #${seq}: Werte in aktiven Baustein „${voiceCommand.templateName}“`, formatPipelineDetails({
+            original: entry.text,
+            werte: voiceCommand.rawValueText,
+          }));
+          continue;
+        }
+
         // Offene Eingabefelder? Dann nicht sofort einen unvollständigen Baustein
         // einsetzen, sondern den Füll-Modus starten: Der Arzt sieht in der
         // Werkzeugleiste, was fehlt, und sagt die Werte nacheinander an.

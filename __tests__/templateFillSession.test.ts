@@ -8,6 +8,7 @@
 import {
   FILL_IDLE_TIMEOUT_MS,
   applyFillUtterance,
+  hasOpenFields,
   isFillComplete,
   isFillIdle,
   recomputeFillResult,
@@ -94,6 +95,17 @@ describe('isFillComplete', () => {
 });
 
 describe('applyFillUtterance', () => {
+  it('übernimmt Werte aus einer erneuten Nennung desselben Bausteins', () => {
+    // Regression: „Vorlage Wirbelsäule“ (Pause) … „Vorlage Wirbelsäule Schober 5“
+    // durfte den halb gefüllten Baustein nicht einsetzen und den vollständigen
+    // erneut beginnen – die Werte gehören in dieselbe Sitzung.
+    const session = startFrom('Vorlage Wirbelsäule', wirbelsaeule);
+    const command = parseTemplateVoiceCommand('Vorlage Wirbelsäule Schober 5', [wirbelsaeule])!;
+    const outcome = applyFillUtterance(session, command.rawValueText, T0 + 1000);
+    expect(outcome.kind).toBe('collect');
+    expect(outcome.session.values).toEqual({ schober: '5' });
+  });
+
   it('sammelt Werte über mehrere Äußerungen', () => {
     const first = step(startFrom('Vorlage Wirbelsäule', wirbelsaeule), 'Schober 5', T0 + 1000);
     expect(first.kind).toBe('collect');
@@ -207,6 +219,23 @@ describe('isFillIdle', () => {
     const outcome = step(startFrom('Vorlage Wirbelsäule', wirbelsaeule), 'Schober 5', T0 + 20_000);
     expect(outcome.session.lastValueAt).toBe(T0 + 20_000);
     expect(isFillIdle(outcome.session, T0 + 20_000 + FILL_IDLE_TIMEOUT_MS - 1)).toBe(false);
+  });
+});
+
+describe('hasOpenFields', () => {
+  it('ist true, solange ein Feld ohne Wert und ohne Standard offen ist', () => {
+    expect(hasOpenFields(recomputeFillResult(wirbelsaeule, { schober: '5' }))).toBe(true);
+    expect(hasOpenFields(parseTemplateVoiceCommand('Vorlage Wirbelsäule', [wirbelsaeule])!)).toBe(true);
+  });
+
+  it('ist false, sobald alle Felder versorgt sind', () => {
+    const full = recomputeFillResult(wirbelsaeule, { schober: '5', ott: '10', atembreite: '14' });
+    expect(hasOpenFields(full)).toBe(false);
+  });
+
+  it('ist false für Vorlagen mit Standardwerten oder ohne Felder', () => {
+    expect(hasOpenFields(parseTemplateVoiceCommand('Vorlage Puls', [puls])!)).toBe(false);
+    expect(hasOpenFields(parseTemplateVoiceCommand('Vorlage Standardbefund', [standard])!)).toBe(false);
   });
 });
 

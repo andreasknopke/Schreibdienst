@@ -1,31 +1,63 @@
 /**
- * Client für den optionalen Phonem-Sidecar (CTC-Phonem-Modell, z. B. auf :8002).
+ * Client für den Phonem-Sidecar (CTC-Phonem-Modell, z. B. auf :8002).
  *
- * Der Sidecar liefert zu einem Audio-Chunk die akustischen Phone (IPA). Er ist
- * ein ADDITIVER, best-effort Kanal: Fehlt er, ist er aus oder antwortet er
- * nicht, verhält sich die Pipeline exakt wie zuvor (kein Phone-Kanal).
+ * Der Sidecar ist ein ADDITIVER, best-effort Kanal: Fehlt er, ist er aus oder
+ * antwortet er nicht, verhält sich die Pipeline exakt wie zuvor.
+ *
+ * Endpunkte des Sidecars:
+ *   GET  /health        → {"status":"loading"|"ok", "g2p":bool, "vocab_tokens":N}
+ *   POST /v1/phonemize  (multipart: file [.wav], start?, dur?, words? [kommasepariert])
+ *        → {phones, frames, dur, infer_s, rtf, candidates?}
+ *        candidates: [{word, similarity, distance, at, ref_len}]  (nur bei words)
+ *        Bei nicht verfügbarem G2P: {"candidates_error": "..."} statt candidates.
+ *        Während des Modell-Ladens: HTTP 503 {"error":"model loading"}.
  *
  * Steuerung ausschließlich über Umgebungsvariablen:
  *   PHONEM_SIDECAR_URL        z. B. http://192.168.188.185:8002  (leer = aus)
- *   PHONEM_MODE               off | detect | full   (Default: detect, wenn URL gesetzt)
+ *   PHONEM_MODE               off | detect | full   (Default: detect)
  *   PHONEM_SIDECAR_TIMEOUT_MS Default 2000
  *   PHONEM_DELTA              Mindestmarge, Default 0.15
  *
- * Siehe tickets/phonem-sidecar/README.md für den Architektur-Hintergrund.
+ * Siehe tickets/phonem-sidecar/README.md und docs/PHONEM_SIDECAR.md.
  */
 
 export type PhonemMode = 'off' | 'detect' | 'full';
 
-/** Ergebnis der Phonem-Inferenz für einen Chunk. */
+/** Ein Kandidat aus der `words`-Rangliste des Sidecars. */
+export interface PhonemCandidate {
+  word: string;
+  /** 1 − distanz/max(ref_len, fensterlänge). Höher = akustisch näher. */
+  similarity: number;
+  distance?: number;
+  /** Fundstelle (Sekunden, absolut inkl. start). */
+  at?: number;
+  ref_len?: number;
+}
+
 export interface PhonemResult {
-  /** IPA-Phone in zeitlicher Reihenfolge. */
+  /** IPA-Token, ohne Wortgrenzen/Leerzeichen. */
   phones: string[];
-  /** Startzeit (Sekunden, relativ zum Chunk) je Phone. */
+  /** Sekunden je Phone (absolut, inkl. start). */
   frames: number[];
-  /** Chunk-Dauer in Sekunden. */
+  /** Tatsächlich verarbeitete Audiosekunden. */
   dur: number;
-  /** Inferenzzeit in Sekunden. */
+  /** GPU-Zeit in Sekunden. */
   infer_s: number;
+  /** infer_s / dur. */
+  rtf?: number;
+  /** Nur vorhanden, wenn `words` mitgeschickt wurde. */
+  candidates?: PhonemCandidate[];
+  /** Gesetzt, wenn `words` angefragt wurde, die G2P aber nicht verfügbar war. */
+  candidatesError?: string;
+}
+
+export interface PhonemRequestOptions {
+  /** Startsekunde im Audio (für Ausschnitte). */
+  start?: number;
+  /** Dauer in Sekunden. */
+  dur?: number;
+  /** Kandidatenwörter für eine akustische Rangliste (→ candidates). */
+  words?: string[];
 }
 
 export function phonemSidecarUrl(): string {
@@ -54,13 +86,41 @@ function sidecarTimeoutMs(): number {
 }
 
 /**
- * Holt die Phone für einen Audio-Chunk. Best-effort: liefert null bei jedem
- * Fehler (Timeout, 500, Netz weg, Feature aus). Der Aufrufer darf dieses
- * Ergebnis niemals als Voraussetzung behandeln.
+ * Health-Check. Liefert das rohe Objekt oder null. Nur für Diagnose/Startup –
+ * der normale Pfad ruft ihn nicht auf.
  */
-export async function fetchPhonemes(
+export async function fetchPhonemHealth(
+  ms: number = sidecarTimeoutMs(),
+): Promise<{ status?: string; g2p?: boolean; vocab_tokens?: number } | null> {
+  const url = phonemSidecarUrl();
+  if (!url) return null;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    const res = await fetch(`${url}/health`, { signal: ctl.signal });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Holt die Phone (und optional die Kandidaten-Rangliste) für einen Audio-Chunk.
+ *
+ * Best-effort: liefert null bei jedem Fehler (Timeout, 503 „model loading",
+ * Netz weg, Feature aus). Der Aufrufer darf dieses Ergebnis niemals als
+ * Voraussetzung behandeln.
+ *
+ * Hinweis: Der Sidecar akzeptiert nur .wav – der Aufrufer muss das Audio
+ * vorher nach 16 kHz mono WAV normalisieren (siehe normalizeAudioForWhisper).
+ */
+export async function fetchPhonemize(
   audio: Buffer | Uint8Array,
   mimeType: string,
+  opts: PhonemRequestOptions = {},
   ms: number = sidecarTimeoutMs(),
 ): Promise<PhonemResult | null> {
   const url = phonemSidecarUrl();
@@ -72,13 +132,22 @@ export async function fetchPhonemes(
     const formData = new FormData();
     const bytes = audio instanceof Buffer ? new Uint8Array(audio) : audio;
     formData.append('file', new File([bytes as BlobPart], 'chunk.wav', { type: mimeType || 'audio/wav' }));
+    if (typeof opts.start === 'number') formData.append('start', String(opts.start));
+    if (typeof opts.dur === 'number') formData.append('dur', String(opts.dur));
+    if (opts.words && opts.words.length > 0) formData.append('words', opts.words.join(','));
+
     const res = await fetch(`${url}/v1/phonemize`, {
       method: 'POST',
       body: formData,
       signal: ctl.signal,
     });
-    if (!res.ok) return null;
-    const j = (await res.json()) as Partial<PhonemResult>;
+    if (!res.ok) {
+      if (res.status === 503) {
+        console.warn('[Phonem-Sidecar] noch nicht bereit (503 model loading)');
+      }
+      return null;
+    }
+    const j = (await res.json()) as Partial<PhonemResult> & { candidates_error?: string };
     const phones = Array.isArray(j.phones) ? j.phones : [];
     if (phones.length === 0) return null;
     return {
@@ -86,93 +155,13 @@ export async function fetchPhonemes(
       frames: Array.isArray(j.frames) ? j.frames : [],
       dur: typeof j.dur === 'number' ? j.dur : 0,
       infer_s: typeof j.infer_s === 'number' ? j.infer_s : 0,
+      rtf: typeof j.rtf === 'number' ? j.rtf : undefined,
+      candidates: Array.isArray(j.candidates) ? j.candidates : undefined,
+      candidatesError: typeof j.candidates_error === 'string' ? j.candidates_error : undefined,
     };
   } catch {
-    return null; // Timeout, 500, Netz weg → wie bisher
+    return null; // Timeout, Netz weg → wie bisher
   } finally {
     clearTimeout(timer);
   }
-}
-
-// ── G2P (Graphem→Phonem) für Kandidatenwörter ────────────────────────────
-// Wird benötigt, um die Phone der Wörterbuchwörter zu erhalten, mit denen die
-// akustische Evidenz verglichen wird. Ergebnisse werden modulweit gecacht.
-// Fehlt der /v1/g2p-Endpunkt, degradiert der Arbiter sauber (keine Vorschläge).
-
-const g2pRawCache = new Map<string, string>();
-const g2pTokenCache = new Map<string, string[] | null>();
-// Nach dem ersten Fehlschlag (404/Netz) nicht bei jedem Wort erneut anfragen.
-let g2pEndpointUnavailable = false;
-
-/** Liefert eine Map Wort → IPA-String (leer bei Fehler/kein Endpunkt). */
-export async function fetchG2P(
-  words: string[],
-  ms: number = sidecarTimeoutMs(),
-): Promise<Record<string, string>> {
-  const out: Record<string, string> = {};
-  const url = phonemSidecarUrl();
-  if (!url || words.length === 0) return out;
-
-  const unique = Array.from(new Set(words.map((w) => w.trim()).filter(Boolean)));
-  const missing: string[] = [];
-  for (const w of unique) {
-    if (g2pRawCache.has(w)) {
-      out[w] = g2pRawCache.get(w)!;
-    } else if (!g2pEndpointUnavailable) {
-      missing.push(w);
-    }
-  }
-  if (missing.length === 0 || g2pEndpointUnavailable) return out;
-
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), ms);
-  try {
-    const res = await fetch(`${url}/v1/g2p`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ words: missing }),
-      signal: ctl.signal,
-    });
-    if (res.status === 404 || res.status >= 500) {
-      g2pEndpointUnavailable = true;
-      return out;
-    }
-    if (!res.ok) return out;
-    const j = (await res.json()) as { phonemes?: Record<string, string> };
-    const phonemes = j.phonemes || {};
-    for (const [k, v] of Object.entries(phonemes)) {
-      if (typeof v === 'string') {
-        g2pRawCache.set(k, v);
-        out[k] = v;
-      }
-    }
-    return out;
-  } catch {
-    return out;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
- * G2P für ein einzelnes Wort mit Cache. Liefert die Phone als Token-Array
- * (auf Leerraum getrennt) oder null, wenn keine Phone verfügbar sind.
- */
-export async function g2pWord(word: string): Promise<string[] | null> {
-  const key = word.trim();
-  if (!key) return null;
-  if (g2pTokenCache.has(key)) return g2pTokenCache.get(key)!;
-
-  const map = await fetchG2P([key]);
-  const raw = map[key];
-  const tokens = raw ? raw.trim().split(/\s+/).filter(Boolean) : null;
-  g2pTokenCache.set(key, tokens && tokens.length > 0 ? tokens : null);
-  return g2pTokenCache.get(key) ?? null;
-}
-
-/** Für Tests: setzt die Cache-/Fehlerzustände zurück. */
-export function __resetPhonemSidecarStateForTests(): void {
-  g2pRawCache.clear();
-  g2pTokenCache.clear();
-  g2pEndpointUnavailable = false;
 }

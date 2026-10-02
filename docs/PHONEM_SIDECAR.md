@@ -20,11 +20,19 @@ Kanäle; der Phone-Kanal entscheidet, ob die Akustik das geschriebene Wort
 überhaupt stützt.
 
 ```
-Chunk-Audio ──┬─→ Voxtral (:8000)      → Text
-              └─→ Phonem-Sidecar (:8002) → Phone   (parallel, best-effort)
-                         ↓
+Chunk-Audio ──→ Voxtral (:8000)        → Text
+                                       ↓
+              Phonem-Sidecar (:8002)   → phones + candidates[word, similarity]
+              (mit words=verdächtige Wörter + Kandidaten)
+                                       ↓
               Phone-Arbiter (Regeln A–D) → phoneticHints (nur Hinweise)
 ```
+
+**Reihenfolge/Latenz:** Die `words`-Liste hängt vom Voxtral-Text ab, daher läuft
+der Sidecar-Aufruf **nach** Voxtral (nicht parallel). Er kostet einen
+CTC-Forward-Pass (gemessen RTF ≈ 0,26, also ~0,8 s für 3 s Audio) plus das
+billige G2P der Kandidaten. Ist die Latenz kritisch, kann der Aufruf später
+parallelisiert werden (Sidecar-Cache oder lokales G2P).
 
 ## Entscheidungsregeln
 
@@ -42,18 +50,35 @@ Chunk-Audio ──┬─→ Voxtral (:8000)      → Text
 
 Der Kanal ist strikt best-effort und **niemals** Voraussetzung:
 
-- Kein `PHONEM_SIDECAR_URL` → Feature aus, `phonemes = null`, keine Hinweise.
-- Sidecar nicht erreichbar / Timeout / 500 → `phonemes = null`.
-- `/v1/g2p` fehlt → Arbiter liefert keine Hinweise (kein Fehler).
+- Kein `PHONEM_SIDECAR_URL` → Feature aus, kein Sidecar-Aufruf, keine Hinweise.
+- Sidecar nicht erreichbar / Timeout / HTTP 503 (model loading) → keine Hinweise.
+- `candidates_error` (G2P im Sidecar nicht verfügbar) → keine Hinweise, mit Log.
 - Jeder Fehler ist gekapselt (`computePhoneticHints`); der Textpfad bleibt
   unverändert. Der Rückgabewert `phoneticHints` fehlt dann einfach.
 
-## API des Sidecars (erwartet)
+## API des Sidecars (verifiziert)
 
-- `GET /health` → `{"status":"ok", ...}`
-- `POST /v1/phonemize` (multipart `file`) → `{ "phones": [...], "frames": [...], "dur": 3.0, "infer_s": 0.45 }`
-- `POST /v1/g2p` (`{"words": ["Gonalgie", ...]}`) → `{ "phonemes": { "Gonalgie": "ɡ o n a l ɡ i" } }`
-  (optional; fehlt der Endpunkt, wird er nicht weiter angefragt)
+- `GET /health` → `{"status":"loading"|"ok", "g2p": true|false, "vocab_tokens": 388}`
+- `POST /v1/phonemize` (multipart: `file` [**nur .wav**, 16 kHz mono],
+  `start`, `dur`, `words` optional [kommasepariert])
+  → `{"phones": [...], "frames": [...], "dur": 3.0, "infer_s": 0.783, "rtf": 0.261}`
+  - `phones`: IPA-Token, **ohne** Wortgrenzen/Satzzeichen/Leerzeichen
+  - `frames`: Sekunden je Phone – **absolut, inkl. `start`**, Schritt 0,02 s
+  - mit `words=Gonalgie,Gonarthrose` zusätzlich:
+    `"candidates": [{"word": "Gonalgie", "similarity": 0.43, "distance": 9, "at": 6.4, "ref_len": 21}, …]`
+    – `similarity = 1 − distance/max(ref_len, fensterlänge)`, Fenster =
+    Kandidatenlänge ±4, absteigend sortiert, `at` = Fundstelle in Sekunden.
+  - Bei nicht verfügbarem G2P statt `candidates`: `{"candidates_error": "..."}`
+  - Während des Modell-Ladens: HTTP 503 `{"error": "model loading"}`
+
+**Wichtig:** Es gibt **keinen** G2P-Endpunkt. Der Kandidatenvergleich läuft
+ausschließlich über den `words`-Parameter. Der Arbiter schickt deshalb die
+**geschriebenen Wörter UND ihre Kandidatenterme** in EINEM Aufruf und vergleicht
+nur die zurückgegebenen `similarity`-Werte.
+
+Der Sidecar akzeptiert nur `.wav` – das Audio wird vorher mit
+`normalizeAudioForWhisper` auf 16 kHz mono WAV gebracht.
+
 
 ## Modus
 

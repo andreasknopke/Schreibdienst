@@ -8,8 +8,8 @@ import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { loadGroupDictionaryForUser } from '@/lib/groupDictionaryDb';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
 import { applyFormattingControlWords } from '@/lib/textFormatting';
-import { fetchPhonemes, phonemSidecarEnabled, phonemMode, phonemDelta, g2pWord, fetchG2P } from '@/lib/phonemSidecar';
-import { arbitrate, prefilterCandidates, isSuspiciousWord, type AudioPhoneticOperation } from '@/lib/audioPhoneticMatch';
+import { fetchPhonemize, phonemSidecarEnabled, phonemMode, phonemDelta } from '@/lib/phonemSidecar';
+import { arbitrate, buildCandidateWords, type AudioPhoneticOperation } from '@/lib/audioPhoneticMatch';
 
 export const runtime = 'nodejs';
 
@@ -710,14 +710,6 @@ async function transcribeWithVoxtralLocal(file: Blob, filename: string, promptCo
   // (dictionaryTerms bleibt hier ungenutzt.)
   void dictionaryTerms;
 
-  // Phone-Kanal PARALLEL starten (best-effort): der Sidecar-Fetch laeuft
-  // waehrend des Voxtral-Fetch und wird danach eingesammelt. Fehlt der Sidecar,
-  // ist er aus oder antwortet er nicht, bleibt das Ergebnis null – der
-  // Textpfad ist davon voellig unberuehrt.
-  const phonemPromise: Promise<{ phones: string[]; frames: number[] } | null> = phonemSidecarEnabled()
-    ? fetchPhonemes(audioBuffer, mimeType)
-    : Promise.resolve(null);
-
   const res = await fetch(`${baseUrl}/v1/audio/transcriptions`, {
     method: 'POST',
     body: formData,
@@ -734,18 +726,14 @@ async function transcribeWithVoxtralLocal(file: Blob, filename: string, promptCo
   // Im Chunk-Modus senden wir response_format=json, daher keine Segmente erwartet
   const segments: any[] = [];
 
-  // Phone einsammeln (i. d. R. schon fertig). Niemals werfen.
-  const phonemes = await phonemPromise.catch(() => null);
-
   const duration = ((Date.now() - startTime) / 1000).toFixed(2);
-  console.log(`[Voxtral-Local] ✓ Transcription complete - Duration: ${duration}s, Text length: ${transcriptionText.length} chars, Segments: ${segments.length}${phonemes ? `, Phones: ${phonemes.phones.length}` : ', Phones: —'}`);
+  console.log(`[Voxtral-Local] ✓ Transcription complete - Duration: ${duration}s, Text length: ${transcriptionText.length} chars, Segments: ${segments.length}`);
   
   return {
     text: transcriptionText,
     segments,
     language: data.language || 'de',
-    provider: 'voxtral_local' as const,
-    phonemes,
+    provider: 'voxtral_local' as const
   };
 }
 
@@ -758,42 +746,51 @@ async function transcribeWithVoxtralLocal(file: Blob, filename: string, promptCo
  * (phoneticHints) für Regel-A/B/C-Fälle.
  */
 async function computePhoneticHints(
+  file: Blob,
   text: string,
-  phonemes: { phones: string[]; frames: number[] } | null | undefined,
   terms: string[],
 ): Promise<AudioPhoneticOperation[]> {
   if (!phonemSidecarEnabled()) return [];
-  if (!text || !phonemes || phonemes.phones.length === 0) return [];
-  if (!terms || terms.length === 0) return [];
+  if (!text || !terms || terms.length === 0) return [];
   const mode = phonemMode();
   if (mode === 'off') return [];
 
   try {
-    // g2p-Batch vorwaermen: alle verdächtigen Wörter + deren vorausgewählte
-    // Kandidaten in EINEM Request, damit der Arbiter aus dem Cache liest.
-    const suspicious = (text.match(/[A-ZÄÖÜ][a-zäöüß-]{4,}/g) || [])
-      .filter((w) => isSuspiciousWord(w));
-    const warmWords = new Set<string>();
-    for (const w of suspicious) {
-      warmWords.add(w);
-      for (const c of prefilterCandidates(w, terms)) warmWords.add(c);
-    }
-    if (warmWords.size > 0) {
-      await fetchG2P(Array.from(warmWords)).catch(() => ({}));
-    }
+    // Kandidatenwörter bestimmen: die verdächtigen geschriebenen Wörter UND
+    // ihre vorausgewählten Wörterbuch-Kandidaten. Beide müssen im words-Feld
+    // stehen, damit der Sidecar für s(W) UND s(T) einen Ähnlichkeitswert liefert.
+    const words = buildCandidateWords(text, terms);
+    if (words.length === 0) return [];
 
-    const operations = await arbitrate({
+    // Der Sidecar akzeptiert nur 16-kHz-mono-WAV.
+    const arrayBuffer = await file.arrayBuffer();
+    const raw = Buffer.from(arrayBuffer);
+    const { data, mimeType, normalized } = await normalizeAudioForWhisper(raw, file.type || 'audio/wav');
+    const audio = normalized ? data : raw;
+    const mime = normalized ? mimeType : (file.type || 'audio/wav');
+
+    const t0 = Date.now();
+    const result = await fetchPhonemize(audio, mime, { words });
+    const took = Date.now() - t0;
+    if (!result) return [];
+    if (result.candidatesError) {
+      console.warn(`[Phone-Arbiter] keine Kandidaten: ${result.candidatesError}`);
+      return [];
+    }
+    if (!result.candidates || result.candidates.length === 0) return [];
+
+    const operations = arbitrate({
       text,
-      phones: phonemes.phones,
-      frames: phonemes.frames,
+      candidateScores: result.candidates,
       terms,
-      g2p: g2pWord,
       mode,
       delta: phonemDelta(),
     });
     if (operations.length > 0) {
-      console.log(`[Phone-Arbiter] ${operations.length} Hinweis(e) (mode=${mode}):`,
-        operations.map((o) => `${o.originalText}→${o.suggestedText}[${o.action}] (marge ${o.margin})`).join(', '));
+      console.log(
+        `[Phone-Arbiter] ${operations.length} Hinweis(e) (mode=${mode}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}):`,
+        operations.map((o) => `${o.originalText}→${o.suggestedText}[${o.action}] (marge ${o.margin})`).join(', '),
+      );
     }
     return operations;
   } catch (err: any) {
@@ -1042,8 +1039,8 @@ export async function POST(request: NextRequest) {
     // Phone-Arbiter (optional): liefert Hinweise aus dem akustischen Kanal.
     // Ändert den Text NICHT – nur zusätzliche Information für den Client.
     const phoneticHints = await computePhoneticHints(
+      file,
       result.text || '',
-      (result as any).phonemes,
       dictionaryCorrectWords,
     );
 

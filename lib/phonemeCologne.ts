@@ -134,11 +134,17 @@ export interface PhonemeDictMatch {
 export interface ScanOptions {
   /** Frame-Zeiten (Sekunden, absolut) je Phone. */
   frames?: number[];
-  /** Minimale/maximale Fensterlänge in Phone. Default 3 / 18. */
+  /** Minimale/maximale Fensterlänge in Phone. Default 4 / 18. */
   minWindow?: number;
   maxWindow?: number;
   /** Toleranz der Fensterlänge gegenüber der Wortlänge (±). Default 4. */
   lengthTolerance?: number;
+  /**
+   * Mindest-Buchstabenlänge eines Wörterbuchterms. Kürzere Terme (Akronyme wie
+   * „MR", „mg", „RR") kollidieren massenhaft über den Kölner-Code und erzeugen
+   * Rauschen. Default 5.
+   */
+  minLetters?: number;
 }
 
 /**
@@ -156,9 +162,10 @@ export function scanPhonemesForTerms(
 ): PhonemeDictMatch[] {
   if (!phones || phones.length === 0 || index.size === 0) return [];
   const frames = opts.frames || [];
-  const minWindow = Math.max(2, opts.minWindow ?? 3);
+  const minWindow = Math.max(3, opts.minWindow ?? 4);
   const maxWindow = Math.min(phones.length, opts.maxWindow ?? 18);
   const tol = opts.lengthTolerance ?? 4;
+  const minLetters = opts.minLetters ?? 5;
 
   const all: PhonemeDictMatch[] = [];
   for (let len = minWindow; len <= maxWindow; len++) {
@@ -169,6 +176,8 @@ export function scanPhonemesForTerms(
       const entries = index.get(code);
       if (!entries) continue;
       for (const entry of entries) {
+        // Kurze/Akronym-Terne überspringen (massenhafte Code-Kollisionen).
+        if (entry.letters < minLetters) continue;
         // Fensterlänge muss zur Wortlänge passen (Phone ≈ Buchstaben).
         if (len < entry.letters - tol || len > entry.letters + tol) continue;
         all.push({
@@ -239,19 +248,36 @@ function commonPrefixLen(a: string, b: string): number {
 }
 
 /**
+ * Sind geschriebenes Wort und Wörterbuchterm plausibel dieselbe „verwechselte"
+ * Wortfamilie? Nur dann darf der akustische Treffer das geschriebene Wort
+ * ersetzen. Ohne diese Prüfung paart der Scan beliebige Textwörter mit
+ * zufälligen Codes (z. B. „Normal" ↔ „nodal").
+ *
+ * Kriterium: gemeinsamer Wortanfang ≥ 3 Zeichen (deckt Gonalgie/Gonarthrose ab)
+ * UND Zeichen-Ähnlichkeit ≥ 0.4 (filtert Fälle wie „Mittellinienverlagerung" ↔
+ * „Mitose", die zwar „mit" teilen, sonst aber nichts).
+ */
+export function isConfusable(candidateTerm: string, writtenWord: string): boolean {
+  const t = normalizeWord(candidateTerm);
+  const w = normalizeWord(writtenWord);
+  if (!t || !w) return false;
+  if (commonPrefixLen(t, w) < 3) return false;
+  return charSimilarity(t, w) >= 0.4;
+}
+
+/**
  * Wandelt Phonem-Treffer in Text-Operationen um.
  *
  * GRUNDREGEL (Nutzerentscheidung): Das Phonem gewinnt. Findet der akustische
- * Kanal (Phonem → Kölner-Code → Wörterbuch) einen Term, der sich vom
- * geschriebenen Wort unterscheidet, wird dieser Term **vor** Voxtrals Wort
- * gezogen – ohne Nutzerauswahl.
+ * Kanal (Phonem → Kölner-Code → Wörterbuch) für ein geschriebenes Wort einen
+ * **verwechselbaren** Term (siehe `isConfusable`), wird dieser Term **vor**
+ * Voxtrals Wort gezogen – ohne Nutzerauswahl.
  *
  * Beispiel: Wörterbuch enthält Gonalgie UND Gonarthrose. Voxtral schreibt
  * „Gonarthrose"; die Akustik-Codes ergeben „Gonalgie" → Ergebnis: „Gonalgie".
  *
- * Mehrere Terme für dasselbe geschriebene Wort: es gewinnt der Term mit dem
- * längsten gemeinsamen Wortanfang (dann längstes Phonem-Fenster) – also im
- * Zweifel der zur Schreibweise passendere Begriff.
+ * Mehrere verwechselbare Terme für dasselbe geschriebene Wort: es gewinnt der
+ * Term mit dem längsten gemeinsamen Wortanfang (dann längstes Phonem-Fenster).
  *
  * `mode === 'detect'` ist der Trockenlauf: gleiche Erkennung, aber nur
  * markieren (`mark`) statt ersetzen. Default ist `full` (Phonem gewinnt).
@@ -262,29 +288,35 @@ export function decisionsFromPhonemeMatches(
   opts: PhonemeDecisionOptions,
 ): AudioPhoneticOperation[] {
   const mode = opts.mode === 'detect' ? 'detect' : 'full';
-  const textNorm = new Set((text.match(/[A-ZÄÖÜ][a-zäöüß-]{2,}/g) || []).map(normalizeWord));
 
-  // Treffer nach dem zugeordneten geschriebenen Wort gruppieren.
-  const byWord = new Map<string, { word: string; matches: PhonemeDictMatch[] }>();
+  // Besten (längsten) akustischen Treffer je Term behalten.
+  const bestByTerm = new Map<string, PhonemeDictMatch>();
   for (const m of matches) {
-    const normT = normalizeWord(m.term);
-    if (!normT) continue;
-    if (textNorm.has(normT)) continue; // steht schon richtig da
-    const word = findCorrespondingWord(text, m.term);
-    if (!word) continue;
-    const normW = normalizeWord(word);
-    if (normW === normT) continue; // kein Unterschied
-    const entry = byWord.get(normW) ?? { word, matches: [] };
-    entry.matches.push(m);
-    byWord.set(normW, entry);
+    const key = normalizeWord(m.term);
+    const prev = bestByTerm.get(key);
+    if (!prev || m.phoneCount > prev.phoneCount) bestByTerm.set(key, m);
   }
 
   const out: AudioPhoneticOperation[] = [];
-  for (const { word, matches: ms } of byWord.values()) {
-    const best = ms.slice().sort((a, b) =>
-      commonPrefixLen(b.term, word) - commonPrefixLen(a.term, word)
-      || b.phoneCount - a.phoneCount,
-    )[0];
+  const words = (text.match(/[A-ZÄÖÜ][a-zäöüß-]{2,}/g) || []);
+  const handled = new Set<string>();
+
+  for (const word of words) {
+    const normW = normalizeWord(word);
+    if (!normW || handled.has(normW)) continue;
+
+    // Nur TERME, die mit dem geschriebenen Wort verwechselbar sind.
+    let best: { term: string; prefix: number; phoneCount: number; at: number } | null = null;
+    for (const [termKey, m] of bestByTerm) {
+      if (termKey === normW) continue; // identisch → nichts
+      if (!isConfusable(m.term, word)) continue;
+      const prefix = commonPrefixLen(m.term, word);
+      if (!best || prefix > best.prefix || (prefix === best.prefix && m.phoneCount > best.phoneCount)) {
+        best = { term: m.term, prefix, phoneCount: m.phoneCount, at: m.atSeconds };
+      }
+    }
+    if (!best) continue;
+
     out.push({
       originalText: word,
       suggestedText: best.term,
@@ -292,8 +324,9 @@ export function decisionsFromPhonemeMatches(
       similarityWritten: 0,
       similarityCandidate: 0,
       margin: 0,
-      atSeconds: best.atSeconds,
+      atSeconds: best.at,
     });
+    handled.add(normW);
   }
   return out;
 }

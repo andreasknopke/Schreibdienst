@@ -11,6 +11,7 @@ import {
   buildKpTermIndex,
   scanPhonemesForTerms,
   findCorrespondingWord,
+  isConfusable,
   decisionsFromPhonemeMatches,
 } from '@/lib/phonemeCologne';
 import { colognePhonetic } from '@/lib/phoneticMatch';
@@ -84,6 +85,29 @@ describe('buildKpTermIndex + scanPhonemesForTerms', () => {
 
   it('findet nichts, wenn die Akustik den Term nicht enthält', () => {
     const matches = scanPhonemesForTerms(GONARTHROSE_PHONES, buildKpTermIndex(['Gonalgie']));
+    expect(matches).toEqual([]);
+  });
+});
+
+describe('isConfusable', () => {
+  it('erkennt Gonalgie/Gonarthrose als verwechselbar', () => {
+    expect(isConfusable('Gonalgie', 'Gonarthrose')).toBe(true);
+    expect(isConfusable('Gonarthrose', 'Gonalgie')).toBe(true);
+  });
+  it('verwirft Rauschfälle aus dem Log', () => {
+    // Diese Paare erzeugte der frühere, zu lockere Abgleich.
+    expect(isConfusable('nodal', 'Normal')).toBe(false);
+    expect(isConfusable('Mitose', 'Mittellinienverlagerung')).toBe(false);
+    expect(isConfusable('DNase', 'Das')).toBe(false);
+    expect(isConfusable('Zoonose', 'Zyanose')).toBe(false); // verschiedene Terme
+  });
+});
+
+describe('scanPhonemesForTerms – Rauschunterdrückung', () => {
+  it('ignoriert kurze Akronym-Terme (Code-Kollisionen)', () => {
+    // "MR", "mg", "RR" haben winzige Codes und würden in jeder Kette treffen.
+    const idx = buildKpTermIndex(['MR', 'RR', 'mg', 'ml']);
+    const matches = scanPhonemesForTerms(GONALGIE_PHONES, idx, { minLetters: 5 });
     expect(matches).toEqual([]);
   });
 });

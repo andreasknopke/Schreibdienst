@@ -745,22 +745,41 @@ async function transcribeWithVoxtralLocal(file: Blob, filename: string, promptCo
  * (result.text) wird hier NICHT verändert – es entstehen nur Hinweise
  * (phoneticHints) für Regel-A/B/C-Fälle.
  */
+interface PhoneticHintOutcome {
+  operations: AudioPhoneticOperation[];
+  /** Kurztext, der IMMER im Server-Log und (bei aktivem Feature) an den Client
+   *  geht, damit nachvollziehbar ist, ob und warum der Phone-Kanal gelaufen ist. */
+  debug: string;
+  /** true, wenn der Sidecar tatsächlich angefragt wurde. */
+  ran: boolean;
+}
+
 async function computePhoneticHints(
   file: Blob,
   text: string,
   terms: string[],
-): Promise<AudioPhoneticOperation[]> {
-  if (!phonemSidecarEnabled()) return [];
-  if (!text || !terms || terms.length === 0) return [];
+): Promise<PhoneticHintOutcome> {
+  const done = (operations: AudioPhoneticOperation[], debug: string, ran: boolean): PhoneticHintOutcome => {
+    console.log(`[Phone-Arbiter] ${debug}`);
+    return { operations, debug, ran };
+  };
+
+  if (!phonemSidecarEnabled()) return { operations: [], debug: 'aus (PHONEM_SIDECAR_URL leer oder Modus off)', ran: false };
   const mode = phonemMode();
-  if (mode === 'off') return [];
+  if (mode === 'off') return { operations: [], debug: 'Modus off', ran: false };
+  if (!text) return { operations: [], debug: 'kein Transkript-Text', ran: false };
+  if (!terms || terms.length === 0) {
+    return done([], 'keine Wörterbuch-Begriffe (dictionaryCorrectWords leer – kein Nutzer/Wörterbuch geladen?)', false);
+  }
 
   try {
     // Kandidatenwörter bestimmen: die verdächtigen geschriebenen Wörter UND
     // ihre vorausgewählten Wörterbuch-Kandidaten. Beide müssen im words-Feld
     // stehen, damit der Sidecar für s(W) UND s(T) einen Ähnlichkeitswert liefert.
     const words = buildCandidateWords(text, terms);
-    if (words.length === 0) return [];
+    if (words.length === 0) {
+      return done([], 'keine verdächtigen Wörter im Text (nichts zu prüfen)', false);
+    }
 
     // Der Sidecar akzeptiert nur 16-kHz-mono-WAV.
     const arrayBuffer = await file.arrayBuffer();
@@ -772,46 +791,38 @@ async function computePhoneticHints(
     const t0 = Date.now();
     const result = await fetchPhonemize(audio, mime, { words });
     const took = Date.now() - t0;
-    if (!result) return [];
+    if (!result) {
+      return done([], `Sidecar nicht erreichbar / kein Ergebnis (${took}ms, words=${words.length})`, true);
+    }
     if (result.candidatesError) {
-      console.warn(`[Phone-Arbiter] keine Kandidaten: ${result.candidatesError}`);
-      return [];
+      return done([], `candidates_error: ${result.candidatesError} (${took}ms)`, true);
     }
-    if (!result.candidates || result.candidates.length === 0) return [];
+    if (!result.candidates || result.candidates.length === 0) {
+      return done([], `keine candidates (${took}ms, phones=${result.phones.length}, words=${words.length})`, true);
+    }
 
-    const operations = arbitrate({
-      text,
-      candidateScores: result.candidates,
-      terms,
-      mode,
-      delta: phonemDelta(),
-    });
+    const delta = phonemDelta();
+    const operations = arbitrate({ text, candidateScores: result.candidates, terms, mode, delta });
+    const diag = diagnoseArbitration({ text, candidateScores: result.candidates, terms, mode, delta });
+    const rating = diag.length === 0
+      ? 'keine verdächtigen Wörter bewertet'
+      : diag.map((d) =>
+          d.term === null
+            ? `"${d.word}": ${d.simWritten === null ? 'kein akustischer Score' : `kein Kandidat (s=${d.simWritten})`}`
+            : `"${d.word}" (s=${d.simWritten}) vs "${d.term}" (s=${d.simBest}) → Marge ${d.margin}${d.passesThreshold ? ' ≥' : ' <'} ${delta}${d.passesThreshold ? '' : ' → Regel D'}`,
+        ).join(' | ');
+
+    const debug = `${operations.length} Hinweis(e) (mode=${mode}, delta=${delta}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}, candidates=${result.candidates.length}). Bewertung: ${rating}`;
     if (operations.length > 0) {
-      console.log(
-        `[Phone-Arbiter] ${operations.length} Hinweis(e) (mode=${mode}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}):`,
-        operations.map((o) => `${o.originalText}→${o.suggestedText}[${o.action}] (marge ${o.margin})`).join(', '),
-      );
+      console.log(`[Phone-Arbiter] ${debug}`);
+      console.log(`[Phone-Arbiter] angewendet:`, operations.map((o) => `${o.originalText}→${o.suggestedText}[${o.action}]`).join(', '));
     } else {
-      // Nichts angewendet – WARUM? Diagnose über ALLE verdächtigen Wörter,
-      // auch die unter der Schwelle (Regel D). Zeigt Marge vs. PHONEM_DELTA.
-      const delta = phonemDelta();
-      const diag = diagnoseArbitration({ text, candidateScores: result.candidates, terms, mode, delta });
-      console.log(
-        `[Phone-Arbiter] 0 Hinweise (mode=${mode}, delta=${delta}, ${took}ms). ` +
-        `Kandidaten: ${result.candidates.length}. Bewertung: ` +
-        (diag.length === 0
-          ? 'keine verdächtigen Wörter im Text'
-          : diag.map((d) =>
-              d.term === null
-                ? `"${d.word}": ${d.simWritten === null ? 'kein akustischer Score (nicht gesendet)' : `kein Kandidat (s=${d.simWritten})`}`
-                : `"${d.word}" (s=${d.simWritten}) vs "${d.term}" (s=${d.simBest}) → Marge ${d.margin} ${d.passesThreshold ? '≥' : '<'} ${delta}${d.passesThreshold ? '' : ' → verworfen (Regel D)'}`,
-            ).join(' | ')),
-      );
+      console.log(`[Phone-Arbiter] ${debug}`);
     }
-    return operations;
+    return { operations, debug, ran: true };
   } catch (err: any) {
     console.warn('[Phone-Arbiter] Fehler (ignoriert):', err?.message || err);
-    return [];
+    return { operations: [], debug: `Fehler: ${err?.message || err}`, ran: false };
   }
 }
 
@@ -1056,11 +1067,12 @@ export async function POST(request: NextRequest) {
     // detect: als Klammer-Option [geschrieben/kandidat] in den Text (der Nutzer
     //         entscheidet, nichts wird still geaendert)
     // full:   Regel A (Nicht-Wort) wird direkt ersetzt.
-    const phoneticHints = await computePhoneticHints(
+    const phoneticOutcome = await computePhoneticHints(
       file,
       result.text || '',
       dictionaryCorrectWords,
     );
+    const phoneticHints = phoneticOutcome.operations;
     if (phoneticHints.length > 0) {
       const before = result.text || '';
       result.text = applyAudioPhoneticHints(before, phoneticHints);
@@ -1073,6 +1085,9 @@ export async function POST(request: NextRequest) {
       language: result.language,
       provider: result.provider,
       duration: parseFloat(totalDuration),
+      // Bei aktivem Phone-Kanal IMMER mitschicken (auch bei 0 Hinweisen), damit
+      // der Client sichtbar machen kann, ob ein Phonem-Abgleich stattfand.
+      phoneticDebug: phonemSidecarEnabled() ? phoneticOutcome.debug : undefined,
       phoneticHints: phoneticHints.length > 0 ? phoneticHints : undefined,
     });
     

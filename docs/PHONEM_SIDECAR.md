@@ -88,6 +88,38 @@ Der Sidecar akzeptiert nur `.wav` – das Audio wird vorher mit
 - `full`: darf zusätzlich Regel A (nicht attestiertes Wort) automatisch
   ersetzen. Erst nach Falsch-Positiv-Messung aktivieren.
 
+## G2P im Container (bekannter Blocker)
+
+Der Sidecar lädt eSpeak NG per `ctypes` gegen `libespeak-ng.so.1`. Fehlt im
+Container eine **Laufzeit-Abhängigkeit**, schlägt bereits das Laden fehl:
+
+```
+[Phone-Arbiter] keine Kandidaten: G2P nicht verfügbar:
+libespeak-ng nicht ladbar — libpcaudio.so.0: cannot open shared object file ...
+```
+
+`libespeak-ng.so.1` hat eine harte `DT_NEEDED`-Abhängigkeit auf
+**`libpcaudio.so.0`** (Teil des Pakets `libpcaudio0`), auch wenn gar kein Audio
+ausgegeben wird. Fix – eines von beiden:
+
+- **A) Paket im Container nachinstallieren:** `apt-get install -y libpcaudio0`
+  (Debian/Ubuntu; auf ARM analog `libpcaudio`), danach Container neu starten.
+- **B) Host-G2P** auf einem eigenen Port (`:8003`) betreiben und im Sidecar
+  statt des ctypes-Aufrufs dorthin delegieren.
+
+Erst danach liefert `/v1/phonemize` mit `words=…` das Feld `candidates`, und der
+Arbiter kann überhaupt arbeiten. Vorher ist der Kanal **still** (kein Fehler in
+der App, nur ein Log `[Phone-Arbiter] keine Kandidaten: …`).
+
+## Sichtbarkeit / Diagnose
+
+- **Server-Log** (`[Phone-Arbiter] …`): läuft bei aktivem Kanal **immer**, auch
+  bei 0 Hinweisen, und nennt den Grund (aus / keine Begriffe / Sidecar weg /
+  `candidates_error` / Regel D mit Marge vs. Schwelle).
+- **Browser-Konsole**: `data.phoneticDebug` und `data.phoneticHints` aus der
+  Antwort, geloggt als `[Phone-Arbiter] Status: …` bzw. `Hinweise: …`.
+- Im Text sichtbar wird ein Hinweis als Klammer-Option `[geschrieben/kandidat]`.
+
 ## Anzeige
 
 Der Client loggt Hinweise (`[Phone-Arbiter] …`). Zusätzlich werden die Hinweise

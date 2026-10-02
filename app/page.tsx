@@ -3733,6 +3733,9 @@ export default function HomePage() {
         console.log(`[Transcription] Result: "${data.text.substring(0, 100)}${data.text.length > 100 ? '...' : ''}"`);
       }
       // Phone-Arbiter-Hinweise (optionaler akustischer Kanal) sichtbar machen.
+      if (data.phoneticDebug) {
+        console.log(`[Phone-Arbiter] Status: ${data.phoneticDebug}`);
+      }
       if (Array.isArray(data.phoneticHints) && data.phoneticHints.length > 0) {
         console.log('[Phone-Arbiter] Hinweise:', data.phoneticHints);
         for (const h of data.phoneticHints) {
@@ -3805,6 +3808,9 @@ export default function HomePage() {
           throw new Error(`HTTP ${res.status}`);
         }
         const data = await res.json();
+        if (data.phoneticDebug) {
+          console.log(`[Phone-Arbiter] Status: ${data.phoneticDebug}`);
+        }
         if (Array.isArray(data.phoneticHints) && data.phoneticHints.length > 0) {
           console.log('[Phone-Arbiter] Hinweise:', data.phoneticHints);
         }

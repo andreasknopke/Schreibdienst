@@ -40,10 +40,10 @@ describe('phonemSidecarEnabled / phonemMode', () => {
     expect(phonemSidecarEnabled()).toBe(false);
   });
 
-  it('ist an mit URL und Default-Modus detect', () => {
+  it('ist an mit URL und Default-Modus full (Phonem gewinnt)', () => {
     setEnv({ PHONEM_SIDECAR_URL: 'http://sidecar:8002', PHONEM_MODE: undefined });
     expect(phonemSidecarEnabled()).toBe(true);
-    expect(phonemMode()).toBe('detect');
+    expect(phonemMode()).toBe('full');
   });
 });
 

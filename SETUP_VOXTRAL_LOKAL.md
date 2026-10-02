@@ -545,7 +545,7 @@ docker run --rm --gpus all nvidia/cuda:12.0.0-base-ubuntu22.04 nvidia-smi
 | `VOXTRAL_LOCAL_URL` | `http://localhost:8000` | URL des vLLM-Servers (HTTP + WS) |
 | `VOXTRAL_LOCAL_MODEL` | `mistralai/Voxtral-Mini-3B-2507` | HuggingFace Modell-ID (Batch) |
 | `PHONEM_SIDECAR_URL` | *(leer)* | Optionaler Phonem-Sidecar (CTC), z. B. `http://192.168.188.185:8002`. Leer = Phone-Kanal aus (Pipeline wie bisher). |
-| `PHONEM_MODE` | `detect` | `off` \| `detect` (nur markieren/vorschlagen) \| `full` (darf Unsinnswörter ersetzen) |
+| `PHONEM_MODE` | `full` | `off` \| `detect` (nur markieren, Trockenlauf) \| `full` (Phonem gewinnt, ersetzt) |
 | `PHONEM_SIDECAR_TIMEOUT_MS` | `2000` | Timeout des Sidecar-Aufrufs (best-effort) |
 
 > **Phone-Kanal (optional):** Läuft der Sidecar (siehe

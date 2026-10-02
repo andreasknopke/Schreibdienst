@@ -17,7 +17,7 @@
  */
 
 import { colognePhonetic, levenshtein } from './phoneticMatch';
-import { normalizeWord, COMMON_WORDS, type AudioPhoneticOperation } from './audioPhoneticMatch';
+import { normalizeWord, type AudioPhoneticOperation } from './audioPhoneticMatch';
 
 // ── IPA → Kölner-Ziffernklasse ───────────────────────────────────────────
 // Die Zuordnung folgt den KP-Ziffern der deutschen Orthographie, damit Phonem-
@@ -229,51 +229,71 @@ export function findCorrespondingWord(text: string, term: string, minPrefix = 3)
   return best.word;
 }
 
+/** Länge des gemeinsamen Wortanfangs (normalisiert). */
+function commonPrefixLen(a: string, b: string): number {
+  const na = normalizeWord(a);
+  const nb = normalizeWord(b);
+  let i = 0;
+  while (i < na.length && i < nb.length && na[i] === nb[i]) i++;
+  return i;
+}
+
 /**
- * Wandelt Phonem-Treffer in Text-Operationen um (analog zu den Regeln A–D):
- *   - Text enthält den Term bereits → nichts.
- *   - Regel C (beide Fachbegriffe) → `mark` (nie still tauschen).
- *   - Regel B (häufiges Alltagswort) → `suggest`.
- *   - Regel A: `replace` nur im Modus `full`, sonst `suggest`.
+ * Wandelt Phonem-Treffer in Text-Operationen um.
+ *
+ * GRUNDREGEL (Nutzerentscheidung): Das Phonem gewinnt. Findet der akustische
+ * Kanal (Phonem → Kölner-Code → Wörterbuch) einen Term, der sich vom
+ * geschriebenen Wort unterscheidet, wird dieser Term **vor** Voxtrals Wort
+ * gezogen – ohne Nutzerauswahl.
+ *
+ * Beispiel: Wörterbuch enthält Gonalgie UND Gonarthrose. Voxtral schreibt
+ * „Gonarthrose"; die Akustik-Codes ergeben „Gonalgie" → Ergebnis: „Gonalgie".
+ *
+ * Mehrere Terme für dasselbe geschriebene Wort: es gewinnt der Term mit dem
+ * längsten gemeinsamen Wortanfang (dann längstes Phonem-Fenster) – also im
+ * Zweifel der zur Schreibweise passendere Begriff.
+ *
+ * `mode === 'detect'` ist der Trockenlauf: gleiche Erkennung, aber nur
+ * markieren (`mark`) statt ersetzen. Default ist `full` (Phonem gewinnt).
  */
 export function decisionsFromPhonemeMatches(
   text: string,
   matches: PhonemeDictMatch[],
   opts: PhonemeDecisionOptions,
 ): AudioPhoneticOperation[] {
-  const mode = opts.mode === 'full' ? 'full' : 'detect';
-  const termsNorm = new Set(opts.terms.map(normalizeWord).filter(Boolean));
+  const mode = opts.mode === 'detect' ? 'detect' : 'full';
   const textNorm = new Set((text.match(/[A-ZÄÖÜ][a-zäöüß-]{2,}/g) || []).map(normalizeWord));
-  const out: AudioPhoneticOperation[] = [];
-  const handled = new Set<string>();
 
+  // Treffer nach dem zugeordneten geschriebenen Wort gruppieren.
+  const byWord = new Map<string, { word: string; matches: PhonemeDictMatch[] }>();
   for (const m of matches) {
     const normT = normalizeWord(m.term);
-    if (!normT || handled.has(normT)) continue;
+    if (!normT) continue;
     if (textNorm.has(normT)) continue; // steht schon richtig da
     const word = findCorrespondingWord(text, m.term);
     if (!word) continue;
     const normW = normalizeWord(word);
-    if (handled.has(normW)) continue;
+    if (normW === normT) continue; // kein Unterschied
+    const entry = byWord.get(normW) ?? { word, matches: [] };
+    entry.matches.push(m);
+    byWord.set(normW, entry);
+  }
 
-    const bothTerms = termsNorm.has(normW) && termsNorm.has(normT);
-    let action: 'replace' | 'suggest' | 'mark';
-    if (bothTerms) action = 'mark';
-    else if (COMMON_WORDS.has(normW)) action = 'suggest';
-    else action = mode === 'full' ? 'replace' : 'suggest';
-    if (mode === 'detect' && action === 'replace') action = 'mark';
-
+  const out: AudioPhoneticOperation[] = [];
+  for (const { word, matches: ms } of byWord.values()) {
+    const best = ms.slice().sort((a, b) =>
+      commonPrefixLen(b.term, word) - commonPrefixLen(a.term, word)
+      || b.phoneCount - a.phoneCount,
+    )[0];
     out.push({
       originalText: word,
-      suggestedText: m.term,
-      action,
+      suggestedText: best.term,
+      action: mode === 'detect' ? 'mark' : 'replace',
       similarityWritten: 0,
       similarityCandidate: 0,
       margin: 0,
-      atSeconds: m.atSeconds,
+      atSeconds: best.atSeconds,
     });
-    handled.add(normT);
-    handled.add(normW);
   }
   return out;
 }

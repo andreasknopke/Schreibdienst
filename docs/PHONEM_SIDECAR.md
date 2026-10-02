@@ -43,8 +43,29 @@ Chunk-Audio ──→ Voxtral (:8000)        → Text   ("Gonarthrose")
 | Wörterbuch „Gonalgie" (`colognePhonetic`) | **4654** ✔ |
 | Voxtral „Gonarthrose" | 467278 ✘ |
 
-Der Treffer „Gonalgie" wird dem geschriebenen „Gonarthrose" zugeordnet und als
-Klammer-Option `[Gonarthrose/Gonalgie]` ausgegeben (nie still ersetzt).
+Der Treffer „Gonalgie" wird dem geschriebenen „Gonarthrose" zugeordnet und
+**direkt ersetzt** – das Phonem gewinnt (siehe unten).
+
+## Grundregel: das Phonem gewinnt
+
+Wichtig: **beide** Begriffe stehen im phonetischen Wörterbuch (Gonalgie *und*
+Gonarthrose). Voxtral schreibt „Gonarthrose"; die Akustik ergibt „Gonalgie";
+als **letzter Schritt wird nicht ausgewählt, sondern das Phonem vorgezogen** –
+Ergebnis ist „Gonalgie".
+
+```
+Wörterbuch: Gonalgie (4654), Gonarthrose (467278)
+Voxtral:    "Gonarthrose"
+Phone:      ɡ ɔ n aɪ l ɡ iː  → Code 4654 → Gonalgie
+Ergebnis:   Gonalgie          ← Phonem gewinnt, keine Nutzerauswahl
+```
+
+- Findet der Phone-Kanal einen Term, der sich vom geschriebenen Wort
+  unterscheidet, wird er **ersetzt** (`action: 'replace'`).
+- Steht das richtige Wort schon im Text (Akustik und Text stimmen überein),
+  passiert nichts.
+- **Voraussetzung:** der *korrekte* Begriff muss im Wörterbuch stehen
+  (hier „Gonalgie"); der falsche kann ebenfalls drin sein, muss aber nicht.
 
 ## Warum kein G2P im Sidecar nötig ist
 
@@ -80,12 +101,12 @@ aufeinanderfolgende Duplikate entfernen, dann Nullen außer der ersten streichen
 2. `buildKpTermIndex(terms)` – Kölner-Codes aller Wörterbuchterme.
 3. `scanPhonemesForTerms(phones, index, {frames})` – gleitendes Fenster
    (3–18 Phone) → Code → Index-Lookup; pro Term der längste Fund.
-4. `decisionsFromPhonemeMatches(text, matches, {mode, terms})` – Regeln:
-   - Text enthält den Term bereits → nichts.
-   - **Regel C** (beide Fachbegriffe) → `mark` (`[W/T]`), **nie** tauschen.
-   - **Regel B** (häufiges Alltagswort) → `suggest`.
-   - **Regel A**: `replace` nur im Modus `full`, sonst `suggest`.
-5. `applyAudioPhoneticHints(text, operations)` – schreibt die Klammer-Option.
+4. `decisionsFromPhonemeMatches(text, matches, {mode})` – **das Phonem gewinnt**:
+   - Text enthält den Term bereits (Akustik = Text) → nichts.
+   - Sonst: Term ersetzt das geschriebene Wort (`replace`).
+   - Mehrere Terme für dasselbe Wort → der mit dem längsten gemeinsamen
+     Wortanfang (dann längstes Phonem-Fenster).
+5. `applyAudioPhoneticHints(text, operations)` – schreibt das Ergebnis.
 
 ## Fallback
 
@@ -97,8 +118,11 @@ Strikt best-effort, niemals Voraussetzung:
 
 ## Modus
 
-- `detect` (Default): nur `mark`/`suggest` – **nie** eine stille Ersetzung.
-- `full`: darf Regel A (nicht attestiertes Wort) automatisch ersetzen.
+- `full` (**Default**): das Phonem gewinnt – der akustisch gefundene Term
+  ersetzt das geschriebene Wort.
+- `detect`: Trockenlauf – gleiche Erkennung, aber nur markieren (`mark`),
+  keine Ersetzung. Zum Prüfen/Vergleichen.
+- `off`: Kanal aus.
 
 ## Sichtbarkeit / Diagnose
 

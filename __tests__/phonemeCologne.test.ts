@@ -96,34 +96,46 @@ describe('findCorrespondingWord', () => {
 });
 
 describe('decisionsFromPhonemeMatches', () => {
-  it('Realfall: Akustik Gonalgie, Text Gonarthrose → mark [Gonarthrose/Gonalgie]', () => {
-    const terms = ['Gonalgie', 'Gonarthrose'];
-    const index = buildKpTermIndex(terms);
-    const phones = [
-      'd', 'ɛ', 'ɾ', 'p', 'a', 'ts', 'eː', 'a', 'n', 't', 'h', 'a',
-      't', 'aɪ', 'n', 'ɜ', 'ɡ', 'ɔ', 'n', 'aɪ', 'l', 'ɡ', 'iː',
-      'd', 'ə', 's', 'r', 'ɛ', 'ç', 't', 'ə', 'n',
-    ];
-    const matches = scanPhonemesForTerms(phones, index);
+  // Beide Begriffe im Wörterbuch (Nutzer-Szenario).
+  const terms = ['Gonalgie', 'Gonarthrose'];
+  const index = buildKpTermIndex(terms);
+  const phones = [
+    'd', 'ɛ', 'ɾ', 'p', 'a', 'ts', 'eː', 'a', 'n', 't', 'h', 'a',
+    't', 'aɪ', 'n', 'ɜ', 'ɡ', 'ɔ', 'n', 'aɪ', 'l', 'ɡ', 'iː',
+    'd', 'ə', 's', 'r', 'ɛ', 'ç', 't', 'ə', 'n',
+  ];
+  const matches = scanPhonemesForTerms(phones, index);
+
+  it('Phonem gewinnt: Text Gonarthrose → Gonalgie wird ERSETZT (full)', () => {
     const ops = decisionsFromPhonemeMatches(
       'Der Patient hat eine Gonarthrose des rechten Kniegelenks',
       matches,
-      { terms, mode: 'detect' },
+      { terms, mode: 'full' },
     );
     const op = ops.find((o) => o.originalText === 'Gonarthrose');
     expect(op).toBeDefined();
     expect(op!.suggestedText).toBe('Gonalgie');
-    expect(op!.action).toBe('mark'); // Regel C
+    expect(op!.action).toBe('replace'); // Phonem immer vorziehen
+  });
+
+  it('deterministisch ohne Nutzerauswahl: keine Klammer-Option', () => {
+    const ops = decisionsFromPhonemeMatches('Eine Gonarthrose', matches, { terms, mode: 'full' });
+    // genau eine Operation, kein 'mark'/'suggest'
+    expect(ops).toHaveLength(1);
+    expect(ops[0].action).toBe('replace');
+  });
+
+  it('mode=detect trocknet: nur markieren, nicht ersetzen', () => {
+    const ops = decisionsFromPhonemeMatches('Eine Gonarthrose', matches, { terms, mode: 'detect' });
+    expect(ops.find((o) => o.originalText === 'Gonarthrose')?.action).toBe('mark');
   });
 
   it('überspringt Terme, die schon richtig im Text stehen', () => {
-    const terms = ['Gonalgie'];
-    const index = buildKpTermIndex(terms);
-    const matches = scanPhonemesForTerms(GONALGIE_PHONES, index);
+    const gonalgieMatches = scanPhonemesForTerms(GONALGIE_PHONES, index);
     const ops = decisionsFromPhonemeMatches(
       'Der Patient hat eine Gonalgie des Knies',
-      matches,
-      { terms, mode: 'detect' },
+      gonalgieMatches,
+      { terms, mode: 'full' },
     );
     expect(ops).toEqual([]);
   });

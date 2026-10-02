@@ -67,7 +67,9 @@ export function phonemSidecarUrl(): string {
 export function phonemMode(): PhonemMode {
   const raw = (process.env.PHONEM_MODE || '').trim().toLowerCase();
   if (raw === 'off' || raw === 'detect' || raw === 'full') return raw;
-  return 'detect';
+  // Default 'full': das Phonem gewinnt (Term wird vor Voxtrals Wort gezogen).
+  // 'detect' ist der Trockenlauf (nur markieren).
+  return 'full';
 }
 
 /** Feature aktiv? URL gesetzt UND Modus nicht 'off'. */

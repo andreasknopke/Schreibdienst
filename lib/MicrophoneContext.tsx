@@ -8,6 +8,13 @@ interface MicrophoneContextValue {
   deviceLabel: string;
   /** Liste aller verfügbaren Audio-Eingabegeräte */
   available: MediaDeviceInfo[];
+  /**
+   * true, sobald das gespeicherte Mikrofon (Favorit/zuletzt genutzt) beim
+   * App-Start geladen und angewendet wurde. Der VAD-Prewarm wartet darauf, sonst
+   * öffnet er im Startmoment noch das Standardgerät (deviceId=null) und muss bei
+   * der anschließenden Geräte-Auflösung wieder verworfen werden.
+   */
+  deviceReady: boolean;
   /** Mikrofon auswählen (null = Standard) */
   selectDevice: (deviceId: string | null) => void;
   /** Geräteliste neu einlesen (gibt die Liste der Audio-Input-Geräte zurück) */
@@ -59,6 +66,7 @@ const MicrophoneContext = createContext<MicrophoneContextValue>({
   deviceId: null,
   deviceLabel: 'Standard-Mikrofon',
   available: [],
+  deviceReady: false,
   selectDevice: () => {},
   refreshDevices: async () => [] as MediaDeviceInfo[],
   getStream: async () => { throw new Error('Not initialized'); },
@@ -74,6 +82,7 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [deviceLabel, setDeviceLabel] = useState('Standard-Mikrofon');
   const [available, setAvailable] = useState<MediaDeviceInfo[]>([]);
+  const [deviceReady, setDeviceReady] = useState(false);
   const [favoriteDeviceId, setFavoriteDeviceIdState] = useState<string | null>(null);
   const [micBoost, setMicBoostState] = useState(false);
   const hasRequestedPermission = useRef(false);
@@ -115,8 +124,20 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
     if (hasRequestedPermission.current) return;
     hasRequestedPermission.current = true;
     try {
-      const temp = await navigator.mediaDevices.getUserMedia({ audio: true });
-      temp.getTracks().forEach(t => t.stop());
+      // Ist die Berechtigung schon erteilt, KEIN zusätzliches getUserMedia
+      // öffnen: Ein zweiter Open/Close-Zyklus kann auf manchen USB-Audio-Geräten
+      // den bereits laufenden (Prewarm-)Stream kurz aussetzen – der erste
+      // Record-Druck startet dann mit einem stummen Gerät. Die Labels sind bei
+      // erteilter Berechtigung auch ohne diesen Aufruf verfügbar.
+      let granted = false;
+      try {
+        const status = await navigator.permissions?.query?.({ name: 'microphone' as PermissionName });
+        granted = status?.state === 'granted';
+      } catch { /* Permissions-API nicht verfügbar → normal anfordern */ }
+      if (!granted) {
+        const temp = await navigator.mediaDevices.getUserMedia({ audio: true });
+        temp.getTracks().forEach(t => t.stop());
+      }
       await refreshDevices();
     } catch {
       // Permission verweigert – Labels bleiben leer, das ist okay
@@ -358,6 +379,11 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
           if (dev?.label) setDeviceLabel(dev.label);
         }
       }
+      // Erst jetzt signalisieren, dass die Gerätewahl steht. Der VAD-Prewarm
+      // haengt daran, damit er mit dem RICHTIGEN Mikrofon vorwaermt (sonst
+      // oeffnet er das Standardgeraet und wird danach verworfen -> geraet ist
+      // beim ersten Record-Druck kalt, die ersten ~2s Audio fehlen).
+      setDeviceReady(true);
     };
     init();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -401,6 +427,7 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
       deviceId,
       deviceLabel,
       available,
+      deviceReady,
       selectDevice,
       refreshDevices,
       getStream,

@@ -177,21 +177,9 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
   const warmStreamRef = useRef<MediaStream | null>(null);
   // Merkt sich, ob warmStreamRef der geboostete dest.stream ist (true) oder der
   // ungeboostete Roh-Stream (false), weil der Verstaerker-AudioContext beim
-  // Anlegen noch nicht lief. Sobald er laeuft, baut ensureWarmStream neu auf.
+  // Anlegen noch nicht lief. Sobald er laeuft, baut ensureWarmStream einmalig
+  // auf den geboosteten Stream um.
   const warmStreamBoostedRef = useRef(false);
-  // Wird von start() (Record-Klick/F9/HID) gesetzt und von ensureWarmStream
-  // konsumiert: erzwingt EINEN frischen Stream fuer diesen einen Aufnahme-Start.
-  //
-  // Warum: Der im Prewarm (setTimeout, ohne Nutzer-Geste) erzeugte Stream kann
-  // beim ersten Druck stumm sein – der Boost-AudioContext startet suspendiert
-  // und ein nachtraegliches Resume() ohne Aktivierung bringt den bereits
-  // gebauten Audio-Graph nicht zuverlaessig zum Laufen. Wird dieser stumme
-  // Prewarm-Stream wiederverwendet, sind die ersten Sekunden der Aufnahme
-  // verloren; bisher rettete das nur der Watchdog nach ~2 s (Pipeline-Rebuild)
-  // -> genau der beobachtete "2 s kein Pegel, dann ploetzlich da". Der Treiber
-  // ist durch den Prewarm bereits warm, ein frisches getUserMedia ist daher
-  // guenstig und liefert ab dem ersten Frame echtes Audio.
-  const forceStreamRefreshRef = useRef(false);
 
   // Liefert den persistenten Warm-Stream, legt ihn bei Bedarf (erstes Mal,
   // oder nachdem er gestorben ist) neu an. Da getMicStream die Gain-/Limiter-
@@ -203,36 +191,52 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     // aufwecken und den Zustand erfragen; MicrophoneContext.getStream liefert
     // bei suspendiertem Context den Roh-Stream statt eines stummen dest.stream.
     const boostRunning = await resumeMicContext();
-    const force = forceStreamRefreshRef.current;
-    forceStreamRefreshRef.current = false;
     const existing = warmStreamRef.current;
     const live = !!existing && existing.getAudioTracks().some(t => t.readyState === 'live');
-    // Nur wiederverwenden, wenn kein Neubau erzwungen wurde UND der Stream-Typ
-    // zum Context-Zustand passt (geboostet <=> Boost-Context laeuft). Sonst neu
-    // aufbauen, damit garantiert echtes Audio anliegt.
-    if (live && !force && warmStreamBoostedRef.current === boostRunning) {
+
+    // WICHTIG: Einen lebenden Warm-Stream IMMER wiederverwenden, niemals nur
+    // "zur Sicherheit" neu oeffnen. Ein Neuaufbau stoesst das Mikrofon-/USB-
+    // Geraet an; danach liefert es ~2s lang Stille – genau der beobachtete
+    // verlorene Aufnahmebeginn. Der Stream bleibt ab dem Prewarm durchgehend
+    // offen und ist beim ersten Record-Druck bereits warm.
+    if (live) {
+      // Sonderfall Boost: Der Context laeuft inzwischen (Nutzergeste), wir
+      // haben aber noch den ungeboosteten Roh-Stream aus dem Prewarm. Einmalig
+      // umbauen – neuen Stream ZUERST oeffnen, dann den alten stoppen, damit
+      // keine Geräte-Lücke entsteht.
+      if (boostRunning && !warmStreamBoostedRef.current) {
+        const upgraded = await getMicStream({ channelCount: 1, echoCancellation: true, autoGainControl: true, noiseSuppression: true });
+        existing.getTracks().forEach(t => t.stop());
+        warmStreamRef.current = upgraded;
+        warmStreamBoostedRef.current = await resumeMicContext();
+        recDbg('ensureWarmStream: Boost-Upgrade', { boosted: warmStreamBoostedRef.current });
+        return upgraded;
+      }
       return existing;
     }
-    if (existing) {
-      existing.getTracks().forEach(t => t.stop());
-      warmStreamRef.current = null;
-    }
+
     const fresh = await getMicStream({ channelCount: 1, echoCancellation: true, autoGainControl: true, noiseSuppression: true });
     warmStreamRef.current = fresh;
     // Nach dem Neuaufbau erneut aufwecken: getMicStream hat ggf. einen frischen
     // Context erzeugt, der ausserhalb einer Geste suspendiert starten kann. Der
     // Rueckgabewert sagt, ob dabei der geboostete Stream entstanden ist.
     warmStreamBoostedRef.current = await resumeMicContext();
-    recDbg('ensureWarmStream: neuer Stream', { force, boostRunning, boosted: warmStreamBoostedRef.current });
+    recDbg('ensureWarmStream: neuer Stream', { boostRunning, boosted: warmStreamBoostedRef.current });
     return fresh;
   }, [getMicStream, resumeMicContext]);
 
   // Wechselt das Mikrofon (getMicStream-Identitaet aendert sich), muss der
   // Warm-Stream verworfen werden, damit ensureWarmStream einen fuer das neue
-  // Geraet anlegt.
+  // Geraet anlegt. Beim App-Start ist das ein No-Op: Der Prewarm laeuft erst
+  // nach der Geraete-Aufloesung (deviceReady), zu diesem Zeitpunkt ist noch
+  // kein Warm-Stream vorhanden.
   useEffect(() => {
     const s = warmStreamRef.current;
-    if (s) { s.getTracks().forEach(t => t.stop()); warmStreamRef.current = null; }
+    if (s) {
+      recDbg('Geraetewechsel: Warm-Stream wird verworfen');
+      s.getTracks().forEach(t => t.stop());
+      warmStreamRef.current = null;
+    }
     warmStreamBoostedRef.current = false;
   }, [getMicStream]);
 
@@ -416,10 +420,6 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
   // ── start() ────────────────────────────────────────────────────
   const start = useCallback(async () => {
     watchdogRebuildAttemptedRef.current = false;
-    // Bei jedem Aufnahme-Start einen frischen Stream erzwingen (s. Kommentar an
-    // forceStreamRefreshRef). Verhindert, dass ein stummer Prewarm-Stream
-    // wiederverwendet wird und die ersten Sekunden der Aufnahme verloren gehen.
-    forceStreamRefreshRef.current = true;
     if (stopPromiseRef.current) {
       await Promise.race([stopPromiseRef.current, new Promise<void>((_, reject) => setTimeout(() => reject(new Error('Destroy-Timeout')), 5000))]).catch(() => { stopPromiseRef.current = null; });
     }

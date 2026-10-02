@@ -547,16 +547,14 @@ docker run --rm --gpus all nvidia/cuda:12.0.0-base-ubuntu22.04 nvidia-smi
 | `PHONEM_SIDECAR_URL` | *(leer)* | Optionaler Phonem-Sidecar (CTC), z. B. `http://192.168.188.185:8002`. Leer = Phone-Kanal aus (Pipeline wie bisher). |
 | `PHONEM_MODE` | `detect` | `off` \| `detect` (nur markieren/vorschlagen) \| `full` (darf Unsinnswörter ersetzen) |
 | `PHONEM_SIDECAR_TIMEOUT_MS` | `2000` | Timeout des Sidecar-Aufrufs (best-effort) |
-| `PHONEM_DELTA` | `0.15` | Mindestmarge, ab der der Phone-Kanal einen Hinweis gibt |
-| `PHONEM_MIN_SIM` | `0.6` | Absolute Mindestähnlichkeit des Kandidaten. Verhindert Vorschläge aus dem Rauschband (z. B. `Gonarthrose → Anthrone`). `0` = aus. |
-| `PHONEM_CANDIDATE_LIMIT` | `300` | Max. Kandidatenwörter je geschriebenem Wort. Muss groß sein: die Vorauswahl läuft textbasiert gegen das (evtl. falsche) geschriebene Wort, daher verdrängen viele Textvarianten den gemeinten Begriff aus kleinen Top-N. |
-| `PHONEM_CANDIDATE_FLOOR` | `0.25` | Untergrenze der Textähnlichkeit für die Kandidatenvorauswahl. |
 
 > **Phone-Kanal (optional):** Läuft der Sidecar (siehe
-> `tickets/phonem-sidecar/`) parallel zu Voxtral, liefert er akustische Phone,
-> mit denen seltene Fachwörter (z. B. „Gonalgie" statt „Gonarthrose")
-> gegengeprüft werden. Ohne `PHONEM_SIDECAR_URL` verhält sich alles exakt wie
-> zuvor. Details: `docs/PHONEM_SIDECAR.md`.
+> `tickets/phonem-sidecar/`) parallel zu Voxtral, liefert er die akustischen
+> Phone. Diese werden über die **Kölner Phonetik** in denselben Zifferncode
+> umgerechnet wie die Wörterbuchwörter und im vorhandenen Wörterbuch-Index
+> nachgeschlagen – so fällt z. B. „Gonarthrose" (Voxtral) gegen das akustisch
+> korrekte „Gonalgie" auf. Ohne `PHONEM_SIDECAR_URL` verhält sich alles exakt
+> wie zuvor. Details: `docs/PHONEM_SIDECAR.md`.
 
 
 > **WebSocket-URL:** Wird automatisch aus `VOXTRAL_LOCAL_URL` abgeleitet:  

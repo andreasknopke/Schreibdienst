@@ -8,7 +8,6 @@
 import {
   phonemSidecarEnabled,
   phonemMode,
-  phonemDelta,
   fetchPhonemize,
   fetchPhonemHealth,
 } from '@/lib/phonemSidecar';
@@ -30,7 +29,7 @@ afterAll(() => {
   process.env = OLD_ENV;
 });
 
-describe('phonemSidecarEnabled / phonemMode / phonemDelta', () => {
+describe('phonemSidecarEnabled / phonemMode', () => {
   it('ist aus, wenn keine URL gesetzt ist', () => {
     setEnv({ PHONEM_SIDECAR_URL: undefined, PHONEM_MODE: undefined });
     expect(phonemSidecarEnabled()).toBe(false);
@@ -46,26 +45,17 @@ describe('phonemSidecarEnabled / phonemMode / phonemDelta', () => {
     expect(phonemSidecarEnabled()).toBe(true);
     expect(phonemMode()).toBe('detect');
   });
-
-  it('liefert Delta-Default 0.15', () => {
-    setEnv({ PHONEM_DELTA: undefined });
-    expect(phonemDelta()).toBe(0.15);
-    setEnv({ PHONEM_DELTA: '0.25' });
-    expect(phonemDelta()).toBe(0.25);
-  });
 });
 
 describe('fetchPhonemize', () => {
   it('liefert null, wenn Feature aus ist (kein Netzaufruf)', async () => {
     setEnv({ PHONEM_SIDECAR_URL: undefined });
-    const res = await fetchPhonemize(Buffer.from([1, 2, 3]), 'audio/wav');
-    expect(res).toBeNull();
+    expect(await fetchPhonemize(Buffer.from([1, 2, 3]), 'audio/wav')).toBeNull();
   });
 
   it('liefert null bei Netzfehler (best-effort)', async () => {
     setEnv({ PHONEM_SIDECAR_URL: 'http://127.0.0.1:59999' });
-    const res = await fetchPhonemize(Buffer.from([1, 2, 3]), 'audio/wav', {}, 200);
-    expect(res).toBeNull();
+    expect(await fetchPhonemize(Buffer.from([1, 2, 3]), 'audio/wav', {}, 200)).toBeNull();
   });
 });
 

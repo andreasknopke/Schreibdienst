@@ -75,42 +75,6 @@ export function phonemSidecarEnabled(): boolean {
   return phonemSidecarUrl().length > 0 && phonemMode() !== 'off';
 }
 
-export function phonemDelta(): number {
-  const n = Number(process.env.PHONEM_DELTA);
-  return Number.isFinite(n) ? n : 0.15;
-}
-
-/**
- * Absolute Mindest-Ähnlichkeit des Kandidaten zur Akustik. Verhindert, dass
- * Vorschläge aus dem Rauschband (alle Kandidaten ~0.4–0.6) entstehen. Nur
- * akustisch klar gestützte Kandidaten (z. B. ein sauber gesprochenes Wort mit
- * > 0.6) lösen einen Hinweis aus. Default 0.6, per Env abschaltbar (0).
- */
-export function phonemMinSim(): number {
-  const n = Number(process.env.PHONEM_MIN_SIM);
-  return Number.isFinite(n) ? n : 0.6;
-}
-
-/**
- * Obergrenze der Kandidatenwörter, die je geschriebenem Wort an den Sidecar
- * geschickt werden. Muss GROSS genug sein: die Vorauswahl läuft textbasiert
- * gegen das (möglicherweise FALSCHE) geschriebene Wort – bei einem großen
- * Wörterbuch verdrängen viele textähnliche Varianten (z. B. „Gonarthrosen",
- * „Gonarthritis") den eigentlich gemeinten Begriff (z. B. „Gonalgie") aus einem
- * kleinen Top-N. Die akustische Rangliste des Sidecars korrigiert das danach.
- * Default 300.
- */
-export function phonemCandidateLimit(): number {
-  const n = Number(process.env.PHONEM_CANDIDATE_LIMIT);
-  return Number.isFinite(n) && n > 0 ? n : 300;
-}
-
-/** Untergrenze der Textähnlichkeit für die Kandidatenvorauswahl. Default 0.25. */
-export function phonemCandidateFloor(): number {
-  const n = Number(process.env.PHONEM_CANDIDATE_FLOOR);
-  return Number.isFinite(n) && n >= 0 ? n : 0.25;
-}
-
 function sidecarTimeoutMs(): number {
   const n = Number(process.env.PHONEM_SIDECAR_TIMEOUT_MS);
   return Number.isFinite(n) && n > 0 ? n : 2000;

@@ -1,0 +1,130 @@
+/**
+ * Tests: Kölner Phonetik auf IPA-Phonemen.
+ *
+ * Kernidee: die Phone werden über die Kölner Ziffernklassen in denselben Code
+ * umgerechnet wie die Textwörter, dann im Wörterbuch-Index nachgeschlagen.
+ */
+
+import {
+  cologneFromPhonemes,
+  phoneToKpDigits,
+  buildKpTermIndex,
+  scanPhonemesForTerms,
+  findCorrespondingWord,
+  decisionsFromPhonemeMatches,
+} from '@/lib/phonemeCologne';
+import { colognePhonetic } from '@/lib/phoneticMatch';
+
+// Phone der Aufnahme aus dem Server-Log (Ausschnitt).
+const GONALGIE_PHONES = ['ɡ', 'ɔ', 'n', 'aɪ', 'l', 'ɡ', 'iː'];
+const GONARTHROSE_PHONES = ['ɡ', 'ɔ', 'n', 'a', 'r', 't', 'r', 'o', 'z', 'ə'];
+
+describe('phoneToKpDigits', () => {
+  it('mappt Vokale auf 0', () => {
+    for (const v of ['a', 'ɔ', 'aɪ', 'iː', 'ɛ', 'ə']) {
+      expect(phoneToKpDigits(v)).toEqual([0]);
+    }
+  });
+  it('mappt Konsonanten nach KP-Klasse', () => {
+    expect(phoneToKpDigits('ɡ')).toEqual([4]);
+    expect(phoneToKpDigits('n')).toEqual([6]);
+    expect(phoneToKpDigits('l')).toEqual([5]);
+    expect(phoneToKpDigits('r')).toEqual([7]);
+    expect(phoneToKpDigits('ts')).toEqual([8]);
+    expect(phoneToKpDigits('ts')).toEqual([8]);
+  });
+  it('ignoriert h/j', () => {
+    expect(phoneToKpDigits('h')).toEqual([]);
+    expect(phoneToKpDigits('j')).toEqual([]);
+  });
+});
+
+describe('cologneFromPhonemes', () => {
+  it('ergibt für Gonalgie-Phone den GLEICHEN Code wie colognePhonetic("Gonalgie")', () => {
+    expect(cologneFromPhonemes(GONALGIE_PHONES)).toBe('4654');
+    expect(colognePhonetic('Gonalgie')).toBe('4654');
+    expect(cologneFromPhonemes(GONALGIE_PHONES)).toBe(colognePhonetic('Gonalgie'));
+  });
+
+  it('ergibt für Gonarthrose-Phone den Code von colognePhonetic("Gonarthrose")', () => {
+    expect(cologneFromPhonemes(GONARTHROSE_PHONES)).toBe(colognePhonetic('Gonarthrose'));
+  });
+
+  it('unterscheidet Gonalgie (4654) klar von Gonarthrose (467278)', () => {
+    expect(cologneFromPhonemes(GONALGIE_PHONES)).not.toBe(cologneFromPhonemes(GONARTHROSE_PHONES));
+    expect(cologneFromPhonemes(GONALGIE_PHONES)).toBe('4654');
+    expect(cologneFromPhonemes(GONARTHROSE_PHONES)).toBe('467278');
+  });
+
+  it('liefert leer für leere Eingabe', () => {
+    expect(cologneFromPhonemes([])).toBe('');
+  });
+});
+
+describe('buildKpTermIndex + scanPhonemesForTerms', () => {
+  const terms = ['Gonalgie', 'Gonarthrose', 'Gonarthritis', 'Kniegelenk'];
+  const index = buildKpTermIndex(terms);
+
+  it('Index enthält Gonalgie unter Code 4654', () => {
+    expect(index.get('4654')?.map((e) => e.term)).toContain('Gonalgie');
+  });
+
+  it('findet Gonalgie in einer längeren Phone-Kette (voller Satz)', () => {
+    // Voller Satz aus dem Log: "Der Patient hat eine Gonalgie des rechten Kniegelenks"
+    const phones = [
+      'd', 'ɛ', 'ɾ', 'p', 'a', 'ts', 'eː', 'a', 'n', 't', 'h', 'a',
+      't', 'aɪ', 'n', 'ɜ', 'ɡ', 'ɔ', 'n', 'aɪ', 'l', 'ɡ', 'iː',
+      'd', 'ə', 's', 'r', 'ɛ', 'ç', 't', 'ə', 'n', 'k', 'n', 'iː', 'ɡ', 'ə', 'l', 'ɛ', 'ŋ', 's',
+    ];
+    const matches = scanPhonemesForTerms(phones, index);
+    expect(matches.map((m) => m.term)).toContain('Gonalgie');
+    // Gonarthrose darf NICHT gefunden werden (Akustik enthält kein "arthrose").
+    expect(matches.map((m) => m.term)).not.toContain('Gonarthrose');
+  });
+
+  it('findet nichts, wenn die Akustik den Term nicht enthält', () => {
+    const matches = scanPhonemesForTerms(GONARTHROSE_PHONES, buildKpTermIndex(['Gonalgie']));
+    expect(matches).toEqual([]);
+  });
+});
+
+describe('findCorrespondingWord', () => {
+  it('ordnet dem Term Gonalgie das geschriebene Gonarthrose zu', () => {
+    expect(findCorrespondingWord('Der Patient hat eine Gonarthrose des Knies', 'Gonalgie'))
+      .toBe('Gonarthrose');
+  });
+});
+
+describe('decisionsFromPhonemeMatches', () => {
+  it('Realfall: Akustik Gonalgie, Text Gonarthrose → mark [Gonarthrose/Gonalgie]', () => {
+    const terms = ['Gonalgie', 'Gonarthrose'];
+    const index = buildKpTermIndex(terms);
+    const phones = [
+      'd', 'ɛ', 'ɾ', 'p', 'a', 'ts', 'eː', 'a', 'n', 't', 'h', 'a',
+      't', 'aɪ', 'n', 'ɜ', 'ɡ', 'ɔ', 'n', 'aɪ', 'l', 'ɡ', 'iː',
+      'd', 'ə', 's', 'r', 'ɛ', 'ç', 't', 'ə', 'n',
+    ];
+    const matches = scanPhonemesForTerms(phones, index);
+    const ops = decisionsFromPhonemeMatches(
+      'Der Patient hat eine Gonarthrose des rechten Kniegelenks',
+      matches,
+      { terms, mode: 'detect' },
+    );
+    const op = ops.find((o) => o.originalText === 'Gonarthrose');
+    expect(op).toBeDefined();
+    expect(op!.suggestedText).toBe('Gonalgie');
+    expect(op!.action).toBe('mark'); // Regel C
+  });
+
+  it('überspringt Terme, die schon richtig im Text stehen', () => {
+    const terms = ['Gonalgie'];
+    const index = buildKpTermIndex(terms);
+    const matches = scanPhonemesForTerms(GONALGIE_PHONES, index);
+    const ops = decisionsFromPhonemeMatches(
+      'Der Patient hat eine Gonalgie des Knies',
+      matches,
+      { terms, mode: 'detect' },
+    );
+    expect(ops).toEqual([]);
+  });
+});

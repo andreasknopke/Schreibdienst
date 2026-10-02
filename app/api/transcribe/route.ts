@@ -8,8 +8,9 @@ import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { loadGroupDictionaryForUser } from '@/lib/groupDictionaryDb';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
 import { applyFormattingControlWords } from '@/lib/textFormatting';
-import { fetchPhonemize, phonemSidecarEnabled, phonemMode, phonemDelta, phonemMinSim, phonemCandidateLimit, phonemCandidateFloor } from '@/lib/phonemSidecar';
-import { arbitrate, buildCandidateWords, applyAudioPhoneticHints, diagnoseArbitration, type AudioPhoneticOperation } from '@/lib/audioPhoneticMatch';
+import { fetchPhonemize, phonemSidecarEnabled, phonemMode } from '@/lib/phonemSidecar';
+import { applyAudioPhoneticHints, type AudioPhoneticOperation } from '@/lib/audioPhoneticMatch';
+import { buildKpTermIndex, scanPhonemesForTerms, decisionsFromPhonemeMatches } from '@/lib/phonemeCologne';
 
 export const runtime = 'nodejs';
 
@@ -755,8 +756,6 @@ interface PhoneticHintOutcome {
   /** Die akustisch erkannten Phone (IPA), damit im Client sichtbar ist, was der
    *  Sidecar tatsächlich GEHÖRT hat. */
   phones?: string[];
-  /** Kandidaten-Rangliste des Sidecars (Wort + Ähnlichkeit), absteigend. */
-  candidates?: Array<{ word: string; similarity: number }>;
 }
 
 async function computePhoneticHints(
@@ -778,15 +777,9 @@ async function computePhoneticHints(
   }
 
   try {
-    // Kandidatenwörter bestimmen: die verdächtigen geschriebenen Wörter UND
-    // ihre vorausgewählten Wörterbuch-Kandidaten. Beide müssen im words-Feld
-    // stehen, damit der Sidecar für s(W) UND s(T) einen Ähnlichkeitswert liefert.
-    const words = buildCandidateWords(text, terms, { floor: phonemCandidateFloor(), limit: phonemCandidateLimit() });
-    if (words.length === 0) {
-      return done([], 'keine verdächtigen Wörter im Text (nichts zu prüfen)', false);
-    }
-
-    // Der Sidecar akzeptiert nur 16-kHz-mono-WAV.
+    // Der Sidecar akzeptiert nur 16-kHz-mono-WAV. Wir brauchen nur die Phone –
+    // KEIN `words`/G2P mehr: das Wörterbuch-Matching läuft lokal über die
+    // Kölner Phonetik (siehe lib/phonemeCologne.ts).
     const arrayBuffer = await file.arrayBuffer();
     const raw = Buffer.from(arrayBuffer);
     const { data, mimeType, normalized } = await normalizeAudioForWhisper(raw, file.type || 'audio/wav');
@@ -794,77 +787,40 @@ async function computePhoneticHints(
     const mime = normalized ? mimeType : (file.type || 'audio/wav');
 
     const t0 = Date.now();
-    const result = await fetchPhonemize(audio, mime, { words });
+    const result = await fetchPhonemize(audio, mime);
     const took = Date.now() - t0;
     if (!result) {
-      return done([], `Sidecar nicht erreichbar / kein Ergebnis (${took}ms, words=${words.length})`, true);
+      return done([], `Sidecar nicht erreichbar / kein Ergebnis (${took}ms)`, true);
     }
 
     // ── VOLLSTÄNDIGES PHONE-LOGGING ──────────────────────────────────────
     // Zeigt, was das CTC-Modell akustisch erkannt hat – unabhängig von Voxtrals
     // Text. So ist nachvollziehbar, ob die Akustik überhaupt "Gonalgie" enthält.
-    const phonesStr = result.phones.join(' ');
     console.log(
-      `[Phone-Arbiter] Phone (${result.phones.length}, dur=${result.dur?.toFixed(2)}s, rtf=${result.rtf?.toFixed(3) ?? '?'}): ${phonesStr}`,
+      `[Phone-Arbiter] Phone (${result.phones.length}, dur=${result.dur?.toFixed(2)}s, rtf=${result.rtf?.toFixed(3) ?? '?'}): ${result.phones.join(' ')}`,
     );
-    console.log(`[Phone-Arbiter] words gesendet (${words.length}): ${words.join(', ')}`);
-    if (result.candidates && result.candidates.length > 0) {
-      const sorted = [...result.candidates].sort((a, b) => (b.similarity ?? 0) - (a.similarity ?? 0));
+
+    // Kölner-Code der Phonem-Kette + Nachschlagen im Wörterbuch-Index –
+    // dieselbe Pipeline wie für Voxtrals Wörter, nur auf die Akustik angewandt.
+    const index = buildKpTermIndex(terms);
+    const matches = scanPhonemesForTerms(result.phones, index, { frames: result.frames });
+    if (matches.length > 0) {
       console.log(
-        `[Phone-Arbiter] candidates (${sorted.length}, absteigend): ` +
-        sorted.slice(0, 25).map((c) => `${c.word}=${(c.similarity ?? 0).toFixed(3)}`).join(', ') +
-        (sorted.length > 25 ? ` … (+${sorted.length - 25})` : ''),
+        `[Phone-Arbiter] Kölner-Treffer (Phonem→KP→Wörterbuch): ` +
+        matches.map((m) => `"${m.term}" (code ${m.code}, ${m.phoneCount} Phone, @${m.atSeconds.toFixed(2)}s)`).join(', '),
       );
     }
 
-    if (result.candidatesError) {
-      return {
-        operations: [],
-        debug: `candidates_error: ${result.candidatesError} (${took}ms)`,
-        ran: true,
-        phones: result.phones,
-      };
-    }
-    if (!result.candidates || result.candidates.length === 0) {
-      return {
-        operations: [],
-        debug: `keine candidates (${took}ms, phones=${result.phones.length}, words=${words.length})`,
-        ran: true,
-        phones: result.phones,
-      };
-    }
-
-    const delta = phonemDelta();
-    const minSim = phonemMinSim();
-    const arbiterOpts = {
-      text,
-      candidateScores: result.candidates,
-      terms,
-      mode,
-      delta,
-      minSimilarity: minSim,
-      candidateLimit: phonemCandidateLimit(),
-      candidateFloor: phonemCandidateFloor(),
-    };
-    const operations = arbitrate(arbiterOpts);
-    const diag = diagnoseArbitration(arbiterOpts);
-    const rating = diag.length === 0
-      ? 'keine verdächtigen Wörter bewertet'
-      : diag.map((d) =>
-          d.term === null
-            ? `"${d.word}": ${d.simWritten === null ? 'kein akustischer Score' : `kein Kandidat (s=${d.simWritten})`}`
-            : `"${d.word}" (s=${d.simWritten}) vs "${d.term}" (s=${d.simBest}) → Marge ${d.margin}${d.passesThreshold ? ' ≥' : ' <'} ${delta}${d.passesThreshold ? '' : ' [Regel D]'}${d.passesMinSim ? '' : ` [s<${minSim}]`}`,
-        ).join(' | ');
-
-    const debug = `${operations.length} Hinweis(e) (mode=${mode}, delta=${delta}, minSim=${minSim}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}, candidates=${result.candidates.length}). Bewertung: ${rating}`;
+    const operations = decisionsFromPhonemeMatches(text, matches, { mode, terms });
+    const debug = `${operations.length} Hinweis(e) (mode=${mode}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}, phones=${result.phones.length}, kpMatches=${matches.length}). ` +
+      (matches.length === 0
+        ? 'kein Phonem-Fenster entspricht einem Wörterbuch-Code'
+        : `Treffer: ${matches.map((m) => `${m.term}[${m.code}]`).join(', ')}`);
     console.log(`[Phone-Arbiter] ${debug}`);
     if (operations.length > 0) {
       console.log(`[Phone-Arbiter] angewendet:`, operations.map((o) => `${o.originalText}→${o.suggestedText}[${o.action}]`).join(', '));
     }
-    const sortedCandidates = [...result.candidates]
-      .sort((a, b) => (b.similarity ?? 0) - (a.similarity ?? 0))
-      .map((c) => ({ word: c.word, similarity: c.similarity }));
-    return { operations, debug, ran: true, phones: result.phones, candidates: sortedCandidates };
+    return { operations, debug, ran: true, phones: result.phones };
   } catch (err: any) {
     console.warn('[Phone-Arbiter] Fehler (ignoriert):', err?.message || err);
     return { operations: [], debug: `Fehler: ${err?.message || err}`, ran: false };
@@ -1134,9 +1090,8 @@ export async function POST(request: NextRequest) {
       // der Client sichtbar machen kann, ob ein Phonem-Abgleich stattfand.
       phoneticDebug: phonemSidecarEnabled() ? phoneticOutcome.debug : undefined,
       phoneticHints: phoneticHints.length > 0 ? phoneticHints : undefined,
-      // Was der Sidecar akustisch gehört hat (IPA) + Kandidaten-Rangliste.
+      // Was der Sidecar akustisch gehört hat (IPA).
       phoneticPhones: phonemSidecarEnabled() && phoneticOutcome.phones ? phoneticOutcome.phones : undefined,
-      phoneticCandidates: phonemSidecarEnabled() ? phoneticOutcome.candidates : undefined,
     });
     
   } catch (err: any) {

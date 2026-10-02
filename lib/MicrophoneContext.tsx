@@ -89,16 +89,15 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
   const deviceIdRef = useRef<string | null>(null);
   const favoriteDeviceIdRef = useRef<string | null>(null);
   const micBoostRef = useRef(false);
-  // Gemeinsamer AudioContext + aktive Verstärker-Ketten
-  // (source -> gain -> limiter -> dest), damit der Gain live auf alle
-  // laufenden Aufnahmen wirken kann. Der Limiter (DynamicsCompressor) verhindert
-  // Clipping: ohne ihn multipliziert der Gain die Samples unbegrenzt, laute
-  // Anteile laufen über [-1,1] hinaus und werden beim Encoding hart abgeschnitten
-  // -> Verzerrung -> Whisper halluziniert (z.B. russische Texte / "[nicht
-  // verstanden]"). Der Limiter hebt leise Sprache an, ohne die Spitzen clippen zu
-  // lassen.
+  // Gemeinsamer AudioContext + aktive Verstärker-Ketten. Bei AKTIVEM Boost:
+  // (source -> gain -> limiter -> dest) – der Limiter (DynamicsCompressor)
+  // verhindert Clipping, ohne ihn multipliziert der Gain die Samples unbegrenzt,
+  // laute Anteile laufen über [-1,1] hinaus und werden beim Encoding hart
+  // abgeschnitten -> Verzerrung -> Whisper halluziniert. Bei DEAKTIVIERTEM Boost
+  // wird die Kette komplett umgangen (source -> dest): KEINE Lautstärke-
+  // Kompression und KEINE Normalisierung durch den Limiter.
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const activeChainsRef = useRef<Set<{ raw: MediaStream; source: MediaStreamAudioSourceNode; gain: GainNode; limiter: DynamicsCompressorNode; dest: MediaStreamAudioDestinationNode }>>(new Set());
+  const activeChainsRef = useRef<Set<{ raw: MediaStream; source: MediaStreamAudioSourceNode; gain: GainNode; limiter: DynamicsCompressorNode; dest: MediaStreamAudioDestinationNode; boosted: boolean }>>(new Set());
 
   micBoostRef.current = micBoost;
 
@@ -180,24 +179,39 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
 
   // Feste Verstärkung, wenn der Boost aktiv ist.
   const BOOST_GAIN = 2;
-  const gainForBoost = (enabled: boolean) => (enabled ? BOOST_GAIN : 1);
 
   // localStorage-Key pro Gerät (arbeitsplatzspezifisch). Standard-Gerät (null)
   // nutzt einen eigenen Key.
   const boostKeyFor = (id: string | null) =>
     `schreibdienst:micBoost:${id ?? '__default__'}`;
 
-  // Verstärkung live auf alle aktiven Ketten anwenden
-  const applyGainToChains = useCallback((gain: number) => {
+  // Routing live auf alle aktiven Ketten anwenden:
+  // - Boost AN  -> source -> gain (×2) -> limiter -> dest (Kompression/Normalisierung)
+  // - Boost AUS -> source -> dest (trocken, ohne jegliche Kompression/Normalisierung)
+  const applyBoostToChains = useCallback((enabled: boolean) => {
     activeChainsRef.current.forEach(chain => {
-      try { chain.gain.gain.value = gain; } catch { /* ignore */ }
+      try { chain.source.disconnect(); } catch { /* ignore */ }
+      try { chain.gain.disconnect(); } catch { /* ignore */ }
+      try { chain.limiter.disconnect(); } catch { /* ignore */ }
+      try {
+        if (enabled) {
+          chain.gain.gain.value = BOOST_GAIN;
+          chain.source.connect(chain.gain);
+          chain.gain.connect(chain.limiter);
+          chain.limiter.connect(chain.dest);
+        } else {
+          chain.gain.gain.value = 1;
+          chain.source.connect(chain.dest);
+        }
+        chain.boosted = enabled;
+      } catch { /* ignore */ }
     });
   }, []);
 
   const setMicBoost = useCallback((enabled: boolean) => {
     setMicBoostState(enabled);
     micBoostRef.current = enabled;
-    applyGainToChains(gainForBoost(enabled));
+    applyBoostToChains(enabled);
     // Regler-Bedienung ist eine Nutzerinteraktion → AudioContext aufwecken,
     // damit die Verstärker-Kette sofort Audio durchlässt.
     if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
@@ -207,7 +221,7 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
       if (enabled) localStorage.setItem(boostKeyFor(deviceIdRef.current), '1');
       else localStorage.removeItem(boostKeyFor(deviceIdRef.current));
     } catch { /* ignore */ }
-  }, [applyGainToChains]);
+  }, [applyBoostToChains]);
 
   // Beim Wechsel des Mikrofons den für dieses Gerät gespeicherten Boost laden
   // und auf laufende Ketten anwenden. Speichert selbst nichts (sonst würde ein
@@ -219,8 +233,8 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
     } catch { /* ignore */ }
     setMicBoostState(enabled);
     micBoostRef.current = enabled;
-    applyGainToChains(gainForBoost(enabled));
-  }, [deviceId, applyGainToChains]);
+    applyBoostToChains(enabled);
+  }, [deviceId, applyBoostToChains]);
 
   // AudioContext bei jeder Nutzerinteraktion aufwecken. Der Record-Start ist
   // immer ein Klick oder Hotkey (F9), also eine Geste – so ist der Context
@@ -239,11 +253,13 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
   }, []);
 
   // Stream mit dem ausgewählten Gerät erzeugen.
-  // Der Roh-Stream wird immer durch eine GainNode geschleift, damit die
+  // Der Roh-Stream wird durch die Verstärker-Kette geschleift, damit die
   // Software-Verstärkung (micBoost) live auf alle laufenden Aufnahmen wirken
   // kann – auch wenn der Stream bereits vor dem Ändern des Reglers geholt
-  // wurde (z.B. VAD-Prewarm). Bei deaktiviertem Boost ist die Kette transparent
-  // (gain = 1) und damit akustisch unverändert.
+  // wurde (z.B. VAD-Prewarm). Nur bei AKTIVEM Boost läuft das Signal durch
+  // Gain + Limiter (Kompression/Normalisierung); bei deaktiviertem Boost wird
+  // die Kette komplett umgangen (source -> dest) und das Audio bleibt
+  // unkomprimiert und unnormalisiert.
   const getStream = useCallback(async (extraConstraints?: MediaTrackConstraints): Promise<MediaStream> => {
     const constraints: MediaTrackConstraints = {
       ...(extraConstraints || {}),
@@ -265,10 +281,12 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
 
       const source = ctx.createMediaStreamSource(raw);
       const gainNode = ctx.createGain();
-      gainNode.gain.value = gainForBoost(micBoostRef.current);
+      gainNode.gain.value = BOOST_GAIN;
       // Limiter: begrenzt die Ausgabe auf ~0 dBFS, damit die Verstärkung nicht
       // clippt. threshold knapp unter der vollen Skala, knee flach, ratio hoch,
       // attack/release kurz – hebt leise Sprache an, fängt laute Spitzen ab.
+      // Wird NUR bei aktivem Boost eingeschleift (siehe Routing unten), sonst
+      // bleibt das Signal komplett unkomprimiert/unnormalisiert.
       const limiter = ctx.createDynamicsCompressor();
       limiter.threshold.value = -3;   // dBFS – greift kurz vor Clipping
       limiter.knee.value = 6;         // weicher Übergang in die Begrenzung
@@ -276,11 +294,17 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
       limiter.attack.value = 0.003;   // 3 ms – schnell genug gegen Peaks
       limiter.release.value = 0.1;    // 100 ms
       const dest = ctx.createMediaStreamDestination();
-      source.connect(gainNode);
-      gainNode.connect(limiter);
-      limiter.connect(dest);
+      // Routing anhand des Boost-Zustands: boost=AUS -> trocken (source->dest,
+      // ohne Kompression/Normalisierung), boost=AN -> source->gain->limiter->dest.
+      if (micBoostRef.current) {
+        source.connect(gainNode);
+        gainNode.connect(limiter);
+        limiter.connect(dest);
+      } else {
+        source.connect(dest);
+      }
 
-      const chain = { raw, source, gain: gainNode, limiter, dest };
+      const chain = { raw, source, gain: gainNode, limiter, dest, boosted: micBoostRef.current };
       activeChainsRef.current.add(chain);
 
       // Wenn der Konsument den verstärkten Stream stoppt (track.stop() -> 'ended'),

@@ -699,10 +699,8 @@ async function transcribeWithVoxtralLocal(file: Blob, filename: string, promptCo
   formData.append('language', 'de');
   // Online-Chunk-Modus: Nur Text benötigt, keine Segmente/Timestamps
   formData.append('response_format', 'json');
-  // temperature 0.7: Greedy (0.0) und Server-Default schnappen bei seltenen
-  // Fachwoertern auf gaengige Begriffe ('Gonalgie' -> 'Gonarthrose'); ein
-  // moderater Wert decodiert weniger hart.
-  formData.append('temperature', '0.7');
+  // temperature 0.0: Greedy-Decoding (deterministisch, keine Sampling-Varianz).
+  formData.append('temperature', '0.0');
   
   // Wörterbuch-Begriffe werden bewusst NICHT gesendet: Bei Voxtral Mini 3B
   // verursacht das prompt-Feld Halluzinationen und Kommentare. Das 3B-Modell

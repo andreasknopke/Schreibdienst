@@ -116,6 +116,11 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
   // Verhindert, dass der Frame-Watchdog (s.u.) mehr als einmal pro start()
   // einen Pipeline-Rebuild versucht (sonst Endlosschleife bei defektem Mikro).
   const watchdogRebuildAttemptedRef = useRef(false);
+  // Hoechster RMS-Wert seit dem letzten Arm des Watchdogs. Ein suspendierter
+  // Verstaerker-Context bzw. ein toter Stream liefert ausschliesslich exakt 0.0;
+  // echtes Mikrofonrauschen (mit AutoGainControl) liegt immer darueber. Damit
+  // laesst sich "Frames, aber nur Stille" zuverlaessig von Nutzerstille trennen.
+  const signalPeakRef = useRef(0);
 
   const vadThresholdRef = useRef(vadThreshold);
   vadThresholdRef.current = vadThreshold;
@@ -170,25 +175,40 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
   // ein No-Op. Der erste Druck nutzt damit denselben warmen Stream wie jeder
   // spaetere -> erste Aufnahme genauso schnell wie die folgenden.
   const warmStreamRef = useRef<MediaStream | null>(null);
+  // Merkt sich, ob warmStreamRef der geboostete dest.stream ist (true) oder der
+  // ungeboostete Roh-Stream (false), weil der Verstaerker-AudioContext beim
+  // Anlegen noch nicht lief. Sobald er laeuft, baut ensureWarmStream neu auf.
+  const warmStreamBoostedRef = useRef(false);
 
   // Liefert den persistenten Warm-Stream, legt ihn bei Bedarf (erstes Mal,
   // oder nachdem er gestorben ist) neu an. Da getMicStream die Gain-/Limiter-
   // Kette aufhaengt, bleibt der Software-Boost erhalten.
   const ensureWarmStream = useCallback(async (): Promise<MediaStream> => {
-    // Der aufgenommene Stream ist der dest.stream der Verstaerker-Kette. Ist
-    // deren AudioContext suspendiert, liefert er Stille (VAD bekommt Nullen,
-    // Pegel 0, keine Erkennung). Beim Start (Klick/F9/HID = Nutzer-Geste)
-    // zuverlaessig aufwecken – auch wenn der Stream bereits warm ist.
-    await resumeMicContext();
+    // Der aufgenommene Stream ist im Optimalfall der dest.stream der
+    // Verstaerker-Kette. Ist deren AudioContext suspendiert, liefert er STILLE
+    // (VAD-Frames kommen an, Pegel bleibt 0, keine Erkennung). Deshalb zuerst
+    // aufwecken und den Zustand erfragen; MicrophoneContext.getStream liefert
+    // bei suspendiertem Context den Roh-Stream statt eines stummen dest.stream.
+    const boostRunning = await resumeMicContext();
     const existing = warmStreamRef.current;
     if (existing && existing.getAudioTracks().some(t => t.readyState === 'live')) {
-      return existing;
+      // Der Prewarm lief ohne Nutzer-Geste -> der Boost-Context war ggf.
+      // suspendiert und der Warm-Stream ist der ungeboostete Roh-Stream.
+      // Sobald der Context laeuft (nach der ersten echten Geste), neu aufbauen,
+      // damit der Software-Boost wieder greift.
+      if (boostRunning && !warmStreamBoostedRef.current) {
+        existing.getTracks().forEach(t => t.stop());
+        warmStreamRef.current = null;
+      } else {
+        return existing;
+      }
     }
     const fresh = await getMicStream({ channelCount: 1, echoCancellation: true, autoGainControl: true, noiseSuppression: true });
     warmStreamRef.current = fresh;
     // Nach dem Neuaufbau erneut aufwecken: getMicStream hat ggf. einen frischen
-    // Context erzeugt, der ausserhalb einer Geste suspendiert starten kann.
-    await resumeMicContext();
+    // Context erzeugt, der ausserhalb einer Geste suspendiert starten kann. Der
+    // Rueckgabewert sagt, ob dabei der geboostete Stream entstanden ist.
+    warmStreamBoostedRef.current = await resumeMicContext();
     return fresh;
   }, [getMicStream, resumeMicContext]);
 
@@ -198,6 +218,7 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
   useEffect(() => {
     const s = warmStreamRef.current;
     if (s) { s.getTracks().forEach(t => t.stop()); warmStreamRef.current = null; }
+    warmStreamBoostedRef.current = false;
   }, [getMicStream]);
 
   // ── Erster Start: MicVAD + Stream + Pre-Roll ──────────────────
@@ -247,7 +268,7 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
       onSpeechStart: () => { if (isPausedRef.current) return; const isCont = pendingContinuationRef.current && (Date.now() - stopFlushAtRef.current <= CONTINUATION_WINDOW_MS); pendingContinuationRef.current = false; activeContinuationRef.current = isCont; if (isCont) console.log('[VAD] Speech start treated as continuation of flushed sentence'); setIsSpeaking(true); isSpeechActiveRef.current = true; speechFramesRef.current = preSpeechFramesRef.current.map(f => new Float32Array(f)); speechStartTimeRef.current = Date.now(); samplesAlreadySentRef.current = 0; onSpeechStart?.(); },
       onSpeechEnd: (audio: Float32Array) => { if (isPausedRef.current) return; setIsSpeaking(false); isSpeechActiveRef.current = false; speechFramesRef.current = []; preSpeechFramesRef.current = []; speechStartTimeRef.current = 0; const padSamples = Math.round(0.45 * 16000); const padded = new Float32Array(audio.length + padSamples); padded.set(audio, 0); const blob = new Blob([utils.encodeWAV(padded)], { type: 'audio/wav' }); const cont = activeContinuationRef.current; activeContinuationRef.current = false; console.log(`[VAD] Speech end -> utterance ${estimateWavDurationSeconds(blob.size).toFixed(2)}s, ${blob.size} bytes${cont ? ' (continuation)' : ''}`); onUtterance(blob, cont); },
       onVADMisfire: () => { if (isPausedRef.current) return; setIsSpeaking(false); isSpeechActiveRef.current = false; speechFramesRef.current = []; preSpeechFramesRef.current = []; speechStartTimeRef.current = 0; samplesAlreadySentRef.current = 0; console.warn('[VAD] Misfire - discarded'); },
-      onFrameProcessed: (_probs: any, frame: Float32Array) => { if (isPausedRef.current) return; recDbgFrameCount++; { const now = Date.now(); if (now - recDbgLastFrameLog > 2000) { recDbgLastFrameLog = now; recDbg(`frames laufen, gesamt=${recDbgFrameCount}`); } } const frameCopy = new Float32Array(frame); preSpeechFramesRef.current.push(frameCopy); if (preSpeechFramesRef.current.length > PRE_SPEECH_PAD_FRAMES) { preSpeechFramesRef.current.shift(); } if (isSpeechActiveRef.current && speechStartTimeRef.current > 0) { speechFramesRef.current.push(frameCopy); } if (onAudioLevel) { let sumSquares = 0; for (let i = 0; i < frame.length; i++) { sumSquares += frame[i] * frame[i]; } const rms = Math.sqrt(sumSquares / frame.length); onAudioLevel(Math.min(100, rms * 320)); } },
+      onFrameProcessed: (_probs: any, frame: Float32Array) => { if (isPausedRef.current) return; recDbgFrameCount++; { const now = Date.now(); if (now - recDbgLastFrameLog > 2000) { recDbgLastFrameLog = now; recDbg(`frames laufen, gesamt=${recDbgFrameCount}`); } } const frameCopy = new Float32Array(frame); preSpeechFramesRef.current.push(frameCopy); if (preSpeechFramesRef.current.length > PRE_SPEECH_PAD_FRAMES) { preSpeechFramesRef.current.shift(); } if (isSpeechActiveRef.current && speechStartTimeRef.current > 0) { speechFramesRef.current.push(frameCopy); } let sumSquares = 0; for (let i = 0; i < frame.length; i++) { sumSquares += frame[i] * frame[i]; } const rms = Math.sqrt(sumSquares / frame.length); if (rms > signalPeakRef.current) signalPeakRef.current = rms; if (onAudioLevel) { onAudioLevel(Math.min(100, rms * 320)); } },
     });
 
     vadRef.current = vad;
@@ -290,30 +311,41 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
   // resumeVadAudioContext() greift, kann der Context in seltenen Faellen
   // suspendiert bleiben: der Record-Knopf zeigt "aktiv", aber onFrameProcessed
   // feuert nie (Stille, Pegel bleibt 0, keine Erkennung) – genau das Symptom
-  // "Record an, Mikro empfaengt nichts" nach einem Reload. Dieser Watchdog
-  // prueft kurz nach dem Start, ob ueberhaupt Frames ankommen, versucht einen
-  // erneuten Resume und baut die Pipeline im Notfall einmalig komplett neu auf,
-  // statt den Nutzer stumm ins Leere diktieren zu lassen.
+  // "Record an, Mikro empfaengt nichts" nach einem Reload.
+  //
+  // WICHTIG: Es gibt zwei Auspraegungen. Entweder kommen GAR KEINE Frames
+  // (Context suspendiert) ODER es kommen Frames, die aber ausschliesslich
+  // Stille enthalten (Peak exakt 0). Letzteres war bisher unentdeckt: der
+  // Watchdog stieg beim ersten Frame-Zaehler-Sprung aus ("Frames kommen an"),
+  // obwohl der erfasste Stream stumm war – genau das gemeldete Verhalten
+  // "Record aktiv, aber kein Pegel und keine Erkennung". Reine Nutzerstille
+  // ist dagegen NICHT Peak 0, weil AutoGainControl ein Grundrauschen anhebt.
+  // Dieser Watchdog prueft daher Frames UND Signal, versucht einen erneuten
+  // Resume und baut die Pipeline im Notfall einmalig komplett neu auf, statt
+  // den Nutzer stumm ins Leere diktieren zu lassen.
   const WATCHDOG_DELAY_MS = 1600;
   const WATCHDOG_RETRY_DELAY_MS = 500;
   const armFrameWatchdog = useCallback(() => {
     const sessionId = sessionIdRef.current;
     const framesAtArm = recDbgFrameCount;
+    signalPeakRef.current = 0;
+    const audioOk = () => recDbgFrameCount > framesAtArm && signalPeakRef.current > 1e-6;
     setTimeout(async () => {
       if (sessionIdRef.current !== sessionId || isPausedRef.current) return;
-      if (recDbgFrameCount > framesAtArm) return; // Frames kommen an – alles gut
+      if (audioOk()) return; // Frames MIT Signal kommen an – alles gut
 
-      console.warn('[VAD] Watchdog: keine Audio-Frames seit Start – versuche erneuten Resume');
-      recDbg('watchdog: keine Frames, Resume-Versuch');
+      const framesArrived = recDbgFrameCount > framesAtArm;
+      console.warn(`[VAD] Watchdog: ${framesArrived ? 'nur Stille (kein Signal) seit Start' : 'keine Audio-Frames seit Start'} – versuche erneuten Resume`);
+      recDbg(framesArrived ? 'watchdog: nur Stille, Resume-Versuch' : 'watchdog: keine Frames, Resume-Versuch');
       try { await resumeMicContext(); } catch { /* ignore */ }
       try { await resumeVadAudioContext(vadRef.current); } catch { /* ignore */ }
 
       await new Promise(r => setTimeout(r, WATCHDOG_RETRY_DELAY_MS));
       if (sessionIdRef.current !== sessionId || isPausedRef.current) return;
-      if (recDbgFrameCount > framesAtArm) return;
+      if (audioOk()) return;
 
       if (watchdogRebuildAttemptedRef.current) {
-        console.warn('[VAD] Watchdog: weiterhin keine Frames, Rebuild bereits versucht – gebe auf');
+        console.warn('[VAD] Watchdog: weiterhin kein Signal, Rebuild bereits versucht – gebe auf');
         return;
       }
       watchdogRebuildAttemptedRef.current = true;
@@ -329,6 +361,8 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
       }
       const staleStream = warmStreamRef.current;
       if (staleStream) { staleStream.getTracks().forEach(t => t.stop()); warmStreamRef.current = null; }
+      warmStreamBoostedRef.current = false;
+      signalPeakRef.current = 0;
       if (sessionIdRef.current !== sessionId) return; // waehrenddessen gestoppt
 
       try {
@@ -501,6 +535,7 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
       warmStreamRef.current.getTracks().forEach(t => t.stop());
       warmStreamRef.current = null;
     }
+    warmStreamBoostedRef.current = false;
     setIsListening(false);
     setIsSpeaking(false);
     setIsWarmingUp(false);

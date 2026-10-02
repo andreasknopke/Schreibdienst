@@ -72,7 +72,12 @@ import {
 import { buildFolderTreeFromFlat, buildFolderPathMap, assembleBlocksWithFolderHeadings } from '@/lib/complexBriefFolders';
 import { type DictionarySet, readDictionarySet, DICTIONARY_SET_CHANGED_EVENT } from '@/lib/dictionarySet';
 import { templatesListUrl, SHOW_COMPLEX_TEMPLATES } from '@/lib/templateScope';
-import { parseTemplateVoiceCommand, type TemplateVoiceCommandResult } from '@/lib/templateVoiceCommand';
+import {
+  parseTemplateVoiceCommand,
+  templateVoiceBlockText,
+  isTemplateBlockAtTail,
+  type TemplateVoiceCommandResult,
+} from '@/lib/templateVoiceCommand';
 import {
   applyFillUtterance,
   hasOpenFields,
@@ -2130,6 +2135,12 @@ export default function HomePage() {
     field: TextInsertionTarget;
     ranges: RichTextFormatRange[];
   }>>([]);
+  /**
+   * Der zuletzt per Sprachbefehl eingesetzte Baustein (ID + eingefügter Text).
+   * Verhindert, dass derselbe Baustein – etwa wenn der Arzt ihn nach dem Füllen
+   * noch einmal nennt – ein zweites Mal eingesetzt wird.
+   */
+  const lastVoiceTemplateInsertRef = useRef<{ id: number; block: string } | null>(null);
   const voiceTemplateProcessingRef = useRef(false);
   /**
    * Der Vorlagen-Sprachbefehl fügt einen **kompletten Baustein** ein, keinen
@@ -3955,20 +3966,39 @@ export default function HomePage() {
    * Gibt den anzuhängenden Text zurück (Baustein plus Prosa davor/danach) –
    * **angefügt wird er vom Aufrufer**, weil nur der dort den laufenden Diktattext
    * kennt. `seq` dient nur dem Log (beim Füll-Modus gibt es keine Äußerungs-Nr.).
+   *
+   * `existingText` ist der aktuelle Diktattext. Steht der Baustein dort bereits
+   * am Ende, wird er **nicht erneut** eingesetzt (siehe Dopplungs-Schutz unten).
    */
   const commitVoiceTemplate = useCallback((
     command: TemplateVoiceCommandResult,
     seq: number | undefined,
     suffix: string,
     original: string,
+    existingText = '',
   ): string => {
-    // Baustein + Prosa davor/danach zusammenfügen. `appendVoiceBlock` setzt
+    // Baustein + Prosa davor/danach zusammenfügen. `templateVoiceBlockText` setzt
     // keinen Trenner, wenn der Baustein mit einem Umbruch beginnt – so bleiben
     // bewusst definierte leere Zeilen am Vorlagenanfang erhalten.
-    const inserted = [command.before, command.filledContent, command.after]
-      .map((part) => trimHorizontalWhitespace(part))
-      .filter((part) => part !== '')
-      .reduce((acc, part) => appendVoiceBlock(acc, part), '');
+    const inserted = templateVoiceBlockText(command);
+
+    // Dopplungs-Schutz: Nennt der Arzt denselben Baustein erneut, nachdem er
+    // bereits eingesetzt wurde (z. B. um eine offene Optionsklammer
+    // nachzutragen), steht der Block schon am Ende. Dann NICHT erneut einsetzen –
+    // sonst stünde die ganze Vorlage zweimal im Feld. Der Aufrufer behandelt die
+    // neuen Werte stattdessen über den Weg des aktiven Bausteins.
+    if (isTemplateBlockAtTail(existingText, inserted)) {
+      appendAdminConsoleEntry(
+        'pipeline',
+        `${seq === undefined ? '' : `VAD #${seq}: `}Vorlage „${command.templateName}“ steht bereits am Ende – nicht erneut eingesetzt`,
+        formatPipelineDetails({ original, erneut: getVadLogPreview(inserted) }),
+      );
+      return '';
+    }
+
+    // Merken, welcher Baustein zuletzt eingesetzt wurde, damit eine erneute
+    // Nennung desselben Bausteins (auch ohne Werte) nicht wieder einsetzt.
+    lastVoiceTemplateInsertRef.current = { id: command.templateId, block: inserted };
 
     // Vorlage ohne Eingabefelder: Der Baustein wird roh eingesetzt, die Werte
     // baut das LLM danach an die passende Stelle ein. Im Baustein-/Multi-Block-
@@ -4062,7 +4092,13 @@ export default function HomePage() {
     if (!session) return;
     templateFillSessionRef.current = null;
 
-    const inserted = commitVoiceTemplate(session.result, undefined, suffix, '');
+    const inserted = commitVoiceTemplate(
+      session.result,
+      undefined,
+      suffix,
+      '',
+      committedUtterancesRef.current.join(' '),
+    );
     if (!inserted) return;
 
     const previous = committedUtterancesRef.current.join(' ');
@@ -4131,6 +4167,7 @@ export default function HomePage() {
             seq,
             idle ? 'Füll-Modus beendet (Leerlauf)' : 'Füll-Modus beendet (neuer Baustein)',
             entry.text,
+            combinedCommittedText,
           ));
         } else {
           const outcome = applyFillUtterance(
@@ -4156,7 +4193,7 @@ export default function HomePage() {
             : outcome.kind === 'abort'
               ? 'Füll-Modus abgebrochen'
               : 'Füll-Modus beendet (Themenwechsel)';
-          appendBlock(commitVoiceTemplate(outcome.session.result, seq, suffix, entry.text));
+          appendBlock(commitVoiceTemplate(outcome.session.result, seq, suffix, entry.text, combinedCommittedText));
           // Nur beim Themenwechsel gehört die Äußerung noch dem normalen Diktat.
           if (outcome.kind !== 'leave') continue;
         }
@@ -4185,6 +4222,25 @@ export default function HomePage() {
           continue;
         }
 
+        // Derselbe Baustein wurde gerade eben schon eingesetzt und steht noch am
+        // Ende des Textes (typisch: der Arzt nennt die Vorlage nach dem Füllen
+        // erneut, um noch eine offene Optionsklammer zu ergänzen). Dann weder
+        // einen neuen Füll-Modus starten noch erneut einsetzen – das würde die
+        // ganze Vorlage ein zweites Mal in das Feld schreiben.
+        const lastInsert = lastVoiceTemplateInsertRef.current;
+        if (
+          lastInsert
+          && lastInsert.id === voiceCommand.templateId
+          && isTemplateBlockAtTail(combinedCommittedText, lastInsert.block)
+        ) {
+          appendAdminConsoleEntry(
+            'pipeline',
+            `VAD #${seq}: Baustein „${voiceCommand.templateName}“ steht bereits am Ende – erneute Nennung ignoriert`,
+            formatPipelineDetails({ original: entry.text, werte: voiceCommand.rawValueText }),
+          );
+          continue;
+        }
+
         // Offene Eingabefelder? Dann nicht sofort einen unvollständigen Baustein
         // einsetzen, sondern den Füll-Modus starten: Der Arzt sieht in der
         // Werkzeugleiste, was fehlt, und sagt die Werte nacheinander an.
@@ -4206,7 +4262,7 @@ export default function HomePage() {
         }
 
         // Alles gefüllt (oder Vorlage ohne Felder): wie bisher einsetzen.
-        appendBlock(commitVoiceTemplate(voiceCommand, seq, 'eingefügt', entry.text));
+        appendBlock(commitVoiceTemplate(voiceCommand, seq, 'eingefügt', entry.text, combinedCommittedText));
         continue;
       }
 
@@ -4756,6 +4812,7 @@ export default function HomePage() {
     setTemplateUnusedText('');
     setTemplateRecognition(null);
     templateFillSessionRef.current = null;
+    lastVoiceTemplateInsertRef.current = null;
     setPendingTemplateInsertChoice(null);
     templateAudioBufferRef.current = '';
     pendingTemplateIntegrationRef.current = false;

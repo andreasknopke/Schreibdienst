@@ -127,6 +127,12 @@ Regeln:
   - **Fortsetzen:** Nennt der Arzt denselben Baustein während des Füll-Modus
     erneut („Vorlage Wirbelsäule … weitere Werte“), laufen die Werte in
     **dieselbe** Sitzung – der Baustein wird nicht doppelt eingesetzt.
+  - **Dopplungs-Schutz:** Steht der eingesetzte Baustein noch am Ende des Textes
+    und wird dieselbe Vorlage erneut genannt (typisch: der Arzt möchte eine
+    offene Optionsklammer nachtragen), wird **nicht** erneut eingesetzt – weder
+    sofort noch über einen neuen Füll-Modus. Sonst stünde die ganze Vorlage
+    zweimal im Feld. Umsetzung: `lastVoiceTemplateInsertRef` +
+    `isTemplateBlockAtTail` in `app/page.tsx` / `lib/templateVoiceCommand.ts`.
   - Bleiben beim Einsetzen **Felder offen**, wird der Baustein zum **aktiven
     Baustein** (🧩, wie beim Öffnen per Klick): Weitere Diktat-Runden tragen die
     fehlenden Werte über die LLM-Anpassung nach, statt den ganzen Baustein erneut

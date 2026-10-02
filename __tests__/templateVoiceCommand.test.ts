@@ -7,6 +7,8 @@ import {
   fillTemplateContent,
   splitTemplateValues,
   parseTemplateVoiceCommand,
+  templateVoiceBlockText,
+  isTemplateBlockAtTail,
   type VoiceTemplate,
 } from '@/lib/templateVoiceCommand';
 
@@ -387,5 +389,40 @@ describe('parseTemplateVoiceCommand', () => {
   it('gibt null bei leerer Eingabe oder ohne Vorlagen', () => {
     expect(parseTemplateVoiceCommand('', templates)).toBeNull();
     expect(parseTemplateVoiceCommand('Vorlage Blutdruck 120 zu 80', [])).toBeNull();
+  });
+});
+
+describe('templateVoiceBlockText / isTemplateBlockAtTail', () => {
+  it('fügt Prosa, Baustein und Prosa ohne überflüssige Trenner zusammen', () => {
+    const result = parseTemplateVoiceCommand(
+      'Vor dem Befund, Vorlage Puls 88, danach noch etwas',
+      templates,
+    )!;
+    expect(templateVoiceBlockText(result)).toBe('Vor dem Befund, Puls 88/min. danach noch etwas');
+  });
+
+  it('erkennt denselben Block am Ende (auch mit Rand-Leerraum)', () => {
+    const block = 'Schober: 5 cm\nOtt: 10 cm';
+    expect(isTemplateBlockAtTail(`Befund.\n${block}`, block)).toBe(true);
+    expect(isTemplateBlockAtTail(`Befund.\n${block}  \n`, ` ${block} `)).toBe(true);
+    expect(isTemplateBlockAtTail(`Befund.\n${block}\nNachtrag.`, block)).toBe(false);
+    expect(isTemplateBlockAtTail('', block)).toBe(false);
+    expect(isTemplateBlockAtTail('Befund.', '')).toBe(false);
+  });
+
+  it('verhindert, dass eine erneut genannte Vorlage die Werte doppelt einsetzt', () => {
+    // Regression: Nach dem Füll-Modus blieb nur die Optionsklammer offen. Der
+    // Arzt nannte die Vorlage erneut – die ganze Vorlage landete ein zweites Mal
+    // im Feld. Der Block stand bereits am Ende und darf nicht erneut angehängt
+    // werden.
+    const wirbelsaeule: VoiceTemplate = {
+      id: 12,
+      name: 'Wirbelsäule',
+      content: 'Schober: (Schober) cm\nOtt: (Ott) cm',
+    };
+    const repeat = parseTemplateVoiceCommand('Vorlage Wirbelsäule Schober 5 Ott 10', [wirbelsaeule])!;
+    const block = templateVoiceBlockText(repeat);
+    const existing = `Befund.\n${block}`;
+    expect(isTemplateBlockAtTail(existing, templateVoiceBlockText(repeat))).toBe(true);
   });
 });

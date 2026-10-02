@@ -544,6 +544,17 @@ docker run --rm --gpus all nvidia/cuda:12.0.0-base-ubuntu22.04 nvidia-smi
 |----------|---------|-------------|
 | `VOXTRAL_LOCAL_URL` | `http://localhost:8000` | URL des vLLM-Servers (HTTP + WS) |
 | `VOXTRAL_LOCAL_MODEL` | `mistralai/Voxtral-Mini-3B-2507` | HuggingFace Modell-ID (Batch) |
+| `PHONEM_SIDECAR_URL` | *(leer)* | Optionaler Phonem-Sidecar (CTC), z. B. `http://192.168.188.185:8002`. Leer = Phone-Kanal aus (Pipeline wie bisher). |
+| `PHONEM_MODE` | `detect` | `off` \| `detect` (nur markieren/vorschlagen) \| `full` (darf Unsinnswörter ersetzen) |
+| `PHONEM_SIDECAR_TIMEOUT_MS` | `2000` | Timeout des Sidecar-Aufrufs (best-effort) |
+| `PHONEM_DELTA` | `0.15` | Mindestmarge, ab der der Phone-Kanal einen Hinweis gibt |
+
+> **Phone-Kanal (optional):** Läuft der Sidecar (siehe
+> `tickets/phonem-sidecar/`) parallel zu Voxtral, liefert er akustische Phone,
+> mit denen seltene Fachwörter (z. B. „Gonalgie" statt „Gonarthrose")
+> gegengeprüft werden. Ohne `PHONEM_SIDECAR_URL` verhält sich alles exakt wie
+> zuvor. Details: `docs/PHONEM_SIDECAR.md`.
+
 
 > **WebSocket-URL:** Wird automatisch aus `VOXTRAL_LOCAL_URL` abgeleitet:  
 > `http://localhost:8000` → `ws://localhost:8000/v1/realtime`  

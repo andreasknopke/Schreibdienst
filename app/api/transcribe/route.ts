@@ -8,6 +8,8 @@ import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { loadGroupDictionaryForUser } from '@/lib/groupDictionaryDb';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
 import { applyFormattingControlWords } from '@/lib/textFormatting';
+import { fetchPhonemes, phonemSidecarEnabled, phonemMode, phonemDelta, g2pWord, fetchG2P } from '@/lib/phonemSidecar';
+import { arbitrate, prefilterCandidates, isSuspiciousWord, type AudioPhoneticOperation } from '@/lib/audioPhoneticMatch';
 
 export const runtime = 'nodejs';
 
@@ -708,6 +710,14 @@ async function transcribeWithVoxtralLocal(file: Blob, filename: string, promptCo
   // (dictionaryTerms bleibt hier ungenutzt.)
   void dictionaryTerms;
 
+  // Phone-Kanal PARALLEL starten (best-effort): der Sidecar-Fetch laeuft
+  // waehrend des Voxtral-Fetch und wird danach eingesammelt. Fehlt der Sidecar,
+  // ist er aus oder antwortet er nicht, bleibt das Ergebnis null – der
+  // Textpfad ist davon voellig unberuehrt.
+  const phonemPromise: Promise<{ phones: string[]; frames: number[] } | null> = phonemSidecarEnabled()
+    ? fetchPhonemes(audioBuffer, mimeType)
+    : Promise.resolve(null);
+
   const res = await fetch(`${baseUrl}/v1/audio/transcriptions`, {
     method: 'POST',
     body: formData,
@@ -724,15 +734,72 @@ async function transcribeWithVoxtralLocal(file: Blob, filename: string, promptCo
   // Im Chunk-Modus senden wir response_format=json, daher keine Segmente erwartet
   const segments: any[] = [];
 
+  // Phone einsammeln (i. d. R. schon fertig). Niemals werfen.
+  const phonemes = await phonemPromise.catch(() => null);
+
   const duration = ((Date.now() - startTime) / 1000).toFixed(2);
-  console.log(`[Voxtral-Local] ✓ Transcription complete - Duration: ${duration}s, Text length: ${transcriptionText.length} chars, Segments: ${segments.length}`);
+  console.log(`[Voxtral-Local] ✓ Transcription complete - Duration: ${duration}s, Text length: ${transcriptionText.length} chars, Segments: ${segments.length}${phonemes ? `, Phones: ${phonemes.phones.length}` : ', Phones: —'}`);
   
   return {
     text: transcriptionText,
     segments,
     language: data.language || 'de',
-    provider: 'voxtral_local' as const
+    provider: 'voxtral_local' as const,
+    phonemes,
   };
+}
+
+/**
+ * Wendet den Phone-Arbiter auf einen transkribierten Text an.
+ *
+ * Best-effort und komplett gekapselt: jeder Fehler (keine Phone, kein g2p,
+ * Netzproblem) führt dazu, dass OHNE Hinweise weitergemacht wird. Der Textpfad
+ * (result.text) wird hier NICHT verändert – es entstehen nur Hinweise
+ * (phoneticHints) für Regel-A/B/C-Fälle.
+ */
+async function computePhoneticHints(
+  text: string,
+  phonemes: { phones: string[]; frames: number[] } | null | undefined,
+  terms: string[],
+): Promise<AudioPhoneticOperation[]> {
+  if (!phonemSidecarEnabled()) return [];
+  if (!text || !phonemes || phonemes.phones.length === 0) return [];
+  if (!terms || terms.length === 0) return [];
+  const mode = phonemMode();
+  if (mode === 'off') return [];
+
+  try {
+    // g2p-Batch vorwaermen: alle verdächtigen Wörter + deren vorausgewählte
+    // Kandidaten in EINEM Request, damit der Arbiter aus dem Cache liest.
+    const suspicious = (text.match(/[A-ZÄÖÜ][a-zäöüß-]{4,}/g) || [])
+      .filter((w) => isSuspiciousWord(w));
+    const warmWords = new Set<string>();
+    for (const w of suspicious) {
+      warmWords.add(w);
+      for (const c of prefilterCandidates(w, terms)) warmWords.add(c);
+    }
+    if (warmWords.size > 0) {
+      await fetchG2P(Array.from(warmWords)).catch(() => ({}));
+    }
+
+    const operations = await arbitrate({
+      text,
+      phones: phonemes.phones,
+      frames: phonemes.frames,
+      terms,
+      g2p: g2pWord,
+      mode,
+      delta: phonemDelta(),
+    });
+    if (operations.length > 0) {
+      console.log(`[Phone-Arbiter] ${operations.length} Hinweis(e) (mode=${mode}):`,
+        operations.map((o) => `${o.originalText}→${o.suggestedText}[${o.action}] (marge ${o.margin})`).join(', '));
+    }
+    return operations;
+  } catch (err: any) {
+    console.warn('[Phone-Arbiter] Fehler (ignoriert):', err?.message || err);
+    return [];
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -780,6 +847,10 @@ export async function POST(request: NextRequest) {
     // Modus "alltag": keine Wörterbücher.
     const MAX_PROMPT_WORDS = 30;
     let initialPrompt: string | undefined;
+    // Attestierte correct-Wörter des aktiven Wörterbuchs – Grundlage für die
+    // Phone-Kanal-Attestierung (Regel B/C). Bewusst außerhalb des try-Blocks
+    // deklariert, damit sie auch nachher im Phone-Arbiter verfügbar sind.
+    let dictionaryCorrectWords: string[] = [];
     if (username && provider !== 'elevenlabs') {
       try {
         let activeEntries: Array<{ wrong: string; correct: string; addedAt?: string }> = [];
@@ -827,6 +898,11 @@ export async function POST(request: NextRequest) {
         }
 
         const allWords = getUniqueCorrectWords({ entries: toPromptDictionaryEntries(activeEntries) });
+        // Alle attestierten correct-Wörter für den Phone-Arbiter merken (nicht
+        // auf MAX_PROMPT_WORDS begrenzt – Attestierung braucht die volle Liste).
+        dictionaryCorrectWords = Array.from(
+          new Set(activeEntries.map((e) => e.correct).filter(Boolean)),
+        );
         if (allWords) {
           // Begrenze auf die ersten MAX_PROMPT_WORDS Begriffe
           const wordList = allWords.split(', ');
@@ -962,12 +1038,22 @@ export async function POST(request: NextRequest) {
       });
     }
     console.log('=== Transcription Request Complete ===\n');
+
+    // Phone-Arbiter (optional): liefert Hinweise aus dem akustischen Kanal.
+    // Ändert den Text NICHT – nur zusätzliche Information für den Client.
+    const phoneticHints = await computePhoneticHints(
+      result.text || '',
+      (result as any).phonemes,
+      dictionaryCorrectWords,
+    );
+
     return NextResponse.json({
       text: result.text,
       segments: result.segments, // Word-level timestamps for frontend highlighting
       language: result.language,
       provider: result.provider,
-      duration: parseFloat(totalDuration)
+      duration: parseFloat(totalDuration),
+      phoneticHints: phoneticHints.length > 0 ? phoneticHints : undefined,
     });
     
   } catch (err: any) {

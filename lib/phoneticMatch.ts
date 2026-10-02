@@ -796,6 +796,13 @@ export interface PhoneticDictEntry {
   correctPhonetic: string;// Kölner Phonetik Code von "correct"
   isSelfMapping: boolean; // Reiner Fachbegriff ohne explizite Fehlvariante
   isAcronymLike: boolean;
+  /**
+   * IPA-Phone des `correct`-Wortes (vorbestimmt per G2P). Wird vom
+   * Phone-Arbiter (lib/audioPhoneticMatch.ts) benötigt, um akustische Evidenz
+   * zu prüfen. Optional – fehlt es, wird der Eintrag vom Arbiter übersprungen
+   * (bzw. die Phone werden zur Laufzeit nachgeladen).
+   */
+  correctPhones?: string[];
   source?: 'standard' | 'private' | 'group';
   phoneticMinSimilarity?: number;
   targetUsername?: string;
@@ -817,7 +824,7 @@ export interface PhoneticReplacementOperation {
   dictionaryWrong: string;
   dictionaryCorrect: string;
   source: 'standard' | 'private' | 'group';
-  matchType: 'phonetic';
+  matchType: 'phonetic' | 'audio-phonetic';
   confidence: number;
   similarity: number;
   minSimilarity: number;

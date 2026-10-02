@@ -30,7 +30,7 @@ export interface DictionaryCorrectionOperation {
   dictionaryWrong: string;
   dictionaryCorrect: string;
   source: 'standard' | 'private' | 'group';
-  matchType: 'exact' | 'stem' | 'phonetic';
+  matchType: 'exact' | 'stem' | 'phonetic' | 'audio-phonetic';
   confidence?: number;
   similarity?: number;
   minSimilarity?: number;

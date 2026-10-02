@@ -3732,6 +3732,13 @@ export default function HomePage() {
       if (data.text) {
         console.log(`[Transcription] Result: "${data.text.substring(0, 100)}${data.text.length > 100 ? '...' : ''}"`);
       }
+      // Phone-Arbiter-Hinweise (optionaler akustischer Kanal) sichtbar machen.
+      if (Array.isArray(data.phoneticHints) && data.phoneticHints.length > 0) {
+        console.log('[Phone-Arbiter] Hinweise:', data.phoneticHints);
+        for (const h of data.phoneticHints) {
+          console.log(`[Phone-Arbiter] "${h.originalText}" → "${h.suggestedText}" [${h.action}] Marge ${h.margin} (Phon ${h.similarityWritten} → ${h.similarityCandidate}) @${h.atSeconds}s`);
+        }
+      }
       
       return data.text || '';
     } catch (err: any) {
@@ -3798,6 +3805,9 @@ export default function HomePage() {
           throw new Error(`HTTP ${res.status}`);
         }
         const data = await res.json();
+        if (Array.isArray(data.phoneticHints) && data.phoneticHints.length > 0) {
+          console.log('[Phone-Arbiter] Hinweise:', data.phoneticHints);
+        }
         return data.text || '';
       } catch (err: any) {
         clearTimeout(timeout);

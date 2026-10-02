@@ -1005,7 +1005,7 @@ function CentralViewHeader({
 
 export default function HomePage() {
   const { username, isAdmin, autoCorrect, setAutoCorrect, defaultMode, logout, canViewAllDictations, getAuthHeader, getDbTokenHeader } = useAuth();
-  const { getStream: getMicStream, micBoost, setMicBoost } = useMicrophone();
+  const { getStream: getMicStream, micBoost, setMicBoost, deviceReady } = useMicrophone();
   const [showMicSettings, setShowMicSettings] = useState(false);
   const micSettingsRef = useRef<HTMLDivElement | null>(null);
 
@@ -4421,11 +4421,17 @@ export default function HomePage() {
   // damit das Warmup so früh wie möglich fertig ist. Solange es läuft, zeigt
   // die zentrierte Overlay-Anzeige (vad.isWarmingUp) den Fortschritt – sie
   // verschwindet erst, wenn die Aufnahme wirklich sofort bereit ist.
+  //
+  // WICHTIG: Erst nachdem das gespeicherte Mikrofon geladen ist (deviceReady).
+  // Sonst öffnet der Prewarm im Startmoment das Standardgerät (deviceId=null);
+  // die kurz danach folgende Geräte-Auflösung verwirft diesen Stream wieder ->
+  // beim ersten Record-Druck ist das Gerät kalt und die ersten ~2s Audio fehlen.
   useEffect(() => {
-    const t = setTimeout(() => { vad.prewarm(); }, 0);
+    const delay = deviceReady ? 0 : 2000;
+    const t = setTimeout(() => { vad.prewarm(); }, delay);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [deviceReady]);
 
   // Erkennt Steuerbefehle und teilt Text auf alle Felder auf
   const parseFieldCommands = useCallback((text: string): { 

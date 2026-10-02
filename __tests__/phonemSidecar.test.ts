@@ -55,7 +55,7 @@ describe('fetchPhonemize', () => {
 
   it('liefert null bei Netzfehler (best-effort)', async () => {
     setEnv({ PHONEM_SIDECAR_URL: 'http://127.0.0.1:59999' });
-    expect(await fetchPhonemize(Buffer.from([1, 2, 3]), 'audio/wav', {}, 200)).toBeNull();
+    expect(await fetchPhonemize(Buffer.from([1, 2, 3]), 'audio/wav', 200)).toBeNull();
   });
 });
 

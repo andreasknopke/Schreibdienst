@@ -100,7 +100,8 @@ aufeinanderfolgende Duplikate entfernen, dann Nullen außer der ersten streichen
 1. `fetchPhonemize(audio, mime)` – nur Phone (best-effort, kein `words`).
 2. `buildKpTermIndex(terms)` – Kölner-Codes aller Wörterbuchterme.
 3. `scanPhonemesForTerms(phones, index, {frames})` – gleitendes Fenster
-   (3–18 Phone) → Code → Index-Lookup; pro Term der längste Fund.
+   (4–18 Phone) → Code → Index-Lookup; pro Term der längste Fund.
+   Akronym-/Kurzterme (< 5 Buchstaben) werden übersprungen.
 4. `decisionsFromPhonemeMatches(text, matches, {mode})` – **das Phonem gewinnt**:
    - Text enthält den Term bereits (Akustik = Text) → nichts.
    - Sonst: Term ersetzt das geschriebene Wort (`replace`).
@@ -135,17 +136,19 @@ Strikt best-effort, niemals Voraussetzung:
 ## Sidecar-API (verifiziert)
 
 - `GET /health` → `{"status":"loading"|"ok", "g2p": bool, "vocab_tokens": 388}`
-  (`g2p` ist für den Phone-Kanal **nicht** mehr erforderlich).
-- `POST /v1/phonemize` (multipart: `file` [nur .wav, 16 kHz mono], optional
-  `start`, `dur`, `words`)
+  (`g2p` ist für den Phone-Kanal **nicht** erforderlich).
+- `POST /v1/phonemize` (multipart: `file` [nur .wav, 16 kHz mono])
   → `{ "phones": [...], "frames": [...], "dur": 3.0, "infer_s": 0.78, "rtf": 0.26 }`
   `frames` sind **absolute** Sekunden (inkl. `start`), Schritt 0,02 s.
+
+Es wird **nur** `file` gesendet – kein `words`, keine Kandidaten, keine
+Wortliste (siehe „Warum kein G2P im Sidecar nötig ist").
 
 ## Grenzen
 
 - IPA→KP ist eine Abstraktion: nur der **Code** muss zum Wörterbuch passen,
   nicht die exakte Phone-Folge. Für das Ziel (Fachwort-Verwechslung) reicht das.
-- Ohne `words` liefert der Sidecar keine Kandidaten; der Fenster-Scan findet
-  Terme nur, wenn ihr Kölner-Code exakt im Phonem-Verlauf auftaucht. Das ist
-  gewollt streng – lieber kein Hinweis als Unsinn.
+- Der Fenster-Scan findet Terme nur, wenn ihr Kölner-Code exakt im
+  Phonem-Verlauf auftaucht. Das ist gewollt streng – lieber kein Hinweis als
+  Unsinn.
 - Pflege der IPA-Zuordnung: neue Phone-Token in `phoneToKpDigits()` ergänzen.

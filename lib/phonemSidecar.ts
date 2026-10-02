@@ -6,33 +6,23 @@
  *
  * Endpunkte des Sidecars:
  *   GET  /health        → {"status":"loading"|"ok", "g2p":bool, "vocab_tokens":N}
- *   POST /v1/phonemize  (multipart: file [.wav], start?, dur?, words? [kommasepariert])
- *        → {phones, frames, dur, infer_s, rtf, candidates?}
- *        candidates: [{word, similarity, distance, at, ref_len}]  (nur bei words)
- *        Bei nicht verfügbarem G2P: {"candidates_error": "..."} statt candidates.
+ *   POST /v1/phonemize  (multipart: file [.wav])
+ *        → {phones, frames, dur, infer_s, rtf}
  *        Während des Modell-Ladens: HTTP 503 {"error":"model loading"}.
+ *
+ * Es werden NUR die Phone abgefragt. Das Wörterbuch-Matching läuft lokal über
+ * die Kölner Phonetik (siehe lib/phonemeCologne.ts); der optionale `words`-
+ * Parameter des Sidecars (Kandidaten-Rangliste/G2P) wird nicht mehr verwendet.
  *
  * Steuerung ausschließlich über Umgebungsvariablen:
  *   PHONEM_SIDECAR_URL        z. B. http://192.168.188.185:8002  (leer = aus)
- *   PHONEM_MODE               off | detect | full   (Default: detect)
+ *   PHONEM_MODE               off | detect | full   (Default: full)
  *   PHONEM_SIDECAR_TIMEOUT_MS Default 2000
- *   PHONEM_DELTA              Mindestmarge, Default 0.15
  *
  * Siehe tickets/phonem-sidecar/README.md und docs/PHONEM_SIDECAR.md.
  */
 
 export type PhonemMode = 'off' | 'detect' | 'full';
-
-/** Ein Kandidat aus der `words`-Rangliste des Sidecars. */
-export interface PhonemCandidate {
-  word: string;
-  /** 1 − distanz/max(ref_len, fensterlänge). Höher = akustisch näher. */
-  similarity: number;
-  distance?: number;
-  /** Fundstelle (Sekunden, absolut inkl. start). */
-  at?: number;
-  ref_len?: number;
-}
 
 export interface PhonemResult {
   /** IPA-Token, ohne Wortgrenzen/Leerzeichen. */
@@ -45,19 +35,6 @@ export interface PhonemResult {
   infer_s: number;
   /** infer_s / dur. */
   rtf?: number;
-  /** Nur vorhanden, wenn `words` mitgeschickt wurde. */
-  candidates?: PhonemCandidate[];
-  /** Gesetzt, wenn `words` angefragt wurde, die G2P aber nicht verfügbar war. */
-  candidatesError?: string;
-}
-
-export interface PhonemRequestOptions {
-  /** Startsekunde im Audio (für Ausschnitte). */
-  start?: number;
-  /** Dauer in Sekunden. */
-  dur?: number;
-  /** Kandidatenwörter für eine akustische Rangliste (→ candidates). */
-  words?: string[];
 }
 
 export function phonemSidecarUrl(): string {
@@ -105,7 +82,7 @@ export async function fetchPhonemHealth(
 }
 
 /**
- * Holt die Phone (und optional die Kandidaten-Rangliste) für einen Audio-Chunk.
+ * Holt die Phone für einen Audio-Chunk.
  *
  * Best-effort: liefert null bei jedem Fehler (Timeout, 503 „model loading",
  * Netz weg, Feature aus). Der Aufrufer darf dieses Ergebnis niemals als
@@ -117,7 +94,6 @@ export async function fetchPhonemHealth(
 export async function fetchPhonemize(
   audio: Buffer | Uint8Array,
   mimeType: string,
-  opts: PhonemRequestOptions = {},
   ms: number = sidecarTimeoutMs(),
 ): Promise<PhonemResult | null> {
   const url = phonemSidecarUrl();
@@ -129,9 +105,6 @@ export async function fetchPhonemize(
     const formData = new FormData();
     const bytes = audio instanceof Buffer ? new Uint8Array(audio) : audio;
     formData.append('file', new File([bytes as BlobPart], 'chunk.wav', { type: mimeType || 'audio/wav' }));
-    if (typeof opts.start === 'number') formData.append('start', String(opts.start));
-    if (typeof opts.dur === 'number') formData.append('dur', String(opts.dur));
-    if (opts.words && opts.words.length > 0) formData.append('words', opts.words.join(','));
 
     const res = await fetch(`${url}/v1/phonemize`, {
       method: 'POST',
@@ -144,7 +117,7 @@ export async function fetchPhonemize(
       }
       return null;
     }
-    const j = (await res.json()) as Partial<PhonemResult> & { candidates_error?: string };
+    const j = (await res.json()) as Partial<PhonemResult>;
     const phones = Array.isArray(j.phones) ? j.phones : [];
     if (phones.length === 0) return null;
     return {
@@ -153,8 +126,6 @@ export async function fetchPhonemize(
       dur: typeof j.dur === 'number' ? j.dur : 0,
       infer_s: typeof j.infer_s === 'number' ? j.infer_s : 0,
       rtf: typeof j.rtf === 'number' ? j.rtf : undefined,
-      candidates: Array.isArray(j.candidates) ? j.candidates : undefined,
-      candidatesError: typeof j.candidates_error === 'string' ? j.candidates_error : undefined,
     };
   } catch {
     return null; // Timeout, Netz weg → wie bisher

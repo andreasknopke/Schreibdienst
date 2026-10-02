@@ -163,4 +163,24 @@ describe('decisionsFromPhonemeMatches', () => {
     );
     expect(ops).toEqual([]);
   });
+
+  it('bestätigt das Phonem das geschriebene Wort, wird NICHT ersetzt (Infiltrate)', () => {
+    // Realfall: Akustik "ɪ n f ɪ l t r ɑː t ə" → Code 0635272 → Infiltrate (im
+    // Wörterbuch). "infaust" hat denselben Anfangs-Code 0638 und passte zuvor
+    // fälschlich als "verwechselbar" – darf aber NICHTS tun, weil das Phonem
+    // das geschriebene Wort selbst bestätigt.
+    const words = ['Infiltrate', 'infaust'];
+    const idx = buildKpTermIndex(words);
+    const phonPhones = ['ɪ', 'n', 'f', 'ɪ', 'l', 't', 'r', 'ɑː', 't', 'ə'];
+    const ms = scanPhonemesForTerms(phonPhones, idx);
+    // "Infiltrate" ist in den Treffern …
+    expect(ms.map((m) => m.term)).toContain('Infiltrate');
+    // … und deshalb bleibt der Text unverändert.
+    const ops = decisionsFromPhonemeMatches(
+      'keine Infiltrate',
+      ms,
+      { terms: words, mode: 'full' },
+    );
+    expect(ops).toEqual([]);
+  });
 });

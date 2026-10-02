@@ -305,6 +305,13 @@ export function decisionsFromPhonemeMatches(
     const normW = normalizeWord(word);
     if (!normW || handled.has(normW)) continue;
 
+    // WICHTIG: Bestätigt das Phonem das GESCHRIEBENE Wort selbst (identischer
+    // Term wurde akustisch gefunden), dann ist alles korrekt – nichts ersetzen.
+    // Ohne diese Prüfung würde als Nächstes ein nur "ähnlicher" Term gewinnen
+    // (Realfall: "Infiltrate" wurde akustisch bestätigt, aber mit "infaust"
+    // ersetzt, weil der identische Term vorher übersprungen wurde).
+    if (bestByTerm.has(normW)) continue;
+
     // Nur TERME, die mit dem geschriebenen Wort verwechselbar sind.
     let best: { term: string; prefix: number; phoneCount: number; at: number } | null = null;
     for (const [termKey, m] of bestByTerm) {

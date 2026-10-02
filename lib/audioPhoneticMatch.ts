@@ -59,6 +59,8 @@ export interface AudioPhoneticArbiterInput {
   mode?: 'detect' | 'full';
   /** Mindestmarge Δ (Default 0.15). */
   delta?: number;
+  /** Absolute Mindest-Ähnlichkeit des Kandidaten (Default 0 = aus). */
+  minSimilarity?: number;
   /** Obergrenze der je Wort geprüften Kandidaten (Default 24). */
   candidateLimit?: number;
   /** Text-Ähnlichkeits-Untergrenze für die Kandidatenvorauswahl (Default 0.30). */
@@ -182,9 +184,11 @@ export function buildCandidateWords(
  */
 export function arbitrate(input: AudioPhoneticArbiterInput): AudioPhoneticOperation[] {
   const delta = typeof input.delta === 'number' ? input.delta : 0.15;
+  const minSim = typeof input.minSimilarity === 'number' ? input.minSimilarity : 0;
   return evaluateArbitration(input)
     .filter((d): d is WordEvaluation & { term: string; simWritten: number; simBest: number; action: AudioPhoneticAction } =>
-      d.margin >= delta && d.term !== null && d.simWritten !== null && d.simBest !== null && d.action !== null)
+      d.margin >= delta && d.simBest !== null && d.simBest >= minSim
+      && d.term !== null && d.simWritten !== null && d.action !== null)
     .map((d) => ({
       originalText: d.word,
       suggestedText: d.term,
@@ -205,6 +209,8 @@ export interface ArbitrationDiagnosis {
   margin: number;
   /** Würde die Aktion die Schwelle erreichen? */
   passesThreshold: boolean;
+  /** Erreicht der Kandidat die absolute Mindest-Ähnlichkeit? */
+  passesMinSim: boolean;
   action: AudioPhoneticAction | null;
 }
 
@@ -213,13 +219,16 @@ export interface ArbitrationDiagnosis {
  * die Marge NICHT erreichen. Nur für Logging/Debug – ändert nichts.
  */
 export function diagnoseArbitration(input: AudioPhoneticArbiterInput): ArbitrationDiagnosis[] {
+  const delta = typeof input.delta === 'number' ? input.delta : 0.15;
+  const minSim = typeof input.minSimilarity === 'number' ? input.minSimilarity : 0;
   return evaluateArbitration(input).map((d) => ({
     word: d.word,
     simWritten: d.simWritten === null ? null : round3(d.simWritten),
     term: d.term,
     simBest: d.simBest === null ? null : round3(d.simBest),
     margin: round3(d.margin),
-    passesThreshold: d.margin >= (typeof input.delta === 'number' ? input.delta : 0.15),
+    passesThreshold: d.margin >= delta,
+    passesMinSim: d.simBest !== null && d.simBest >= minSim,
     action: d.action,
   }));
 }

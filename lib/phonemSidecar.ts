@@ -80,6 +80,17 @@ export function phonemDelta(): number {
   return Number.isFinite(n) ? n : 0.15;
 }
 
+/**
+ * Absolute Mindest-Ähnlichkeit des Kandidaten zur Akustik. Verhindert, dass
+ * Vorschläge aus dem Rauschband (alle Kandidaten ~0.4–0.6) entstehen. Nur
+ * akustisch klar gestützte Kandidaten (z. B. ein sauber gesprochenes Wort mit
+ * > 0.6) lösen einen Hinweis aus. Default 0.6, per Env abschaltbar (0).
+ */
+export function phonemMinSim(): number {
+  const n = Number(process.env.PHONEM_MIN_SIM);
+  return Number.isFinite(n) ? n : 0.6;
+}
+
 function sidecarTimeoutMs(): number {
   const n = Number(process.env.PHONEM_SIDECAR_TIMEOUT_MS);
   return Number.isFinite(n) && n > 0 ? n : 2000;

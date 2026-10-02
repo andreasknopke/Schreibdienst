@@ -8,7 +8,7 @@ import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { loadGroupDictionaryForUser } from '@/lib/groupDictionaryDb';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
 import { applyFormattingControlWords } from '@/lib/textFormatting';
-import { fetchPhonemize, phonemSidecarEnabled, phonemMode, phonemDelta } from '@/lib/phonemSidecar';
+import { fetchPhonemize, phonemSidecarEnabled, phonemMode, phonemDelta, phonemMinSim } from '@/lib/phonemSidecar';
 import { arbitrate, buildCandidateWords, applyAudioPhoneticHints, diagnoseArbitration, type AudioPhoneticOperation } from '@/lib/audioPhoneticMatch';
 
 export const runtime = 'nodejs';
@@ -802,17 +802,18 @@ async function computePhoneticHints(
     }
 
     const delta = phonemDelta();
-    const operations = arbitrate({ text, candidateScores: result.candidates, terms, mode, delta });
-    const diag = diagnoseArbitration({ text, candidateScores: result.candidates, terms, mode, delta });
+    const minSim = phonemMinSim();
+    const operations = arbitrate({ text, candidateScores: result.candidates, terms, mode, delta, minSimilarity: minSim });
+    const diag = diagnoseArbitration({ text, candidateScores: result.candidates, terms, mode, delta, minSimilarity: minSim });
     const rating = diag.length === 0
       ? 'keine verdächtigen Wörter bewertet'
       : diag.map((d) =>
           d.term === null
             ? `"${d.word}": ${d.simWritten === null ? 'kein akustischer Score' : `kein Kandidat (s=${d.simWritten})`}`
-            : `"${d.word}" (s=${d.simWritten}) vs "${d.term}" (s=${d.simBest}) → Marge ${d.margin}${d.passesThreshold ? ' ≥' : ' <'} ${delta}${d.passesThreshold ? '' : ' → Regel D'}`,
+            : `"${d.word}" (s=${d.simWritten}) vs "${d.term}" (s=${d.simBest}) → Marge ${d.margin}${d.passesThreshold ? ' ≥' : ' <'} ${delta}${d.passesThreshold ? '' : ' [Regel D]'}${d.passesMinSim ? '' : ` [s<${minSim}]`}`,
         ).join(' | ');
 
-    const debug = `${operations.length} Hinweis(e) (mode=${mode}, delta=${delta}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}, candidates=${result.candidates.length}). Bewertung: ${rating}`;
+    const debug = `${operations.length} Hinweis(e) (mode=${mode}, delta=${delta}, minSim=${minSim}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}, candidates=${result.candidates.length}). Bewertung: ${rating}`;
     if (operations.length > 0) {
       console.log(`[Phone-Arbiter] ${debug}`);
       console.log(`[Phone-Arbiter] angewendet:`, operations.map((o) => `${o.originalText}→${o.suggestedText}[${o.action}]`).join(', '));

@@ -182,6 +182,19 @@ describe('arbitrate', () => {
     });
     expect(ops).toEqual([]);
   });
+
+  it('Mindest-Ähnlichkeit: schwacher Kandidat im Rauschband wird verworfen', () => {
+    // Marge gross genug, aber Kandidat absolut zu schwach → wegen minSimilarity weg
+    const base = {
+      text: 'Der Patient hat eine Gonarthrose',
+      candidateScores: scores([['Gonarthrose', 0.40], ['Anthrone', 0.62]]),
+      terms: ['Anthrone', 'Gonarthrose'],
+      mode: 'detect' as const,
+      delta: 0.15,
+    };
+    expect(arbitrate({ ...base, minSimilarity: 0.6 })).toHaveLength(1);
+    expect(arbitrate({ ...base, minSimilarity: 0.75 })).toEqual([]);
+  });
 });
 
 describe('diagnoseArbitration', () => {
@@ -198,6 +211,20 @@ describe('diagnoseArbitration', () => {
     expect(d!.term).toBe('Gonalgie');
     expect(d!.margin).toBeCloseTo(0.03, 3);
     expect(d!.passesThreshold).toBe(false);
+  });
+
+  it('meldet passesMinSim', () => {
+    const diag = diagnoseArbitration({
+      text: 'Der Patient hat eine Gonarthrose',
+      candidateScores: scores([['Gonarthrose', 0.40], ['Anthrone', 0.55]]),
+      terms: ['Anthrone', 'Gonarthrose'],
+      mode: 'detect',
+      delta: 0.15,
+      minSimilarity: 0.6,
+    });
+    const d = diag.find((x) => x.word === 'Gonarthrose');
+    expect(d!.passesThreshold).toBe(true);
+    expect(d!.passesMinSim).toBe(false);
   });
 
   it('markiert Wörter ohne akustischen Score', () => {

@@ -144,3 +144,27 @@ bewusst verworfen („zu dünn zum Auslösen"). Wer ihn zum Testen sehen will, m
 nehmend. Erst nach der im Konzept beschriebenen Matcher-Härtung (lokales
 Fenster, CTC-Posteriors) ist eine niedrige Schwelle belastbar.
 
+### Falsch-Positive aus dem Rauschband (`PHONEM_MIN_SIM`)
+
+Sind die akustischen Ähnlichkeiten aller Kandidaten niedrig (Noise-Band,
+grob 0,35–0,65), gewinnt faktisch ein Zufallswort – im Test z. B.
+`Gonarthrose → Anthrone`. Zwei Gründe:
+
+1. **Teilstring-Artefakt:** „Anthrone" ist textuell NÄHER an „Gonarthrose"
+   (Zeichen-Ähnlichkeit 0,545) als „Gonalgie" (0,455) – beide Textmaße
+   (Levenshtein und Kölner-Code) bevorzugen es, weil „…narthro…se" überlappt.
+2. **Längennormierung:** der kürzere Kandidat gewinnt im Sidecar-Score
+   (bekannte Pathologie, siehe Konzept Schritt 5).
+
+Gegenmittel: **`PHONEM_MIN_SIM`** (Default `0.6`) verlangt, dass der Kandidat
+**absolut** eine Mindestähnlichkeit erreicht. Nur akustisch klar gestützte
+Kandidaten lösen dann einen Hinweis aus; Rauschband-Treffer entfallen.
+`PHONEM_MIN_SIM=0` schaltet die Prüfung ab.
+
+**Ehrliche Grenze:** Ob „Gonalgie" oder „Anthrone" stimmt, entscheiden bei
+diesem Wortpaar weder Textmaße (beide mögen Anthrone) noch die rohe
+Sidecar-Ähnlichkeit zuverlässig. Die eigentliche Lösung ist die
+**Matcher-Härtung** (lokales Fenster + CTC-Posteriors, Konzept Schritt 5).
+Bis dahin gilt: Modus `detect` erzeugt nur einen **Vorschlag**, nie eine stille
+Ersetzung – die Sicherheit ist also gewahrt, nur die Nützlichkeit noch begrenzt.
+

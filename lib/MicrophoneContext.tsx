@@ -30,15 +30,19 @@ interface MicrophoneContextValue {
   prewarmMic: () => Promise<void>;
   /**
    * Weckt den AudioContext der Software-Verstaerker-Kette (audioCtxRef) explizit
-   * auf. Dieser Context erzeugt den `dest.stream`, den der VAD aufnimmt. Ist er
-   * suspendiert (Chrome-Autoplay-Policy ausserhalb einer Nutzer-Geste), liefert
-   * der Stream STILLE -> der VAD erhaelt Frames, aber nur Nullen: Pegel bleibt 0,
-   * keine Spracherkennung, obwohl der Record-Knopf aktiv ist. Der Keydown-Handler
-   * allein reicht nicht, weil HID-Record-Tasten per WebSocket als Synthetic Event
-   * ankommen und KEIN echtes Keydown ausloesen. Deshalb muss der Record-Start
-   * diesen Context explizit (await) aufwecken.
+   * auf und meldet, ob er danach wirklich laeuft. Dieser Context erzeugt den
+   * `dest.stream`, den der VAD aufnimmt. Ist er suspendiert (Chrome-Autoplay-
+   * Policy ausserhalb einer Nutzer-Geste), liefert der Stream STILLE -> der VAD
+   * erhaelt Frames, aber nur Nullen: Pegel bleibt 0, keine Spracherkennung,
+   * obwohl der Record-Knopf aktiv ist. Der Keydown-Handler allein reicht nicht,
+   * weil HID-Record-Tasten per WebSocket als Synthetic Event ankommen und KEIN
+   * echtes Keydown ausloesen.
+   *
+   * Rueckgabe: true = Context laeuft, false = weiterhin suspendiert. Bei false
+   * liefert getStream() den ungeboosteten Roh-Stream statt eines stummen
+   * dest.stream – Audio ist dann garantiert, nur ohne Software-Boost.
    */
-  resumeMicContext: () => Promise<void>;
+  resumeMicContext: () => Promise<boolean>;
   /**
    * Software-Boost aktiv? Wenn ja, wird das Mikrofon um BOOST_GAIN (2×)
    * verstärkt. Hilft bei Mikrofonen, die systemseitig sehr leise aufnehmen
@@ -61,7 +65,7 @@ const MicrophoneContext = createContext<MicrophoneContextValue>({
   favoriteDeviceId: null,
   setFavoriteDeviceId: () => {},
   prewarmMic: async () => {},
-  resumeMicContext: async () => {},
+  resumeMicContext: async () => false,
   micBoost: false,
   setMicBoost: () => {},
 });
@@ -269,7 +273,18 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
         });
       }
 
-      return dest.stream;
+      // Nur dann den verstaerkten Stream zurueckgeben, wenn der AudioContext
+      // wirklich rendert. Ein suspendierter Context liefert auf dest.stream
+      // reine Stille: der VAD bekommt zwar Frames, aber der Pegel bleibt 0 und
+      // es wird nichts erkannt – genau das intermittierende Startup-Problem.
+      // In dem Fall den ROHEN Stream zurueckgeben, damit Audio garantiert
+      // ankommt. Der Software-Boost greift wieder, sobald der Context durch
+      // eine echte Nutzer-Geste laeuft (ensureWarmStream baut dann neu auf).
+      if (ctx.state === 'running') {
+        return dest.stream;
+      }
+      console.warn('[MicrophoneContext] Verstaerker-AudioContext nicht aktiv - nutze Roh-Stream ohne Software-Boost');
+      return raw;
     } catch {
       // Bei Problemen (z.B. AudioContext nicht verfügbar) auf den Roh-Stream zurückfallen.
       return raw;
@@ -277,15 +292,17 @@ export function MicrophoneProvider({ children }: { children: React.ReactNode }) 
   }, [deviceId]);
 
   // Weckt den AudioContext der Verstaerker-Kette zuverlaessig auf (await statt
-  // fire-and-forget). Wird vom VAD-Start (Record-Klick/F9/HID) aufgerufen, damit
-  // der aufgenommene dest.stream nicht durch einen suspendierten Context zu
-  // Stille wird. Siehe Interface-Doku von resumeMicContext.
-  const resumeMicContext = useCallback(async (): Promise<void> => {
+  // fire-and-forget) und meldet, ob er danach laeuft. Wird vom VAD-Start
+  // (Record-Klick/F9/HID) aufgerufen, damit der aufgenommene dest.stream nicht
+  // durch einen suspendierten Context zu Stille wird. Siehe Interface-Doku von
+  // resumeMicContext.
+  const resumeMicContext = useCallback(async (): Promise<boolean> => {
     const ctx = audioCtxRef.current;
-    if (!ctx) return;
-    if (ctx.state === 'suspended') {
+    if (!ctx) return false;
+    if (ctx.state !== 'running') {
       try { await ctx.resume(); } catch { /* ignore – naechste Geste versucht erneut */ }
     }
+    return ctx.state === 'running';
   }, []);
 
   // Mikrofon-Prewarm: Stream kurz öffnen und halten, damit USB-Treiber

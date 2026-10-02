@@ -63,8 +63,29 @@ describe('prefilterCandidates', () => {
     // Hämaturie / Hämatorie haben denselben Kölner-Code (Vokaltilgung)
     expect(prefilterCandidates('Hämaturie', ['Hämatorie'])).toContain('Hämatorie');
   });
+  it('nimmt Terme mit gemeinsamem Wortanfang auf (Gon…-Verwechslung)', () => {
+    const cands = prefilterCandidates('Gonarthrose', ['Gonalgie'], 0.9, 24);
+    // 0.9-Floor würde Gonalgie (Textähnlichkeit 0.455) ausschließen – der
+    // gemeinsame Anfang "Gon" muss es trotzdem aufnehmen.
+    expect(cands).toContain('Gonalgie');
+  });
   it('schließt das Wort selbst aus', () => {
     expect(prefilterCandidates('Gonalgie', ['Gonalgie'])).toEqual([]);
+  });
+  it('mit großem Wörterbuch nur mit ausreichendem Limit vollständig', () => {
+    // Viele textähnlichere "Gonarthrose"-Varianten, die einen kleinen Top-N füllen.
+    const terms = [
+      'Gonarthritis', 'Gonarthrosen', 'Gonarthroskopie', 'Gonarthropathie',
+      'Gonarthroseart', 'Gonarthrosebild', 'Gonarthroseform', 'Gonarthrosegrad',
+      'Gonarthrotisch', 'Gonarthrosebefund', 'Gonarthrosepatient',
+      'Gonarthroseschmerz', 'Gonarthroseverlauf', 'Gonarthrosezeichen',
+      'Gonarthrosestadium', 'Gonarthroseursache', 'Gonarthrosetherapie',
+      'Gonarthroseprothese', 'Gonarthroseoperation', 'Gonarthrosechirurgie',
+      'Gonarthrosekomplikation', 'Gonarthroseendoprothese',
+      'Gonalgie',
+    ];
+    // Mit dem neuen Limit (Default 300) ist Gonalgie dabei.
+    expect(prefilterCandidates('Gonarthrose', terms, 0.25, 300)).toContain('Gonalgie');
   });
 });
 
@@ -194,6 +215,30 @@ describe('arbitrate', () => {
     };
     expect(arbitrate({ ...base, minSimilarity: 0.6 })).toHaveLength(1);
     expect(arbitrate({ ...base, minSimilarity: 0.75 })).toEqual([]);
+  });
+
+  it('Realfall: Akustik sagt Gonalgie, Voxtral schreibt Gonarthrose', () => {
+    // Werte aus dem Server-Log (Phone-Kette enthielt ɡ ɔ n aɪ l ɡ iː).
+    const ops = arbitrate({
+      text: 'Der Patient hat eine Gonarthrose des rechten Kniegelenks',
+      candidateScores: scores([
+        ['Patient', 0.714],
+        ['Kniegelenks', 0.667],
+        ['Gonarthrose', 0.300],   // geschrieben, akustisch schwach
+        ['Gonalgie', 0.714],      // akustisch stark (war vorher nicht in der Liste!)
+        ['Gonarthritis', 0.455],
+        ['Anthrone', 0.429],
+      ]),
+      terms: ['Gonalgie', 'Gonarthrose'],
+      mode: 'detect',
+      delta: 0.15,
+      minSimilarity: 0.6,
+    });
+    const op = ops.find((o) => normalizeWord(o.originalText) === 'gonarthrose');
+    expect(op).toBeDefined();
+    expect(op!.suggestedText).toBe('Gonalgie');
+    expect(op!.action).toBe('mark'); // Regel C: zwei Fachbegriffe
+    expect(op!.margin).toBeCloseTo(0.414, 3);
   });
 });
 

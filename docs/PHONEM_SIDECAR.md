@@ -161,6 +161,44 @@ Gegenmittel: **`PHONEM_MIN_SIM`** (Default `0.6`) verlangt, dass der Kandidat
 Kandidaten lösen dann einen Hinweis aus; Rauschband-Treffer entfallen.
 `PHONEM_MIN_SIM=0` schaltet die Prüfung ab.
 
+### Der gemeinte Begriff fehlte in der Kandidatenliste (wichtigste Ursache)
+
+Die Kandidatenvorauswahl (`prefilterCandidates`) läuft **textbasiert gegen das
+geschriebene Wort** – und das ist ja gerade das *falsche*. Bei einem großen
+Wörterbuch (10 000+ Terme) gibt es viele Textvarianten, die näher am falschen
+Wort liegen als der gemeinte Begriff:
+
+```
+Gonarthrose (geschrieben) → Top-24-Kandidaten:
+  Gonarthrosen, Gonarthroseart, Gonarthroskopie, Gonarthritis, …
+  ← "Gonalgie" (Textähnlichkeit 0.455) fällt aus dem Top-24 heraus!
+```
+
+Ergebnis: Der akustisch perfekt passende Kandidat wird nie geprüft – obwohl die
+Phone-Kette klar `ɡ ɔ n aɪ l ɡ iː` enthält.
+
+**Fix:**
+
+1. **`PHONEM_CANDIDATE_LIMIT`** (Default `300`) – großer Top-N, damit der
+   gemeinte Begriff nicht abgeschnitten wird.
+2. **Gemeinsamer Wortanfang** (≥ 3 Zeichen) ist ab jetzt ein *Aufnahmekriterium*:
+   Terme wie „Gon…" werden immer mitgeschickt, auch wenn andere textuell näher
+   liegen.
+3. **`PHONEM_CANDIDATE_FLOOR`** (Default `0.25`).
+
+Danach liefert der Sidecar für „Gonalgie" einen hohen akustischen Score
+(z. B. 0.714) gegen das schwach passende Geschriebene (0.30) → Marge 0.41 →
+Regel C (beide Fachbegriffe) → `[Gonarthrose/Gonalgie]`.
+
+**Kosten:** mehr Wörter im `words`-Feld (G2P + Fenster-Matching im Sidecar).
+Bei 300 Kandidaten ist die Sidecar-Zeit spürbar höher, bleibt aber deutlich
+unter der Voxtral-Zeit.
+
+**Grundsätzliche Grenze:** Textähnlichkeit gegen ein falsches Wort ist
+prinzipiell unzuverlässig. Die saubere Lösung ist die Matcher-Härtung
+(lokales Fenster + CTC-Posteriors, Konzept Schritt 5) – dann kann die
+Vorauswahl entfallen.
+
 **Ehrliche Grenze:** Ob „Gonalgie" oder „Anthrone" stimmt, entscheiden bei
 diesem Wortpaar weder Textmaße (beide mögen Anthrone) noch die rohe
 Sidecar-Ähnlichkeit zuverlässig. Die eigentliche Lösung ist die

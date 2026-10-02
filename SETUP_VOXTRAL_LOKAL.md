@@ -549,6 +549,8 @@ docker run --rm --gpus all nvidia/cuda:12.0.0-base-ubuntu22.04 nvidia-smi
 | `PHONEM_SIDECAR_TIMEOUT_MS` | `2000` | Timeout des Sidecar-Aufrufs (best-effort) |
 | `PHONEM_DELTA` | `0.15` | Mindestmarge, ab der der Phone-Kanal einen Hinweis gibt |
 | `PHONEM_MIN_SIM` | `0.6` | Absolute Mindestähnlichkeit des Kandidaten. Verhindert Vorschläge aus dem Rauschband (z. B. `Gonarthrose → Anthrone`). `0` = aus. |
+| `PHONEM_CANDIDATE_LIMIT` | `300` | Max. Kandidatenwörter je geschriebenem Wort. Muss groß sein: die Vorauswahl läuft textbasiert gegen das (evtl. falsche) geschriebene Wort, daher verdrängen viele Textvarianten den gemeinten Begriff aus kleinen Top-N. |
+| `PHONEM_CANDIDATE_FLOOR` | `0.25` | Untergrenze der Textähnlichkeit für die Kandidatenvorauswahl. |
 
 > **Phone-Kanal (optional):** Läuft der Sidecar (siehe
 > `tickets/phonem-sidecar/`) parallel zu Voxtral, liefert er akustische Phone,

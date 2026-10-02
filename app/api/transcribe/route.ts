@@ -8,7 +8,7 @@ import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { loadGroupDictionaryForUser } from '@/lib/groupDictionaryDb';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
 import { applyFormattingControlWords } from '@/lib/textFormatting';
-import { fetchPhonemize, phonemSidecarEnabled, phonemMode, phonemDelta, phonemMinSim } from '@/lib/phonemSidecar';
+import { fetchPhonemize, phonemSidecarEnabled, phonemMode, phonemDelta, phonemMinSim, phonemCandidateLimit, phonemCandidateFloor } from '@/lib/phonemSidecar';
 import { arbitrate, buildCandidateWords, applyAudioPhoneticHints, diagnoseArbitration, type AudioPhoneticOperation } from '@/lib/audioPhoneticMatch';
 
 export const runtime = 'nodejs';
@@ -781,7 +781,7 @@ async function computePhoneticHints(
     // Kandidatenwörter bestimmen: die verdächtigen geschriebenen Wörter UND
     // ihre vorausgewählten Wörterbuch-Kandidaten. Beide müssen im words-Feld
     // stehen, damit der Sidecar für s(W) UND s(T) einen Ähnlichkeitswert liefert.
-    const words = buildCandidateWords(text, terms);
+    const words = buildCandidateWords(text, terms, { floor: phonemCandidateFloor(), limit: phonemCandidateLimit() });
     if (words.length === 0) {
       return done([], 'keine verdächtigen Wörter im Text (nichts zu prüfen)', false);
     }
@@ -836,8 +836,18 @@ async function computePhoneticHints(
 
     const delta = phonemDelta();
     const minSim = phonemMinSim();
-    const operations = arbitrate({ text, candidateScores: result.candidates, terms, mode, delta, minSimilarity: minSim });
-    const diag = diagnoseArbitration({ text, candidateScores: result.candidates, terms, mode, delta, minSimilarity: minSim });
+    const arbiterOpts = {
+      text,
+      candidateScores: result.candidates,
+      terms,
+      mode,
+      delta,
+      minSimilarity: minSim,
+      candidateLimit: phonemCandidateLimit(),
+      candidateFloor: phonemCandidateFloor(),
+    };
+    const operations = arbitrate(arbiterOpts);
+    const diag = diagnoseArbitration(arbiterOpts);
     const rating = diag.length === 0
       ? 'keine verdächtigen Wörter bewertet'
       : diag.map((d) =>

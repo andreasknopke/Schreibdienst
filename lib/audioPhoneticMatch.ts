@@ -136,6 +136,8 @@ export function prefilterCandidates(
   const normW = normalizeWord(word);
   if (!normW) return [];
   const codeW = colognePhonetic(word);
+  const prefix3 = normW.slice(0, 3);
+  const prefix4 = normW.slice(0, 4);
   const scored: Array<{ term: string; score: number }> = [];
   const seen = new Set<string>();
   for (const term of terms) {
@@ -143,9 +145,19 @@ export function prefilterCandidates(
     if (!normT || normT === normW || seen.has(normT)) continue;
     const sim = charSimilarity(normW, normT);
     const codeCollision = !!codeW && codeW === colognePhonetic(term);
-    if (sim >= floor || codeCollision) {
+    // Gemeinsamer Wortanfang ist ein starkes Signal für Verwechslung (z. B.
+    // "Gon…": Gonalgie ↔ Gonarthrose). Solche Terme NIE abschneiden, auch wenn
+    // andere Kandidaten textuell näher liegen.
+    const sharedPrefixLen = normW.length >= 4 && normT.length >= 4
+      ? (prefix4 === normT.slice(0, 4) ? 4 : (prefix3 === normT.slice(0, 3) ? 3 : 0))
+      : 0;
+    if (sim >= floor || codeCollision || sharedPrefixLen >= 3) {
       seen.add(normT);
-      scored.push({ term, score: Math.max(sim, codeCollision ? floor + 0.01 : 0) });
+      // Score: Textähnlichkeit, angehoben bei Code-Kollision/Anfangsgleichheit
+      scored.push({
+        term,
+        score: Math.max(sim, codeCollision ? floor + 0.01 : 0, sharedPrefixLen >= 4 ? 0.5 : sharedPrefixLen >= 3 ? 0.45 : 0),
+      });
     }
   }
   scored.sort((a, b) => b.score - a.score);

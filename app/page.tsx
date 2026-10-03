@@ -5896,44 +5896,56 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
     ) {
       console.log('[Voxtral] Stopping Realtime WebSocket recording');
       
-      // Signal zum Beenden senden (commit mit final flag)
-      if (voxtralWsRef.current.readyState === WebSocket.OPEN) {
-        voxtralWsRef.current.send(JSON.stringify({
-          type: 'input_audio_buffer.commit',
-        }));
-      }
-      
-      // Stream stoppen
-      if (voxtralStreamRef.current) {
-        voxtralStreamRef.current.getTracks().forEach(track => track.stop());
-        voxtralStreamRef.current = null;
-      }
-      
-      // Processor trennen
-      if (voxtralProcessorRef.current) {
-        voxtralProcessorRef.current.disconnect();
-        voxtralProcessorRef.current = null;
-      }
-      
-      // AudioContext schließen
-      if (voxtralAudioContextRef.current) {
-        voxtralAudioContextRef.current.close();
-        voxtralAudioContextRef.current = null;
-      }
-      
-      // WebSocket schließen (kurz warten für letzte Antwort)
-      setTimeout(() => {
-        if (voxtralWsRef.current) {
-          voxtralWsRef.current.close();
-          voxtralWsRef.current = null;
-        }
-      }, 500);
+      // Ressourcen lokal festhalten, damit ein schneller Folge-Start (Toggle)
+      // die alten Timeouts nicht versehentlich auf die neue Session anwendet.
+      const ws = voxtralWsRef.current;
+      const stream = voxtralStreamRef.current;
+      const processor = voxtralProcessorRef.current;
+      const audioContext = voxtralAudioContextRef.current;
       
       // Animation Frame stoppen
       if (animationFrameRef.current) {
         cancelAnimationFrame(animationFrameRef.current);
         animationFrameRef.current = null;
       }
+      
+      // Puffer: ~250 ms weiter aufnehmen, damit der Schwanz des letzten Wortes
+      // noch an den Server gelangt, bevor wir committen. Ohne diesen Puffer wird
+      // das letzte Wort oft abgeschnitten und die Spracherkennung stolpert.
+      const VOXTRAL_STOP_BUFFER_MS = 250;
+      setTimeout(() => {
+        // Stream stoppen
+        if (stream) {
+          stream.getTracks().forEach(track => track.stop());
+        }
+        // Processor trennen
+        if (processor) {
+          processor.disconnect();
+        }
+        // AudioContext schließen
+        if (audioContext) {
+          audioContext.close();
+        }
+        // Signal zum Beenden senden (commit mit final flag)
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({
+            type: 'input_audio_buffer.commit',
+          }));
+        }
+        // Refs nur zuruecksetzen, falls sie noch auf diese Session zeigen.
+        if (voxtralWsRef.current === ws) voxtralWsRef.current = null;
+        if (voxtralStreamRef.current === stream) voxtralStreamRef.current = null;
+        if (voxtralProcessorRef.current === processor) voxtralProcessorRef.current = null;
+        if (voxtralAudioContextRef.current === audioContext) voxtralAudioContextRef.current = null;
+      }, VOXTRAL_STOP_BUFFER_MS);
+      
+      // WebSocket schließen (kurz warten für letzte Antwort)
+      setTimeout(() => {
+        if (ws && voxtralWsRef.current === ws) {
+          ws.close();
+          voxtralWsRef.current = null;
+        }
+      }, VOXTRAL_STOP_BUFFER_MS + 500);
       
       setAudioLevel(0);
       setRecording(false);

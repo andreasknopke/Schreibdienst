@@ -33,8 +33,6 @@ export interface AlignTextToPhonesOptions {
   minCodeLength?: number;
   /** Ähnlichkeit, ab der ein Fenster in der Region das Wort bestätigt (Stufe 1). Default 0.6. */
   confirmThreshold?: number;
-  /** Mindest-Ähnlichkeit Akustik-Code ↔ Wörterbuch-Code (Stufe 2). Default 0.75. */
-  dictMatchThreshold?: number;
   /** Nur Wörter ab dieser Buchstabenlänge werden geprüft. Default 5. */
   minLetters?: number;
   /** Optionaler Sammel-Array für Diagnosezeilen. */
@@ -138,62 +136,10 @@ function regionConfirm(
   return { confirmed: bestSim >= threshold, bestSim, bestCode, bestAt };
 }
 
-/** Alle Kölner-Codes mit Levenshtein-Distanz 1. */
-function codeVariations1Edit(code: string): string[] {
-  if (code.length < 3) return [];
-  const digits = '012345678';
-  const set = new Set<string>();
-  for (let i = 0; i < code.length; i++) {
-    for (const d of digits) if (d !== code[i]) set.add(code.slice(0, i) + d + code.slice(i + 1));
-  }
-  for (let i = 0; i < code.length; i++) {
-    const v = code.slice(0, i) + code.slice(i + 1);
-    if (v.length >= 3) set.add(v);
-  }
-  for (let i = 0; i <= code.length; i++) {
-    for (const d of digits) set.add(code.slice(0, i) + d + code.slice(i));
-  }
-  return [...set];
-}
-
-/** Bester Wörterbuch-Term zu einem Akustik-Code (exakt oder 1-Edit). */
-function dictTermForCode(
-  code: string,
-  segLen: number,
-  kpIndex: Map<string, KpTerm[]>,
-  minCodeLength: number,
-  normW: string,
-  matchThreshold: number,
-): KpTerm | null {
-  if (!code) return null;
-  let best: KpTerm | null = null;
-  let bestScore = -1;
-
-  const consider = (c: string) => {
-    if (c.length < minCodeLength) return;
-    const terms = kpIndex.get(c);
-    if (!terms) return;
-    const sim = codeSimilarity(code, c);
-    if (sim < matchThreshold) return;
-    for (const t of terms) {
-      if (normalizeWord(t.term) === normW) continue; // identisch → nichts
-      const lenOk = Math.abs(t.letters - segLen) <= Math.max(4, t.letters * 0.8);
-      if (!lenOk) continue;
-      if (sim > bestScore || (sim === bestScore && best && t.term.length > best.term.length)) {
-        bestScore = sim;
-        best = t;
-      }
-    }
-  };
-
-  consider(code);
-  for (const v of codeVariations1Edit(code)) consider(v);
-  return best;
-}
-
 /**
  * Stufe 2: In der Region einen Wörterbuch-Term suchen, dessen Phone-Fenster der
  * erwarteten Wortmitte am nächsten liegt (Fensterlänge plausibel zur Wortlänge).
+ * Es zählen nur EXAKTE Code-Treffer.
  */
 function dictTermInRegion(
   word: string,
@@ -202,7 +148,6 @@ function dictTermInRegion(
   phones: string[],
   kpIndex: Map<string, KpTerm[]>,
   minCodeLength: number,
-  matchThreshold: number,
 ): KpTerm | null {
   const normW = normalizeWord(word);
   const expand = regionExpand(region);
@@ -223,10 +168,18 @@ function dictTermInRegion(
       if (code.startsWith('0') !== vowelStart) continue;
       const dist = Math.abs((i + j) / 2 - region.center);
       if (dist >= bestDist) continue;
-      const t = dictTermForCode(code, j - i, kpIndex, minCodeLength, normW, matchThreshold);
-      if (t) {
-        best = t;
-        bestDist = dist;
+      // NUR exakte Wörterbuch-Code-Treffer (keine 1-Edit-Varianten) – sonst
+      // entstehen Zufallstreffer wie „Patient"→„Trypsin" oder „letzter"→„mamillarisch".
+      const terms = kpIndex.get(code);
+      if (terms) {
+        for (const t of terms) {
+          if (normalizeWord(t.term) === normW) continue;
+          const lenOk = Math.abs(t.letters - (j - i)) <= Math.max(4, t.letters * 0.8);
+          if (!lenOk) continue;
+          best = t;
+          bestDist = dist;
+          break;
+        }
       }
     }
   }
@@ -251,7 +204,6 @@ export function alignTextToPhones(
   const maxPhoneFactor = opts.maxPhoneFactor ?? 2;
   const minCodeLength = opts.minCodeLength ?? 4;
   const confirmThreshold = opts.confirmThreshold ?? 0.6;
-  const dictMatchThreshold = opts.dictMatchThreshold ?? 0.75;
   const minLetters = opts.minLetters ?? 5;
 
   const N = phones.length;
@@ -285,7 +237,7 @@ export function alignTextToPhones(
     }
 
     // Stufe 2: Mismatch → in der Region nach Wörterbuch-Term suchen.
-    const best = dictTermInRegion(word, cW, region, phones, opts.kpIndex, minCodeLength, dictMatchThreshold);
+    const best = dictTermInRegion(word, cW, region, phones, opts.kpIndex, minCodeLength);
     if (!best) {
       opts.trace?.push(`${base} mismatch`);
       continue;

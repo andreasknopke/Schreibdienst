@@ -16,7 +16,7 @@
  *   "Gonarthrose" (Text)       colognePhonetic → "467278" ✘ anderer Code
  */
 
-import { colognePhonetic, levenshtein } from './phoneticMatch';
+import { colognePhonetic, levenshtein, findPhoneticMatch, type PhoneticDictEntry } from './phoneticMatch';
 import { normalizeWord, type AudioPhoneticOperation } from './audioPhoneticMatch';
 
 // ── IPA → Kölner-Ziffernklasse ───────────────────────────────────────────
@@ -208,6 +208,17 @@ export interface PhonemeDecisionOptions {
   mode?: 'detect' | 'full';
   /** Alle attestierten Wörterbuchterme (für Regel B/C). */
   terms: string[];
+  /**
+   * Text-basierter Wörterbuch-Index (wrong+correct Einträge), der als
+   * SCHIEDSRICHTER-GATE dient. Ist er gesetzt, wirkt das Phonem nur noch auf
+   * Wörter, die das textbasierte Kölner-Matching tatsächlich trifft (Ersetzung
+   * ODER 100%-Selbsttreffer). Wörter, die das Wörterbuch nicht kennt
+   * (z. B. „Schulungsunterlagen", „Rheumatologin"), werden vom Phonem nie
+   * angefasst – auch wenn die Akustik zufällig einen ähnlichen Begriff enthält.
+   */
+  textIndex?: { byPhoneticCode: Map<string, PhoneticDictEntry[]>; allEntries: PhoneticDictEntry[] };
+  /** Mindest-Konfidenz des textbasierten Gate-Treffers. Default 0.75. */
+  gateConfidence?: number;
 }
 
 function charSimilarity(a: string, b: string): number {
@@ -300,10 +311,20 @@ export function decisionsFromPhonemeMatches(
   const out: AudioPhoneticOperation[] = [];
   const words = (text.match(/[A-ZÄÖÜ][a-zäöüß-]{2,}/g) || []);
   const handled = new Set<string>();
+  const gateConfidence = opts.gateConfidence ?? 0.75;
 
   for (const word of words) {
     const normW = normalizeWord(word);
     if (!normW || handled.has(normW)) continue;
+
+    // SCHIEDSRICHTER-GATE: Das Phonem wirkt ausschließlich auf Wörter, die das
+    // textbasierte Wörterbuch-Matching bereits getroffen hat (Ersetzung ODER
+    // 100%-Selbsttreffer). Unbekannte Wörter werden übersprungen – sie sind
+    // keine Kandidaten für eine akustische Umdeutung.
+    if (opts.textIndex) {
+      const textMatch = findPhoneticMatch(word, opts.textIndex);
+      if (!textMatch || textMatch.confidence < gateConfidence) continue;
+    }
 
     // WICHTIG: Bestätigt das Phonem das GESCHRIEBENE Wort selbst (identischer
     // Term wurde akustisch gefunden), dann ist alles korrekt – nichts ersetzen.

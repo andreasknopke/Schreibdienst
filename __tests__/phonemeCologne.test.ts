@@ -14,7 +14,7 @@ import {
   isConfusable,
   decisionsFromPhonemeMatches,
 } from '@/lib/phonemeCologne';
-import { colognePhonetic } from '@/lib/phoneticMatch';
+import { colognePhonetic, buildPhoneticIndex } from '@/lib/phoneticMatch';
 
 // Phone der Aufnahme aus dem Server-Log (Ausschnitt).
 const GONALGIE_PHONES = ['ɡ', 'ɔ', 'n', 'aɪ', 'l', 'ɡ', 'iː'];
@@ -129,12 +129,14 @@ describe('decisionsFromPhonemeMatches', () => {
     'd', 'ə', 's', 'r', 'ɛ', 'ç', 't', 'ə', 'n',
   ];
   const matches = scanPhonemesForTerms(phones, index);
+  // SCHIEDSRICHTER-GATE: beide Begriffe sind Selbsttreffer im Wörterbuch.
+  const textIndex = buildPhoneticIndex(terms.map((t) => ({ wrong: t, correct: t })));
 
   it('Phonem gewinnt: Text Gonarthrose → Gonalgie wird ERSETZT (full)', () => {
     const ops = decisionsFromPhonemeMatches(
       'Der Patient hat eine Gonarthrose des rechten Kniegelenks',
       matches,
-      { terms, mode: 'full' },
+      { terms, mode: 'full', textIndex },
     );
     const op = ops.find((o) => o.originalText === 'Gonarthrose');
     expect(op).toBeDefined();
@@ -143,14 +145,14 @@ describe('decisionsFromPhonemeMatches', () => {
   });
 
   it('deterministisch ohne Nutzerauswahl: keine Klammer-Option', () => {
-    const ops = decisionsFromPhonemeMatches('Eine Gonarthrose', matches, { terms, mode: 'full' });
+    const ops = decisionsFromPhonemeMatches('Eine Gonarthrose', matches, { terms, mode: 'full', textIndex });
     // genau eine Operation, kein 'mark'/'suggest'
     expect(ops).toHaveLength(1);
     expect(ops[0].action).toBe('replace');
   });
 
   it('mode=detect trocknet: nur markieren, nicht ersetzen', () => {
-    const ops = decisionsFromPhonemeMatches('Eine Gonarthrose', matches, { terms, mode: 'detect' });
+    const ops = decisionsFromPhonemeMatches('Eine Gonarthrose', matches, { terms, mode: 'detect', textIndex });
     expect(ops.find((o) => o.originalText === 'Gonarthrose')?.action).toBe('mark');
   });
 
@@ -159,7 +161,7 @@ describe('decisionsFromPhonemeMatches', () => {
     const ops = decisionsFromPhonemeMatches(
       'Der Patient hat eine Gonalgie des Knies',
       gonalgieMatches,
-      { terms, mode: 'full' },
+      { terms, mode: 'full', textIndex },
     );
     expect(ops).toEqual([]);
   });
@@ -175,11 +177,48 @@ describe('decisionsFromPhonemeMatches', () => {
     const ms = scanPhonemesForTerms(phonPhones, idx);
     // "Infiltrate" ist in den Treffern …
     expect(ms.map((m) => m.term)).toContain('Infiltrate');
+    const wordTextIndex = buildPhoneticIndex(words.map((w) => ({ wrong: w, correct: w })));
     // … und deshalb bleibt der Text unverändert.
     const ops = decisionsFromPhonemeMatches(
       'keine Infiltrate',
       ms,
-      { terms: words, mode: 'full' },
+      { terms: words, mode: 'full', textIndex: wordTextIndex },
+    );
+    expect(ops).toEqual([]);
+  });
+});
+
+describe('decisionsFromPhonemeMatches – Schiedsrichter-Gate', () => {
+  // Akustik enthält "Rheuma" (Code 76); das Wörterbuch kennt nur "Rheuma".
+  const RHEUMA_PHONES = ['ʁ', 'ɔ', 'ɪ', 'm', 'a'];
+
+  it('feuert NICHT auf ein unbekanntes Wort ("Rheumatologin" → nicht "Rheuma")', () => {
+    const terms = ['Rheuma'];
+    const index = buildKpTermIndex(terms);
+    const matches = scanPhonemesForTerms(RHEUMA_PHONES, index);
+    // Die Akustik trifft "Rheuma" …
+    expect(matches.map((m) => m.term)).toContain('Rheuma');
+    // … aber "Rheumatologin" steht NICHT im Wörterbuch → kein Schiedsrichter-Eingriff.
+    const textIndex = buildPhoneticIndex(terms.map((t) => ({ wrong: t, correct: t })));
+    const ops = decisionsFromPhonemeMatches(
+      'Die Rheumatologin stellt sich vor',
+      matches,
+      { terms, mode: 'full', textIndex },
+    );
+    expect(ops).toEqual([]);
+  });
+
+  it('feuert NICHT auf ein unbekanntes Wort ("Schulungsunterlagen")', () => {
+    // Ein Wort, das das Wörterbuch nicht kennt, darf nie umgedeutet werden –
+    // auch dann nicht, wenn die Akustik einen Wörterbuch-Begriff enthält.
+    const terms = ['Rheuma'];
+    const index = buildKpTermIndex(terms);
+    const matches = scanPhonemesForTerms(RHEUMA_PHONES, index);
+    const textIndex = buildPhoneticIndex(terms.map((t) => ({ wrong: t, correct: t })));
+    const ops = decisionsFromPhonemeMatches(
+      'Die Schulungsunterlagen sind vorbereitet',
+      matches,
+      { terms, mode: 'full', textIndex },
     );
     expect(ops).toEqual([]);
   });

@@ -11,6 +11,7 @@ import { applyFormattingControlWords } from '@/lib/textFormatting';
 import { fetchPhonemize, phonemSidecarEnabled, phonemMode } from '@/lib/phonemSidecar';
 import { applyAudioPhoneticHints, type AudioPhoneticOperation } from '@/lib/audioPhoneticMatch';
 import { buildKpTermIndex, scanPhonemesForTerms, decisionsFromPhonemeMatches } from '@/lib/phonemeCologne';
+import { buildPhoneticIndex } from '@/lib/phoneticMatch';
 
 export const runtime = 'nodejs';
 
@@ -760,6 +761,7 @@ async function computePhoneticHints(
   file: Blob,
   text: string,
   terms: string[],
+  entries: Array<{ wrong: string; correct: string }>,
 ): Promise<PhoneticHintOutcome> {
   const done = (operations: AudioPhoneticOperation[], debug: string, ran: boolean): PhoneticHintOutcome => {
     console.log(`[Phone-Arbiter] ${debug}`);
@@ -809,7 +811,13 @@ async function computePhoneticHints(
       );
     }
 
-    const operations = decisionsFromPhonemeMatches(text, matches, { mode, terms });
+    const operations = decisionsFromPhonemeMatches(text, matches, {
+      mode,
+      terms,
+      // SCHIEDSRICHTER-GATE: das Phonem wirkt nur auf Wörter, die das
+      // textbasierte Wörterbuch-Matching trifft (Ersetzung ODER 100%-Treffer).
+      textIndex: entries.length > 0 ? buildPhoneticIndex(entries) : undefined,
+    });
     const debug = `${operations.length} Hinweis(e) (mode=${mode}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}, phones=${result.phones.length}, kpMatches=${matches.length}). ` +
       (matches.length === 0
         ? 'kein Phonem-Fenster entspricht einem Wörterbuch-Code'
@@ -874,6 +882,10 @@ export async function POST(request: NextRequest) {
     // Phone-Kanal-Attestierung (Regel B/C). Bewusst außerhalb des try-Blocks
     // deklariert, damit sie auch nachher im Phone-Arbiter verfügbar sind.
     let dictionaryCorrectWords: string[] = [];
+    // Volle Wörterbuch-Einträge (wrong+correct) für das SCHIEDSRICHTER-GATE des
+    // Phone-Arbiters: das Phonem wirkt nur auf Wörter, die das textbasierte
+    // Matching trifft. Bewusst außerhalb des try-Blocks deklariert.
+    let dictionaryEntries: Array<{ wrong: string; correct: string }> = [];
     if (username && provider !== 'elevenlabs') {
       try {
         let activeEntries: Array<{ wrong: string; correct: string; addedAt?: string }> = [];
@@ -926,6 +938,7 @@ export async function POST(request: NextRequest) {
         dictionaryCorrectWords = Array.from(
           new Set(activeEntries.map((e) => e.correct).filter(Boolean)),
         );
+        dictionaryEntries = activeEntries.map((e) => ({ wrong: e.wrong, correct: e.correct }));
         if (allWords) {
           // Begrenze auf die ersten MAX_PROMPT_WORDS Begriffe
           const wordList = allWords.split(', ');
@@ -1070,6 +1083,7 @@ export async function POST(request: NextRequest) {
       file,
       result.text || '',
       dictionaryCorrectWords,
+      dictionaryEntries,
     );
     const phoneticHints = phoneticOutcome.operations;
     if (phoneticHints.length > 0) {

@@ -9,8 +9,8 @@ import { loadGroupDictionaryForUser } from '@/lib/groupDictionaryDb';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
 import { applyFormattingControlWords } from '@/lib/textFormatting';
 import { fetchPhonemize, phonemSidecarEnabled, phonemMode } from '@/lib/phonemSidecar';
-import { applyAudioPhoneticHints, type AudioPhoneticOperation } from '@/lib/audioPhoneticMatch';
-import { buildKpTermIndex, scanPhonemesForTerms, decisionsFromPhonemeMatches } from '@/lib/phonemeCologne';
+import { type AudioPhoneticOperation } from '@/lib/audioPhoneticMatch';
+import { alignPhonemesToWords, type PhonemSegment } from '@/lib/phonemAlign';
 
 export const runtime = 'nodejs';
 
@@ -746,6 +746,8 @@ async function transcribeWithVoxtralLocal(file: Blob, filename: string, promptCo
  */
 interface PhoneticHintOutcome {
   operations: AudioPhoneticOperation[];
+  /** Robuste Wort→Phonem-Zerlegung (lib/phonemAlign.ts); Matching ist pausiert. */
+  phonemSegments?: PhonemSegment[];
   /** Kurztext, der IMMER im Server-Log und (bei aktivem Feature) an den Client
    *  geht, damit nachvollziehbar ist, ob und warum der Phone-Kanal gelaufen ist. */
   debug: string;
@@ -770,14 +772,11 @@ async function computePhoneticHints(
   const mode = phonemMode();
   if (mode === 'off') return { operations: [], debug: 'Modus off', ran: false };
   if (!text) return { operations: [], debug: 'kein Transkript-Text', ran: false };
-  if (!terms || terms.length === 0) {
-    return done([], 'keine Wörterbuch-Begriffe (dictionaryCorrectWords leer – kein Nutzer/Wörterbuch geladen?)', false);
-  }
 
   try {
     // Der Sidecar akzeptiert nur 16-kHz-mono-WAV. Wir brauchen nur die Phone –
-    // KEIN `words`/G2P mehr: das Wörterbuch-Matching läuft lokal über die
-    // Kölner Phonetik (siehe lib/phonemeCologne.ts).
+    // das Wörterbuch-Matching ist pausiert (zu grobe Kölner-Codes). Stattdessen
+    // wird die Phone-Kette robust auf die Referenzwörter verteilt (lib/phonemAlign.ts).
     const arrayBuffer = await file.arrayBuffer();
     const raw = Buffer.from(arrayBuffer);
     const { data, mimeType, normalized } = await normalizeAudioForWhisper(raw, file.type || 'audio/wav');
@@ -798,27 +797,15 @@ async function computePhoneticHints(
       `[Phone-Arbiter] Phone (${result.phones.length}, dur=${result.dur?.toFixed(2)}s, rtf=${result.rtf?.toFixed(3) ?? '?'}): ${result.phones.join(' ')}`,
     );
 
-    // Kölner-Code der Phonem-Kette + Nachschlagen im Wörterbuch-Index –
-    // dieselbe Pipeline wie für Voxtrals Wörter, nur auf die Akustik angewandt.
-    const index = buildKpTermIndex(terms);
-    const matches = scanPhonemesForTerms(result.phones, index, { frames: result.frames });
-    if (matches.length > 0) {
-      console.log(
-        `[Phone-Arbiter] Kölner-Treffer (Phonem→KP→Wörterbuch): ` +
-        matches.map((m) => `"${m.term}" (code ${m.code}, ${m.phoneCount} Phone, @${m.atSeconds.toFixed(2)}s)`).join(', '),
-      );
-    }
+    // Robuste Zerlegung: jedes Referenzwort bekommt seinen wahrscheinlichsten
+    // Phonem-Abschnitt. Noch KEIN Matching – erst wenn die Zerlegung sitzt.
+    const phonemSegments = alignPhonemesToWords(text, result.phones);
+    console.log(
+      `[Phone-Arbiter] Wort-Zerlegung: ${phonemSegments.length} Wörter, ` +
+      `${phonemSegments.filter((s) => s.confidence >= 0.5).length} mit Konfidenz ≥0.5 (mode=${mode}, ${took}ms)`,
+    );
 
-    const operations = decisionsFromPhonemeMatches(text, matches, { mode, terms });
-    const debug = `${operations.length} Hinweis(e) (mode=${mode}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}, phones=${result.phones.length}, kpMatches=${matches.length}). ` +
-      (matches.length === 0
-        ? 'kein Phonem-Fenster entspricht einem Wörterbuch-Code'
-        : `Treffer: ${matches.map((m) => `${m.term}[${m.code}]`).join(', ')}`);
-    console.log(`[Phone-Arbiter] ${debug}`);
-    if (operations.length > 0) {
-      console.log(`[Phone-Arbiter] angewendet:`, operations.map((o) => `${o.originalText}→${o.suggestedText}[${o.action}]`).join(', '));
-    }
-    return { operations, debug, ran: true, phones: result.phones };
+    return { operations: [], phonemSegments, debug: `${phonemSegments.length} Wortsegment(e) (mode=${mode}, phones=${result.phones.length})`, ran: true, phones: result.phones };
   } catch (err: any) {
     console.warn('[Phone-Arbiter] Fehler (ignoriert):', err?.message || err);
     return { operations: [], debug: `Fehler: ${err?.message || err}`, ran: false };
@@ -1062,21 +1049,14 @@ export async function POST(request: NextRequest) {
     }
     console.log('=== Transcription Request Complete ===\n');
 
-    // Phone-Arbiter (optional): liefert Hinweise aus dem akustischen Kanal.
-    // detect: als Klammer-Option [geschrieben/kandidat] in den Text (der Nutzer
-    //         entscheidet, nichts wird still geaendert)
-    // full:   Regel A (Nicht-Wort) wird direkt ersetzt.
+    // Phone-Kanal: Sidecar-Phones werden robust auf die Referenzwörter verteilt
+    // (lib/phonemAlign.ts). Das alte Wörterbuch-Matching ist pausiert – es wird
+    // erst wieder aktiv, wenn die Zerlegung verlässlich sitzt.
     const phoneticOutcome = await computePhoneticHints(
       file,
       result.text || '',
       dictionaryCorrectWords,
     );
-    const phoneticHints = phoneticOutcome.operations;
-    if (phoneticHints.length > 0) {
-      const before = result.text || '';
-      result.text = applyAudioPhoneticHints(before, phoneticHints);
-      console.log(`[Phone-Arbiter] Text angepasst: "${before.slice(0, 120)}" -> "${(result.text || '').slice(0, 120)}"`);
-    }
 
     return NextResponse.json({
       text: result.text,
@@ -1084,12 +1064,14 @@ export async function POST(request: NextRequest) {
       language: result.language,
       provider: result.provider,
       duration: parseFloat(totalDuration),
-      // Bei aktivem Phone-Kanal IMMER mitschicken (auch bei 0 Hinweisen), damit
+      // Bei aktivem Phone-Kanal IMMER mitschicken (auch ohne Hinweise), damit
       // der Client sichtbar machen kann, ob ein Phonem-Abgleich stattfand.
       phoneticDebug: phonemSidecarEnabled() ? phoneticOutcome.debug : undefined,
-      phoneticHints: phoneticHints.length > 0 ? phoneticHints : undefined,
+      phoneticHints: undefined, // Matching pausiert
       // Was der Sidecar akustisch gehört hat (IPA).
       phoneticPhones: phonemSidecarEnabled() && phoneticOutcome.phones ? phoneticOutcome.phones : undefined,
+      // Wort→Phonem-Zerlegung für die Hover-Anzeige im Editor.
+      phonemSegments: phonemSidecarEnabled() && phoneticOutcome.phonemSegments?.length ? phoneticOutcome.phonemSegments : undefined,
     });
     
   } catch (err: any) {

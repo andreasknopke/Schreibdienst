@@ -1127,7 +1127,15 @@ export default function HomePage() {
   const vadInFlightCountRef = useRef<number>(0);       // Anzahl laufender Requests
   const vadSessionIdRef = useRef<number>(0);           // Trennt alte von neuen Aufnahme-Sessions
   // Ergebnisse, die auf vorherige Seq warten müssen, bevor sie committet werden können
-  const vadPendingResultsRef = useRef<Map<number, { text: string; failed: boolean; blob: Blob; isContinuation: boolean }>>(new Map());
+  const vadPendingResultsRef = useRef<Map<number, { text: string; failed: boolean; blob: Blob; isContinuation: boolean; phones: string[] }>>(new Map());
+  // IPA-Phoneme der aktuellen Diktatsession (Voxtral-Sidecar) für die Hover-Wortzerlegung.
+  // Die Editoren alignieren live gegen ihren eigenen Feldtext; Phonen anderer Felder
+  // werden vom DP als Lücken übersprungen.
+  const [phonemSessionPhones, setPhonemSessionPhones] = useState<string[]>([]);
+  const addPhonemPhones = useCallback((phones: string[]) => {
+    if (!phones.length) return;
+    setPhonemSessionPhones((prev) => [...prev, ...phones]);
+  }, []);
   // Audio-Blobs deren Transkription dauerhaft fehlgeschlagen ist (für manuelle Wiederholung)
   const [vadFailedUtterances, setVadFailedUtterances] = useState<Array<{ seq: number; blob: Blob; error: string }>>([]);
   // Der zuletzt aufgenommene Audio-Chunk (Online-/VAD-Modus). Wird dezent
@@ -3694,7 +3702,7 @@ export default function HomePage() {
     setManualCorrectionSuggestions((current) => ({ ...current, [field]: null }));
   }, [getFieldTextValue]);
 
-  const transcribeChunk = useCallback(async (blob: Blob, isLive: boolean = false, audioDurationSeconds?: number): Promise<string> => {
+  const transcribeChunk = useCallback(async (blob: Blob, isLive: boolean = false, audioDurationSeconds?: number): Promise<{ text: string; phones: string[] }> => {
     try {
       const fd = new FormData();
       fd.append('file', blob, 'audio.webm');
@@ -3746,13 +3754,13 @@ export default function HomePage() {
         }
       }
       
-      return data.text || '';
+      return { text: data.text || '', phones: Array.isArray(data.phoneticPhones) ? data.phoneticPhones : [] };
     } catch (err: any) {
       console.error('[Transcription] Error:', err.message);
       if (!isLive) {
         setError(err.message || 'Unbekannter Fehler');
       }
-      return '';
+      return { text: '', phones: [] };
     }
   }, [username, dictionarySet]);
 
@@ -3769,7 +3777,7 @@ export default function HomePage() {
   const transcribeUtteranceWithRetry = useCallback(async (
     wavBlob: Blob,
     promptContext: string
-  ): Promise<string> => {
+  ): Promise<{ text: string; phones: string[] }> => {
     const MAX_ATTEMPTS = 3;
     const TIMEOUT_MS = 45000; // 45s pro Versuch (Utterances können lang sein)
     let lastError: any = null;
@@ -3820,7 +3828,7 @@ export default function HomePage() {
         if (Array.isArray(data.phoneticHints) && data.phoneticHints.length > 0) {
           console.log('[Phone-Arbiter] Hinweise:', data.phoneticHints);
         }
-        return data.text || '';
+        return { text: data.text || '', phones: Array.isArray(data.phoneticPhones) ? data.phoneticPhones : [] };
       } catch (err: any) {
         clearTimeout(timeout);
         lastError = err;
@@ -4089,6 +4097,9 @@ export default function HomePage() {
       vadPendingResultsRef.current.delete(seq);
       vadNextCommitSeqRef.current = seq + 1;
 
+      // Phones in Session-Reihenfolge übernehmen (Drain garantiert die korrekte Reihenfolge).
+      addPhonemPhones(entry.phones);
+
       if (entry.failed) {
         // Permanenter Fehler: sichtbarer Platzhalter + Audio-Blob für manuelle Wiederholung aufbewahren
         const text = '[⚠ Audio-Abschnitt nicht transkribiert – bitte wiederholen]';
@@ -4321,7 +4332,7 @@ export default function HomePage() {
         }
       }
     }
-  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, commitVoiceTemplate, publishFillRecognition]);
+  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, commitVoiceTemplate, publishFillRecognition, addPhonemPhones]);
 
   // VAD Utterance Handler: Reiht Utterance reihenfolgetreu ein, retried bei Fehlern.
   // GARANTIE: Eine Utterance geht NIE verloren – bei permanentem Fehler wird ein
@@ -4343,9 +4354,12 @@ export default function HomePage() {
     setTranscribing(true);
 
     let text = '';
+    let phones: string[] = [];
     let failed = false;
     try {
-      text = await transcribeUtteranceWithRetry(wavBlob, promptContext);
+      const res = await transcribeUtteranceWithRetry(wavBlob, promptContext);
+      text = res.text;
+      phones = res.phones;
       if (text.trim()) {
         // Wörterbuch-Korrektur auf Rohtranskript anwenden; Steuerbefehle werden
         // erst beim Commit gegen den Gesamtkontext verarbeitet.
@@ -4367,7 +4381,7 @@ export default function HomePage() {
         return;
       }
 
-      vadPendingResultsRef.current.set(seq, { text, failed, blob: wavBlob, isContinuation });
+      vadPendingResultsRef.current.set(seq, { text, failed, blob: wavBlob, isContinuation, phones });
       vadInFlightCountRef.current = Math.max(0, vadInFlightCountRef.current - 1);
       drainVadCommitQueue();
       if (vadInFlightCountRef.current === 0 && vadPendingResultsRef.current.size === 0) {
@@ -4571,7 +4585,9 @@ export default function HomePage() {
     setTranscribing(true);
     try {
       const blob = new Blob(allChunksRef.current, { type: 'audio/webm' });
-      const currentTranscript = await transcribeChunk(blob, true);
+      const { text: currentTranscript, phones: livePhones } = await transcribeChunk(blob, true);
+      // Live pollt immer das gesamte bisherige Audio → Phones komplett ersetzen.
+      setPhonemSessionPhones(livePhones);
       const previousTranscript = lastTranscriptRef.current;
       const transcriptDelta = getIncrementalTranscript(previousTranscript, currentTranscript);
       
@@ -5342,7 +5358,8 @@ export default function HomePage() {
     existingTextRef.current = transcript;
     lastTranscriptRef.current = "";
     allChunksRef.current = [];
-    
+    setPhonemSessionPhones([]);
+
     // Für Befund-Modus: Auch die anderen Felder speichern
     if (mode === 'befund') {
       existingMethodikRef.current = methodik;
@@ -6061,7 +6078,9 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
           ? Math.max(0, (Date.now() - recordingStartedAtRef.current) / 1000)
           : undefined;
         recordingStartedAtRef.current = null;
-        const sessionTranscript = await transcribeChunk(blob, false, audioDurationSeconds);
+        const { text: sessionTranscript, phones: sessionPhones } = await transcribeChunk(blob, false, audioDurationSeconds);
+        // Finale Transkription umfasst alle Chunks → Phones komplett ersetzen.
+        setPhonemSessionPhones(sessionPhones);
         if (sessionTranscript) {
           queueFinalSessionLiveInject(sessionTranscript);
 
@@ -6260,7 +6279,8 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
     setBusy(true);
     setError(null);
     try {
-      const text = await transcribeChunk(file, false);
+      const { text, phones } = await transcribeChunk(file, false);
+      setPhonemSessionPhones(phones);
       // Formatierung auf den Text anwenden (um Steuerwörter sofort zu ersetzen)
       const formattedText = applyFormattingControlWords(text);
       setTranscript(formattedText);
@@ -6332,8 +6352,9 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
 
     try {
       // Transkribieren (die WAV wird serverseitig normalisiert)
-      const text = await transcribeChunk(speakingWavFile, false);
-      
+      const { text, phones } = await transcribeChunk(speakingWavFile, false);
+      setPhonemSessionPhones(phones);
+
       // Formatierung anwenden
       let formattedText = applyFormattingControlWords(text);
       
@@ -8065,6 +8086,7 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
                     focused={focusedTextField === 'methodik'}
                     showPersistentCaret={showPersistentCaret}
                     caretPosition={caretOverlays.methodik}
+                    phonemPhones={phonemSessionPhones}
                     placeholder="Methodik..."
                     contradictionMode={templateContradictionMode}
                     onContradictionModeChange={setTemplateContradictionMode}
@@ -8149,6 +8171,7 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
                     focused={focusedTextField === 'befund'}
                     showPersistentCaret={showPersistentCaret}
                     caretPosition={caretOverlays.befund}
+                    phonemPhones={phonemSessionPhones}
                     placeholder="Befund..."
                     contradictionMode={templateContradictionMode}
                     onContradictionModeChange={setTemplateContradictionMode}
@@ -8247,6 +8270,7 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
                     focused={focusedTextField === 'beurteilung'}
                     showPersistentCaret={showPersistentCaret}
                     caretPosition={caretOverlays.beurteilung}
+                    phonemPhones={phonemSessionPhones}
                     placeholder="Zusammenfassung..."
                     contradictionMode={templateContradictionMode}
                     onContradictionModeChange={setTemplateContradictionMode}
@@ -8385,6 +8409,7 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
                   focused={focusedTextField === 'transcript'}
                   showPersistentCaret={showPersistentCaret}
                   caretPosition={caretOverlays.transcript}
+                  phonemPhones={phonemSessionPhones}
                   placeholder="Text erscheint hier..."
                   contradictionMode={templateContradictionMode}
                   onContradictionModeChange={setTemplateContradictionMode}

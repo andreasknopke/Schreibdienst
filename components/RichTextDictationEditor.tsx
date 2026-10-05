@@ -32,10 +32,13 @@ import {
 } from '@/lib/richTextFormatting';
 import { getNodeOffset, findTextPosition } from '@/lib/domTextOffsets';
 import { splitBracketOptions, findBracketAt } from '@/lib/bracketOptionSplit';
+import { alignPhonemesToWords } from '@/lib/phonemAlign';
 
 interface RichTextDictationEditorProps {
   editorRef: React.RefObject<HTMLDivElement | null>;
   value: string;
+  /** IPA-Phone des Phonem-Sidecars (für die Hover-Zerlegung im Plugin). */
+  phonemPhones?: string[];
   formats: RichTextFormatRange[];
   selection?: RichTextSelection | null;
   className?: string;
@@ -630,9 +633,99 @@ function EditorSurface({
   );
 }
 
+/**
+ * Hover-Anzeige der Phonem-Zerlegung: live-Ausrichtung der Sidecar-Phone-Kette
+ * auf den aktuellen Feldtext; über einem Wort wird dessen IPA-Abschnitt als
+ * Tooltip gezeigt. Funktioniert offset-basiert, damit wiederholte Wörter
+ * ("der", "oder") eindeutig ihrem Abschnitt bleiben.
+ */
+function PhonemHoverPlugin({ value, phones }: { value: string; phones?: string[] }) {
+  const [editor] = useLexicalComposerContext();
+
+  // Ausrichtung nur bei Änderung neu berechnen (DP ist O(W·N) – kein Problem).
+  const segmentsByStart = useMemo(() => {
+    if (!phones || phones.length === 0 || !value) return null;
+    const map = new Map<number, { word: string; phones: string[]; confidence: number }>();
+    for (const s of alignPhonemesToWords(value, phones)) {
+      if (!s.phones.length || s.wordStart === undefined) continue;
+      map.set(s.wordStart, { word: s.word, phones: s.phones, confidence: s.confidence });
+    }
+    return map;
+  }, [value, phones]);
+
+  useEffect(() => {
+    if (!segmentsByStart) return;
+    const rootEl = editor.getRootElement();
+    if (!rootEl) return;
+
+    const tooltip = document.createElement('div');
+    tooltip.style.cssText = 'position:fixed;z-index:9999;padding:4px 8px;border-radius:6px;background:#0f172a;color:#e2e8f0;font-size:12px;line-height:1.3;pointer-events:none;display:none;max-width:340px;box-shadow:0 2px 8px rgba(0,0,0,.35);white-space:nowrap';
+    document.body.appendChild(tooltip);
+
+    const hide = () => { tooltip.style.display = 'none'; };
+
+    const wordRe = /[A-Za-zÄÖÜäöüß]+(?:-[A-Za-zÄÖÜäöüß]+)*/g;
+
+    const onMove = (ev: MouseEvent) => {
+      // Position → absoluter Zeichenoffset im Editor-Text.
+      const doc = document as Document & {
+        caretRangeFromPoint?: (x: number, y: number) => Range | null;
+        caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+      };
+      let node: Node | null = null;
+      let offsetInNode = 0;
+      if (doc.caretRangeFromPoint) {
+        const r = doc.caretRangeFromPoint(ev.clientX, ev.clientY);
+        if (r) { node = r.startContainer; offsetInNode = r.startOffset; }
+      } else if (doc.caretPositionFromPoint) {
+        const p = doc.caretPositionFromPoint(ev.clientX, ev.clientY);
+        if (p) { node = p.offsetNode; offsetInNode = p.offset; }
+      }
+      if (!node || !rootEl.contains(node)) { hide(); return; }
+
+      let abs: number;
+      try {
+        const probeRange = document.createRange();
+        probeRange.setStart(node, Math.min(offsetInNode, node.textContent?.length ?? 0));
+        probeRange.collapse(true);
+        const preRange = document.createRange();
+        preRange.selectNodeContents(rootEl);
+        preRange.setEnd(probeRange.startContainer, probeRange.startOffset);
+        abs = preRange.toString().length;
+      } catch { hide(); return; }
+
+      // Wort suchen, das den Offset einschließt.
+      let m: RegExpExecArray | null;
+      wordRe.lastIndex = 0;
+      while ((m = wordRe.exec(value)) !== null) {
+        if (abs >= m.index && abs <= m.index + m[0].length) break;
+      }
+      const entry = m ? segmentsByStart.get(m.index) : undefined;
+      if (!m || !entry) { hide(); return; }
+
+      tooltip.textContent = `${m[0]} → ${entry.phones.join(' ')} (${Math.round(entry.confidence * 100)}%)`;
+      tooltip.style.display = 'block';
+      const x = Math.min(ev.clientX + 12, window.innerWidth - 360);
+      tooltip.style.left = `${x}px`;
+      tooltip.style.top = `${ev.clientY + 16}px`;
+    };
+
+    rootEl.addEventListener('mousemove', onMove);
+    rootEl.addEventListener('mouseleave', hide);
+    return () => {
+      rootEl.removeEventListener('mousemove', onMove);
+      rootEl.removeEventListener('mouseleave', hide);
+      tooltip.remove();
+    };
+  }, [editor, value, segmentsByStart]);
+
+  return null;
+}
+
 export default function RichTextDictationEditor({
   editorRef,
   value,
+  phonemPhones,
   formats,
   selection,
   className = '',
@@ -680,6 +773,7 @@ export default function RichTextDictationEditor({
         />
         <EnterKeyPlugin />
         <BracketHighlightPlugin />
+        <PhonemHoverPlugin value={value} phones={phonemPhones} />
         <HistoryPlugin />
         <OnChangePlugin
           ignoreSelectionChange={true}

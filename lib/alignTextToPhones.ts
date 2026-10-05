@@ -90,7 +90,11 @@ function bestWindow(cw: string, phones: string[], rs: number, re: number, minLen
       if (!code) continue;
       const sim = codeSimilarity(cw, code);
       if (!any || sim > any.sim) any = { at: i, end: j, code, sim };
-      if (code.length === cw.length && (!eq || sim > eq.sim)) eq = { at: i, end: j, code, sim };
+      // Bestätigungs-Fenster: Code darf KÜRZER sein als das Wort (das Modell
+      // verschluckt Phone), aber nicht länger (sonst überkonsumiert das Wort).
+      if (code.length <= cw.length && code.length >= cw.length - 2 && (!eq || sim > eq.sim)) {
+        eq = { at: i, end: j, code, sim };
+      }
     }
   }
   return { eq, any };

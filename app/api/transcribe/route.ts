@@ -803,11 +803,14 @@ async function computePhoneticHints(
     // verzehren. Nur wo der Akustik-Ausschnitt einen ANDEREN Wörterbuch-Begriff
     // ergibt als das geschriebene Wort, wird eingegriffen.
     const kpIndex = buildKpTermIndex(terms);
+    const trace: string[] = [];
     const operations = alignTextToPhones(text, result.phones, result.frames || [], {
       mode,
       kpIndex,
+      trace,
     });
-    const debug = `${operations.length} Hinweis(e) (mode=${mode}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}, phones=${result.phones.length})`;
+    const debug = `${operations.length} Hinweis(e) (mode=${mode}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}, phones=${result.phones.length})` +
+      (trace.length > 0 ? ` || ${trace.join(' || ')}` : '');
     console.log(`[Phone-Arbiter] ${debug}`);
     if (operations.length > 0) {
       console.log(`[Phone-Arbiter] angewendet:`, operations.map((o) => `${o.originalText}→${o.suggestedText}[${o.action}]`).join(', '));

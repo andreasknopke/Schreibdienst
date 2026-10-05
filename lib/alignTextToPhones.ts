@@ -54,6 +54,8 @@ export interface AlignTextToPhonesOptions {
    * Default 0.75.
    */
   dictMatchThreshold?: number;
+  /** Optionaler Sammel-Array für Diagnosezeilen (Wortgrenzen/Codes). */
+  trace?: string[];
 }
 
 /** Zerlegt den Text in Wörter (Reihenfolge erhalten), inkl. Bindestrich-Wörtern. */
@@ -298,16 +300,23 @@ export function alignTextToPhones(
     );
 
     // Nur „Problemkinder": das geschriebene Wort erklärt die Akustik nicht.
-    if (similarity >= divergenceThreshold) continue;
+    if (similarity >= divergenceThreshold) {
+      opts.trace?.push(`${word}[${start},${end})=${cS}~${similarity.toFixed(2)} ok`);
+      continue;
+    }
 
     const best = bestDictTerm(cS, end - start, opts.kpIndex, minCodeLength, normW, dictMatchThreshold);
-    if (!best) continue;
+    if (!best) {
+      opts.trace?.push(`${word}[${start},${end})=${cS}~${similarity.toFixed(2)} nichts`);
+      continue;
+    }
 
     const key = `${normW}\u0000${normalizeWord(best.term)}`;
     if (emitted.has(key)) continue;
     emitted.add(key);
 
     console.log(`[Phone-Arbiter]   → Korrektur "${word}" → "${best.term}" (cS=${cS})`);
+    opts.trace?.push(`${word}[${start},${end})=${cS}~${similarity.toFixed(2)} → ${best.term}`);
 
     out.push({
       originalText: word,

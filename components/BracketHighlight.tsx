@@ -7,6 +7,7 @@ import {
   getCustomBracketHexColors,
 } from '@/lib/bracketColors';
 import { splitBracketOptions, findBracketAt } from '@/lib/bracketOptionSplit';
+import { PHONEME_MARK_OPEN, PHONEME_MARK_CLOSE, PHONEME_MARK_SEP } from '@/lib/audioPhoneticMatch';
 
 /**
  * Zeigt Text an und hebt Inhalte in [eckigen Klammern] mehrfarbig hervor.
@@ -98,9 +99,33 @@ function parseAndRender(input: string, depth = 0, styles: [string, string, strin
         </span>,
       );
       i = j;
+    } else if (input[i] === PHONEME_MARK_OPEN) {
+      // Phonem-Korrektur-Marker ⟦original→ersetzung⟧: nur die Ersetzung zeigen
+      // (kursiv/rot); Original und Wörterbuch-Variante erscheinen im Hover-Titel.
+      const close = input.indexOf(PHONEME_MARK_CLOSE, i + 1);
+      const inner = close !== -1 ? input.slice(i + 1, close) : '';
+      const sepIdx = inner.indexOf(PHONEME_MARK_SEP);
+      if (close !== -1 && sepIdx !== -1) {
+        const original = inner.slice(0, sepIdx);
+        const replacement = inner.slice(sepIdx + 1);
+        segments.push(
+          <span
+            key={`pm-${i}-${depth}`}
+            className="italic text-red-600 dark:text-red-400 cursor-help"
+            title={`Voxtral: „${original}"  ·  Phonem-Wörterbuch: „${replacement}"`}
+          >
+            {replacement}
+          </span>,
+        );
+        i = close + 1;
+        continue;
+      }
+      // Kein gültiger Marker → Zeichen normal ausgeben
+      segments.push(<span key={`pm-${i}-${depth}`}>{input[i]}</span>);
+      i++;
     } else {
       let end = i;
-      while (end < input.length && input[end] !== '[') end++;
+      while (end < input.length && input[end] !== '[' && input[end] !== PHONEME_MARK_OPEN) end++;
       segments.push(<span key={`t-${i}-${depth}`}>{input.slice(i, end)}</span>);
       i = end;
     }

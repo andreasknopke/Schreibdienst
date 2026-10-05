@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { LexicalComposer } from '@lexical/react/LexicalComposer';
 import { RichTextPlugin } from '@lexical/react/LexicalRichTextPlugin';
 import { ContentEditable } from '@lexical/react/LexicalContentEditable';
@@ -32,6 +32,7 @@ import {
 } from '@/lib/richTextFormatting';
 import { getNodeOffset, findTextPosition } from '@/lib/domTextOffsets';
 import { splitBracketOptions, findBracketAt } from '@/lib/bracketOptionSplit';
+import { parsePhonemeMarks } from '@/lib/audioPhoneticMatch';
 
 interface RichTextDictationEditorProps {
   editorRef: React.RefObject<HTMLDivElement | null>;
@@ -113,36 +114,155 @@ function applySegmentFormatting(node: TextNode, segment: RichTextFormatRange) {
   }
 }
 
-function writeContentToEditor(value: string, formats: RichTextFormatRange[]) {
+interface PhonemeEditorRange {
+  start: number;
+  end: number;
+  original: string;
+  replacement: string;
+}
+
+/**
+ * Hängt einen Textabschnitt an den Absatz an und faltet dabei
+ * Phonem-Korrektur-Marker `⟦orig→new⟧` zu einem kursiven `new`-Wort zusammen.
+ * Die Original-Info wandert in die Range-Liste (für den Hover-Titel), sodass der
+ * gespeicherte/exportierte Text sauber bleibt.
+ */
+function appendFragmentWithMarks(
+  paragraph: ParagraphNode,
+  fragment: string,
+  segment: RichTextFormatRange,
+  state: { text: string; ranges: PhonemeEditorRange[] },
+) {
+  if (!fragment) return;
+  // Marker als eigene Tokens abspalten; parsePhonemeMarks erkennt sie am Anfang.
+  const parts = fragment.split(/(⟦[^⟦⟧→]*→[^⟦⟧→]*⟧)/g);
+  for (const part of parts) {
+    if (!part) continue;
+    const marks = parsePhonemeMarks(part);
+    if (marks.length === 1 && marks[0].start === 0 && marks[0].end === part.length) {
+      const { original, replacement } = marks[0];
+      const start = state.text.length;
+      const node = $createTextNode(replacement);
+      applySegmentFormatting(node, segment);
+      node.toggleFormat('italic');
+      paragraph.append(node);
+      state.text += replacement;
+      state.ranges.push({ start, end: state.text.length, original, replacement });
+    } else {
+      const node = $createTextNode(part);
+      applySegmentFormatting(node, segment);
+      paragraph.append(node);
+      state.text += part;
+    }
+  }
+}
+
+function writeContentToEditor(value: string, formats: RichTextFormatRange[]): PhonemeEditorRange[] {
   const root = $getRoot();
   root.clear();
 
   const paragraph = $createParagraphNode();
   const segments = buildRichTextSegments(value, formats);
+  const state: { text: string; ranges: PhonemeEditorRange[] } = { text: '', ranges: [] };
 
   if (segments.length === 0) {
     paragraph.append($createTextNode(''));
     root.append(paragraph);
-    return;
+    return state.ranges;
   }
 
   for (const segment of segments) {
     const fragments = segment.text.split('\n');
     for (let index = 0; index < fragments.length; index += 1) {
-      const fragment = fragments[index];
-      if (fragment) {
-        const textNode = $createTextNode(fragment);
-        applySegmentFormatting(textNode, segment);
-        paragraph.append(textNode);
-      }
+      appendFragmentWithMarks(paragraph, fragments[index], segment, state);
 
       if (index < fragments.length - 1) {
         paragraph.append($createLineBreakNode());
+        state.text += '\n';
       }
     }
   }
 
   root.append(paragraph);
+  return state.ranges;
+}
+
+/**
+ * Zeigt beim Hover über ein phonetisch ersetztes Wort einen Tooltip mit dem
+ * ursprünglichen Voxtral-Wort und der Phonem-Wörterbuch-Variante.
+ */
+function PhonemeHoverPlugin({ rangesRef }: { rangesRef: React.MutableRefObject<PhonemeEditorRange[]> }) {
+  const [editor] = useLexicalComposerContext();
+  const [tip, setTip] = useState<{ x: number; y: number; original: string; replacement: string } | null>(null);
+
+  useEffect(() => {
+    let root: HTMLDivElement | null = null;
+
+    const onMove = (e: MouseEvent) => {
+      const ranges = rangesRef.current;
+      if (!root || !ranges || ranges.length === 0) {
+        setTip((prev) => (prev ? null : prev));
+        return;
+      }
+      const doc: any = document;
+      let container: Node | null = null;
+      let offset = 0;
+      if (typeof doc.caretRangeFromPoint === 'function') {
+        const r = doc.caretRangeFromPoint(e.clientX, e.clientY);
+        if (r) { container = r.startContainer; offset = r.startOffset; }
+      } else if (typeof doc.caretPositionFromPoint === 'function') {
+        const p = doc.caretPositionFromPoint(e.clientX, e.clientY);
+        if (p) { container = p.offsetNode; offset = p.offset; }
+      }
+      if (!container || !root.contains(container)) {
+        setTip((prev) => (prev ? null : prev));
+        return;
+      }
+      const logical = getNodeOffset(root, container, offset);
+      const hit = ranges.find((r) => logical >= r.start && logical <= r.end);
+      if (hit) {
+        setTip((prev) => (prev && prev.original === hit.original && prev.replacement === hit.replacement
+          ? prev
+          : { x: e.clientX, y: e.clientY, original: hit.original, replacement: hit.replacement }));
+      } else {
+        setTip((prev) => (prev ? null : prev));
+      }
+    };
+
+    const onLeave = () => setTip((prev) => (prev ? null : prev));
+
+    const unregister = editor.registerRootListener((el) => {
+      if (root) {
+        root.removeEventListener('mousemove', onMove);
+        root.removeEventListener('mouseleave', onLeave);
+      }
+      root = el as HTMLDivElement | null;
+      if (root) {
+        root.addEventListener('mousemove', onMove);
+        root.addEventListener('mouseleave', onLeave);
+      }
+    });
+
+    return () => {
+      unregister();
+      if (root) {
+        root.removeEventListener('mousemove', onMove);
+        root.removeEventListener('mouseleave', onLeave);
+      }
+    };
+  }, [editor, rangesRef]);
+
+  if (!tip) return null;
+  return (
+    <div
+      className="pointer-events-none fixed z-[70] max-w-xs rounded border border-gray-200 bg-white px-2 py-1 text-xs text-gray-700 shadow-lg dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+      style={{ left: tip.x + 12, top: tip.y + 16 }}
+    >
+      <span className="italic text-red-600 dark:text-red-400">{tip.replacement}</span>
+      <span className="mx-1 text-gray-400">→</span>
+      <span>ersetzt „{tip.original}"</span>
+    </div>
+  );
 }
 
 function extractTextAndFormatsFromLexicalNode(
@@ -244,12 +364,14 @@ function ExternalStateSyncPlugin({
   selection,
   lastAppliedRef,
   suppressOnChangeRef,
+  phonemeRangesRef,
 }: {
   value: string;
   formats: RichTextFormatRange[];
   selection?: RichTextSelection | null;
   lastAppliedRef: React.MutableRefObject<LastAppliedState>;
   suppressOnChangeRef: React.MutableRefObject<boolean>;
+  phonemeRangesRef: React.MutableRefObject<PhonemeEditorRange[]>;
 }) {
   const [editor] = useLexicalComposerContext();
   const formatSignature = useMemo(() => JSON.stringify(formats), [formats]);
@@ -272,7 +394,7 @@ function ExternalStateSyncPlugin({
 
     suppressOnChangeRef.current = true;
     editor.update(() => {
-      writeContentToEditor(value, formats);
+      phonemeRangesRef.current = writeContentToEditor(value, formats);
     });
     lastAppliedRef.current = { value, formatSignature };
 
@@ -646,6 +768,7 @@ export default function RichTextDictationEditor({
 }: RichTextDictationEditorProps) {
   const lastAppliedRef = useRef<LastAppliedState>({ value: '', formatSignature: '[]' });
   const suppressOnChangeRef = useRef(false);
+  const phonemeRangesRef = useRef<PhonemeEditorRange[]>([]);
   const formatSignature = useMemo(() => JSON.stringify(formats), [formats]);
   const initialConfig = useMemo(() => ({
     namespace: 'schreibdienst-rich-text',
@@ -656,7 +779,7 @@ export default function RichTextDictationEditor({
     editable: !readOnly,
     nodes: [ParagraphNode, TextNode, LineBreakNode],
     editorState: () => {
-      writeContentToEditor(value, formats);
+      phonemeRangesRef.current = writeContentToEditor(value, formats);
       lastAppliedRef.current = { value, formatSignature };
     },
   }), [formatSignature, formats, readOnly, value]);
@@ -677,9 +800,11 @@ export default function RichTextDictationEditor({
           selection={selection}
           lastAppliedRef={lastAppliedRef}
           suppressOnChangeRef={suppressOnChangeRef}
+          phonemeRangesRef={phonemeRangesRef}
         />
         <EnterKeyPlugin />
         <BracketHighlightPlugin />
+        <PhonemeHoverPlugin rangesRef={phonemeRangesRef} />
         <HistoryPlugin />
         <OnChangePlugin
           ignoreSelectionChange={true}

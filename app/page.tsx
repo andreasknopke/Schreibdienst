@@ -14,6 +14,7 @@ import { applyDeleteCommands, applyFormattingControlWords, applyAbbreviations, a
 import { looksLikeRawJson } from '@/lib/adaptTextGuard';
 import { enforceAbbreviations } from '@/lib/abbreviationGuard';
 import { buildPhoneticIndex, applyPhoneticCorrections, applyPhoneticCorrectionsDetailed, areWordsPhoneticallySimilar, type PhoneticReplacementOperation } from '@/lib/phoneticMatch';
+import { stripPhonemeMarks } from '@/lib/audioPhoneticMatch';
 import { mergeWithStandardDictionary } from '@/lib/standardDictionary';
 import CustomActionButtons from '@/components/CustomActionButtons';
 import CustomActionsManager from '@/components/CustomActionsManager';
@@ -3090,7 +3091,7 @@ export default function HomePage() {
   }, []);
 
   const prepareLiveInjectDelta = useCallback((text: string): string => {
-    return normalizeChunkLeadingWhitespace(applyDictionaryToText(applyFormattingControlWords(text)));
+    return normalizeChunkLeadingWhitespace(applyDictionaryToText(applyFormattingControlWords(stripPhonemeMarks(text))));
   }, [applyDictionaryToText]);
 
   const queueFinalSessionLiveInject = useCallback((sessionTranscript: string) => {

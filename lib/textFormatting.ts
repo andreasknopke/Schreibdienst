@@ -4,6 +4,7 @@
  */
 
 import { buildPhoneticIndex, applyPhoneticCorrectionsDetailed } from './phoneticMatch';
+import { stripPhonemeMarks } from './audioPhoneticMatch';
 import { applyDictionaryReplacementCase } from './replacementCase';
 import { CONTROL_WORD_REPLACEMENTS } from '../formattings/control-words';
 import { DELETE_PATTERNS } from '../formattings/delete-patterns';
@@ -1001,7 +1002,9 @@ export function preprocessTranscriptionDetailed(
 ): PreprocessTranscriptionResult {
   if (!text) return { text, operations: [] };
   
-  let result = text;
+  // Phonem-Korrektur-Marker ⟦orig→new⟧ vor jeder Weiterverarbeitung/LLM auf
+  // die reine Ersetzung reduzieren (die Korrektur steht, der Text bleibt sauber).
+  let result = stripPhonemeMarks(text);
   const operations: DictionaryCorrectionOperation[] = [];
   
   // Step 1: Remove filler words

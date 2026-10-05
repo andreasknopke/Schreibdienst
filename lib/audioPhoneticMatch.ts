@@ -84,7 +84,9 @@ function replaceWholeWord(text: string, word: string, replacement: string): stri
 /**
  * Wendet die Phone-Hinweise auf den Text an.
  *
- * - `replace` (nur Modus `full`, Regel A): Wort wird direkt ersetzt.
+ * - `replace` (nur Modus `full`, Regel A): Wort wird direkt ersetzt, aber als
+ *   Marker `⟦orig→new⟧` eingefügt, damit das UI die phonetische Korrektur
+ *   sichtbar machen kann (kursiv/rot + Hover mit Original und Wörterbuch-Variante).
  * - `suggest`/`mark`: das Wort wird durch eine Klammer-Option
  *   `[geschrieben/kandidat]` ersetzt. Die bestehende Klammer-UI
  *   (BracketHighlight / bracketOptionSplit, Trenner `/`) lässt den Nutzer
@@ -103,9 +105,55 @@ export function applyAudioPhoneticHints(
     if (!op.originalText || !op.suggestedText) continue;
     if (op.originalText === op.suggestedText) continue;
     const replacement = op.action === 'replace'
-      ? op.suggestedText
+      ? formatPhonemeMark(op.originalText, op.suggestedText)
       : `[${op.originalText}/${op.suggestedText}]`;
     out = replaceWholeWord(out, op.originalText, replacement);
   }
   return out;
+}
+
+// ── Phonem-Korrektur-Marker ──────────────────────────────────────────────
+// `⟦original→ersetzung⟧` kennzeichnet ein still ersetztes Wort. Statische
+// Renderer zeigen nur die Ersetzung (kursiv/rot) mit Hover-Titel; der Editor
+// faltet den Marker zu einem kursiven Wort zusammen, damit der gespeicherte
+// Text sauber bleibt.
+
+export const PHONEME_MARK_OPEN = '⟦';
+export const PHONEME_MARK_CLOSE = '⟧';
+export const PHONEME_MARK_SEP = '→';
+
+const PHONEME_MARK_RE = /⟦([^⟦⟧→]*)→([^⟦⟧→]*)⟧/g;
+
+export interface PhonemeMark {
+  /** Das von Voxtral geschriebene Wort (Original). */
+  original: string;
+  /** Der phonetisch gefundene Wörterbuch-Term. */
+  replacement: string;
+  /** Start-Offset im Text (inkl. Marker). */
+  start: number;
+  /** End-Offset im Text (exklusiv). */
+  end: number;
+}
+
+/** Baut den Marker für eine phonetische Ersetzung. */
+export function formatPhonemeMark(original: string, replacement: string): string {
+  return `${PHONEME_MARK_OPEN}${original}${PHONEME_MARK_SEP}${replacement}${PHONEME_MARK_CLOSE}`;
+}
+
+/** Findet alle Phonem-Korrektur-Marker im Text. */
+export function parsePhonemeMarks(text: string): PhonemeMark[] {
+  const out: PhonemeMark[] = [];
+  if (!text) return out;
+  PHONEME_MARK_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = PHONEME_MARK_RE.exec(text)) !== null) {
+    out.push({ original: m[1], replacement: m[2], start: m.index, end: m.index + m[0].length });
+  }
+  return out;
+}
+
+/** Ersetzt jeden Marker durch die reine Ersetzung (für Export/LLM-Text). */
+export function stripPhonemeMarks(text: string): string {
+  if (!text) return text;
+  return text.replace(PHONEME_MARK_RE, (_full, _orig, replacement: string) => replacement);
 }

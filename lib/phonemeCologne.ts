@@ -1,19 +1,19 @@
 /**
  * Kölner Phonetik für IPA-Phone.
  *
- * Die bestehende Pipeline wandelt jedes Wort über `colognePhonetic()` in einen
- * Zifferncode um und schlägt im Wörterbuch-Index (`byPhoneticCode`) nach.
- *
- * Diese Datei macht dasselbe für eine IPA-Phonem-Kette: sie mappt die Phone auf
- * die GLEICHEN Ziffernklassen wie die Kölner Phonetik und wendet exakt dieselbe
- * Nachbearbeitung an (aufeinanderfolgende Duplikate entfernen, dann Nullen außer
- * der ersten streichen). Das Ergebnis ist direkt mit den Codes des bestehenden
- * Wörterbuch-Index vergleichbar.
+ * Die bestehende Wörterbuch-Pipeline wandelt jedes Wort über `colognePhonetic()`
+ * in einen Zifferncode um. Diese Datei macht dasselbe für eine IPA-Phonem-Kette:
+ * sie mappt die Phone auf die GLEICHEN Ziffernklassen wie die Kölner Phonetik
+ * und wendet exakt dieselbe Nachbearbeitung an (aufeinanderfolgende Duplikate
+ * entfernen, dann Nullen außer der ersten streichen). Das Ergebnis ist direkt
+ * mit den Codes des Wörterbuch-Index vergleichbar.
  *
  * Beispiel:
  *   Phone   ɡ ɔ n a ɪ l ɡ iː  → 4 0 6 0 5 4 0 → "4654"
  *   "Gonalgie" (Text)          colognePhonetic → "4654"   ✔ gleicher Code
  *   "Gonarthrose" (Text)       colognePhonetic → "467278" ✘ anderer Code
+ *
+ * Die wortweise Ausrichtung Text ↔ Phone-Kette liegt in `lib/alignTextToPhones.ts`.
  */
 
 import { colognePhonetic, levenshtein } from './phoneticMatch';
@@ -88,12 +88,12 @@ export function cologneFromPhonemes(phones: string[]): string {
   return result.join('');
 }
 
-// ── Wörterbuch-Index (KV-Code → Terme) ───────────────────────────────────
+// ── Wörterbuch-Index (Kölner-Code → Terme) ───────────────────────────────
 
 export interface KpTerm {
   term: string;
   code: string;
-  /** Normalisierte Buchstabenlänge (für die Fensterlängen-Plausibilisierung). */
+  /** Normalisierte Buchstabenlänge (für die Längen-Plausibilisierung). */
   letters: number;
 }
 
@@ -115,7 +115,7 @@ export function buildKpTermIndex(terms: string[]): Map<string, KpTerm[]> {
   return map;
 }
 
-// ── Verwechslungs-Prüfung ────────────────────────────────────────────────
+// ── Verwechselbarkeit (Wortfamilie) ──────────────────────────────────────
 
 function charSimilarity(a: string, b: string): number {
   if (!a || !b) return 0;
@@ -133,13 +133,13 @@ function commonPrefixLen(a: string, b: string): number {
 
 /**
  * Sind geschriebenes Wort und Wörterbuchterm plausibel dieselbe „verwechselte"
- * Wortfamilie? Nur dann darf der akustische Treffer das geschriebene Wort
- * ersetzen. Ohne diese Prüfung paart der Abgleich beliebige Textwörter mit
- * zufälligen Codes (z. B. „Normal" ↔ „nodal").
+ * Wortfamilie? Kriterium: gemeinsamer Wortanfang ≥ 3 Zeichen UND Zeichen-
+ * Ähnlichkeit ≥ 0.4.
  *
- * Kriterium: gemeinsamer Wortanfang ≥ 3 Zeichen (deckt Gonalgie/Gonarthrose ab)
- * UND Zeichen-Ähnlichkeit ≥ 0.4 (filtert Fälle wie „Mittellinienverlagerung" ↔
- * „Mitose", die zwar „mit" teilen, sonst aber nichts).
+ * Hinweis: Für die Phonem-Korrektur (`alignTextToPhones`) wird diese Prüfung
+ * bewusst NICHT verwendet – dort entscheidet der Akustik-Code, nicht die
+ * Ähnlichkeit der beiden geschriebenen Wörter. Nützlich bleibt sie z. B. für
+ * UI-Hinweise/Plausibilitätschecks.
  */
 export function isConfusable(candidateTerm: string, writtenWord: string): boolean {
   const t = normalizeWord(candidateTerm);

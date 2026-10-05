@@ -24,7 +24,7 @@
  */
 
 import { colognePhonetic, levenshtein } from './phoneticMatch';
-import { cologneFromPhonemes, type KpTerm } from './phonemeCologne';
+import { cologneFromPhonemes, isConfusable, type KpTerm } from './phonemeCologne';
 import { normalizeWord, type AudioPhoneticOperation } from './audioPhoneticMatch';
 
 export interface AlignTextToPhonesOptions {
@@ -93,14 +93,11 @@ function segmentCost(
   pauses: Set<number>,
   fallbackPhoneRatio: number,
 ): number {
-  // Eine Pause im Inneren ist unplausibel (aber kein hartes Verbot, damit eine
-  // einzelne spuriöse Onset-Lücke ein Wort nicht falsch zerschneidet).
-  let interiorPause = false;
+  // Harte Wortgrenze: ein Segment darf keine Pause (frames-Onset-Lücke) im
+  // Inneren überschreiten. Stark bestraft statt verboten, damit die DP auch bei
+  // abweichender Pausen-/Wortanzahl noch lösbar bleibt.
   for (let k = i; k < j - 1; k++) {
-    if (pauses.has(k)) {
-      interiorPause = true;
-      break;
-    }
+    if (pauses.has(k)) return 5;
   }
 
   const code = cologneFromPhonemes(phones.slice(i, j));
@@ -122,7 +119,7 @@ function segmentCost(
   const boundaryBonus =
     (pauses.has(j - 1) ? -0.1 : 0) + (i > 0 && pauses.has(i - 1) ? -0.1 : 0);
 
-  return mismatch + lenPenalty + startPenalty + boundaryBonus + (interiorPause ? 0.5 : 0);
+  return mismatch + lenPenalty + startPenalty + boundaryBonus;
 }
 
 /**
@@ -219,10 +216,11 @@ function bestDictTerm(
   segLen: number,
   kpIndex: Map<string, KpTerm[]>,
   minCodeLength: number,
-  normW: string,
+  writtenWord: string,
   matchThreshold: number,
 ): KpTerm | null {
   if (!code) return null;
+  const normW = normalizeWord(writtenWord);
   let best: KpTerm | null = null;
   let bestScore = -1;
 
@@ -234,6 +232,9 @@ function bestDictTerm(
     if (sim < matchThreshold) return;
     for (const t of terms) {
       if (normalizeWord(t.term) === normW) continue; // identisch → nichts
+      // Schutz gegen Kollisionen („Patient" → „Besonde"): nur Wörter derselben
+      // Wortfamilie (gemeinsamer Wortanfang) dürfen ersetzen.
+      if (!isConfusable(t.term, writtenWord)) continue;
       const lenOk = Math.abs(t.letters - segLen) <= Math.max(4, t.letters * 0.8);
       if (!lenOk) continue;
       if (sim > bestScore || (sim === bestScore && best && t.term.length > best.term.length)) {
@@ -305,7 +306,7 @@ export function alignTextToPhones(
       continue;
     }
 
-    const best = bestDictTerm(cS, end - start, opts.kpIndex, minCodeLength, normW, dictMatchThreshold);
+    const best = bestDictTerm(cS, end - start, opts.kpIndex, minCodeLength, word, dictMatchThreshold);
     if (!best) {
       opts.trace?.push(`${word}[${start},${end})=${cS}~${similarity.toFixed(2)} nichts`);
       continue;

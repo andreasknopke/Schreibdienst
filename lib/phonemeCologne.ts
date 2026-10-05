@@ -16,8 +16,8 @@
  *   "Gonarthrose" (Text)       colognePhonetic → "467278" ✘ anderer Code
  */
 
-import { colognePhonetic, levenshtein, findPhoneticMatch, type PhoneticDictEntry } from './phoneticMatch';
-import { normalizeWord, type AudioPhoneticOperation } from './audioPhoneticMatch';
+import { colognePhonetic, levenshtein } from './phoneticMatch';
+import { normalizeWord } from './audioPhoneticMatch';
 
 // ── IPA → Kölner-Ziffernklasse ───────────────────────────────────────────
 // Die Zuordnung folgt den KP-Ziffern der deutschen Orthographie, damit Phonem-
@@ -115,149 +115,11 @@ export function buildKpTermIndex(terms: string[]): Map<string, KpTerm[]> {
   return map;
 }
 
-// ── Scan der Phonem-Kette gegen den Wörterbuch-Index ─────────────────────
-
-export interface PhonemeDictMatch {
-  term: string;
-  /** Kölner-Code des gefundenen Phonem-Fensters. */
-  code: string;
-  /** Startindex des Fensters in der Phone-Kette. */
-  startPhoneIdx: number;
-  /** Endindex (exklusiv). */
-  endPhoneIdx: number;
-  /** Startzeit in Sekunden (aus frames), sonst 0. */
-  atSeconds: number;
-  /** Länge des Fensters in Phone. */
-  phoneCount: number;
-}
-
-export interface ScanOptions {
-  /** Frame-Zeiten (Sekunden, absolut) je Phone. */
-  frames?: number[];
-  /** Minimale/maximale Fensterlänge in Phone. Default 4 / 18. */
-  minWindow?: number;
-  maxWindow?: number;
-  /** Toleranz der Fensterlänge gegenüber der Wortlänge (±). Default 4. */
-  lengthTolerance?: number;
-  /**
-   * Mindest-Buchstabenlänge eines Wörterbuchterms. Kürzere Terme (Akronyme wie
-   * „MR", „mg", „RR") kollidieren massenhaft über den Kölner-Code und erzeugen
-   * Rauschen. Default 5.
-   */
-  minLetters?: number;
-  /**
-   * Mindestlänge des Kölner-Codes eines Terms. Kurze Codes (2–3 Ziffern, z. B.
-   * „Rheuma" → 76, „Tinea" → 26) kollidieren im Fenster-Scan massenhaft mit
-   * beliebigen Phone-Folgen und erzeugen Rauschen. Default 4 (hält „Gonalgie"
-   * = 4654, „Gonarthrose" = 467278).
-   */
-  minCodeLength?: number;
-}
-
-/**
- * Sucht im Phonem-Verlauf nach Wörterbuchtermen, indem jedes Fenster über die
- * Kölner Phonetik in einen Code umgerechnet und im Index nachgeschlagen wird.
- * Genau die bestehende Matching-Idee – nur auf die Akustik angewandt.
- *
- * Pro Term wird der beste (längste) Fund behalten; überlappende Wiederholungen
- * desselben Terms werden verworfen.
- */
-export function scanPhonemesForTerms(
-  phones: string[],
-  index: Map<string, KpTerm[]>,
-  opts: ScanOptions = {},
-): PhonemeDictMatch[] {
-  if (!phones || phones.length === 0 || index.size === 0) return [];
-  const frames = opts.frames || [];
-  const minWindow = Math.max(3, opts.minWindow ?? 4);
-  const maxWindow = Math.min(phones.length, opts.maxWindow ?? 18);
-  const tol = opts.lengthTolerance ?? 4;
-  const minLetters = opts.minLetters ?? 5;
-  const minCodeLength = opts.minCodeLength ?? 4;
-
-  const all: PhonemeDictMatch[] = [];
-  for (let len = minWindow; len <= maxWindow; len++) {
-    for (let start = 0; start + len <= phones.length; start++) {
-      const window = phones.slice(start, start + len);
-      const code = cologneFromPhonemes(window);
-      if (!code) continue;
-      const entries = index.get(code);
-      if (!entries) continue;
-      for (const entry of entries) {
-        // Kurze/Akronym-Terne überspringen (massenhafte Code-Kollisionen).
-        if (entry.letters < minLetters) continue;
-        // Terme mit zu kurzem Kölner-Code überspringen (2–3 Ziffern kollidieren
-        // massenhaft im Fenster-Scan und erzeugen Rauschen).
-        if (entry.code.length < minCodeLength) continue;
-        // Fensterlänge muss zur Wortlänge passen (Phone ≈ Buchstaben).
-        if (len < entry.letters - tol || len > entry.letters + tol) continue;
-        all.push({
-          term: entry.term,
-          code,
-          startPhoneIdx: start,
-          endPhoneIdx: start + len,
-          atSeconds: frames[start] ?? 0,
-          phoneCount: len,
-        });
-      }
-    }
-  }
-
-  // Pro Term den längsten Fund behalten (zuverlässigster Code-Treffer).
-  const bestByTerm = new Map<string, PhonemeDictMatch>();
-  for (const m of all) {
-    const key = normalizeWord(m.term);
-    const prev = bestByTerm.get(key);
-    if (!prev || m.phoneCount > prev.phoneCount) bestByTerm.set(key, m);
-  }
-  return Array.from(bestByTerm.values());
-}
-
-// ── Entscheidung (Regeln A–D, wie im Arbiter) ────────────────────────────
-
-export interface PhonemeDecisionOptions {
-  mode?: 'detect' | 'full';
-  /** Alle attestierten Wörterbuchterme (für Regel B/C). */
-  terms: string[];
-  /**
-   * Text-basierter Wörterbuch-Index (wrong+correct Einträge), der als
-   * SCHIEDSRICHTER-GATE dient. Ist er gesetzt, wirkt das Phonem nur noch auf
-   * Wörter, die das textbasierte Kölner-Matching tatsächlich trifft (Ersetzung
-   * ODER 100%-Selbsttreffer). Wörter, die das Wörterbuch nicht kennt
-   * (z. B. „Schulungsunterlagen", „Rheumatologin"), werden vom Phonem nie
-   * angefasst – auch wenn die Akustik zufällig einen ähnlichen Begriff enthält.
-   */
-  textIndex?: { byPhoneticCode: Map<string, PhoneticDictEntry[]>; allEntries: PhoneticDictEntry[] };
-  /** Mindest-Konfidenz des textbasierten Gate-Treffers. Default 0.75. */
-  gateConfidence?: number;
-}
+// ── Verwechslungs-Prüfung ────────────────────────────────────────────────
 
 function charSimilarity(a: string, b: string): number {
   if (!a || !b) return 0;
   return Math.max(0, 1 - levenshtein(a, b) / Math.max(a.length, b.length));
-}
-
-/** Findet im Text das Wort, das am ehesten zum Term gehört (längster gemeinsamer Anfang). */
-export function findCorrespondingWord(text: string, term: string, minPrefix = 3): string | null {
-  const normT = normalizeWord(term);
-  if (!normT) return null;
-  const words = text.match(/[A-ZÄÖÜ][a-zäöüß-]{2,}/g) || [];
-  let best: { word: string; score: number } | null = null;
-  for (const w of words) {
-    const normW = normalizeWord(w);
-    if (!normW || normW === normT) continue;
-    let prefix = 0;
-    while (prefix < normW.length && prefix < normT.length && normW[prefix] === normT[prefix]) prefix++;
-    const score = prefix >= minPrefix ? prefix : charSimilarity(normW, normT);
-    if (!best || score > best.score) best = { word: w, score };
-  }
-  if (!best) return null;
-  // Nur plausible Zuordnungen
-  const normBest = normalizeWord(best.word);
-  let prefix = 0;
-  while (prefix < normBest.length && prefix < normT.length && normBest[prefix] === normT[prefix]) prefix++;
-  if (prefix < minPrefix && charSimilarity(normBest, normT) < 0.5) return null;
-  return best.word;
 }
 
 /** Länge des gemeinsamen Wortanfangs (normalisiert). */
@@ -272,7 +134,7 @@ function commonPrefixLen(a: string, b: string): number {
 /**
  * Sind geschriebenes Wort und Wörterbuchterm plausibel dieselbe „verwechselte"
  * Wortfamilie? Nur dann darf der akustische Treffer das geschriebene Wort
- * ersetzen. Ohne diese Prüfung paart der Scan beliebige Textwörter mit
+ * ersetzen. Ohne diese Prüfung paart der Abgleich beliebige Textwörter mit
  * zufälligen Codes (z. B. „Normal" ↔ „nodal").
  *
  * Kriterium: gemeinsamer Wortanfang ≥ 3 Zeichen (deckt Gonalgie/Gonarthrose ab)
@@ -285,87 +147,4 @@ export function isConfusable(candidateTerm: string, writtenWord: string): boolea
   if (!t || !w) return false;
   if (commonPrefixLen(t, w) < 3) return false;
   return charSimilarity(t, w) >= 0.4;
-}
-
-/**
- * Wandelt Phonem-Treffer in Text-Operationen um.
- *
- * GRUNDREGEL (Nutzerentscheidung): Das Phonem gewinnt. Findet der akustische
- * Kanal (Phonem → Kölner-Code → Wörterbuch) für ein geschriebenes Wort einen
- * **verwechselbaren** Term (siehe `isConfusable`), wird dieser Term **vor**
- * Voxtrals Wort gezogen – ohne Nutzerauswahl.
- *
- * Beispiel: Wörterbuch enthält Gonalgie UND Gonarthrose. Voxtral schreibt
- * „Gonarthrose"; die Akustik-Codes ergeben „Gonalgie" → Ergebnis: „Gonalgie".
- *
- * Mehrere verwechselbare Terme für dasselbe geschriebene Wort: es gewinnt der
- * Term mit dem längsten gemeinsamen Wortanfang (dann längstes Phonem-Fenster).
- *
- * `mode === 'detect'` ist der Trockenlauf: gleiche Erkennung, aber nur
- * markieren (`mark`) statt ersetzen. Default ist `full` (Phonem gewinnt).
- */
-export function decisionsFromPhonemeMatches(
-  text: string,
-  matches: PhonemeDictMatch[],
-  opts: PhonemeDecisionOptions,
-): AudioPhoneticOperation[] {
-  const mode = opts.mode === 'detect' ? 'detect' : 'full';
-
-  // Besten (längsten) akustischen Treffer je Term behalten.
-  const bestByTerm = new Map<string, PhonemeDictMatch>();
-  for (const m of matches) {
-    const key = normalizeWord(m.term);
-    const prev = bestByTerm.get(key);
-    if (!prev || m.phoneCount > prev.phoneCount) bestByTerm.set(key, m);
-  }
-
-  const out: AudioPhoneticOperation[] = [];
-  const words = (text.match(/[A-ZÄÖÜ][a-zäöüß-]{2,}/g) || []);
-  const handled = new Set<string>();
-  const gateConfidence = opts.gateConfidence ?? 0.75;
-
-  for (const word of words) {
-    const normW = normalizeWord(word);
-    if (!normW || handled.has(normW)) continue;
-
-    // SCHIEDSRICHTER-GATE: Das Phonem wirkt ausschließlich auf Wörter, die das
-    // textbasierte Wörterbuch-Matching bereits getroffen hat (Ersetzung ODER
-    // 100%-Selbsttreffer). Unbekannte Wörter werden übersprungen – sie sind
-    // keine Kandidaten für eine akustische Umdeutung.
-    if (opts.textIndex) {
-      const textMatch = findPhoneticMatch(word, opts.textIndex);
-      if (!textMatch || textMatch.confidence < gateConfidence) continue;
-    }
-
-    // WICHTIG: Bestätigt das Phonem das GESCHRIEBENE Wort selbst (identischer
-    // Term wurde akustisch gefunden), dann ist alles korrekt – nichts ersetzen.
-    // Ohne diese Prüfung würde als Nächstes ein nur "ähnlicher" Term gewinnen
-    // (Realfall: "Infiltrate" wurde akustisch bestätigt, aber mit "infaust"
-    // ersetzt, weil der identische Term vorher übersprungen wurde).
-    if (bestByTerm.has(normW)) continue;
-
-    // Nur TERME, die mit dem geschriebenen Wort verwechselbar sind.
-    let best: { term: string; prefix: number; phoneCount: number; at: number } | null = null;
-    for (const [termKey, m] of bestByTerm) {
-      if (termKey === normW) continue; // identisch → nichts
-      if (!isConfusable(m.term, word)) continue;
-      const prefix = commonPrefixLen(m.term, word);
-      if (!best || prefix > best.prefix || (prefix === best.prefix && m.phoneCount > best.phoneCount)) {
-        best = { term: m.term, prefix, phoneCount: m.phoneCount, at: m.atSeconds };
-      }
-    }
-    if (!best) continue;
-
-    out.push({
-      originalText: word,
-      suggestedText: best.term,
-      action: mode === 'detect' ? 'mark' : 'replace',
-      similarityWritten: 0,
-      similarityCandidate: 0,
-      margin: 0,
-      atSeconds: best.at,
-    });
-    handled.add(normW);
-  }
-  return out;
 }

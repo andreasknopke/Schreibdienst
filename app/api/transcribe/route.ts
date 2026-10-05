@@ -10,7 +10,8 @@ import { getUserSettingsWithRequest } from '@/lib/usersDb';
 import { applyFormattingControlWords } from '@/lib/textFormatting';
 import { fetchPhonemize, phonemSidecarEnabled, phonemMode } from '@/lib/phonemSidecar';
 import { applyAudioPhoneticHints, type AudioPhoneticOperation } from '@/lib/audioPhoneticMatch';
-import { buildKpTermIndex, scanPhonemesForTerms, decisionsFromPhonemeMatches } from '@/lib/phonemeCologne';
+import { buildKpTermIndex } from '@/lib/phonemeCologne';
+import { alignTextToPhones } from '@/lib/alignTextToPhones';
 import { buildPhoneticIndex } from '@/lib/phoneticMatch';
 
 export const runtime = 'nodejs';
@@ -800,22 +801,18 @@ async function computePhoneticHints(
       `[Phone-Arbiter] Phone (${result.phones.length}, dur=${result.dur?.toFixed(2)}s, rtf=${result.rtf?.toFixed(3) ?? '?'}): ${result.phones.join(' ')}`,
     );
 
-    // Kölner-Code der Phonem-Kette + Nachschlagen im Wörterbuch-Index –
-    // dieselbe Pipeline wie für Voxtrals Wörter, nur auf die Akustik angewandt.
-    const index = buildKpTermIndex(terms);
-    const matches = scanPhonemesForTerms(result.phones, index, { frames: result.frames });
-
-    const operations = decisionsFromPhonemeMatches(text, matches, {
+    // Wortweise Ausrichtung: Text links nach rechts auf die Phone-Kette
+    // verzehren. Nur wo die Akustik einen ANDEREN, verwechselbaren
+    // Wörterbuch-Begriff ergibt, greift der Schiedsrichter ein.
+    const kpIndex = buildKpTermIndex(terms);
+    const operations = alignTextToPhones(text, result.phones, result.frames || [], {
       mode,
-      terms,
+      kpIndex,
       // SCHIEDSRICHTER-GATE: das Phonem wirkt nur auf Wörter, die das
       // textbasierte Wörterbuch-Matching trifft (Ersetzung ODER 100%-Treffer).
       textIndex: entries.length > 0 ? buildPhoneticIndex(entries) : undefined,
     });
-    // Bewusst OHNE Aufzählung der Kölner-Treffer: die vielen kurz codierten
-    // Wörterbuch-Kollisionen wirken wie "Arbiter-Wörter" und verwirren – sie
-    // sind nur Zwischenprodukte des Fenster-Scans, kein Entscheidungsergebnis.
-    const debug = `${operations.length} Hinweis(e) (mode=${mode}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}, phones=${result.phones.length}, kpMatches=${matches.length})`;
+    const debug = `${operations.length} Hinweis(e) (mode=${mode}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}, phones=${result.phones.length})`;
     console.log(`[Phone-Arbiter] ${debug}`);
     if (operations.length > 0) {
       console.log(`[Phone-Arbiter] angewendet:`, operations.map((o) => `${o.originalText}→${o.suggestedText}[${o.action}]`).join(', '));

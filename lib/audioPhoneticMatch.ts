@@ -105,7 +105,7 @@ export function applyAudioPhoneticHints(
     if (!op.originalText || !op.suggestedText) continue;
     if (op.originalText === op.suggestedText) continue;
     const replacement = op.action === 'replace'
-      ? formatPhonemeMark(op.originalText, op.suggestedText)
+      ? op.suggestedText
       : `[${op.originalText}/${op.suggestedText}]`;
     out = replaceWholeWord(out, op.originalText, replacement);
   }

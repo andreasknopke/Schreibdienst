@@ -91,11 +91,14 @@ function segmentCost(
   pauses: Set<number>,
   fallbackPhoneRatio: number,
 ): number {
-  // Harte Wortgrenze: ein Segment darf keine Pause (frames-Onset-Lücke) im
-  // Inneren überschreiten. Stark bestraft statt verboten, damit die DP auch bei
-  // abweichender Pausen-/Wortanzahl noch lösbar bleibt.
+  // Eine Pause im Inneren ist unplausibel (aber kein hartes Verbot, damit eine
+  // einzelne spuriöse Onset-Lücke ein Wort nicht falsch zerschneidet).
+  let interiorPause = false;
   for (let k = i; k < j - 1; k++) {
-    if (pauses.has(k)) return 5;
+    if (pauses.has(k)) {
+      interiorPause = true;
+      break;
+    }
   }
 
   const code = cologneFromPhonemes(phones.slice(i, j));
@@ -117,7 +120,7 @@ function segmentCost(
   const boundaryBonus =
     (pauses.has(j - 1) ? -0.1 : 0) + (i > 0 && pauses.has(i - 1) ? -0.1 : 0);
 
-  return mismatch + lenPenalty + startPenalty + boundaryBonus;
+  return mismatch + lenPenalty + startPenalty + boundaryBonus + (interiorPause ? 0.5 : 0);
 }
 
 /**

@@ -1,40 +1,36 @@
 /**
- * Wortweise Ausrichtung des geschriebenen Textes auf die akustische Phone-Kette.
+ * Wortweise Prüfung des geschriebenen Textes gegen die akustische Phone-Kette.
  *
- * Ersetzt das frühere blinde gleitende Fenster-Scannen (`scanPhonemesForTerms`):
- * der Text wird global auf die Phone-Kette ausgerichtet (dynamische
- * Programmierung), danach wird pro Wort der Akustik-Code mit dem geschriebenen
- * Code verglichen.
+ * Zweistufig (nach Nutzer-Vorgabe):
  *
- * Kernidee: Voxtral & Co. „interpretieren" seltene Fachwörter um (gesprochen
- * „Gonalgie" → geschrieben „Gonarthrose", gesprochen „insuffizient" → geschrieben
- * „ungenügend"). Das geschriebene Wort passt dann phonetisch NICHT zu den
- * tatsächlichen Phones. Genau diese Stellen („Problemkinder") werden gesucht und
- * im Wörterbuch nachgeschlagen: passt der AUSSCHNITT zu einem Wörterbuchterm
- * (auch mit kleiner Code-Abweichung, z. B. weggefallenes „l"), gewinnt die Akustik.
+ *  1. GROBPRÜFUNG pro Wort: In der UNGEFÄHREN Region des Phone-Strings
+ *     (proportional zur Wortposition) wird gesucht, ob dort ein phonetisch
+ *     ähnlicher Substring existiert (Kölner-Code + Levenshtein). Wenn ja, ist
+ *     alles gut – egal ob die Wortgrenzen exakt stimmen.
+ *  2. Nur bei MISSING (kein ähnlicher Substring in der Region) wird genau
+ *     isoliert und der Akustik-Code im Wörterbuch nachgeschlagen. Passt ein
+ *     Term, gewinnt die Akustik.
  *
- * Wichtig: Verglichen wird Voxtrals Wort gegen den AKUSTIK-Ausschnitt, nicht
- * Wort gegen Wort. Deshalb funktioniert es auch bei semantischen Ersetzungen
- * ohne Lautähnlichkeit („insuffizient"/„ungenügend").
+ * Wichtig: Das geschriebene Wort und der Wörterbuch-Term müssen sich NICHT
+ * ähneln – das Sprachmodell kann ein ganz anderes Wort schreiben („Gonalgie"
+ * → „Gonarthrose", „insuffizient" → „ungenügend"). Verglichen wird das
+ * geschriebene Wort gegen die AKUSTIK, und nur der AKUSTIK-Code wird im
+ * Wörterbuch gesucht.
  *
- * Die Wortgrenzen kommen aus der globalen DP-Ausrichtung (Kosten = Code-
- * Ähnlichkeit + Längen-Plausibilität + Startvokal-Typ + Pausen-Bonus aus
- * `frames`). Das ist robuster als gieriges Verzehren, weil es das gesamte
- * Äußerungs-Alignment gleichzeitig optimiert.
+ * Die genaue Isolation (Stufe 2) nutzt eine globale DP-Ausrichtung
+ * (Kosten = Code-Ähnlichkeit gedeckelt + Längen-Plausibilität + Startvokal-Typ +
+ * Pausen-Bonus/-Sprache aus `frames`).
  */
 
 import { colognePhonetic, levenshtein } from './phoneticMatch';
-import { cologneFromPhonemes, isConfusable, type KpTerm } from './phonemeCologne';
+import { cologneFromPhonemes, type KpTerm } from './phonemeCologne';
 import { normalizeWord, type AudioPhoneticOperation } from './audioPhoneticMatch';
 
 export interface AlignTextToPhonesOptions {
   mode?: 'detect' | 'full';
   /** Kölner-Index der Wörterbuchterme (Akustik-Code → Term). */
   kpIndex: Map<string, KpTerm[]>;
-  /**
-   * Pausen-Schwelle in ms: ein größerer Zeitabstand zwischen zwei Phone-Onsets
-   * gilt als Wortgrenze (Bonus bei der Ausrichtung). Default 200.
-   */
+  /** Pausen-Schwelle in ms (Onset-Lücke = Wortgrenze). Default 200. */
   pauseMs?: number;
   /** Max. Phone je Wort bei der Ausrichtung (× Buchstaben). Default 2. */
   maxPhoneFactor?: number;
@@ -43,18 +39,15 @@ export interface AlignTextToPhonesOptions {
   /** Mindestlänge des Kölner-Codes eines Terms, der eine Ersetzung auslösen darf. Default 4. */
   minCodeLength?: number;
   /**
-   * Ab welcher Code-Unähnlichkeit geschriebenes Wort und Akustik-Ausschnitt als
-   * „Problemkind" gelten. `similarity < divergenceThreshold` → untersuchen.
-   * Default 0.6.
+   * Ähnlichkeit, ab der ein Phone-Fenster in der Wort-Region als „Bestätigung"
+   * des geschriebenen Wortes gilt (Stufe 1). Default 0.6.
    */
-  divergenceThreshold?: number;
-  /**
-   * Mindest-Ähnlichkeit zwischen Akustik-Code und Wörterbuch-Code, damit ein
-   * Term als Treffer zählt (erlaubt kleinere Aussprache-/Erkennungsfehler).
-   * Default 0.75.
-   */
+  confirmThreshold?: number;
+  /** Mindest-Ähnlichkeit Akustik-Code ↔ Wörterbuch-Code (Stufe 2). Default 0.75. */
   dictMatchThreshold?: number;
-  /** Optionaler Sammel-Array für Diagnosezeilen (Wortgrenzen/Codes). */
+  /** Nur Wörter ab dieser Buchstabenlänge werden geprüft. Default 5. */
+  minLetters?: number;
+  /** Optionaler Sammel-Array für Diagnosezeilen. */
   trace?: string[];
 }
 
@@ -71,7 +64,7 @@ function codeSimilarity(a: string, b: string): number {
 
 /**
  * Indizes `i`, NACH denen eine Pause liegt (Zeitabstand zwischen Phone `i` und
- * `i+1` > Schwelle). Leere Menge, wenn keine `frames` vorliegen.
+ * `i+1` > Schwelle).
  */
 export function pauseAfterSet(phones: string[], frames: number[], pauseMs: number): Set<number> {
   const out = new Set<number>();
@@ -83,6 +76,8 @@ export function pauseAfterSet(phones: string[], frames: number[], pauseMs: numbe
   return out;
 }
 
+// ── Stufe 2: genaue Isolation per DP ─────────────────────────────────────
+
 /** Kosten dafür, dem Wort `cw` die Phone `[i, j)` zuzuweisen. */
 function segmentCost(
   cw: string,
@@ -93,39 +88,27 @@ function segmentCost(
   pauses: Set<number>,
   fallbackPhoneRatio: number,
 ): number {
-  // Harte Wortgrenze: ein Segment darf keine Pause (frames-Onset-Lücke) im
-  // Inneren überschreiten. Stark bestraft statt verboten, damit die DP auch bei
-  // abweichender Pausen-/Wortanzahl noch lösbar bleibt.
+  // Harte Pausengrenze: ein Segment darf keine Onset-Lücke überschreiten.
   for (let k = i; k < j - 1; k++) {
     if (pauses.has(k)) return 5;
   }
 
   const code = cologneFromPhonemes(phones.slice(i, j));
   const match = codeSimilarity(cw, code);
-  // Deckel: ein schlecht passendes Wort wird durch bloßes Verlängern nicht
-  // belohnt (sonst frisst ein divergentes Wort das Nachbarwort, weil dessen
-  // Phones den Code zufällig näher an den geschriebenen Code bringen).
+  // Deckel: ein schlecht passendes Wort wird durch Verlängern nicht belohnt.
   const mismatch = Math.min(1 - match, 0.45);
 
   const len = j - i;
   const expected = Math.max(1, letters * fallbackPhoneRatio);
   const lenPenalty = len > expected ? Math.min(0.6, (len - expected) / expected) * 0.5 : 0;
 
-  // Startvokal-Typ muss passen (verhindert, dass ein übrig gebliebener Vokal des
-  // Vorgängerworts als Wortanfang zählt – und umgekehrt).
   const startPenalty = cw.startsWith('0') !== code.startsWith('0') ? 0.3 : 0;
-
-  // Wortgrenzen sollen auf Pausen liegen.
-  const boundaryBonus =
-    (pauses.has(j - 1) ? -0.1 : 0) + (i > 0 && pauses.has(i - 1) ? -0.1 : 0);
+  const boundaryBonus = (pauses.has(j - 1) ? -0.1 : 0) + (i > 0 && pauses.has(i - 1) ? -0.1 : 0);
 
   return mismatch + lenPenalty + startPenalty + boundaryBonus;
 }
 
-/**
- * Globale Ausrichtung Wort↔Phone per DP. Liefert `M+1` Grenzen; Wort `m` hat die
- * Phone `[bounds[m], bounds[m+1])`.
- */
+/** Globale DP-Ausrichtung Wort↔Phone; liefert `M+1` Grenzen. */
 function alignWordsToPhones(
   words: string[],
   phones: string[],
@@ -136,8 +119,6 @@ function alignWordsToPhones(
   const M = words.length;
   const N = phones.length;
   if (M === 0) return [0];
-
-  // Notfall: weniger Phones als Wörter → proportional aufteilen.
   if (N < M) {
     const cuts: number[] = [0];
     for (let m = 1; m < M; m++) cuts.push(Math.round((m * N) / M));
@@ -188,7 +169,54 @@ function alignWordsToPhones(
   return bounds;
 }
 
-/** Alle Kölner-Codes mit Levenshtein-Distanz 1 (Ersetzen/Löschen/Einfügen). */
+// ── Stufe 1: Grobprüfung in der ungefähren Region ────────────────────────
+
+/** Erwartete Phone-Spanne je Wort (proportional zur Buchstabenzahl). */
+function computeRegions(words: string[], N: number, marginRatio = 0.7): Array<[number, number]> {
+  const exp = words.map((w) => Math.max(1, Math.round((normalizeWord(w).length || 1) * 0.9)));
+  const total = exp.reduce((a, b) => a + b, 0) || 1;
+  const regions: Array<[number, number]> = [];
+  let cum = 0;
+  for (let i = 0; i < words.length; i++) {
+    const start = Math.round((cum / total) * N);
+    cum += exp[i];
+    const end = Math.round((cum / total) * N);
+    const margin = Math.max(3, Math.round(exp[i] * marginRatio));
+    regions.push([Math.max(0, start - margin), Math.min(N, end + margin)]);
+  }
+  return regions;
+}
+
+/**
+ * Gibt es in `[rs, re)` ein Phone-Fenster, dessen Kölner-Code dem Wort-Code
+ * ähnlich genug ist? Es zählen nur Fenster mit GLEICH LANGEM Code – sonst
+ * erzeugt ein zu kurzes Fenster („p a ts j a n") einen kürzeren Code, der
+ * zufällig ähnlich wirkt.
+ */
+function regionConfirms(
+  cw: string,
+  phones: string[],
+  rs: number,
+  re: number,
+  letters: number,
+  maxPhoneFactor: number,
+  threshold: number,
+): boolean {
+  if (!cw) return true; // kein Code → nichts zu prüfen
+  const maxLen = Math.max(3, Math.ceil(letters * maxPhoneFactor));
+  for (let i = rs; i < re; i++) {
+    const jMax = Math.min(re, i + maxLen);
+    for (let j = i + 1; j <= jMax; j++) {
+      const code = cologneFromPhonemes(phones.slice(i, j));
+      if (code.length === cw.length && codeSimilarity(cw, code) >= threshold) return true;
+    }
+  }
+  return false;
+}
+
+// ── Stufe 2: Wörterbuch-Lookup (auch mit 1-Edit-Abweichung) ──────────────
+
+/** Alle Kölner-Codes mit Levenshtein-Distanz 1. */
 function codeVariations1Edit(code: string): string[] {
   if (code.length < 3) return [];
   const digits = '012345678';
@@ -207,20 +235,19 @@ function codeVariations1Edit(code: string): string[] {
 }
 
 /**
- * Sucht den besten Wörterbuch-Term zum Akustik-Code – exakt ODER mit einer
- * 1-Edit-Abweichung (fängt z. B. weggefallene Phone: „Gonalgie" `4654` vs.
- * akustisch `464`). Berücksichtigt auch die Längen-Plausibilität des Terms.
+ * Sucht den besten Wörterbuch-Term zum Akustik-Code – exakt ODER 1-Edit
+ * (fängt weggefallene Phone: „Gonalgie" `4654` vs. akustisch `464`).
+ * KEINE Wort-Ähnlichkeit nötig (der LLM darf ein ganz anderes Wort schreiben).
  */
 function bestDictTerm(
   code: string,
   segLen: number,
   kpIndex: Map<string, KpTerm[]>,
   minCodeLength: number,
-  writtenWord: string,
+  normW: string,
   matchThreshold: number,
 ): KpTerm | null {
   if (!code) return null;
-  const normW = normalizeWord(writtenWord);
   let best: KpTerm | null = null;
   let bestScore = -1;
 
@@ -232,9 +259,6 @@ function bestDictTerm(
     if (sim < matchThreshold) return;
     for (const t of terms) {
       if (normalizeWord(t.term) === normW) continue; // identisch → nichts
-      // Schutz gegen Kollisionen („Patient" → „Besonde"): nur Wörter derselben
-      // Wortfamilie (gemeinsamer Wortanfang) dürfen ersetzen.
-      if (!isConfusable(t.term, writtenWord)) continue;
       const lenOk = Math.abs(t.letters - segLen) <= Math.max(4, t.letters * 0.8);
       if (!lenOk) continue;
       if (sim > bestScore || (sim === bestScore && best && t.term.length > best.term.length)) {
@@ -249,11 +273,11 @@ function bestDictTerm(
   return best;
 }
 
+// ── Hauptfunktion ────────────────────────────────────────────────────────
+
 /**
- * Richtet den Text global auf die Phone-Kette aus und liefert die Phonem-
- * Korrekturen („Problemkinder").
- *
- * Reine Funktion – kein I/O.
+ * Zweistufige Prüfung: Grob-Region (bestätigt oder nicht) → nur bei Mismatch
+ * genaue Isolation + Wörterbuch-Lookup. Reine Funktion – kein I/O.
  */
 export function alignTextToPhones(
   text: string,
@@ -270,15 +294,19 @@ export function alignTextToPhones(
   const maxPhoneFactor = opts.maxPhoneFactor ?? 2;
   const fallbackPhoneRatio = opts.fallbackPhoneRatio ?? 0.9;
   const minCodeLength = opts.minCodeLength ?? 4;
-  const divergenceThreshold = opts.divergenceThreshold ?? 0.6;
+  const confirmThreshold = opts.confirmThreshold ?? 0.6;
   const dictMatchThreshold = opts.dictMatchThreshold ?? 0.75;
+  const minLetters = opts.minLetters ?? 5;
 
   const pauses = pauseAfterSet(phones, frames || [], pauseMs);
+  const N = phones.length;
+  const bounds = alignWordsToPhones(words, phones, pauses, maxPhoneFactor, fallbackPhoneRatio);
+  const regions = computeRegions(words, N);
+
   console.log(
-    `[Phone-Arbiter] Align: words=${words.length}, phones=${phones.length}, ` +
+    `[Phone-Arbiter] Align: words=${words.length}, phones=${N}, ` +
     `frames=${frames ? frames.length : 0}, pausen=${pauses.size}${pauses.size ? ` [${[...pauses].join(',')}]` : ''}`,
   );
-  const bounds = alignWordsToPhones(words, phones, pauses, maxPhoneFactor, fallbackPhoneRatio);
 
   const out: AudioPhoneticOperation[] = [];
   const emitted = new Set<string>();
@@ -286,29 +314,32 @@ export function alignTextToPhones(
   for (let m = 0; m < words.length; m++) {
     const word = words[m];
     const normW = normalizeWord(word);
-    if (!normW) continue;
+    const letters = normW.length;
+    if (letters < minLetters) continue;
 
-    const start = bounds[m];
-    const end = bounds[m + 1];
-    if (end <= start) continue;
-
-    const cS = cologneFromPhonemes(phones.slice(start, end));
     const cW = colognePhonetic(word);
-    const similarity = codeSimilarity(cW, cS);
+    const [rs, re] = regions[m];
 
-    console.log(
-      `[Phone-Arbiter] Wort "${word}" [${start},${end}) cW=${cW} cS=${cS} sim=${similarity.toFixed(2)}`,
-    );
-
-    // Nur „Problemkinder": das geschriebene Wort erklärt die Akustik nicht.
-    if (similarity >= divergenceThreshold) {
-      opts.trace?.push(`${word}[${start},${end})=${cS}~${similarity.toFixed(2)} ok`);
+    // Stufe 1: grob prüfen, ob die Akustik in der Region zum Wort passt.
+    if (regionConfirms(cW, phones, rs, re, letters, maxPhoneFactor, confirmThreshold)) {
+      opts.trace?.push(`${word}=ok`);
       continue;
     }
 
-    const best = bestDictTerm(cS, end - start, opts.kpIndex, minCodeLength, word, dictMatchThreshold);
+    // Stufe 2: Mismatch → genau isolieren und im Wörterbuch nachschlagen.
+    const start = bounds[m];
+    const end = bounds[m + 1];
+    if (end <= start) {
+      opts.trace?.push(`${word}=?`);
+      continue;
+    }
+
+    const cS = cologneFromPhonemes(phones.slice(start, end));
+    const similarity = codeSimilarity(cW, cS);
+    const best = bestDictTerm(cS, end - start, opts.kpIndex, minCodeLength, normW, dictMatchThreshold);
+
     if (!best) {
-      opts.trace?.push(`${word}[${start},${end})=${cS}~${similarity.toFixed(2)} nichts`);
+      opts.trace?.push(`${word}[${start},${end})=${cS} mismatch`);
       continue;
     }
 
@@ -317,7 +348,7 @@ export function alignTextToPhones(
     emitted.add(key);
 
     console.log(`[Phone-Arbiter]   → Korrektur "${word}" → "${best.term}" (cS=${cS})`);
-    opts.trace?.push(`${word}[${start},${end})=${cS}~${similarity.toFixed(2)} → ${best.term}`);
+    opts.trace?.push(`${word}[${start},${end})=${cS} → ${best.term}`);
 
     out.push({
       originalText: word,

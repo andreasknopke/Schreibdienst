@@ -145,6 +145,13 @@ export interface ScanOptions {
    * Rauschen. Default 5.
    */
   minLetters?: number;
+  /**
+   * Mindestlänge des Kölner-Codes eines Terms. Kurze Codes (2–3 Ziffern, z. B.
+   * „Rheuma" → 76, „Tinea" → 26) kollidieren im Fenster-Scan massenhaft mit
+   * beliebigen Phone-Folgen und erzeugen Rauschen. Default 4 (hält „Gonalgie"
+   * = 4654, „Gonarthrose" = 467278).
+   */
+  minCodeLength?: number;
 }
 
 /**
@@ -166,6 +173,7 @@ export function scanPhonemesForTerms(
   const maxWindow = Math.min(phones.length, opts.maxWindow ?? 18);
   const tol = opts.lengthTolerance ?? 4;
   const minLetters = opts.minLetters ?? 5;
+  const minCodeLength = opts.minCodeLength ?? 4;
 
   const all: PhonemeDictMatch[] = [];
   for (let len = minWindow; len <= maxWindow; len++) {
@@ -178,6 +186,9 @@ export function scanPhonemesForTerms(
       for (const entry of entries) {
         // Kurze/Akronym-Terne überspringen (massenhafte Code-Kollisionen).
         if (entry.letters < minLetters) continue;
+        // Terme mit zu kurzem Kölner-Code überspringen (2–3 Ziffern kollidieren
+        // massenhaft im Fenster-Scan und erzeugen Rauschen).
+        if (entry.code.length < minCodeLength) continue;
         // Fensterlänge muss zur Wortlänge passen (Phone ≈ Buchstaben).
         if (len < entry.letters - tol || len > entry.letters + tol) continue;
         all.push({

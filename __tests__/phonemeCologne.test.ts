@@ -13,6 +13,7 @@ import {
   findCorrespondingWord,
   isConfusable,
   decisionsFromPhonemeMatches,
+  type PhonemeDictMatch,
 } from '@/lib/phonemeCologne';
 import { colognePhonetic, buildPhoneticIndex } from '@/lib/phoneticMatch';
 
@@ -110,6 +111,15 @@ describe('scanPhonemesForTerms – Rauschunterdrückung', () => {
     const matches = scanPhonemesForTerms(GONALGIE_PHONES, idx, { minLetters: 5 });
     expect(matches).toEqual([]);
   });
+
+  it('ignoriert Terme mit zu kurzem Kölner-Code (2–3 Ziffern)', () => {
+    // "Rheuma" hat Code "76" (2 Ziffern) und kollidiert massenhaft – wird
+    // standardmäßig übersprungen. Nur mit minCodeLength 1 wird es gefunden.
+    const RHEUMA_PHONES = ['ʁ', 'ɔ', 'ɪ', 'm', 'a'];
+    const idx = buildKpTermIndex(['Rheuma']);
+    expect(scanPhonemesForTerms(RHEUMA_PHONES, idx)).toEqual([]);
+    expect(scanPhonemesForTerms(RHEUMA_PHONES, idx, { minCodeLength: 1 }).map((m) => m.term)).toContain('Rheuma');
+  });
 });
 
 describe('findCorrespondingWord', () => {
@@ -189,35 +199,43 @@ describe('decisionsFromPhonemeMatches', () => {
 });
 
 describe('decisionsFromPhonemeMatches – Schiedsrichter-Gate', () => {
-  // Akustik enthält "Rheuma" (Code 76); das Wörterbuch kennt nur "Rheuma".
-  const RHEUMA_PHONES = ['ʁ', 'ɔ', 'ɪ', 'm', 'a'];
+  // Simuliert: die Akustik enthält "Rheuma" (Code 76). Das Wörterbuch kennt nur
+  // "Rheuma" – "Rheumatologin" hingegen nicht.
+  const rheumaMatch = (): PhonemeDictMatch => ({
+    term: 'Rheuma',
+    code: '76',
+    startPhoneIdx: 0,
+    endPhoneIdx: 4,
+    atSeconds: 0,
+    phoneCount: 4,
+  });
+  const terms = ['Rheuma'];
 
   it('feuert NICHT auf ein unbekanntes Wort ("Rheumatologin" → nicht "Rheuma")', () => {
-    const terms = ['Rheuma'];
-    const index = buildKpTermIndex(terms);
-    const matches = scanPhonemesForTerms(RHEUMA_PHONES, index);
-    // Die Akustik trifft "Rheuma" …
-    expect(matches.map((m) => m.term)).toContain('Rheuma');
-    // … aber "Rheumatologin" steht NICHT im Wörterbuch → kein Schiedsrichter-Eingriff.
     const textIndex = buildPhoneticIndex(terms.map((t) => ({ wrong: t, correct: t })));
     const ops = decisionsFromPhonemeMatches(
       'Die Rheumatologin stellt sich vor',
-      matches,
+      [rheumaMatch()],
       { terms, mode: 'full', textIndex },
     );
     expect(ops).toEqual([]);
   });
 
+  it('ohne Gate würde "Rheumatologin" → "Rheuma" passieren (Kontrollfall)', () => {
+    // Ohne textIndex (Gate) feuert der Schiedsrichter – genau das verhindert das Gate.
+    const ops = decisionsFromPhonemeMatches(
+      'Die Rheumatologin stellt sich vor',
+      [rheumaMatch()],
+      { terms, mode: 'full' },
+    );
+    expect(ops.map((o) => `${o.originalText}→${o.suggestedText}`)).toContain('Rheumatologin→Rheuma');
+  });
+
   it('feuert NICHT auf ein unbekanntes Wort ("Schulungsunterlagen")', () => {
-    // Ein Wort, das das Wörterbuch nicht kennt, darf nie umgedeutet werden –
-    // auch dann nicht, wenn die Akustik einen Wörterbuch-Begriff enthält.
-    const terms = ['Rheuma'];
-    const index = buildKpTermIndex(terms);
-    const matches = scanPhonemesForTerms(RHEUMA_PHONES, index);
     const textIndex = buildPhoneticIndex(terms.map((t) => ({ wrong: t, correct: t })));
     const ops = decisionsFromPhonemeMatches(
       'Die Schulungsunterlagen sind vorbereitet',
-      matches,
+      [rheumaMatch()],
       { terms, mode: 'full', textIndex },
     );
     expect(ops).toEqual([]);

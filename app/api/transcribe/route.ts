@@ -804,12 +804,6 @@ async function computePhoneticHints(
     // dieselbe Pipeline wie für Voxtrals Wörter, nur auf die Akustik angewandt.
     const index = buildKpTermIndex(terms);
     const matches = scanPhonemesForTerms(result.phones, index, { frames: result.frames });
-    if (matches.length > 0) {
-      console.log(
-        `[Phone-Arbiter] Kölner-Treffer (Phonem→KP→Wörterbuch): ` +
-        matches.map((m) => `"${m.term}" (code ${m.code}, ${m.phoneCount} Phone, @${m.atSeconds.toFixed(2)}s)`).join(', '),
-      );
-    }
 
     const operations = decisionsFromPhonemeMatches(text, matches, {
       mode,
@@ -818,10 +812,10 @@ async function computePhoneticHints(
       // textbasierte Wörterbuch-Matching trifft (Ersetzung ODER 100%-Treffer).
       textIndex: entries.length > 0 ? buildPhoneticIndex(entries) : undefined,
     });
-    const debug = `${operations.length} Hinweis(e) (mode=${mode}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}, phones=${result.phones.length}, kpMatches=${matches.length}). ` +
-      (matches.length === 0
-        ? 'kein Phonem-Fenster entspricht einem Wörterbuch-Code'
-        : `Treffer: ${matches.map((m) => `${m.term}[${m.code}]`).join(', ')}`);
+    // Bewusst OHNE Aufzählung der Kölner-Treffer: die vielen kurz codierten
+    // Wörterbuch-Kollisionen wirken wie "Arbiter-Wörter" und verwirren – sie
+    // sind nur Zwischenprodukte des Fenster-Scans, kein Entscheidungsergebnis.
+    const debug = `${operations.length} Hinweis(e) (mode=${mode}, ${took}ms, rtf=${result.rtf?.toFixed(3) ?? '?'}, phones=${result.phones.length}, kpMatches=${matches.length})`;
     console.log(`[Phone-Arbiter] ${debug}`);
     if (operations.length > 0) {
       console.log(`[Phone-Arbiter] angewendet:`, operations.map((o) => `${o.originalText}→${o.suggestedText}[${o.action}]`).join(', '));

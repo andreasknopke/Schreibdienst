@@ -1,18 +1,18 @@
 /**
- * Zweistufige Prüfung des geschriebenen Textes gegen die akustische Phone-Kette.
+ * Wortweise Prüfung des geschriebenen Textes gegen die akustische Phone-Kette.
  *
- *  1. GROBPRÜFUNG pro Wort (ab 5 Buchstaben): In der ungefähren Region des
- *     Phone-Strings (proportional zur Wortposition, mit Rand) wird gesucht, ob
- *     dort ein phonetisch ähnlicher Substring existiert (Kölner-Code +
- *     Levenshtein, gleich langer Code). Wenn ja → alles gut.
- *  2. Nur bei MISMATCH: in derselben Region nahe der erwarteten Wortposition
- *     einen Wörterbuch-Term suchen (Akustik-Code exakt oder 1-Edit). Passt ein
- *     Term, gewinnt die Akustik.
+ * Zweistufig:
+ *  1. GROBPRÜFUNG je Wort in einem Fenster um den aktuellen CURSOR: gibt es dort
+ *     ein phonetisch ähnliches Fenster (Kölner-Code + Levenshtein)? Wenn ja → ok.
+ *  2. Nur bei MISMATCH: im selben Cursor-Bereich einen Wörterbuch-Term suchen
+ *     (NUR exakter Code-Treffer). Passt ein Term → ersetzen.
+ *
+ * Der Cursor wird NACH JEDEM Wort auf das Ende des gefundenen Fensters gesetzt.
+ * Dadurch verankert jedes Wort das nächste und die Suche driftet nicht (die
+ * frühere proportionale Region lief bei langen Sätzen weg).
  *
  * Das geschriebene Wort und der Wörterbuch-Term müssen sich NICHT ähneln – das
- * Sprachmodell kann ein ganz anderes Wort schreiben („Gonalgie" → „Gonarthrose",
- * „insuffizient" → „ungenügend"). Verglichen wird stets das geschriebene Wort
- * gegen die AKUSTIK; nur der Akustik-Code wird im Wörterbuch gesucht.
+ * Sprachmodell kann ein ganz anderes Wort schreiben.
  */
 
 import { colognePhonetic, levenshtein } from './phoneticMatch';
@@ -23,17 +23,17 @@ export interface AlignTextToPhonesOptions {
   mode?: 'detect' | 'full';
   /** Kölner-Index der Wörterbuchterme (Akustik-Code → Term). */
   kpIndex: Map<string, KpTerm[]>;
-  /** Pausen-Schwelle in ms (nur noch für Diagnose). Default 200. */
+  /** Pausen-Schwelle in ms (nur Diagnose). Default 200. */
   pauseMs?: number;
   /** Erwartete Phone je Buchstabe. Default 0.9. */
   fallbackPhoneRatio?: number;
-  /** Max. Phone je Wort bei der Fenstersuche (× erwartete Phone). Default 2. */
+  /** Max. Phone je Wort bei der Fenstersuche (× erwartete Phone). Default 1.8. */
   maxPhoneFactor?: number;
   /** Mindestlänge des Kölner-Codes eines Terms (Stufe 2). Default 4. */
   minCodeLength?: number;
-  /** Ähnlichkeit, ab der ein Fenster in der Region das Wort bestätigt (Stufe 1). Default 0.6. */
+  /** Ähnlichkeit, ab der ein Fenster das Wort bestätigt (Stufe 1). Default 0.6. */
   confirmThreshold?: number;
-  /** Nur Wörter ab dieser Buchstabenlänge werden geprüft. Default 5. */
+  /** Nur Wörter ab dieser Buchstabenlänge werden ersetzt. Default 5. */
   minLetters?: number;
   /** Optionaler Sammel-Array für Diagnosezeilen. */
   trace?: string[];
@@ -61,125 +61,67 @@ export function pauseAfterSet(phones: string[], frames: number[], pauseMs: numbe
   return out;
 }
 
-interface WordRegion {
-  /** erwarteter Phone-Start (ohne Rand) */
-  start: number;
-  /** erwartetes Phone-Ende (ohne Rand) */
+interface WindowMatch {
+  at: number;
   end: number;
-  /** erwartete Wortmitte (Phone-Index) */
-  center: number;
-  /** erwartete Phone-Anzahl */
-  expPhones: number;
+  code: string;
+  sim: number;
 }
 
 /**
- * Erwartete Phone-Region je Wort – proportional zur (kumulativen)
- * Buchstabenzahl auf die tatsächliche Phone-Anzahl skaliert.
+ * Bestes Phone-Fenster in `[rs, re)` für den Wort-Code: maximiert die
+ * Code-Ähnlichkeit (Länge zwischen `minLen` und `maxLen` Phone).
  */
-function computeRegions(words: string[], N: number): WordRegion[] {
-  const exp = words.map((w) => Math.max(1, Math.round((normalizeWord(w).length || 1) * 0.9)));
-  const total = exp.reduce((a, b) => a + b, 0) || 1;
-  const out: WordRegion[] = [];
-  let cum = 0;
-  for (let i = 0; i < words.length; i++) {
-    const startC = (cum / total) * N;
-    cum += exp[i];
-    const endC = (cum / total) * N;
-    out.push({
-      start: Math.max(0, Math.floor(startC)),
-      end: Math.min(N, Math.ceil(endC)),
-      center: (startC + endC) / 2,
-      expPhones: exp[i],
-    });
-  }
-  return out;
-}
-
-/** Rand, um den die Region beim Suchen erweitert wird. */
-function regionExpand(region: WordRegion): number {
-  return Math.max(3, Math.round(region.expPhones * 0.7));
-}
-
-/**
- * Stufe 1: Gibt es in der Region ein Fenster mit GLEICH LANGEM Code, das dem
- * Wort-Code ähnlich genug ist? Liefert die beste gefundene Ähnlichkeit.
- */
-function regionConfirm(
-  cw: string,
-  phones: string[],
-  region: WordRegion,
-  maxPhoneFactor: number,
-  threshold: number,
-): { confirmed: boolean; bestSim: number; bestCode: string; bestAt: number } {
-  if (!cw) return { confirmed: true, bestSim: 1, bestCode: '', bestAt: -1 };
-  const expand = regionExpand(region);
-  const rs = Math.max(0, region.start - expand);
-  const re = Math.min(phones.length, region.end + expand);
-  const maxLen = Math.max(3, Math.ceil(region.expPhones * maxPhoneFactor));
-
-  let bestSim = -1;
-  let bestCode = '';
-  let bestAt = -1;
+function bestWindow(cw: string, phones: string[], rs: number, re: number, minLen: number, maxLen: number): WindowMatch | null {
+  let best: WindowMatch | null = null;
   for (let i = rs; i < re; i++) {
     const jMax = Math.min(re, i + maxLen);
-    for (let j = i + 1; j <= jMax; j++) {
+    for (let j = i + minLen; j <= jMax; j++) {
       const code = cologneFromPhonemes(phones.slice(i, j));
       if (!code) continue;
       const sim = codeSimilarity(cw, code);
-      if (sim > bestSim) {
-        bestSim = sim;
-        bestCode = code;
-        bestAt = i;
-      }
+      if (!best || sim > best.sim) best = { at: i, end: j, code, sim };
     }
   }
-  return { confirmed: bestSim >= threshold, bestSim, bestCode, bestAt };
+  return best;
 }
 
 /**
- * Stufe 2: In der Region einen Wörterbuch-Term suchen, dessen Phone-Fenster der
- * erwarteten Wortmitte am nächsten liegt (Fensterlänge plausibel zur Wortlänge).
- * Es zählen nur EXAKTE Code-Treffer.
+ * Stufe 2: exakter Wörterbuch-Code-Treffer im Cursor-Bereich, dessen Fenster der
+ * erwarteten Wortmitte am nächsten liegt.
  */
-function dictTermInRegion(
-  word: string,
+function dictTermExact(
+  normW: string,
   cw: string,
-  region: WordRegion,
   phones: string[],
+  rs: number,
+  re: number,
+  minLen: number,
+  maxLen: number,
+  expectedCenter: number,
   kpIndex: Map<string, KpTerm[]>,
   minCodeLength: number,
 ): KpTerm | null {
-  const normW = normalizeWord(word);
-  const expand = regionExpand(region);
-  const rs = Math.max(0, region.start - expand);
-  const re = Math.min(phones.length, region.end + expand);
-  const lo = Math.max(2, Math.floor(region.expPhones * 0.6));
-  const hi = Math.max(lo + 1, Math.ceil(region.expPhones * 1.4));
   const vowelStart = cw.startsWith('0');
-
   let best: KpTerm | null = null;
   let bestDist = Number.POSITIVE_INFINITY;
   for (let i = rs; i < re; i++) {
-    const jMax = Math.min(re, i + hi);
-    for (let j = i + lo; j <= jMax; j++) {
+    const jMax = Math.min(re, i + maxLen);
+    for (let j = i + minLen; j <= jMax; j++) {
       const code = cologneFromPhonemes(phones.slice(i, j));
       if (code.length < minCodeLength) continue;
-      // Starttyp muss passen (kein führendes Fremd-ə vom Vorgängerwort).
       if (code.startsWith('0') !== vowelStart) continue;
-      const dist = Math.abs((i + j) / 2 - region.center);
+      const dist = Math.abs((i + j) / 2 - expectedCenter);
       if (dist >= bestDist) continue;
-      // NUR exakte Wörterbuch-Code-Treffer (keine 1-Edit-Varianten) – sonst
-      // entstehen Zufallstreffer wie „Patient"→„Trypsin" oder „letzter"→„mamillarisch".
       const terms = kpIndex.get(code);
-      if (terms) {
-        for (const t of terms) {
-          if (normalizeWord(t.term) === normW) continue;
-          const lenOk = Math.abs(t.letters - (j - i)) <= Math.max(4, t.letters * 0.8);
-          if (!lenOk) continue;
-          best = t;
-          bestDist = dist;
-          break;
-        }
+      if (!terms) continue;
+      for (const t of terms) {
+        if (normalizeWord(t.term) === normW) continue;
+        const lenOk = Math.abs(t.letters - (j - i)) <= Math.max(4, t.letters * 0.8);
+        if (!lenOk) continue;
+        best = t;
+        bestDist = dist;
+        break;
       }
     }
   }
@@ -187,7 +129,7 @@ function dictTermInRegion(
 }
 
 /**
- * Zweistufige Prüfung. Reine Funktion – kein I/O.
+ * Wortweise Prüfung mit sequenziellem Cursor. Reine Funktion – kein I/O.
  */
 export function alignTextToPhones(
   text: string,
@@ -201,64 +143,79 @@ export function alignTextToPhones(
 
   const mode = opts.mode === 'detect' ? 'detect' : 'full';
   const pauseMs = opts.pauseMs ?? 200;
-  const maxPhoneFactor = opts.maxPhoneFactor ?? 2;
+  const phoneRatio = opts.fallbackPhoneRatio ?? 0.9;
+  const maxPhoneFactor = opts.maxPhoneFactor ?? 1.8;
   const minCodeLength = opts.minCodeLength ?? 4;
   const confirmThreshold = opts.confirmThreshold ?? 0.6;
   const minLetters = opts.minLetters ?? 5;
 
   const N = phones.length;
   const pauses = pauseAfterSet(phones, frames || [], pauseMs);
-  const regions = computeRegions(words, N);
-
   console.log(
-    `[Phone-Arbiter] Align: words=${words.length}, phones=${N}, ` +
-    `frames=${frames ? frames.length : 0}, pausen=${pauses.size}${pauses.size ? ` [${[...pauses].join(',')}]` : ''}`,
+    `[Phone-Arbiter] Align: words=${words.length}, phones=${N}, frames=${frames ? frames.length : 0}, pausen=${pauses.size}`,
   );
 
   const out: AudioPhoneticOperation[] = [];
   const emitted = new Set<string>();
+  let cursor = 0;
 
   for (let m = 0; m < words.length; m++) {
     const word = words[m];
     const normW = normalizeWord(word);
-    const letters = normW.length;
-    if (letters < minLetters) continue;
+    const letters = normW.length || 1;
+    const expPhones = Math.max(2, Math.round(letters * phoneRatio));
+    const minLen = Math.max(2, Math.round(expPhones * 0.5));
+    const maxLen = Math.max(3, Math.round(expPhones * maxPhoneFactor));
+    const rs = Math.min(cursor, N - 1);
+    const re = Math.min(N, cursor + Math.ceil(expPhones * 2) + 3);
+    const center = (cursor + re) / 2;
+
+    if (letters < minLetters) {
+      // Kurzes Wort: nicht ersetzen, aber den Cursor fortschreiben.
+      const w = bestWindow(colognePhonetic(word), phones, rs, re, minLen, maxLen);
+      cursor = w && w.sim >= 0.6 ? w.end : Math.min(re, cursor + expPhones);
+      continue;
+    }
 
     const cW = colognePhonetic(word);
-    const region = regions[m];
-    const reg = `${region.start}-${region.end}(~${region.expPhones})`;
+    const win = bestWindow(cW, phones, rs, re, minLen, maxLen);
+    const sim = win ? win.sim : -1;
+    const base = `${word}[${cursor}+${rs}:${re}] cw=${cW} best=${win?.code ?? '-'}@${win?.at ?? -1} sim=${sim.toFixed(2)}`;
 
-    // Stufe 1: grob bestätigen.
-    const confirm = regionConfirm(cW, phones, region, maxPhoneFactor, confirmThreshold);
-    const base = `${word}[${reg}] cw=${cW} best=${confirm.bestCode}@${confirm.bestAt} sim=${confirm.bestSim.toFixed(2)}`;
-    if (confirm.confirmed) {
+    if (win && sim >= confirmThreshold) {
       opts.trace?.push(`${base} OK`);
+      cursor = Math.max(cursor + 1, win.end);
       continue;
     }
 
-    // Stufe 2: Mismatch → in der Region nach Wörterbuch-Term suchen.
-    const best = dictTermInRegion(word, cW, region, phones, opts.kpIndex, minCodeLength);
-    if (!best) {
+    // Mismatch → exakter Wörterbuch-Treffer im Cursor-Bereich.
+    const best = dictTermExact(normW, cW, phones, rs, re, minLen, maxLen, center, opts.kpIndex, minCodeLength);
+    if (best) {
+      const key = `${normW}\u0000${normalizeWord(best.term)}`;
+      if (!emitted.has(key)) {
+        emitted.add(key);
+        console.log(`[Phone-Arbiter]   → Korrektur "${word}" → "${best.term}"`);
+        out.push({
+          originalText: word,
+          suggestedText: best.term,
+          action: mode === 'detect' ? 'mark' : 'replace',
+          similarityWritten: Math.max(0, sim),
+          similarityCandidate: 1,
+          margin: 1 - Math.max(0, sim),
+          atSeconds: 0,
+        });
+      }
+      opts.trace?.push(`${base} → ${best.term}`);
+    } else {
       opts.trace?.push(`${base} mismatch`);
-      continue;
     }
 
-    const key = `${normW}\u0000${normalizeWord(best.term)}`;
-    if (emitted.has(key)) continue;
-    emitted.add(key);
-
-    console.log(`[Phone-Arbiter]   → Korrektur "${word}" → "${best.term}"`);
-    opts.trace?.push(`${base} → ${best.term}`);
-
-    out.push({
-      originalText: word,
-      suggestedText: best.term,
-      action: mode === 'detect' ? 'mark' : 'replace',
-      similarityWritten: confirm.bestSim,
-      similarityCandidate: 1,
-      margin: 1 - confirm.bestSim,
-      atSeconds: 0,
-    });
+    // Cursor fortschreiben (auch bei Mismatch, damit nichts driftet).
+    if (win && sim >= confirmThreshold) {
+      cursor = Math.max(cursor + 1, win.end);
+    } else {
+      cursor = Math.max(cursor + 1, Math.min(re, cursor + expPhones));
+    }
   }
 
   return out;

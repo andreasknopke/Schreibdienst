@@ -2,32 +2,29 @@
  * Wortweise Ausrichtung des geschriebenen Textes auf die akustische Phone-Kette.
  *
  * Ersetzt das frühere blinde gleitende Fenster-Scannen (`scanPhonemesForTerms`):
- * Der Text wird links nach rechts Wort für Wort „verzehrt". Pro Wort wird der
- * Phone-Ausschnitt isoliert, der zu ihm gehört, und dann der Kölner-Code des
- * Ausschnitts mit dem des geschriebenen Wortes verglichen.
+ * der Text wird global auf die Phone-Kette ausgerichtet (dynamische
+ * Programmierung), danach wird pro Wort der Akustik-Code mit dem geschriebenen
+ * Code verglichen.
  *
  * Kernidee: Voxtral & Co. „interpretieren" seltene Fachwörter um (gesprochen
  * „Gonalgie" → geschrieben „Gonarthrose", gesprochen „insuffizient" → geschrieben
  * „ungenügend"). Das geschriebene Wort passt dann phonetisch NICHT zu den
  * tatsächlichen Phones. Genau diese Stellen („Problemkinder") werden gesucht und
- * im Wörterbuch nachgeschlagen: passt der AUSSCHNITT zu einem Wörterbuchterm,
- * gewinnt die Akustik.
+ * im Wörterbuch nachgeschlagen: passt der AUSSCHNITT zu einem Wörterbuchterm
+ * (auch mit kleiner Code-Abweichung, z. B. weggefallenes „l"), gewinnt die Akustik.
  *
  * Wichtig: Verglichen wird Voxtrals Wort gegen den AKUSTIK-Ausschnitt, nicht
  * Wort gegen Wort. Deshalb funktioniert es auch bei semantischen Ersetzungen
- * ohne Lautähnlichkeit („insuffizient"/„ungenügend") – der Ausschnitt enthält
- * nämlich das tatsächlich gesprochene „insuffizient". Eine Ähnlichkeitsprüfung
- * der beiden geschriebenen Wörter wäre hier falsch.
+ * ohne Lautähnlichkeit („insuffizient"/„ungenügend").
  *
- * Die Wortgrenzen kommen aus den `frames` (Onset-Zeiten je Phone): eine größere
- * Lücke zwischen zwei Phones (Silence) ist eine verlässliche Wortgrenze.
- * Zusätzlich begrenzen ein Code-Abgleich (Selbsttreffer/Wörterbuchtreffer) und
- * eine längenabhängige Obergrenze das Fenster, damit auch flüssige Passagen
- * ohne Pause funktionieren.
+ * Die Wortgrenzen kommen aus der globalen DP-Ausrichtung (Kosten = Code-
+ * Ähnlichkeit + Längen-Plausibilität + Startvokal-Typ + Pausen-Bonus aus
+ * `frames`). Das ist robuster als gieriges Verzehren, weil es das gesamte
+ * Äußerungs-Alignment gleichzeitig optimiert.
  */
 
 import { colognePhonetic, levenshtein } from './phoneticMatch';
-import { cologneFromPhonemes, phoneToKpDigits, type KpTerm } from './phonemeCologne';
+import { cologneFromPhonemes, type KpTerm } from './phonemeCologne';
 import { normalizeWord, type AudioPhoneticOperation } from './audioPhoneticMatch';
 
 export interface AlignTextToPhonesOptions {
@@ -36,25 +33,27 @@ export interface AlignTextToPhonesOptions {
   kpIndex: Map<string, KpTerm[]>;
   /**
    * Pausen-Schwelle in ms: ein größerer Zeitabstand zwischen zwei Phone-Onsets
-   * gilt als Wortgrenze. Default 200.
+   * gilt als Wortgrenze (Bonus bei der Ausrichtung). Default 200.
    */
   pauseMs?: number;
-  /** Max. Phone je Wort, über die nach Selbst-/Wörterbuchtreffern gesucht wird (× Buchstaben). Default 2. */
+  /** Max. Phone je Wort bei der Ausrichtung (× Buchstaben). Default 2. */
   maxPhoneFactor?: number;
-  /** Phone je Buchstabe, wenn weder Treffer noch Pause greift. Default 0.9. */
+  /** Erwartete Phone je Buchstabe (Längen-Plausibilisierung). Default 0.9. */
   fallbackPhoneRatio?: number;
-  /**
-   * Mindestlänge des Kölner-Codes eines Terms, der eine Ersetzung auslösen darf.
-   * Kurze Codes (2–3 Ziffern) kollidieren zu leicht. Default 4.
-   */
+  /** Mindestlänge des Kölner-Codes eines Terms, der eine Ersetzung auslösen darf. Default 4. */
   minCodeLength?: number;
   /**
    * Ab welcher Code-Unähnlichkeit geschriebenes Wort und Akustik-Ausschnitt als
    * „Problemkind" gelten. `similarity < divergenceThreshold` → untersuchen.
-   * Default 0.6 (toleriert Orthographie-Rauschen wie „Patient" → ts, fängt aber
-   * „Gonarthrose" → 4654). 1 = immer untersuchen, 0 = nie.
+   * Default 0.6.
    */
   divergenceThreshold?: number;
+  /**
+   * Mindest-Ähnlichkeit zwischen Akustik-Code und Wörterbuch-Code, damit ein
+   * Term als Treffer zählt (erlaubt kleinere Aussprache-/Erkennungsfehler).
+   * Default 0.75.
+   */
+  dictMatchThreshold?: number;
 }
 
 /** Zerlegt den Text in Wörter (Reihenfolge erhalten), inkl. Bindestrich-Wörtern. */
@@ -66,13 +65,6 @@ export function tokenizeWords(text: string): string[] {
 function codeSimilarity(a: string, b: string): number {
   if (!a || !b) return 0;
   return 1 - levenshtein(a, b) / Math.max(a.length, b.length);
-}
-
-/** true, wenn der Phone als reiner Vokal (nur Nullen) kodiert wird. */
-function isVowelPhone(phone: string | undefined): boolean {
-  if (!phone) return false;
-  const digits = phoneToKpDigits(phone);
-  return digits.length > 0 && digits.every((d) => d === 0);
 }
 
 /**
@@ -89,94 +81,171 @@ export function pauseAfterSet(phones: string[], frames: number[], pauseMs: numbe
   return out;
 }
 
-export interface SegmentResolution {
-  /** Endindex (exklusiv) des Phone-Ausschnitts für das Wort. */
-  end: number;
-  /** Kölner-Code des Ausschnitts. */
-  code: string;
+/** Kosten dafür, dem Wort `cw` die Phone `[i, j)` zuzuweisen. */
+function segmentCost(
+  cw: string,
+  letters: number,
+  phones: string[],
+  i: number,
+  j: number,
+  pauses: Set<number>,
+  fallbackPhoneRatio: number,
+): number {
+  // Harte Wortgrenze: ein Segment darf keine Pause (frames-Onset-Lücke) im
+  // Inneren überschreiten. Stark bestraft statt verboten, damit die DP auch bei
+  // abweichender Pausen-/Wortanzahl noch lösbar bleibt.
+  for (let k = i; k < j - 1; k++) {
+    if (pauses.has(k)) return 5;
+  }
+
+  const code = cologneFromPhonemes(phones.slice(i, j));
+  const match = codeSimilarity(cw, code);
+  // Deckel: ein schlecht passendes Wort wird durch bloßes Verlängern nicht
+  // belohnt (sonst frisst ein divergentes Wort das Nachbarwort, weil dessen
+  // Phones den Code zufällig näher an den geschriebenen Code bringen).
+  const mismatch = Math.min(1 - match, 0.45);
+
+  const len = j - i;
+  const expected = Math.max(1, letters * fallbackPhoneRatio);
+  const lenPenalty = len > expected ? Math.min(0.6, (len - expected) / expected) * 0.5 : 0;
+
+  // Startvokal-Typ muss passen (verhindert, dass ein übrig gebliebener Vokal des
+  // Vorgängerworts als Wortanfang zählt – und umgekehrt).
+  const startPenalty = cw.startsWith('0') !== code.startsWith('0') ? 0.3 : 0;
+
+  // Wortgrenzen sollen auf Pausen liegen.
+  const boundaryBonus =
+    (pauses.has(j - 1) ? -0.1 : 0) + (i > 0 && pauses.has(i - 1) ? -0.1 : 0);
+
+  return mismatch + lenPenalty + startPenalty + boundaryBonus;
 }
 
 /**
- * Bestimmt das Phone-Fenster `[p, end)` für ein geschriebenes Wort.
- *
- * Anker, nach denen das Fenster enden kann (Priorität):
- *  1. **Selbsttreffer** (`selfEnd`): kürzestes Fenster, dessen Code exakt dem
- *     Wortcode entspricht – die Akustik bestätigt das Wort.
- *  2. **Wörterbuchtreffer** (`dictEnd`): kürzestes Fenster, dessen Code einen
- *     Wörterbuchterm trifft – die Akustik spricht möglicherweise ein anderes,
- *     bekanntes Wort (Gonalgie).
- *  3. **Pause** (`pauseEnd`): eine Onset-Lücke beendet das Wort (Cap).
- *  4. **Fallback**: proportional zur Buchstabenzahl, falls kein Anker greift.
- *
- * Danach werden nachlaufende Vokale (kodieren nur 0) mitgenommen, damit das
- * nächste Wort an einem Konsonanten beginnt.
+ * Globale Ausrichtung Wort↔Phone per DP. Liefert `M+1` Grenzen; Wort `m` hat die
+ * Phone `[bounds[m], bounds[m+1])`.
  */
-export function resolveWordSegment(
-  word: string,
+function alignWordsToPhones(
+  words: string[],
   phones: string[],
-  p: number,
-  kpIndex: Map<string, KpTerm[]>,
-  minCodeLength: number,
   pauses: Set<number>,
   maxPhoneFactor: number,
   fallbackPhoneRatio: number,
-): SegmentResolution {
-  const cw = colognePhonetic(word);
-  const letters = normalizeWord(word).length;
-  const searchCap = Math.min(phones.length, p + Math.max(3, Math.ceil(letters * maxPhoneFactor)));
-  const fallbackEnd = Math.min(phones.length, p + Math.max(1, Math.round(letters * fallbackPhoneRatio)));
+): number[] {
+  const M = words.length;
+  const N = phones.length;
+  if (M === 0) return [0];
 
-  let selfEnd = Number.POSITIVE_INFINITY;
-  let dictEnd = Number.POSITIVE_INFINITY;
-  let pauseEnd = Number.POSITIVE_INFINITY;
+  // Notfall: weniger Phones als Wörter → proportional aufteilen.
+  if (N < M) {
+    const cuts: number[] = [0];
+    for (let m = 1; m < M; m++) cuts.push(Math.round((m * N) / M));
+    cuts.push(N);
+    return cuts;
+  }
 
-  for (let q = p + 1; q <= searchCap; q++) {
-    // Pause zwischen Phone q-1 und q → Fenster endet hier, nicht darüber hinaus.
-    if (pauses.has(q - 1)) {
-      pauseEnd = q;
-      break;
-    }
+  const cws = words.map((w) => colognePhonetic(w));
+  const letters = words.map((w) => normalizeWord(w).length || 1);
+  const INF = Number.POSITIVE_INFINITY;
 
-    const code = cologneFromPhonemes(phones.slice(p, q));
-    if (!code) continue;
+  const dp: number[][] = Array.from({ length: M + 1 }, () => new Array<number>(N + 1).fill(INF));
+  const back: number[][] = Array.from({ length: M + 1 }, () => new Array<number>(N + 1).fill(-1));
+  dp[0][0] = 0;
 
-    if (selfEnd === Number.POSITIVE_INFINITY && code === cw) selfEnd = q;
-
-    if (dictEnd === Number.POSITIVE_INFINITY && code.length >= minCodeLength) {
-      const terms = kpIndex.get(code);
-      if (terms && terms.length > 0) dictEnd = q;
+  for (let m = 1; m <= M; m++) {
+    const cw = cws[m - 1];
+    const maxLen = Math.max(3, Math.ceil(letters[m - 1] * maxPhoneFactor));
+    for (let j = m; j <= N; j++) {
+      const iMin = Math.max(m - 1, j - maxLen);
+      const iMax = j - 1;
+      let best = INF;
+      let bi = -1;
+      for (let i = iMin; i <= iMax; i++) {
+        const base = dp[m - 1][i];
+        if (base === INF) continue;
+        const total = base + segmentCost(cw, letters[m - 1], phones, i, j, pauses, fallbackPhoneRatio);
+        if (total < best) {
+          best = total;
+          bi = i;
+        }
+      }
+      dp[m][j] = best;
+      back[m][j] = bi;
     }
   }
 
-  // Anker mit Priorität; Pause ist zusätzlich immer ein Cap.
-  let end: number;
-  if (Number.isFinite(selfEnd)) end = selfEnd;
-  else if (Number.isFinite(dictEnd)) end = dictEnd;
-  else if (Number.isFinite(pauseEnd)) end = pauseEnd;
-  else end = fallbackEnd;
-  if (Number.isFinite(pauseEnd)) end = Math.min(end, pauseEnd);
-  end = Math.min(end, searchCap);
-  if (end <= p) end = p + 1;
-
-  // Nachlaufende Vokale (nur Nullen) mitnehmen.
-  while (end < searchCap && end !== pauseEnd && isVowelPhone(phones[end])) {
-    end++;
+  const bounds = new Array<number>(M + 1).fill(0);
+  bounds[M] = N;
+  let j = N;
+  for (let m = M; m >= 1; m--) {
+    let i = back[m][j];
+    if (i < 0) i = Math.max(0, j - 1);
+    bounds[m - 1] = i;
+    j = i;
   }
+  bounds[0] = 0;
+  return bounds;
+}
 
-  const code = cologneFromPhonemes(phones.slice(p, end));
-  return { end, code };
+/** Alle Kölner-Codes mit Levenshtein-Distanz 1 (Ersetzen/Löschen/Einfügen). */
+function codeVariations1Edit(code: string): string[] {
+  if (code.length < 3) return [];
+  const digits = '012345678';
+  const set = new Set<string>();
+  for (let i = 0; i < code.length; i++) {
+    for (const d of digits) if (d !== code[i]) set.add(code.slice(0, i) + d + code.slice(i + 1));
+  }
+  for (let i = 0; i < code.length; i++) {
+    const v = code.slice(0, i) + code.slice(i + 1);
+    if (v.length >= 3) set.add(v);
+  }
+  for (let i = 0; i <= code.length; i++) {
+    for (const d of digits) set.add(code.slice(0, i) + d + code.slice(i));
+  }
+  return [...set];
 }
 
 /**
- * Richtet den Text Wort für Wort auf die Phone-Kette aus und liefert die
- * Phonem-Korrekturen („Problemkinder").
- *
- * Pro Wort-Slot:
- *  1. Ausschnitt isolieren (siehe `resolveWordSegment`).
- *  2. `cW` (geschrieben) vs. `cS` (Akustik) vergleichen.
- *  3. Nur wenn sie stark divergieren (`similarity < divergenceThreshold`):
- *     `cS` im Wörterbuch nachschlagen. Passt ein Term `T` → `W` durch `T`
- *     ersetzen (`full`) bzw. markieren (`detect`).
+ * Sucht den besten Wörterbuch-Term zum Akustik-Code – exakt ODER mit einer
+ * 1-Edit-Abweichung (fängt z. B. weggefallene Phone: „Gonalgie" `4654` vs.
+ * akustisch `464`). Berücksichtigt auch die Längen-Plausibilität des Terms.
+ */
+function bestDictTerm(
+  code: string,
+  segLen: number,
+  kpIndex: Map<string, KpTerm[]>,
+  minCodeLength: number,
+  normW: string,
+  matchThreshold: number,
+): KpTerm | null {
+  if (!code) return null;
+  let best: KpTerm | null = null;
+  let bestScore = -1;
+
+  const consider = (c: string) => {
+    if (c.length < minCodeLength) return;
+    const terms = kpIndex.get(c);
+    if (!terms) return;
+    const sim = codeSimilarity(code, c);
+    if (sim < matchThreshold) return;
+    for (const t of terms) {
+      if (normalizeWord(t.term) === normW) continue; // identisch → nichts
+      const lenOk = Math.abs(t.letters - segLen) <= Math.max(4, t.letters * 0.8);
+      if (!lenOk) continue;
+      if (sim > bestScore || (sim === bestScore && best && t.term.length > best.term.length)) {
+        bestScore = sim;
+        best = t;
+      }
+    }
+  };
+
+  consider(code);
+  for (const v of codeVariations1Edit(code)) consider(v);
+  return best;
+}
+
+/**
+ * Richtet den Text global auf die Phone-Kette aus und liefert die Phonem-
+ * Korrekturen („Problemkinder").
  *
  * Reine Funktion – kein I/O.
  */
@@ -196,50 +265,42 @@ export function alignTextToPhones(
   const fallbackPhoneRatio = opts.fallbackPhoneRatio ?? 0.9;
   const minCodeLength = opts.minCodeLength ?? 4;
   const divergenceThreshold = opts.divergenceThreshold ?? 0.6;
+  const dictMatchThreshold = opts.dictMatchThreshold ?? 0.75;
 
   const pauses = pauseAfterSet(phones, frames || [], pauseMs);
+  const bounds = alignWordsToPhones(words, phones, pauses, maxPhoneFactor, fallbackPhoneRatio);
+
   const out: AudioPhoneticOperation[] = [];
   const emitted = new Set<string>();
 
-  let p = 0;
-  for (const word of words) {
-    if (p >= phones.length) break;
+  for (let m = 0; m < words.length; m++) {
+    const word = words[m];
     const normW = normalizeWord(word);
     if (!normW) continue;
 
-    const seg = resolveWordSegment(
-      word,
-      phones,
-      p,
-      opts.kpIndex,
-      minCodeLength,
-      pauses,
-      maxPhoneFactor,
-      fallbackPhoneRatio,
+    const start = bounds[m];
+    const end = bounds[m + 1];
+    if (end <= start) continue;
+
+    const cS = cologneFromPhonemes(phones.slice(start, end));
+    const cW = colognePhonetic(word);
+    const similarity = codeSimilarity(cW, cS);
+
+    console.log(
+      `[Phone-Arbiter] Wort "${word}" [${start},${end}) cW=${cW} cS=${cS} sim=${similarity.toFixed(2)}`,
     );
-    p = seg.end;
-
-    if (!seg.code) continue;
-
-    const cw = colognePhonetic(word);
-    const similarity = codeSimilarity(cw, seg.code);
 
     // Nur „Problemkinder": das geschriebene Wort erklärt die Akustik nicht.
     if (similarity >= divergenceThreshold) continue;
 
-    // Akustik-Code im Wörterbuch nachschlagen.
-    const candidates = opts.kpIndex.get(seg.code) || [];
-    let best: KpTerm | null = null;
-    for (const cand of candidates) {
-      if (cand.code.length < minCodeLength) continue;
-      if (normalizeWord(cand.term) === normW) continue; // identisch → nichts
-      if (!best || cand.term.length > best.term.length) best = cand;
-    }
+    const best = bestDictTerm(cS, end - start, opts.kpIndex, minCodeLength, normW, dictMatchThreshold);
     if (!best) continue;
 
     const key = `${normW}\u0000${normalizeWord(best.term)}`;
     if (emitted.has(key)) continue;
     emitted.add(key);
+
+    console.log(`[Phone-Arbiter]   → Korrektur "${word}" → "${best.term}" (cS=${cS})`);
 
     out.push({
       originalText: word,
@@ -248,7 +309,7 @@ export function alignTextToPhones(
       similarityWritten: similarity,
       similarityCandidate: 1,
       margin: 1 - similarity,
-      atSeconds: frames && Number.isFinite(frames[seg.end - 1]) ? frames[seg.end - 1] : 0,
+      atSeconds: frames && Number.isFinite(frames[end - 1]) ? frames[end - 1] : 0,
     });
   }
 

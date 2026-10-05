@@ -268,6 +268,10 @@ export function alignTextToPhones(
   const dictMatchThreshold = opts.dictMatchThreshold ?? 0.75;
 
   const pauses = pauseAfterSet(phones, frames || [], pauseMs);
+  console.log(
+    `[Phone-Arbiter] Align: words=${words.length}, phones=${phones.length}, ` +
+    `frames=${frames ? frames.length : 0}, pausen=${pauses.size}${pauses.size ? ` [${[...pauses].join(',')}]` : ''}`,
+  );
   const bounds = alignWordsToPhones(words, phones, pauses, maxPhoneFactor, fallbackPhoneRatio);
 
   const out: AudioPhoneticOperation[] = [];

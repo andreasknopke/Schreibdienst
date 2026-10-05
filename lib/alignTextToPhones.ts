@@ -112,24 +112,30 @@ function regionConfirm(
   region: WordRegion,
   maxPhoneFactor: number,
   threshold: number,
-): { confirmed: boolean; bestSim: number } {
-  if (!cw) return { confirmed: true, bestSim: 1 };
+): { confirmed: boolean; bestSim: number; bestCode: string; bestAt: number } {
+  if (!cw) return { confirmed: true, bestSim: 1, bestCode: '', bestAt: -1 };
   const expand = regionExpand(region);
   const rs = Math.max(0, region.start - expand);
   const re = Math.min(phones.length, region.end + expand);
   const maxLen = Math.max(3, Math.ceil(region.expPhones * maxPhoneFactor));
 
   let bestSim = -1;
+  let bestCode = '';
+  let bestAt = -1;
   for (let i = rs; i < re; i++) {
     const jMax = Math.min(re, i + maxLen);
     for (let j = i + 1; j <= jMax; j++) {
       const code = cologneFromPhonemes(phones.slice(i, j));
-      if (code.length !== cw.length) continue;
+      if (!code) continue;
       const sim = codeSimilarity(cw, code);
-      if (sim > bestSim) bestSim = sim;
+      if (sim > bestSim) {
+        bestSim = sim;
+        bestCode = code;
+        bestAt = i;
+      }
     }
   }
-  return { confirmed: bestSim >= threshold, bestSim };
+  return { confirmed: bestSim >= threshold, bestSim, bestCode, bestAt };
 }
 
 /** Alle Kölner-Codes mit Levenshtein-Distanz 1. */
@@ -191,6 +197,7 @@ function dictTermForCode(
  */
 function dictTermInRegion(
   word: string,
+  cw: string,
   region: WordRegion,
   phones: string[],
   kpIndex: Map<string, KpTerm[]>,
@@ -203,6 +210,7 @@ function dictTermInRegion(
   const re = Math.min(phones.length, region.end + expand);
   const lo = Math.max(2, Math.floor(region.expPhones * 0.6));
   const hi = Math.max(lo + 1, Math.ceil(region.expPhones * 1.4));
+  const vowelStart = cw.startsWith('0');
 
   let best: KpTerm | null = null;
   let bestDist = Number.POSITIVE_INFINITY;
@@ -211,6 +219,8 @@ function dictTermInRegion(
     for (let j = i + lo; j <= jMax; j++) {
       const code = cologneFromPhonemes(phones.slice(i, j));
       if (code.length < minCodeLength) continue;
+      // Starttyp muss passen (kein führendes Fremd-ə vom Vorgängerwort).
+      if (code.startsWith('0') !== vowelStart) continue;
       const dist = Math.abs((i + j) / 2 - region.center);
       if (dist >= bestDist) continue;
       const t = dictTermForCode(code, j - i, kpIndex, minCodeLength, normW, matchThreshold);
@@ -268,15 +278,16 @@ export function alignTextToPhones(
 
     // Stufe 1: grob bestätigen.
     const confirm = regionConfirm(cW, phones, region, maxPhoneFactor, confirmThreshold);
+    const base = `${word}[${reg}] cw=${cW} best=${confirm.bestCode}@${confirm.bestAt} sim=${confirm.bestSim.toFixed(2)}`;
     if (confirm.confirmed) {
-      opts.trace?.push(`${word}[${reg}]=ok(${confirm.bestSim.toFixed(2)})`);
+      opts.trace?.push(`${base} OK`);
       continue;
     }
 
     // Stufe 2: Mismatch → in der Region nach Wörterbuch-Term suchen.
-    const best = dictTermInRegion(word, region, phones, opts.kpIndex, minCodeLength, dictMatchThreshold);
+    const best = dictTermInRegion(word, cW, region, phones, opts.kpIndex, minCodeLength, dictMatchThreshold);
     if (!best) {
-      opts.trace?.push(`${word}[${reg}]=mismatch(${confirm.bestSim.toFixed(2)})`);
+      opts.trace?.push(`${base} mismatch`);
       continue;
     }
 
@@ -285,7 +296,7 @@ export function alignTextToPhones(
     emitted.add(key);
 
     console.log(`[Phone-Arbiter]   → Korrektur "${word}" → "${best.term}"`);
-    opts.trace?.push(`${word}[${reg}]→${best.term}`);
+    opts.trace?.push(`${base} → ${best.term}`);
 
     out.push({
       originalText: word,

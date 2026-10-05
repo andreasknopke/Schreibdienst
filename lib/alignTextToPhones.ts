@@ -68,22 +68,32 @@ interface WindowMatch {
   sim: number;
 }
 
+interface WindowSet {
+  /** bestes Fenster mit GLEICH LANGEM Code wie das Wort (für Bestätigung) */
+  eq: WindowMatch | null;
+  /** bestes Fenster beliebiger Länge (Fallback) */
+  any: WindowMatch | null;
+}
+
 /**
- * Bestes Phone-Fenster in `[rs, re)` für den Wort-Code: maximiert die
- * Code-Ähnlichkeit (Länge zwischen `minLen` und `maxLen` Phone).
+ * Sucht das beste Phone-Fenster in `[rs, re)`. Getrennt nach gleicher
+ * Code-Länge (`eq`) und beliebig (`any`) – nur `eq` darf bestätigen, sonst
+ * „überkonsumiert" ein Wort (längeres Fenster hat zufällig höhere Ähnlichkeit).
  */
-function bestWindow(cw: string, phones: string[], rs: number, re: number, minLen: number, maxLen: number): WindowMatch | null {
-  let best: WindowMatch | null = null;
+function bestWindow(cw: string, phones: string[], rs: number, re: number, minLen: number, maxLen: number): WindowSet {
+  let eq: WindowMatch | null = null;
+  let any: WindowMatch | null = null;
   for (let i = rs; i < re; i++) {
     const jMax = Math.min(re, i + maxLen);
     for (let j = i + minLen; j <= jMax; j++) {
       const code = cologneFromPhonemes(phones.slice(i, j));
       if (!code) continue;
       const sim = codeSimilarity(cw, code);
-      if (!best || sim > best.sim) best = { at: i, end: j, code, sim };
+      if (!any || sim > any.sim) any = { at: i, end: j, code, sim };
+      if (code.length === cw.length && (!eq || sim > eq.sim)) eq = { at: i, end: j, code, sim };
     }
   }
-  return best;
+  return { eq, any };
 }
 
 /**
@@ -172,19 +182,24 @@ export function alignTextToPhones(
 
     if (letters < minLetters) {
       // Kurzes Wort: nicht ersetzen, aber den Cursor fortschreiben.
-      const w = bestWindow(colognePhonetic(word), phones, rs, re, minLen, maxLen);
-      cursor = w && w.sim >= 0.6 ? w.end : Math.min(re, cursor + expPhones);
+      const { eq, any } = bestWindow(colognePhonetic(word), phones, rs, re, minLen, maxLen);
+      const w = eq || any;
+      cursor = w && w.sim >= 0.6 ? Math.max(cursor + 1, w.end) : Math.min(re, cursor + expPhones);
       continue;
     }
 
     const cW = colognePhonetic(word);
-    const win = bestWindow(cW, phones, rs, re, minLen, maxLen);
-    const sim = win ? win.sim : -1;
-    const base = `${word}[${cursor}+${rs}:${re}] cw=${cW} best=${win?.code ?? '-'}@${win?.at ?? -1} sim=${sim.toFixed(2)}`;
+    const { eq, any } = bestWindow(cW, phones, rs, re, minLen, maxLen);
+    // Bestätigung NUR mit GLEICH LANGEM Code (sonst überkonsumiert das Wort und
+    // der Cursor driftet).
+    const confirmed = !!eq && eq.sim >= confirmThreshold;
+    const shown = eq || any;
+    const sim = shown ? shown.sim : -1;
+    const base = `${word}[${cursor}+${rs}:${re}] cw=${cW} best=${shown?.code ?? '-'}@${shown?.at ?? -1} sim=${sim.toFixed(2)}`;
 
-    if (win && sim >= confirmThreshold) {
+    if (confirmed) {
       opts.trace?.push(`${base} OK`);
-      cursor = Math.max(cursor + 1, win.end);
+      cursor = Math.max(cursor + 1, eq!.end);
       continue;
     }
 
@@ -211,11 +226,7 @@ export function alignTextToPhones(
     }
 
     // Cursor fortschreiben (auch bei Mismatch, damit nichts driftet).
-    if (win && sim >= confirmThreshold) {
-      cursor = Math.max(cursor + 1, win.end);
-    } else {
-      cursor = Math.max(cursor + 1, Math.min(re, cursor + expPhones));
-    }
+    cursor = Math.max(cursor + 1, Math.min(re, cursor + expPhones));
   }
 
   return out;

@@ -86,3 +86,17 @@ describe('isConfusable', () => {
     expect(isConfusable('Zoonose', 'Zyanose')).toBe(false); // verschiedene Terme
   });
 });
+
+describe('colognePhonetic – wortfinales t/d', () => {
+  it('kodiert wortfinales t/d als 2, nicht 8', () => {
+    // Regression: 'csz'.includes('') ist true → das letzte t/d bekam fälschlich 8.
+    expect(colognePhonetic('Patient')).toBe('1262');
+    expect(colognePhonetic('hat')).toBe('02');
+    expect(colognePhonetic('Rat')).toBe('72');
+    expect(colognePhonetic('Mund')).toBe('662');
+  });
+  it('Patient-Akustik (1862) ist nur Distanz 1 vom geschriebenen Code (1262)', () => {
+    expect(cologneFromPhonemes(['p', 'a', 'ts', 'j', 'ɛ', 'n', 't'])).toBe('1862');
+    expect(colognePhonetic('Patient')).toBe('1262');
+  });
+});

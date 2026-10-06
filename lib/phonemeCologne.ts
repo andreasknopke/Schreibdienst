@@ -148,14 +148,11 @@ export interface ScanOptions {
 }
 
 /**
- * Sucht im Phonem-Verlauf nach Wörterbuchtermen, indem jedes Fenster über die
- * Kölner Phonetik in einen Code umgerechnet und im Index nachgeschlagen wird.
- * Genau die bestehende Matching-Idee – nur auf die Akustik angewandt.
- *
- * Pro Term wird der beste (längste) Fund behalten; überlappende Wiederholungen
- * desselben Terms werden verworfen.
+ * Sammelt ALLE Fenster-Treffer (ungeclustert). Interne Grundlage für
+ * `scanPhonemesForTerms` (bester Fund je Term) und `findTermMatches`
+ * (positionsgenaue, nicht-überlappende Funde für die Wort-Zuordnung).
  */
-export function scanPhonemesForTerms(
+function collectTermMatches(
   phones: string[],
   index: Map<string, KpTerm[]>,
   opts: ScanOptions = {},
@@ -191,6 +188,23 @@ export function scanPhonemesForTerms(
       }
     }
   }
+  return all;
+}
+
+/**
+ * Sucht im Phonem-Verlauf nach Wörterbuchtermen, indem jedes Fenster über die
+ * Kölner Phonetik in einen Code umgerechnet und im Index nachgeschlagen wird.
+ * Genau die bestehende Matching-Idee – nur auf die Akustik angewandt.
+ *
+ * Pro Term wird der beste (längste) Fund behalten; überlappende Wiederholungen
+ * desselben Terms werden verworfen.
+ */
+export function scanPhonemesForTerms(
+  phones: string[],
+  index: Map<string, KpTerm[]>,
+  opts: ScanOptions = {},
+): PhonemeDictMatch[] {
+  const all = collectTermMatches(phones, index, opts);
 
   // Pro Term den längsten Fund behalten (zuverlässigster Code-Treffer).
   const bestByTerm = new Map<string, PhonemeDictMatch>();
@@ -200,6 +214,47 @@ export function scanPhonemesForTerms(
     if (!prev || m.phoneCount > prev.phoneCount) bestByTerm.set(key, m);
   }
   return Array.from(bestByTerm.values());
+}
+
+/**
+ * Wie `scanPhonemesForTerms`, behält aber **mehrere** nicht-überlappende Funde
+ * je Term (an unterschiedlichen Positionen). Nötig, um ein mehrfach
+ * vorkommendes Wort positionsgenau seiner Phone-Region zuzuordnen.
+ */
+export function findTermMatches(
+  phones: string[],
+  index: Map<string, KpTerm[]>,
+  opts: ScanOptions = {},
+): PhonemeDictMatch[] {
+  const all = collectTermMatches(phones, index, opts);
+
+  // Je Term überlappende Fenster zu einem Fund zusammenfassen (längstes gewinnt).
+  const byTerm = new Map<string, PhonemeDictMatch[]>();
+  for (const m of all) {
+    const key = normalizeWord(m.term);
+    const arr = byTerm.get(key);
+    if (arr) arr.push(m);
+    else byTerm.set(key, [m]);
+  }
+
+  const clustered: PhonemeDictMatch[] = [];
+  for (const arr of byTerm.values()) {
+    arr.sort((a, b) => a.startPhoneIdx - b.startPhoneIdx || b.phoneCount - a.phoneCount);
+    let current: PhonemeDictMatch | null = null;
+    for (const m of arr) {
+      if (!current) { current = m; continue; }
+      if (m.startPhoneIdx < current.endPhoneIdx) {
+        // Überlappung: den längeren Fund behalten.
+        if (m.phoneCount > current.phoneCount) current = m;
+      } else {
+        clustered.push(current);
+        current = m;
+      }
+    }
+    if (current) clustered.push(current);
+  }
+
+  return clustered.sort((a, b) => a.startPhoneIdx - b.startPhoneIdx);
 }
 
 // ── Entscheidung (Regeln A–D, wie im Arbiter) ────────────────────────────

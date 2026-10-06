@@ -11,6 +11,7 @@ import {
   hasActiveConfusableWord,
   parseAlternatives,
   replaceWholeWord,
+  findWordOccurrences,
   type ConfusableEntry,
 } from '@/lib/confusableDictionary';
 
@@ -67,6 +68,40 @@ describe('correctConfusableWords', () => {
     const res = correctConfusableWords('Eine Gonarthrose', [], [ENTRY]);
     expect(res.text).toBe('Eine Gonarthrose');
     expect(res.corrections).toEqual([]);
+  });
+});
+
+describe('positionsgenaue Zuordnung (mehrere Vorkommen)', () => {
+  const FILLER = ['a', 'a', 'a'];
+
+  it('ersetzt nur das erste Vorkommen, wenn dort Gonalgie gesagt wurde', () => {
+    // Gesprochen: "… Gonalgie … und … Gonarthrose …"; Voxtral schreibt beides
+    // fälschlich als Gonarthrose. Nur das erste darf ersetzt werden.
+    const text = 'Eine Gonarthrose und eine Gonarthrose des Knies';
+    const phones = [...GONALGIE_PHONES, ...FILLER, ...GONARTHROSE_PHONES];
+    const res = correctConfusableWords(text, phones, [ENTRY]);
+    expect(res.text).toBe('Eine Gonalgie und eine Gonarthrose des Knies');
+    expect(res.corrections).toEqual([{ from: 'Gonarthrose', to: 'Gonalgie' }]);
+  });
+
+  it('ersetzt nur das zweite Vorkommen, wenn dort Gonalgie gesagt wurde', () => {
+    const text = 'Eine Gonarthrose und eine Gonarthrose des Knies';
+    const phones = [...GONARTHROSE_PHONES, ...FILLER, ...GONALGIE_PHONES];
+    const res = correctConfusableWords(text, phones, [ENTRY]);
+    expect(res.text).toBe('Eine Gonarthrose und eine Gonalgie des Knies');
+    expect(res.corrections).toEqual([{ from: 'Gonarthrose', to: 'Gonalgie' }]);
+  });
+});
+
+describe('findWordOccurrences', () => {
+  it('findet alle Vorkommen in Reihenfolge mit Offsets', () => {
+    expect(findWordOccurrences('Gonarthrose und Gonarthrose', 'Gonarthrose')).toEqual([
+      { start: 0, end: 11 },
+      { start: 16, end: 27 },
+    ]);
+  });
+  it('ignoriert Teiltreffer', () => {
+    expect(findWordOccurrences('Gonarthroseartig', 'Gonarthrose')).toEqual([]);
   });
 });
 

@@ -8,6 +8,7 @@ import {
   getDbTokenInfo,
   type DbTokenInfo 
 } from '@/lib/dbToken';
+import { USER_ACTIVITY_EVENT } from '@/lib/userActivity';
 
 interface AuthContextType {
   isLoggedIn: boolean;
@@ -44,6 +45,9 @@ const ACTIVITY_EVENTS = [
   'scroll',
   'wheel',
   'click',
+  // Sprechen bzw. eine erkannte Äußerung ist die entscheidende Aktivität im
+  // Diktatsystem – die Diktat-Pfade feuern dieses Event (lib/userActivity.ts).
+  USER_ACTIVITY_EVENT,
 ] as const;
 
 export function AuthProvider({ children }: { children: ReactNode }) {

@@ -9,6 +9,7 @@ import MicLevelMeter from '@/components/MicLevelMeter';
 import { computeMicLevel } from '@/lib/micLevel';
 import { useAuth } from '@/components/AuthProvider';
 import { fetchWithDbToken } from '@/lib/fetchWithDbToken';
+import { notifyUserActivity } from '@/lib/userActivity';
 import { ChangeIndicator, ChangeWarningBanner } from '@/components/ChangeIndicator';
 import { applyDeleteCommands, applyFormattingControlWords, applyAbbreviations, applyOnlineDictationControlWords, applyOnlineUtteranceToText, combineFormattedText, fixConcatenatedPunkt, preprocessTranscription, type OnlineUtteranceApplicationDebugStep } from '@/lib/textFormatting';
 import { looksLikeRawJson } from '@/lib/adaptTextGuard';
@@ -4320,6 +4321,9 @@ export default function HomePage() {
     const promptContext = vadPromptContextRef.current;
     const approxDurationSeconds = estimateWavDurationSeconds(wavBlob);
 
+    // Erkannte Äußerung = entscheidende Aktivität im Diktat → Session am Leben halten.
+    notifyUserActivity();
+
     // Letzten Audio-Chunk für optionale Fehleranalyse-Wiedergabe merken.
     setLastAudioChunk(wavBlob);
 
@@ -4366,6 +4370,8 @@ export default function HomePage() {
   // VAD Speech Start: Tentative-Anzeige aktivieren
   const handleVadSpeechStart = useCallback(() => {
     setTentativeText('...');
+    // Sprachbeginn zählt als Aktivität (auch bei langem Diktat ohne Maus/Tastatur).
+    notifyUserActivity();
   }, []);
 
   // VAD Audio Level
@@ -4554,7 +4560,10 @@ export default function HomePage() {
   // Kontinuierliche Transkription während der Aufnahme
   const processLiveTranscription = useCallback(async () => {
     if (allChunksRef.current.length === 0) return;
-    
+
+    // Live-Transkription = Aktivität → Session am Leben halten.
+    notifyUserActivity();
+
     setTranscribing(true);
     try {
       const blob = new Blob(allChunksRef.current, { type: 'audio/webm' });
@@ -5286,6 +5295,8 @@ export default function HomePage() {
       return;
     }
     startRecordingRunningRef.current = true;
+    // Aufnahme-Start ist Nutzer-Aktivität → Session am Leben halten.
+    notifyUserActivity();
     // Sofort sichtbares "Startet…"-Feedback, bevor das aufwaendige vad.start()
     // (bzw. Warten auf den Hintergrund-Prewarm) beginnt. Ohne dieses Feedback
     // bleibt der Button ~2s blau und der Nutzer drueckt erneut -> die weiteren

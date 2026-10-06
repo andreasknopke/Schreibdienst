@@ -5961,6 +5961,14 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
       setAudioLevel(0);
       recordingStartedAtRef.current = null;
 
+      // Aufnahme ist beendet: Aufnahme-Button sofort freigeben (blau) und in den
+      // Transkriptions-Status wechseln. Das Warten auf die letzte Utterance unten
+      // ist reine Verarbeitung – der Nutzer soll sehen, dass er warten muss.
+      setRecording(false);
+      if (vadInFlightCountRef.current > 0 || vadPendingResultsRef.current.size > 0) {
+        setTranscribing(true);
+      }
+
       // WICHTIG: Auf Abschluss aller noch laufenden Transkriptionen warten.
       // vad.stop() flushed die letzten Audio-Frames als onUtterance(). Deren
       // handleVadUtterance läuft asynchron – stopRecording() muss warten,
@@ -5989,7 +5997,6 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
         }
       }
 
-      setRecording(false);
       // Falls beim Stop keine Utterance mehr aussteht, kann direkt eingearbeitet werden.
       if (
         pendingTemplateIntegrationRef.current &&

@@ -22,6 +22,7 @@ export type CentralView =
   | 'users'
   | 'groups'
   | 'standardDict'
+  | 'confusableDict'
   | 'systemSettings'
   | 'settings'
   | 'formatting'
@@ -178,6 +179,19 @@ function LibraryIcon() {
       <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
       <path d="M12 13V7" />
       <path d="M15 10l-3-3-3 3" />
+    </svg>
+  );
+}
+
+function SwapIcon() {
+  return (
+    <svg {...iconProps()}>
+      <path d="M16 3h5v5" />
+      <path d="M8 21H3v-5" />
+      <path d="M21 3l-7 7" />
+      <path d="M3 21l7-7" />
+      <path d="M21 16v5h-5" />
+      <path d="M3 8V3h5" />
     </svg>
   );
 }
@@ -573,6 +587,17 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
                 >
                   <LibraryIcon />
                   {!collapsed && <span className="truncate">Standard-Wörterbuch</span>}
+                </button>
+              )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => openHomePanel(router, pathname, 'confusableDict')}
+                  className={linkItemClass(pathname === '/' && centralView === 'confusableDict')}
+                  title={collapsed ? 'Verwechslungs-Wörterbuch' : undefined}
+                >
+                  <SwapIcon />
+                  {!collapsed && <span className="truncate">Verwechslungen</span>}
                 </button>
               )}
               {/* Prompts waren früher ein Tab in den Formatierungsregeln; die

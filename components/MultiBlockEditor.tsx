@@ -32,8 +32,6 @@ interface MultiBlockEditorProps {
   onBlur: () => void;
   onSelectionChange: (editor: HTMLDivElement) => void;
   onWordDoubleClick: (info: { word: string; start: number; end: number; clientX: number; clientY: number }, editor: HTMLDivElement) => void;
-  /** IPA-Phoneme des Voxtral-Sidecars für die Wort-Zerlegung (Hover-Anzeige). */
-  phonemPhones?: string[];
 }
 
 function getBlockIcon(type: EditorBlock['type']): string {
@@ -66,7 +64,6 @@ export default function MultiBlockEditor({
   onBlur,
   onSelectionChange,
   onWordDoubleClick,
-  phonemPhones,
 }: MultiBlockEditorProps) {
   // When only one freitext block exists: render the normal single editor
   const needsMultiBlock = blocks.length > 1 || blocks.some((b) => b.type === 'baustein');
@@ -87,7 +84,6 @@ export default function MultiBlockEditor({
           onWordDoubleClick={onWordDoubleClick}
           placeholder={placeholder}
           readOnly={isProcessing}
-          phonemPhones={phonemPhones}
         />
         {showPersistentCaret && !focused && caretPosition.visible && (
           <div
@@ -257,7 +253,6 @@ export default function MultiBlockEditor({
                 onWordDoubleClick={onWordDoubleClick}
                 placeholder={placeholder}
                 readOnly={isProcessing}
-                phonemPhones={phonemPhones}
               />
             </div>
           );

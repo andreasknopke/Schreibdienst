@@ -44,6 +44,7 @@ import FormattingRulesViewer from '@/components/FormattingRulesViewer';
 import PromptManager from '@/components/PromptManager';
 import UserManagement from '@/components/UserManagement';
 import StandardDictionaryManager from '@/components/StandardDictionaryManager';
+import ConfusableDictionaryManager from '@/components/ConfusableDictionaryManager';
 import GroupAdminView from '@/components/GroupAdminView';
 import GroupDictionaryManager from '@/components/GroupDictionaryManager';
 import GroupTemplateManager from '@/components/GroupTemplateManager';
@@ -1127,15 +1128,7 @@ export default function HomePage() {
   const vadInFlightCountRef = useRef<number>(0);       // Anzahl laufender Requests
   const vadSessionIdRef = useRef<number>(0);           // Trennt alte von neuen Aufnahme-Sessions
   // Ergebnisse, die auf vorherige Seq warten müssen, bevor sie committet werden können
-  const vadPendingResultsRef = useRef<Map<number, { text: string; failed: boolean; blob: Blob; isContinuation: boolean; phones: string[] }>>(new Map());
-  // IPA-Phoneme der aktuellen Diktatsession (Voxtral-Sidecar) für die Hover-Wortzerlegung.
-  // Die Editoren alignieren live gegen ihren eigenen Feldtext; Phonen anderer Felder
-  // werden vom DP als Lücken übersprungen.
-  const [phonemSessionPhones, setPhonemSessionPhones] = useState<string[]>([]);
-  const addPhonemPhones = useCallback((phones: string[]) => {
-    if (!phones.length) return;
-    setPhonemSessionPhones((prev) => [...prev, ...phones]);
-  }, []);
+  const vadPendingResultsRef = useRef<Map<number, { text: string; failed: boolean; blob: Blob; isContinuation: boolean }>>(new Map());
   // Audio-Blobs deren Transkription dauerhaft fehlgeschlagen ist (für manuelle Wiederholung)
   const [vadFailedUtterances, setVadFailedUtterances] = useState<Array<{ seq: number; blob: Blob; error: string }>>([]);
   // Der zuletzt aufgenommene Audio-Chunk (Online-/VAD-Modus). Wird dezent
@@ -2266,7 +2259,7 @@ export default function HomePage() {
       } catch {
         // sessionStorage nicht verfügbar
       }
-      if (panel === 'diktat' || panel === 'templates' || panel === 'dictionary' || panel === 'help' || panel === 'updates' || panel === 'users' || panel === 'groups' || panel === 'standardDict' || panel === 'systemSettings' || panel === 'settings' || panel === 'formatting' || panel === 'prompts') {
+      if (panel === 'diktat' || panel === 'templates' || panel === 'dictionary' || panel === 'help' || panel === 'updates' || panel === 'users' || panel === 'groups' || panel === 'standardDict' || panel === 'confusableDict' || panel === 'systemSettings' || panel === 'settings' || panel === 'formatting' || panel === 'prompts') {
         if (panel === 'dictionary') {
           const selection = window.getSelection();
           setDictionaryInitialWord(selection?.toString().trim() || '');
@@ -2290,7 +2283,7 @@ export default function HomePage() {
   // (z. B. aus sessionStorage oder nach einem Rollenwechsel) bei einem
   // Nicht-Admin landet, zurück zum Diktat – sonst bliebe die Mitte leer.
   useEffect(() => {
-    if (!isAdmin && (centralView === 'users' || centralView === 'groups' || centralView === 'standardDict')) {
+    if (!isAdmin && (centralView === 'users' || centralView === 'groups' || centralView === 'standardDict' || centralView === 'confusableDict')) {
       setCentralView('diktat');
     }
     const isRootUser = (username || '').toLowerCase() === 'root';
@@ -3702,7 +3695,7 @@ export default function HomePage() {
     setManualCorrectionSuggestions((current) => ({ ...current, [field]: null }));
   }, [getFieldTextValue]);
 
-  const transcribeChunk = useCallback(async (blob: Blob, isLive: boolean = false, audioDurationSeconds?: number): Promise<{ text: string; phones: string[] }> => {
+  const transcribeChunk = useCallback(async (blob: Blob, isLive: boolean = false, audioDurationSeconds?: number): Promise<{ text: string }> => {
     try {
       const fd = new FormData();
       fd.append('file', blob, 'audio.webm');
@@ -3740,27 +3733,18 @@ export default function HomePage() {
       if (data.text) {
         console.log(`[Transcription] Result: "${data.text.substring(0, 100)}${data.text.length > 100 ? '...' : ''}"`);
       }
-      // Phone-Arbiter-Hinweise (optionaler akustischer Kanal) sichtbar machen.
+      // Verwechslungs-Wörterbuch (optionaler akustischer Kanal) sichtbar machen.
       if (data.phoneticDebug) {
-        console.log(`[Phone-Arbiter] Status: ${data.phoneticDebug}`);
-      }
-      if (Array.isArray(data.phoneticPhones) && data.phoneticPhones.length > 0) {
-        console.log(`[Phone-Arbiter] Phone (${data.phoneticPhones.length}): ${data.phoneticPhones.join(' ')}`);
-      }
-      if (Array.isArray(data.phoneticHints) && data.phoneticHints.length > 0) {
-        console.log('[Phone-Arbiter] Hinweise:', data.phoneticHints);
-        for (const h of data.phoneticHints) {
-          console.log(`[Phone-Arbiter] "${h.originalText}" → "${h.suggestedText}" [${h.action}] Marge ${h.margin} (Phon ${h.similarityWritten} → ${h.similarityCandidate}) @${h.atSeconds}s`);
-        }
+        console.log(`[Confusable] Status: ${data.phoneticDebug}`);
       }
       
-      return { text: data.text || '', phones: Array.isArray(data.phoneticPhones) ? data.phoneticPhones : [] };
+      return { text: data.text || '' };
     } catch (err: any) {
       console.error('[Transcription] Error:', err.message);
       if (!isLive) {
         setError(err.message || 'Unbekannter Fehler');
       }
-      return { text: '', phones: [] };
+      return { text: '' };
     }
   }, [username, dictionarySet]);
 
@@ -3777,7 +3761,7 @@ export default function HomePage() {
   const transcribeUtteranceWithRetry = useCallback(async (
     wavBlob: Blob,
     promptContext: string
-  ): Promise<{ text: string; phones: string[] }> => {
+  ): Promise<{ text: string }> => {
     const MAX_ATTEMPTS = 3;
     const TIMEOUT_MS = 45000; // 45s pro Versuch (Utterances können lang sein)
     let lastError: any = null;
@@ -3820,15 +3804,9 @@ export default function HomePage() {
         }
         const data = await res.json();
         if (data.phoneticDebug) {
-          console.log(`[Phone-Arbiter] Status: ${data.phoneticDebug}`);
+          console.log(`[Confusable] Status: ${data.phoneticDebug}`);
         }
-        if (Array.isArray(data.phoneticPhones) && data.phoneticPhones.length > 0) {
-          console.log(`[Phone-Arbiter] Phone (${data.phoneticPhones.length}): ${data.phoneticPhones.join(' ')}`);
-        }
-        if (Array.isArray(data.phoneticHints) && data.phoneticHints.length > 0) {
-          console.log('[Phone-Arbiter] Hinweise:', data.phoneticHints);
-        }
-        return { text: data.text || '', phones: Array.isArray(data.phoneticPhones) ? data.phoneticPhones : [] };
+        return { text: data.text || '' };
       } catch (err: any) {
         clearTimeout(timeout);
         lastError = err;
@@ -4097,9 +4075,6 @@ export default function HomePage() {
       vadPendingResultsRef.current.delete(seq);
       vadNextCommitSeqRef.current = seq + 1;
 
-      // Phones in Session-Reihenfolge übernehmen (Drain garantiert die korrekte Reihenfolge).
-      addPhonemPhones(entry.phones);
-
       if (entry.failed) {
         // Permanenter Fehler: sichtbarer Platzhalter + Audio-Blob für manuelle Wiederholung aufbewahren
         const text = '[⚠ Audio-Abschnitt nicht transkribiert – bitte wiederholen]';
@@ -4332,7 +4307,7 @@ export default function HomePage() {
         }
       }
     }
-  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, commitVoiceTemplate, publishFillRecognition, addPhonemPhones]);
+  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, commitVoiceTemplate, publishFillRecognition]);
 
   // VAD Utterance Handler: Reiht Utterance reihenfolgetreu ein, retried bei Fehlern.
   // GARANTIE: Eine Utterance geht NIE verloren – bei permanentem Fehler wird ein
@@ -4354,12 +4329,10 @@ export default function HomePage() {
     setTranscribing(true);
 
     let text = '';
-    let phones: string[] = [];
     let failed = false;
     try {
       const res = await transcribeUtteranceWithRetry(wavBlob, promptContext);
       text = res.text;
-      phones = res.phones;
       if (text.trim()) {
         // Wörterbuch-Korrektur auf Rohtranskript anwenden; Steuerbefehle werden
         // erst beim Commit gegen den Gesamtkontext verarbeitet.
@@ -4381,7 +4354,7 @@ export default function HomePage() {
         return;
       }
 
-      vadPendingResultsRef.current.set(seq, { text, failed, blob: wavBlob, isContinuation, phones });
+      vadPendingResultsRef.current.set(seq, { text, failed, blob: wavBlob, isContinuation });
       vadInFlightCountRef.current = Math.max(0, vadInFlightCountRef.current - 1);
       drainVadCommitQueue();
       if (vadInFlightCountRef.current === 0 && vadPendingResultsRef.current.size === 0) {
@@ -4585,9 +4558,7 @@ export default function HomePage() {
     setTranscribing(true);
     try {
       const blob = new Blob(allChunksRef.current, { type: 'audio/webm' });
-      const { text: currentTranscript, phones: livePhones } = await transcribeChunk(blob, true);
-      // Live pollt immer das gesamte bisherige Audio → Phones komplett ersetzen.
-      setPhonemSessionPhones(livePhones);
+      const { text: currentTranscript } = await transcribeChunk(blob, true);
       const previousTranscript = lastTranscriptRef.current;
       const transcriptDelta = getIncrementalTranscript(previousTranscript, currentTranscript);
       
@@ -5358,7 +5329,6 @@ export default function HomePage() {
     existingTextRef.current = transcript;
     lastTranscriptRef.current = "";
     allChunksRef.current = [];
-    setPhonemSessionPhones([]);
 
     // Für Befund-Modus: Auch die anderen Felder speichern
     if (mode === 'befund') {
@@ -6078,9 +6048,7 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
           ? Math.max(0, (Date.now() - recordingStartedAtRef.current) / 1000)
           : undefined;
         recordingStartedAtRef.current = null;
-        const { text: sessionTranscript, phones: sessionPhones } = await transcribeChunk(blob, false, audioDurationSeconds);
-        // Finale Transkription umfasst alle Chunks → Phones komplett ersetzen.
-        setPhonemSessionPhones(sessionPhones);
+        const { text: sessionTranscript } = await transcribeChunk(blob, false, audioDurationSeconds);
         if (sessionTranscript) {
           queueFinalSessionLiveInject(sessionTranscript);
 
@@ -6279,8 +6247,7 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
     setBusy(true);
     setError(null);
     try {
-      const { text, phones } = await transcribeChunk(file, false);
-      setPhonemSessionPhones(phones);
+      const { text } = await transcribeChunk(file, false);
       // Formatierung auf den Text anwenden (um Steuerwörter sofort zu ersetzen)
       const formattedText = applyFormattingControlWords(text);
       setTranscript(formattedText);
@@ -6352,8 +6319,7 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
 
     try {
       // Transkribieren (die WAV wird serverseitig normalisiert)
-      const { text, phones } = await transcribeChunk(speakingWavFile, false);
-      setPhonemSessionPhones(phones);
+      const { text } = await transcribeChunk(speakingWavFile, false);
 
       // Formatierung anwenden
       let formattedText = applyFormattingControlWords(text);
@@ -7556,6 +7522,30 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
         </div>
       )}
 
+      {/* Zentrale Ansicht: Verwechslungs-Wörterbuch (nur Admins) */}
+      {centralView === 'confusableDict' && isAdmin && (
+        <div className="card flex min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))] flex-col">
+          <CentralViewHeader
+            title="Verwechslungs-Wörterbuch"
+            hint="Gilt für alle Benutzer"
+            onClose={() => setCentralView('diktat')}
+            icon={
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M16 3h5v5" />
+                <path d="M8 21H3v-5" />
+                <path d="M21 3l-7 7" />
+                <path d="M3 21l7-7" />
+                <path d="M21 16v5h-5" />
+                <path d="M3 8V3h5" />
+              </svg>
+            }
+          />
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <ConfusableDictionaryManager />
+          </div>
+        </div>
+      )}
+
       {/* Zentrale Ansicht: Vorlagen bearbeiten — ersetzt Dashboard und Diktat,
           statt als Overlay darüber zu liegen. */}
       {centralView === 'templates' && (
@@ -8086,7 +8076,7 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
                     focused={focusedTextField === 'methodik'}
                     showPersistentCaret={showPersistentCaret}
                     caretPosition={caretOverlays.methodik}
-                    phonemPhones={phonemSessionPhones}
+
                     placeholder="Methodik..."
                     contradictionMode={templateContradictionMode}
                     onContradictionModeChange={setTemplateContradictionMode}
@@ -8171,7 +8161,7 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
                     focused={focusedTextField === 'befund'}
                     showPersistentCaret={showPersistentCaret}
                     caretPosition={caretOverlays.befund}
-                    phonemPhones={phonemSessionPhones}
+
                     placeholder="Befund..."
                     contradictionMode={templateContradictionMode}
                     onContradictionModeChange={setTemplateContradictionMode}
@@ -8270,7 +8260,7 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
                     focused={focusedTextField === 'beurteilung'}
                     showPersistentCaret={showPersistentCaret}
                     caretPosition={caretOverlays.beurteilung}
-                    phonemPhones={phonemSessionPhones}
+
                     placeholder="Zusammenfassung..."
                     contradictionMode={templateContradictionMode}
                     onContradictionModeChange={setTemplateContradictionMode}
@@ -8409,7 +8399,7 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
                   focused={focusedTextField === 'transcript'}
                   showPersistentCaret={showPersistentCaret}
                   caretPosition={caretOverlays.transcript}
-                  phonemPhones={phonemSessionPhones}
+
                   placeholder="Text erscheint hier..."
                   contradictionMode={templateContradictionMode}
                   onContradictionModeChange={setTemplateContradictionMode}

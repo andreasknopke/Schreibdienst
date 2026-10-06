@@ -9,8 +9,8 @@ import { loadGroupDictionaryForUser } from '@/lib/groupDictionaryDb';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
 import { applyFormattingControlWords } from '@/lib/textFormatting';
 import { fetchPhonemize, phonemSidecarEnabled, phonemMode } from '@/lib/phonemSidecar';
-import { type AudioPhoneticOperation } from '@/lib/audioPhoneticMatch';
-import { alignPhonemesToWords, type PhonemSegment } from '@/lib/phonemAlign';
+import { getConfusableDictEntries } from '@/lib/confusableDictionaryDb';
+import { correctConfusableWords, hasActiveConfusableWord, type ConfusableEntry } from '@/lib/confusableDictionary';
 
 export const runtime = 'nodejs';
 
@@ -737,46 +737,42 @@ async function transcribeWithVoxtralLocal(file: Blob, filename: string, promptCo
 }
 
 /**
- * Wendet den Phone-Arbiter auf einen transkribierten Text an.
+ * Gezielte akustische Korrektur bekannter Verwechslungen (Verwechslungs-Wörterbuch).
  *
- * Best-effort und komplett gekapselt: jeder Fehler (keine Phone, kein g2p,
- * Netzproblem) führt dazu, dass OHNE Hinweise weitergemacht wird. Der Textpfad
- * (result.text) wird hier NICHT verändert – es entstehen nur Hinweise
- * (phoneticHints) für Regel-A/B/C-Fälle.
+ * Best-effort und komplett gekapselt: jeder Fehler (Sidecar aus/Timeout/Netz)
+ * führt dazu, dass der Text UNVERÄNDERT weiterverwendet wird.
+ *
+ * Performance: Der Sidecar wird NUR angefragt, wenn überhaupt ein Schlüsselwort
+ * des Wörterbuchs im Text steht. Die eigentliche Prüfung vergleicht dann nur
+ * diese wenigen Kandidaten mit der Phone-Kette (keine Ausrichtung aller Wörter).
  */
-interface PhoneticHintOutcome {
-  operations: AudioPhoneticOperation[];
-  /** Robuste Wort→Phonem-Zerlegung (lib/phonemAlign.ts); Matching ist pausiert. */
-  phonemSegments?: PhonemSegment[];
-  /** Kurztext, der IMMER im Server-Log und (bei aktivem Feature) an den Client
-   *  geht, damit nachvollziehbar ist, ob und warum der Phone-Kanal gelaufen ist. */
+interface ConfusableOutcome {
+  /** Korrigierter Text; undefined = unverändert. */
+  correctedText?: string;
+  /** Kurztext für Server-Log/Client-Diagnose. */
   debug: string;
   /** true, wenn der Sidecar tatsächlich angefragt wurde. */
   ran: boolean;
-  /** Die akustisch erkannten Phone (IPA), damit im Client sichtbar ist, was der
-   *  Sidecar tatsächlich GEHÖRT hat. */
+  /** Die akustisch erkannten Phone (IPA) – nur für Diagnose. */
   phones?: string[];
 }
 
-async function computePhoneticHints(
+async function computeConfusableCorrection(
   file: Blob,
   text: string,
-  terms: string[],
-): Promise<PhoneticHintOutcome> {
-  const done = (operations: AudioPhoneticOperation[], debug: string, ran: boolean): PhoneticHintOutcome => {
-    console.log(`[Phone-Arbiter] ${debug}`);
-    return { operations, debug, ran };
-  };
+  entries: ConfusableEntry[],
+): Promise<ConfusableOutcome> {
+  if (!phonemSidecarEnabled()) return { debug: 'aus (PHONEM_SIDECAR_URL leer oder Modus off)', ran: false };
+  if (phonemMode() === 'off') return { debug: 'Modus off', ran: false };
+  if (!text) return { debug: 'kein Transkript-Text', ran: false };
 
-  if (!phonemSidecarEnabled()) return { operations: [], debug: 'aus (PHONEM_SIDECAR_URL leer oder Modus off)', ran: false };
-  const mode = phonemMode();
-  if (mode === 'off') return { operations: [], debug: 'Modus off', ran: false };
-  if (!text) return { operations: [], debug: 'kein Transkript-Text', ran: false };
+  // Performance-Gate: Sidecar nur bei tatsächlich vorhandenem Verwechslungswort.
+  if (!hasActiveConfusableWord(text, entries)) {
+    return { debug: `kein Verwechslungswort im Text (${entries.length} Einträge, Sidecar übersprungen)`, ran: false };
+  }
 
   try {
-    // Der Sidecar akzeptiert nur 16-kHz-mono-WAV. Wir brauchen nur die Phone –
-    // das Wörterbuch-Matching ist pausiert (zu grobe Kölner-Codes). Stattdessen
-    // wird die Phone-Kette robust auf die Referenzwörter verteilt (lib/phonemAlign.ts).
+    // Der Sidecar akzeptiert nur 16-kHz-mono-WAV.
     const arrayBuffer = await file.arrayBuffer();
     const raw = Buffer.from(arrayBuffer);
     const { data, mimeType, normalized } = await normalizeAudioForWhisper(raw, file.type || 'audio/wav');
@@ -787,28 +783,26 @@ async function computePhoneticHints(
     const result = await fetchPhonemize(audio, mime);
     const took = Date.now() - t0;
     if (!result) {
-      return done([], `Sidecar nicht erreichbar / kein Ergebnis (${took}ms)`, true);
+      return { debug: `Sidecar nicht erreichbar / kein Ergebnis (${took}ms)`, ran: true };
     }
 
-    // ── VOLLSTÄNDIGES PHONE-LOGGING ──────────────────────────────────────
-    // Zeigt, was das CTC-Modell akustisch erkannt hat – unabhängig von Voxtrals
-    // Text. So ist nachvollziehbar, ob die Akustik überhaupt "Gonalgie" enthält.
     console.log(
-      `[Phone-Arbiter] Phone (${result.phones.length}, dur=${result.dur?.toFixed(2)}s, rtf=${result.rtf?.toFixed(3) ?? '?'}): ${result.phones.join(' ')}`,
+      `[Confusable] Phone (${result.phones.length}, dur=${result.dur?.toFixed(2)}s, rtf=${result.rtf?.toFixed(3) ?? '?'}): ${result.phones.join(' ')}`,
     );
 
-    // Robuste Zerlegung: jedes Referenzwort bekommt seinen wahrscheinlichsten
-    // Phonem-Abschnitt. Noch KEIN Matching – erst wenn die Zerlegung sitzt.
-    const phonemSegments = alignPhonemesToWords(text, result.phones);
-    console.log(
-      `[Phone-Arbiter] Wort-Zerlegung: ${phonemSegments.length} Wörter, ` +
-      `${phonemSegments.filter((s) => s.confidence >= 0.5).length} mit Konfidenz ≥0.5 (mode=${mode}, ${took}ms)`,
-    );
-
-    return { operations: [], phonemSegments, debug: `${phonemSegments.length} Wortsegment(e) (mode=${mode}, phones=${result.phones.length})`, ran: true, phones: result.phones };
+    const { text: correctedText, corrections } = correctConfusableWords(text, result.phones, entries);
+    if (corrections.length > 0) {
+      console.log(`[Confusable] Ersetzungen: ${corrections.map((c) => `${c.from}→${c.to}`).join(', ')}`);
+    }
+    return {
+      correctedText,
+      debug: `${corrections.length} Verwechslung(en) geprüft (phones=${result.phones.length}, ${took}ms)`,
+      ran: true,
+      phones: result.phones,
+    };
   } catch (err: any) {
-    console.warn('[Phone-Arbiter] Fehler (ignoriert):', err?.message || err);
-    return { operations: [], debug: `Fehler: ${err?.message || err}`, ran: false };
+    console.warn('[Confusable] Fehler (ignoriert):', err?.message || err);
+    return { debug: `Fehler: ${err?.message || err}`, ran: false };
   }
 }
 
@@ -857,10 +851,6 @@ export async function POST(request: NextRequest) {
     // Modus "alltag": keine Wörterbücher.
     const MAX_PROMPT_WORDS = 30;
     let initialPrompt: string | undefined;
-    // Attestierte correct-Wörter des aktiven Wörterbuchs – Grundlage für die
-    // Phone-Kanal-Attestierung (Regel B/C). Bewusst außerhalb des try-Blocks
-    // deklariert, damit sie auch nachher im Phone-Arbiter verfügbar sind.
-    let dictionaryCorrectWords: string[] = [];
     if (username && provider !== 'elevenlabs') {
       try {
         let activeEntries: Array<{ wrong: string; correct: string; addedAt?: string }> = [];
@@ -908,11 +898,6 @@ export async function POST(request: NextRequest) {
         }
 
         const allWords = getUniqueCorrectWords({ entries: toPromptDictionaryEntries(activeEntries) });
-        // Alle attestierten correct-Wörter für den Phone-Arbiter merken (nicht
-        // auf MAX_PROMPT_WORDS begrenzt – Attestierung braucht die volle Liste).
-        dictionaryCorrectWords = Array.from(
-          new Set(activeEntries.map((e) => e.correct).filter(Boolean)),
-        );
         if (allWords) {
           // Begrenze auf die ersten MAX_PROMPT_WORDS Begriffe
           const wordList = allWords.split(', ');
@@ -1049,14 +1034,21 @@ export async function POST(request: NextRequest) {
     }
     console.log('=== Transcription Request Complete ===\n');
 
-    // Phone-Kanal: Sidecar-Phones werden robust auf die Referenzwörter verteilt
-    // (lib/phonemAlign.ts). Das alte Wörterbuch-Matching ist pausiert – es wird
-    // erst wieder aktiv, wenn die Zerlegung verlässlich sitzt.
-    const phoneticOutcome = await computePhoneticHints(
+    // Verwechslungs-Wörterbuch: nur bei tatsächlich vorhandenem Schlüsselwort
+    // wird der Phonem-Sidecar gefragt und anschließend NUR diese Kandidaten
+    // gegen die Phone-Kette geprüft (schnell, kein Alignment der ganzen Kette).
+    const confusableEntries = await getConfusableDictEntries(request).catch((e) => {
+      console.warn('[Confusable] Laden fehlgeschlagen:', e?.message || e);
+      return [] as ConfusableEntry[];
+    });
+    const confusableOutcome = await computeConfusableCorrection(
       file,
       result.text || '',
-      dictionaryCorrectWords,
+      confusableEntries,
     );
+    if (confusableOutcome.correctedText !== undefined) {
+      result.text = confusableOutcome.correctedText;
+    }
 
     return NextResponse.json({
       text: result.text,
@@ -1064,14 +1056,9 @@ export async function POST(request: NextRequest) {
       language: result.language,
       provider: result.provider,
       duration: parseFloat(totalDuration),
-      // Bei aktivem Phone-Kanal IMMER mitschicken (auch ohne Hinweise), damit
-      // der Client sichtbar machen kann, ob ein Phonem-Abgleich stattfand.
-      phoneticDebug: phonemSidecarEnabled() ? phoneticOutcome.debug : undefined,
-      phoneticHints: undefined, // Matching pausiert
-      // Was der Sidecar akustisch gehört hat (IPA).
-      phoneticPhones: phonemSidecarEnabled() && phoneticOutcome.phones ? phoneticOutcome.phones : undefined,
-      // Wort→Phonem-Zerlegung für die Hover-Anzeige im Editor.
-      phonemSegments: phonemSidecarEnabled() && phoneticOutcome.phonemSegments?.length ? phoneticOutcome.phonemSegments : undefined,
+      // Bei aktivem Phone-Kanal IMMER mitschicken (auch ohne Ersetzung), damit
+      // nachvollziehbar ist, ob ein Phonem-Abgleich stattfand.
+      phoneticDebug: phonemSidecarEnabled() ? confusableOutcome.debug : undefined,
     });
     
   } catch (err: any) {

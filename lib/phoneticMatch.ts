@@ -112,14 +112,15 @@ export function colognePhonetic(word: string): string {
         code = 3;
         break;
       case 'd': case 't':
-        code = ('csz'.includes(next)) ? 8 : 2;
+        // Achtung: next ist am Wortende '' – 'csz'.includes('') wäre true.
+        code = (next !== '' && 'csz'.includes(next)) ? 8 : 2;
         break;
       case 'g': case 'k': case 'q':
         code = 4;
         break;
       case 'c':
         if (i === 0) {
-          code = ('ahkloqrux'.includes(next)) ? 4 : 8;
+          code = (next !== '' && 'ahkloqrux'.includes(next)) ? 4 : 8;
         } else {
           code = ('sz'.includes(prev)) ? 8 : 4;
           // Nach Vokalen: "ach"-Laut vs. "ich"-Laut

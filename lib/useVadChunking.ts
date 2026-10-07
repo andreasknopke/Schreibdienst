@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMicrophone } from '@/lib/MicrophoneContext';
 import { resumeVadAudioContext } from '@/lib/vadAudioContext';
+import { trimTrailingSilence } from '@/lib/trimTrailingSilence';
 
 // ── [REC-DBG] Temporäre Diagnose für Aufnahme-Initialisierung ───────────
 // Prefix [REC-DBG] -> mit grep wieder entfernbar. Zaehlt empfangene
@@ -38,6 +39,33 @@ function recDbg(msg: string, extra?: Record<string, unknown>) {
 const PRE_SPEECH_PAD_FRAMES = 30; // ~900ms (30ms/Frame) – schützt das erste Wort
 const WAV_HEADER_BYTES = 44;
 const WAV_BYTES_PER_SECOND = 16000 * 2;
+const TRAILING_PAD_MS = 450;
+
+/**
+ * Baut aus dem von vad-web gelieferten Buffer den WAV-Blob einer Utterance.
+ *
+ * WICHTIG – nachlaufende Stille kappen: vad-web gibt in onSpeechEnd den
+ * kompletten internen audioBuffer zurueck, also inkl. redemptionMs (1200 ms)
+ * und fuehrendem preSpeechPad (900 ms). Ohne Weiteres besteht ein kurzer
+ * Satz dadurch zu ~86 % aus Stille, und genau das bringt kleine ASR-Modelle
+ * wie Voxtral Mini 3B zum Halluzinieren – sie erzeugen aus langem Rauschen
+ * Text. Deshalb wird der Chunk ZUERST am letzten Rahmen ueber der
+ * RMS-Schwelle abgeschnitten, bevor das feste Padding angehaengt wird.
+ * Der fuehrende Pad bleibt dabei bewusst unangetastet (schuetzt Wortanfaenge).
+ */
+function buildUtteranceBlob(
+  audio: Float32Array,
+  encodeWAV: (audio: Float32Array) => ArrayBuffer,
+): Blob {
+  const trimmed = trimTrailingSilence(audio, { sampleRate: 16000 });
+  if (trimmed.trimmedMs > 0) {
+    console.log(`[VAD] Nachlaufende Stille gekappt: -${trimmed.trimmedMs}ms (Schwelle RMS ${trimmed.threshold.toExponential(1)})`);
+  }
+  const padSamples = Math.round((TRAILING_PAD_MS / 1000) * 16000);
+  const padded = new Float32Array(trimmed.audio.length + padSamples);
+  padded.set(trimmed.audio, 0);
+  return new Blob([encodeWAV(padded)], { type: 'audio/wav' });
+}
 
 function estimateWavDurationSeconds(blobSize: number): number {
   return Math.max(0, (blobSize - WAV_HEADER_BYTES) / WAV_BYTES_PER_SECOND);
@@ -285,7 +313,7 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
       redemptionMs: 1200, minSpeechMs: 400, preSpeechPadMs: 900,
 
       onSpeechStart: () => { if (isPausedRef.current) return; const isCont = pendingContinuationRef.current && (Date.now() - stopFlushAtRef.current <= CONTINUATION_WINDOW_MS); pendingContinuationRef.current = false; activeContinuationRef.current = isCont; if (isCont) console.log('[VAD] Speech start treated as continuation of flushed sentence'); setIsSpeaking(true); isSpeechActiveRef.current = true; speechFramesRef.current = preSpeechFramesRef.current.map(f => new Float32Array(f)); speechStartTimeRef.current = Date.now(); samplesAlreadySentRef.current = 0; onSpeechStart?.(); },
-      onSpeechEnd: (audio: Float32Array) => { if (isPausedRef.current) return; setIsSpeaking(false); isSpeechActiveRef.current = false; speechFramesRef.current = []; preSpeechFramesRef.current = []; speechStartTimeRef.current = 0; const padSamples = Math.round(0.45 * 16000); const padded = new Float32Array(audio.length + padSamples); padded.set(audio, 0); const blob = new Blob([utils.encodeWAV(padded)], { type: 'audio/wav' }); const cont = activeContinuationRef.current; activeContinuationRef.current = false; console.log(`[VAD] Speech end -> utterance ${estimateWavDurationSeconds(blob.size).toFixed(2)}s, ${blob.size} bytes${cont ? ' (continuation)' : ''}`); onUtterance(blob, cont); },
+      onSpeechEnd: (audio: Float32Array) => { if (isPausedRef.current) return; setIsSpeaking(false); isSpeechActiveRef.current = false; speechFramesRef.current = []; preSpeechFramesRef.current = []; speechStartTimeRef.current = 0; const blob = buildUtteranceBlob(audio, utils.encodeWAV); const cont = activeContinuationRef.current; activeContinuationRef.current = false; console.log(`[VAD] Speech end -> utterance ${estimateWavDurationSeconds(blob.size).toFixed(2)}s, ${blob.size} bytes${cont ? ' (continuation)' : ''}`); onUtterance(blob, cont); },
       onVADMisfire: () => { if (isPausedRef.current) return; setIsSpeaking(false); isSpeechActiveRef.current = false; speechFramesRef.current = []; preSpeechFramesRef.current = []; speechStartTimeRef.current = 0; samplesAlreadySentRef.current = 0; console.warn('[VAD] Misfire - discarded'); },
       onFrameProcessed: (_probs: any, frame: Float32Array) => { if (isPausedRef.current) return; recDbgFrameCount++; { const now = Date.now(); if (now - recDbgLastFrameLog > 2000) { recDbgLastFrameLog = now; recDbg(`frames laufen, gesamt=${recDbgFrameCount}`); } } const frameCopy = new Float32Array(frame); preSpeechFramesRef.current.push(frameCopy); if (preSpeechFramesRef.current.length > PRE_SPEECH_PAD_FRAMES) { preSpeechFramesRef.current.shift(); } if (isSpeechActiveRef.current && speechStartTimeRef.current > 0) { speechFramesRef.current.push(frameCopy); } let sumSquares = 0; for (let i = 0; i < frame.length; i++) { sumSquares += frame[i] * frame[i]; } const rms = Math.sqrt(sumSquares / frame.length); if (rms > signalPeakRef.current) signalPeakRef.current = rms; if (onAudioLevel) { onAudioLevel(Math.min(100, rms * 320)); } },
     });
@@ -493,11 +521,7 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
         const combined = new Float32Array(totalLength);
         let offset = 0;
         for (const frame of frames) { combined.set(frame, offset); offset += frame.length; }
-        const padSamples = Math.round(0.45 * 16000);
-        const padded = new Float32Array(combined.length + padSamples);
-        padded.set(combined, 0);
-        const wavBuffer = utilsRef.current.encodeWAV(padded);
-        const blob = new Blob([wavBuffer], { type: 'audio/wav' });
+        const blob = buildUtteranceBlob(combined, utilsRef.current.encodeWAV);
         console.log(`[VAD] Stop flush -> utterance ${estimateWavDurationSeconds(blob.size).toFixed(2)}s, ${blob.size} bytes`);
         onUtterance(blob, false);
         // Der Flush hat den Satz mitten im Sprechen beendet. Merken, damit ein

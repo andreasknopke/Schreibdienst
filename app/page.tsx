@@ -6,14 +6,13 @@ import { exportDocx } from '@/lib/formatMedical';
 import { exportPdf } from '@/lib/exportPdf';
 import Spinner from '@/components/Spinner';
 import MicLevelMeter from '@/components/MicLevelMeter';
-import { computeMicLevel } from '@/lib/micLevel';
 import { useAuth } from '@/components/AuthProvider';
 import { fetchWithDbToken } from '@/lib/fetchWithDbToken';
+import { transcribeOnce, transcribeUtteranceWithRetry } from '@/lib/transcriptionClient';
 import { notifyUserActivity } from '@/lib/userActivity';
 import { ChangeIndicator, ChangeWarningBanner } from '@/components/ChangeIndicator';
 import { applyDeleteCommands, applyFormattingControlWords, applyAbbreviations, applyOnlineDictationControlWords, applyOnlineUtteranceToText, combineFormattedText, fixConcatenatedPunkt, preprocessTranscription, type OnlineUtteranceApplicationDebugStep } from '@/lib/textFormatting';
 import { looksLikeRawJson } from '@/lib/adaptTextGuard';
-import { enforceAbbreviations } from '@/lib/abbreviationGuard';
 import { buildPhoneticIndex, applyPhoneticCorrections, applyPhoneticCorrectionsDetailed, areWordsPhoneticallySimilar, type PhoneticReplacementOperation } from '@/lib/phoneticMatch';
 import { mergeWithStandardDictionary } from '@/lib/standardDictionary';
 import CustomActionButtons from '@/components/CustomActionButtons';
@@ -143,9 +142,6 @@ function printRichText(text: string, html: string, title: string): void {
   printWindow.print();
 }
 
-// Intervall für kontinuierliche Transkription (in ms)
-// 2 Sekunden für schnelle Rückmeldung
-const TRANSCRIPTION_INTERVAL = 2000;
 
 // Steuerbefehle für Befund-Felder
 type BefundField = 'methodik' | 'befund' | 'beurteilung';
@@ -166,13 +162,6 @@ interface PendingTemplateInsertChoice {
   template: Template;
 }
 
-// Runtime Config Interface
-interface RuntimeConfig {
-  transcriptionProvider: 'whisperx' | 'elevenlabs' | 'mistral' | 'fast_whisper' | 'voxtral_local';
-  fastWhisperWsUrl?: string;
-  voxtralLocalWsUrl?: string;
-  voxtralLocalOnlineMode?: 'websocket' | 'chunk';
-}
 
 type TextInsertionTarget = 'transcript' | BefundField;
 type TextStateKey = 'transcript' | 'methodik' | 'beurteilung';
@@ -1007,7 +996,7 @@ function CentralViewHeader({
 
 export default function HomePage() {
   const { username, isAdmin, autoCorrect, setAutoCorrect, defaultMode, logout, canViewAllDictations, getAuthHeader, getDbTokenHeader } = useAuth();
-  const { getStream: getMicStream, micBoost, setMicBoost, deviceReady } = useMicrophone();
+  const { micBoost, setMicBoost, deviceReady } = useMicrophone();
   const [showMicSettings, setShowMicSettings] = useState(false);
   const micSettingsRef = useRef<HTMLDivElement | null>(null);
 
@@ -1054,67 +1043,19 @@ export default function HomePage() {
   disabledAbbreviationIdsRef.current = disabledAbbreviationIds;
   // Flag um zu tracken ob nach Aufnahme noch keine Korrektur durchgeführt wurde
   const [pendingCorrection, setPendingCorrection] = useState(false);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const allChunksRef = useRef<BlobPart[]>([]);
-  const transcriptionIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const recordingStartedAtRef = useRef<number | null>(null);
   const manualCorrectionTimersRef = useRef<Partial<Record<TextInsertionTarget, ReturnType<typeof setTimeout>>>>({});
   const machineBaselineRef = useRef<Record<TextStateKey, string>>({ transcript: '', methodik: '', beurteilung: '' });
   const pendingManualStateRef = useRef<Record<TextStateKey, boolean>>({ transcript: false, methodik: false, beurteilung: false });
   const manualSuggestDebounceRef = useRef<Partial<Record<TextInsertionTarget, ReturnType<typeof setTimeout>>>>({});
   
-  // Fast Whisper WebSocket State
-  const [runtimeConfig, setRuntimeConfig] = useState<RuntimeConfig | null>(null);
-  // Spiegelt `runtimeConfig` synchron in eine Ref: `startRecording` liest daraus
-  // (statt aus dem State), damit der Wert nach einem `await` auf den Lade-Promise
-  // aktuell bleibt – ein State-Closure würde sonst den Stand von vor dem Await zeigen.
-  const runtimeConfigRef = useRef<RuntimeConfig | null>(null);
-  runtimeConfigRef.current = runtimeConfig;
-  // Promise aus dem `/api/config`-Fetch (siehe Effect weiter unten). `startRecording`
-  // wartet darauf, falls auf den allerersten Klick (z. B. direkt nach einem Reload)
-  // die Konfiguration noch nicht geladen ist – sonst würde faelschlich der
-  // Legacy-MediaRecorder-Pfad statt des konfigurierten VAD-Pfads genommen.
-  const runtimeConfigReadyRef = useRef<Promise<void> | null>(null);
-  const fastWhisperWsRef = useRef<WebSocket | null>(null);
-  const fastWhisperAudioContextRef = useRef<AudioContext | null>(null);
-  const fastWhisperProcessorRef = useRef<ScriptProcessorNode | null>(null);
-  const fastWhisperStreamRef = useRef<MediaStream | null>(null);
-  
-  // Voxtral Local Realtime WebSocket State (shared audio refs with FastWhisper)
-  const voxtralWsRef = useRef<WebSocket | null>(null);
-  const voxtralAudioContextRef = useRef<AudioContext | null>(null);
-  const voxtralProcessorRef = useRef<ScriptProcessorNode | null>(null);
-  const voxtralStreamRef = useRef<MediaStream | null>(null);
-  
-  // Fast Whisper: Akkumulierte finale Texte (wird bei jedem finalen Satz erweitert)
-  const fastWhisperFinalTextRef = useRef<string>("");
-  const fastWhisperFinalMethodikRef = useRef<string>("");
-  const fastWhisperFinalBeurteilungRef = useRef<string>("");
-  
-  // Fast Whisper: Wort-für-Wort Anzeige - trackt stabile Wörter aus Partials
-  const fastWhisperLastPartialRef = useRef<string>("");
-  const fastWhisperPartialCountRef = useRef<number>(0); // Zählt wie oft der gleiche Partial kam
-  const fastWhisperStableWordsRef = useRef<string>(""); // Bestätigte Wörter aus Partials
-  const fastWhisperStableMethodikRef = useRef<string>("");
-  const fastWhisperStableBeurteilungRef = useRef<string>("");
-  
-  // SSL-Zertifikat Status für Fast Whisper
-  const [sslCertWarning, setSslCertWarning] = useState<{ show: boolean; serverUrl: string } | null>(null);
   
   // Mikrofonpegel-Visualisierung
   const [audioLevel, setAudioLevel] = useState(0);
   
   // Raumgeräusch-Schwelle für VAD (0.30 = empfindlich, 0.75 = nur laute Stimme)
   const [roomNoiseThreshold, setRoomNoiseThreshold] = useState(0.42);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
-  const animationFrameRef = useRef<number | null>(null);
   
-  // Text der VOR dieser Aufnahme-Session existierte
-  const existingTextRef = useRef<string>("");
-  // Letzter transkribierter Text dieser Session
-  const lastTranscriptRef = useRef<string>("");
   
   // VAD-basiertes Utterance-Commit: Gelockte Sätze + tentativer (aktuell gesprochener) Text
   const [committedUtterances, setCommittedUtterances] = useState<string[]>([]);
@@ -1313,11 +1254,6 @@ export default function HomePage() {
   const setBeurteilung = useCallback((value: SetStateAction<string>) => {
     applyTextFieldUpdate('beurteilung', value, setBeurteilungState);
   }, [applyTextFieldUpdate]);
-  // Refs für existierenden Text pro Feld
-  const existingMethodikRef = useRef<string>("");
-  const existingBeurteilungRef = useRef<string>("");
-  const lastMethodikRef = useRef<string>("");
-  const lastBeurteilungRef = useRef<string>("");
   const textHistoryPastRef = useRef<TextHistorySnapshot[]>([]);
   const textHistoryFutureRef = useRef<TextHistorySnapshot[]>([]);
   const currentTextHistorySnapshotRef = useRef<TextHistorySnapshot>(
@@ -3091,25 +3027,6 @@ export default function HomePage() {
     setFieldCorrections((prev) => ({ ...prev, [field]: [] }));
   }, []);
 
-  const prepareLiveInjectDelta = useCallback((text: string): string => {
-    return normalizeChunkLeadingWhitespace(applyDictionaryToText(applyFormattingControlWords(text)));
-  }, [applyDictionaryToText]);
-
-  const queueFinalSessionLiveInject = useCallback((sessionTranscript: string) => {
-    if (!sessionTranscript.trim()) return;
-
-    const transcriptDelta = getIncrementalTranscript(lastTranscriptRef.current, sessionTranscript);
-    if (!transcriptDelta.trim()) return;
-
-    const preparedDelta = prepareLiveInjectDelta(transcriptDelta);
-    if (isUnstableLiveInjectText(preparedDelta)) {
-      setLiveInjectStatus('Live-Übertragung wartet auf stabiles Transkript');
-      return;
-    }
-
-    lastTranscriptRef.current = sessionTranscript;
-    queueLiveInject(preparedDelta);
-  }, [prepareLiveInjectDelta, queueLiveInject]);
 
   // Mode vom defaultMode des Benutzers setzen
   useEffect(() => {
@@ -3118,75 +3035,6 @@ export default function HomePage() {
     }
   }, [defaultMode]);
 
-  // Runtime Config laden (für Fast Whisper WebSocket URL)
-  useEffect(() => {
-    const loadConfig = async () => {
-      try {
-        const res = await fetchWithDbToken('/api/config');
-        const data = await res.json();
-        if (data.config) {
-          const configuredOnlineService = data.config.onlineService || data.config.transcriptionProvider || 'whisperx';
-          const providerFromService = String(configuredOnlineService).split(':')[0] as RuntimeConfig['transcriptionProvider'];
-          // Voxtral Local WS URL aus HTTP URL ableiten
-          let voxtralWsUrl: string | undefined;
-          if (data.envInfo?.voxtralLocalUrl) {
-            voxtralWsUrl = data.envInfo.voxtralLocalUrl
-              .replace(/^https:\/\//, 'wss://')
-              .replace(/^http:\/\//, 'ws://')
-              .replace(/\/$/, '') + '/v1/realtime';
-          }
-          const config = {
-            transcriptionProvider: providerFromService,
-            fastWhisperWsUrl: data.envInfo?.fastWhisperWsUrl,
-            voxtralLocalWsUrl: voxtralWsUrl,
-            voxtralLocalOnlineMode: data.config.voxtralLocalOnlineMode || 'websocket',
-          };
-          setRuntimeConfig(config);
-          console.log('[Config] Loaded - Provider:', providerFromService, 'Voxtral mode:', config.voxtralLocalOnlineMode);
-          
-          // Bei Fast Whisper mit WSS: SSL-Zertifikat prüfen
-          if (config.transcriptionProvider === 'fast_whisper' && config.fastWhisperWsUrl) {
-            let wsUrl = config.fastWhisperWsUrl;
-            // HTTPS-Seiten erfordern wss://
-            if (typeof window !== 'undefined' && window.location.protocol === 'https:' && wsUrl.startsWith('ws://')) {
-              wsUrl = wsUrl.replace('ws://', 'wss://');
-            }
-            
-            if (wsUrl.startsWith('wss://')) {
-              // Teste WebSocket-Verbindung
-              console.log('[SSL Check] Testing WSS connection to', wsUrl);
-              const testWs = new WebSocket(wsUrl);
-              const timeout = setTimeout(() => {
-                testWs.close();
-                // Timeout = wahrscheinlich Zertifikatsproblem
-                const serverUrl = wsUrl.replace('wss://', 'https://').replace('ws://', 'http://');
-                setSslCertWarning({ show: true, serverUrl });
-                console.warn('[SSL Check] Connection timeout - certificate may need acceptance');
-              }, 3000);
-              
-              testWs.onopen = () => {
-                clearTimeout(timeout);
-                testWs.close();
-                setSslCertWarning(null);
-                console.log('[SSL Check] ✓ WSS connection successful');
-              };
-              
-              testWs.onerror = () => {
-                clearTimeout(timeout);
-                testWs.close();
-                const serverUrl = wsUrl.replace('wss://', 'https://').replace('ws://', 'http://');
-                setSslCertWarning({ show: true, serverUrl });
-                console.warn('[SSL Check] Connection error - certificate may need acceptance');
-              };
-            }
-          }
-        }
-      } catch (err) {
-        console.warn('[Config] Could not load runtime config');
-      }
-    };
-    runtimeConfigReadyRef.current = loadConfig();
-  }, []);
 
   // WhisperX Warmup beim Start - lädt Modell vor für minimale Latenz
   useEffect(() => {
@@ -3696,131 +3544,8 @@ export default function HomePage() {
     setManualCorrectionSuggestions((current) => ({ ...current, [field]: null }));
   }, [getFieldTextValue]);
 
-  const transcribeChunk = useCallback(async (blob: Blob, isLive: boolean = false, audioDurationSeconds?: number): Promise<{ text: string }> => {
-    try {
-      const fd = new FormData();
-      fd.append('file', blob, 'audio.webm');
-      if (username) {
-        fd.append('username', username);
-      }
-      fd.append('dictionarySet', dictionarySet);
-      // Online-Diktat: Turbo-Modus (kein Alignment, schnellere Antwort)
-      fd.append('speed_mode', 'turbo');
-      fd.append('stats_event', isLive ? 'false' : 'true');
-      if (audioDurationSeconds && audioDurationSeconds > 0) {
-        fd.append('audio_duration_seconds', String(audioDurationSeconds));
-      }
-      const res = await fetchWithDbToken('/api/transcribe', { method: 'POST', body: fd });
-      if (!res.ok) {
-        // Server-Fehlermeldung mitlesen (gleiche Verbesserung wie im VAD-Pfad)
-        let serverMessage = '';
-        try {
-          const errorData = await res.json();
-          serverMessage = errorData?.message || errorData?.error || '';
-        } catch {
-          // kein JSON
-        }
-        const detail = serverMessage && typeof serverMessage === 'string'
-          ? `: ${serverMessage.slice(0, 300)}${serverMessage.length > 300 ? '…' : ''}`
-          : '';
-        throw new Error(`Transkription fehlgeschlagen (${res.status})${detail}`);
-      }
-      const data = await res.json();
-      
-      // Log provider info to browser console
-      const provider = data.provider || 'unknown';
-      const textLength = (data.text || '').length;
-      console.log(`[Transcription] Provider: ${provider}, Text: ${textLength} chars`);
-      if (data.text) {
-        console.log(`[Transcription] Result: "${data.text.substring(0, 100)}${data.text.length > 100 ? '...' : ''}"`);
-      }
-      // Verwechslungs-Wörterbuch (optionaler akustischer Kanal) sichtbar machen.
-      if (data.phoneticDebug) {
-        console.log(`[Confusable] Status: ${data.phoneticDebug}`);
-      }
-      
-      return { text: data.text || '' };
-    } catch (err: any) {
-      console.error('[Transcription] Error:', err.message);
-      if (!isLive) {
-        setError(err.message || 'Unbekannter Fehler');
-      }
-      return { text: '' };
-    }
-  }, [username, dictionarySet]);
 
-  // Kombiniert existierenden Text mit neuem Transkript
-  const combineTexts = useCallback((existing: string, newText: string): string => {
-    if (!existing) return newText;
-    if (!newText) return existing;
-    // Füge Leerzeichen oder Zeilenumbruch hinzu wenn nötig
-    const separator = existing.endsWith('\n') || existing.endsWith(' ') ? '' : ' ';
-    return existing + separator + newText;
-  }, []);
 
-  // Transkribiert eine Utterance mit Retry-Logik. Wirft Fehler erst nach allen Versuchen.
-  const transcribeUtteranceWithRetry = useCallback(async (
-    wavBlob: Blob,
-    promptContext: string
-  ): Promise<{ text: string }> => {
-    const MAX_ATTEMPTS = 3;
-    const TIMEOUT_MS = 45000; // 45s pro Versuch (Utterances können lang sein)
-    let lastError: any = null;
-
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
-      try {
-        const fd = new FormData();
-        fd.append('file', wavBlob, 'utterance.wav');
-        if (username) fd.append('username', username);
-        fd.append('dictionarySet', dictionarySet);
-        fd.append('speed_mode', 'turbo');
-        if (promptContext) fd.append('prompt_context', promptContext);
-        const res = await fetchWithDbToken('/api/transcribe', {
-          method: 'POST',
-          body: fd,
-          signal: controller.signal,
-        });
-        clearTimeout(timeout);
-        if (!res.ok) {
-          // Server-Fehlermeldung mitlesen, damit die tatsächliche Ursache
-          // (z. B. "WhisperX API error (502): …" oder "MISTRAL_API_KEY not
-          // configured") im UI und Log sichtbar wird – nicht nur "HTTP 500".
-          let serverMessage = '';
-          try {
-            const errorData = await res.json();
-            serverMessage = errorData?.message || errorData?.error || '';
-          } catch {
-            // Antwort war kein JSON – dann reicht der Status
-          }
-          if (serverMessage && typeof serverMessage === 'string') {
-            // Fehlermeldung kürzen, da sie sehr lang werden kann
-            const shortMessage = serverMessage.length > 300
-              ? `${serverMessage.slice(0, 300)}…`
-              : serverMessage;
-            throw new Error(`HTTP ${res.status}: ${shortMessage}`);
-          }
-          throw new Error(`HTTP ${res.status}`);
-        }
-        const data = await res.json();
-        if (data.phoneticDebug) {
-          console.log(`[Confusable] Status: ${data.phoneticDebug}`);
-        }
-        return { text: data.text || '' };
-      } catch (err: any) {
-        clearTimeout(timeout);
-        lastError = err;
-        const isAbort = err?.name === 'AbortError';
-        console.warn(`[VAD] Transkriptions-Versuch ${attempt}/${MAX_ATTEMPTS} fehlgeschlagen${isAbort ? ' (Timeout)' : ''}: ${err?.message || err}`);
-        if (attempt < MAX_ATTEMPTS) {
-          // Exponentielles Backoff: 500ms, 1500ms
-          await new Promise(r => setTimeout(r, 500 * attempt * attempt));
-        }
-      }
-    }
-    throw lastError || new Error('Transkription nach mehreren Versuchen fehlgeschlagen');
-  }, [username, dictionarySet]);
 
   const estimateWavDurationSeconds = useCallback((blob: Blob): number => {
     const wavHeaderBytes = 44;
@@ -4335,7 +4060,7 @@ export default function HomePage() {
     let text = '';
     let failed = false;
     try {
-      const res = await transcribeUtteranceWithRetry(wavBlob, promptContext);
+      const res = await transcribeUtteranceWithRetry(wavBlob, promptContext, { username, dictionarySet });
       text = res.text;
       if (text.trim()) {
         // Wörterbuch-Korrektur auf Rohtranskript anwenden; Steuerbefehle werden
@@ -4365,7 +4090,7 @@ export default function HomePage() {
         setTranscribing(false);
       }
     }
-  }, [transcribeUtteranceWithRetry, applyDictionaryToText, drainVadCommitQueue, estimateWavDurationSeconds, getVadLogPreview]);
+  }, [applyDictionaryToText, drainVadCommitQueue, estimateWavDurationSeconds, getVadLogPreview]);
 
   // VAD Speech Start: Tentative-Anzeige aktivieren
   const handleVadSpeechStart = useCallback(() => {
@@ -4557,116 +4282,9 @@ export default function HomePage() {
     }
   }, [mode, activeField, parseFieldCommands, combineTextForField, methodik, beurteilung, transcript]);
 
-  // Kontinuierliche Transkription während der Aufnahme
-  const processLiveTranscription = useCallback(async () => {
-    if (allChunksRef.current.length === 0) return;
-
-    // Live-Transkription = Aktivität → Session am Leben halten.
-    notifyUserActivity();
-
-    setTranscribing(true);
-    try {
-      const blob = new Blob(allChunksRef.current, { type: 'audio/webm' });
-      const { text: currentTranscript } = await transcribeChunk(blob, true);
-      const previousTranscript = lastTranscriptRef.current;
-      const transcriptDelta = getIncrementalTranscript(previousTranscript, currentTranscript);
-      
-      // Nur aktualisieren wenn sich etwas geändert hat
-      if (currentTranscript && currentTranscript !== lastTranscriptRef.current) {
-        if (!transcriptDelta.trim()) {
-          return;
-        }
-
-        const preparedDelta = prepareLiveInjectDelta(transcriptDelta);
-        appendAdminConsoleEntry('pipeline', `Live: Roh-Chunk`, formatPipelineDetails({ delta: transcriptDelta, vorbereitet: preparedDelta }));
-
-        if (isUnstableLiveInjectText(preparedDelta)) {
-          setLiveInjectStatus('Live-Übertragung wartet auf stabiles Transkript');
-          return;
-        }
-
-        lastTranscriptRef.current = currentTranscript;
-
-        queueLiveInject(preparedDelta);
-        
-        // Auto-Einarbeiten-Modus: Während der Aufnahme bleibt der Baustein im Feld
-        // unverändert. Der gesprochene Text wird erst beim Stoppen der Aufnahme aus
-        // dem vollständigen Transkript an die richtige Stelle eingearbeitet.
-        if (autoIntegrateTemplateAudio && activeTemplateContext) {
-          return;
-        }
-        
-        // Live-Deltas laufen durch dieselbe Vorverarbeitung wie die Ziel-App-Übertragung:
-        // Formatierungswörter, Wörterbuch und phonetische Korrektur.
-        if (mode === 'befund') {
-          // Im Befund-Modus: Parse Steuerbefehle und verteile auf Felder
-          const parsed = parseFieldCommands(preparedDelta);
-          appendAdminConsoleEntry('pipeline', `Live: parseFieldCommands`, formatPipelineDetails({ methodik: parsed.methodik, befund: parsed.befund, beurteilung: parsed.beurteilung, lastField: parsed.lastField }));
-          
-          if (parsed.lastField) {
-            setActiveField(parsed.lastField);
-            
-            // Verteile Text auf die entsprechenden Felder
-            if (parsed.methodik !== null) {
-              lastMethodikRef.current = parsed.methodik;
-              appendAdminConsoleEntry('pipeline', 'Live → combineTextForField (methodik)', formatPipelineDetails({ newText: parsed.methodik }));
-              setMethodik(combineTextForField('methodik', methodik, parsed.methodik));
-            }
-            if (parsed.befund !== null) {
-              appendAdminConsoleEntry('pipeline', 'Live → combineTextForField (befund)', formatPipelineDetails({ newText: parsed.befund }));
-              setTranscript(combineTextForField('befund', transcript, parsed.befund));
-            }
-            if (parsed.beurteilung !== null) {
-              lastBeurteilungRef.current = parsed.beurteilung;
-              appendAdminConsoleEntry('pipeline', 'Live → combineTextForField (beurteilung)', formatPipelineDetails({ newText: parsed.beurteilung }));
-              setBeurteilung(combineTextForField('beurteilung', beurteilung, parsed.beurteilung));
-            }
-          } else {
-            // Kein Steuerbefehl - Text geht ins aktive Feld
-            switch (activeField) {
-              case 'methodik':
-                lastMethodikRef.current = preparedDelta;
-                appendAdminConsoleEntry('pipeline', 'Live → combineTextForField (methodik, kein Feldbefehl)', formatPipelineDetails({ delta: preparedDelta }));
-                setMethodik(combineTextForField('methodik', methodik, preparedDelta));
-                break;
-              case 'beurteilung':
-                lastBeurteilungRef.current = preparedDelta;
-                appendAdminConsoleEntry('pipeline', 'Live → combineTextForField (beurteilung, kein Feldbefehl)', formatPipelineDetails({ delta: preparedDelta }));
-                setBeurteilung(combineTextForField('beurteilung', beurteilung, preparedDelta));
-                break;
-              case 'befund':
-              default:
-                appendAdminConsoleEntry('pipeline', 'Live → combineTextForField (befund, kein Feldbefehl)', formatPipelineDetails({ delta: preparedDelta }));
-                setTranscript(combineTextForField('befund', transcript, preparedDelta));
-                break;
-            }
-          }
-        } else {
-          // Im Arztbrief-Modus: Normales Verhalten
-          appendAdminConsoleEntry('pipeline', 'Live → combineTextForField (arztbrief)', formatPipelineDetails({ delta: preparedDelta }));
-          const fullText = combineTextForField('transcript', transcript, preparedDelta);
-          setTranscript(fullText);
-        }
-      }
-    } finally {
-      setTranscribing(false);
-    }
-  }, [transcribeChunk, mode, activeField, parseFieldCommands, combineTextForField, methodik, beurteilung, transcript, prepareLiveInjectDelta, queueLiveInject, applyLiveChunkPreview, autoIntegrateTemplateAudio, activeTemplateContext, applyTemplateChanges]);
 
   useEffect(() => {
     return () => {
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        mediaRecorderRef.current.stop();
-      }
-      if (transcriptionIntervalRef.current) {
-        clearInterval(transcriptionIntervalRef.current);
-      }
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-      }
-      if (audioContextRef.current) {
-        audioContextRef.current.close();
-      }
       Object.values(manualCorrectionTimersRef.current).forEach((timer) => {
         if (timer) clearTimeout(timer);
       });
@@ -4850,7 +4468,6 @@ export default function HomePage() {
         break;
       case 'cancel-recording':
         if (recordingRef.current) {
-          allChunksRef.current = [];
           void stopRecordingHotkeyRef.current().finally(() => {
             resetHotkeyRef.current();
           });
@@ -5008,281 +4625,7 @@ export default function HomePage() {
     return () => window.removeEventListener(HID_MEDIA_CONTROL_EVENT, handleHidMediaControl as EventListener);
   }, [appendAdminConsoleEntry, startRecording, stopRecording]);
 
-  // Schnelle LLM-Fachwort-Korrektur
-  // Schnelle LLM-Fachwort-Korrektur (mit Halluzinations-Filter auf Server-Seite)
-  const quickCorrectWithLLM = useCallback(async (text: string): Promise<string> => {
-    try {
-      // Fachwörter aus Textbausteinen extrahieren
-      const referenceTerms = templates
-        .map(t => t.content)
-        .join(' ')
-        .split(/\s+/)
-        .filter(word => word.length > 3)
-        .filter((word, index, self) => self.indexOf(word) === index); // Unique
-      
-      // Wörterbuch-Korrekturen formatieren
-      const dictionaryCorrections = dictionaryEntries
-        .slice(0, 100) // Max 100 Einträge (reduziert für weniger Halluzinationen)
-        .map(entry => ({ wrong: entry.wrong, correct: entry.correct }));
-      
-      const response = await fetch('/api/quick-correct', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': getAuthHeader(),
-          ...getDbTokenHeader()
-        },
-        body: JSON.stringify({ 
-          text,
-          referenceTerms: referenceTerms.slice(0, 100), // Max 100 (reduziert)
-          dictionaryCorrections
-        })
-      });
-      
-      if (!response.ok) {
-        console.warn('[QuickCorrect] API error:', response.status);
-        return text;
-      }
-      
-      const data = await response.json();
-      
-      // Server hat Halluzination gefiltert
-      if (data.filtered) {
-        console.log('[QuickCorrect] Server filtered hallucination');
-        return text;
-      }
-      
-      if (data.changed) {
-        console.log('[QuickCorrect] LLM corrected:', text, '→', data.corrected);
-      }
-      return data.corrected || text;
-    } catch (error) {
-      console.warn('[QuickCorrect] Error:', error);
-      return text;
-    }
-  }, [templates, dictionaryEntries, getAuthHeader, getDbTokenHeader]);
 
-  // Ref um zu tracken ob der letzte Text mit Punkt endete (für Groß-/Kleinschreibung)
-  const fastWhisperEndsWithPeriodRef = useRef<boolean>(true); // Start mit true = erster Buchstabe groß
-
-  // Fast Whisper WebSocket Transkription Handler
-  // Diktat-Modus: Kein automatisches Satzende, "Punkt" als Sprachbefehl
-  const handleFastWhisperTranscript = useCallback(async (text: string, isFinal: boolean) => {
-    if (!text) return;
-    
-    // Partials ignorieren - nur finale Sätze anzeigen
-    if (!isFinal) {
-      return;
-    }
-    
-    console.log('[FastWhisper] FINAL:', text);
-    
-    // Diktat-Logik: Sprachbefehle erkennen und Satzenden verarbeiten
-    let processedText = text.trim();
-    let endsWithPeriod = false;
-    
-    // Prüfe ob der Text NUR "Punkt" ist (als separater Sprachbefehl)
-    const isOnlyPunkt = /^punkt[.!?]?$/i.test(processedText);
-    
-    if (isOnlyPunkt) {
-      // "Punkt" wurde als eigener Satz diktiert - füge Punkt zum vorherigen Text hinzu
-      console.log('[FastWhisper] Separater Punkt-Befehl erkannt');
-      
-      const getFinalRef = () => {
-        if (mode === 'befund') {
-          switch (activeField) {
-            case 'methodik': return fastWhisperFinalMethodikRef;
-            case 'beurteilung': return fastWhisperFinalBeurteilungRef;
-            default: return fastWhisperFinalTextRef;
-          }
-        }
-        return fastWhisperFinalTextRef;
-      };
-      
-      const getExistingRef = () => {
-        if (mode === 'befund') {
-          switch (activeField) {
-            case 'methodik': return existingMethodikRef;
-            case 'beurteilung': return existingBeurteilungRef;
-            default: return existingTextRef;
-          }
-        }
-        return existingTextRef;
-      };
-      
-      const setText = (value: string) => {
-        if (mode === 'befund') {
-          switch (activeField) {
-            case 'methodik': setMethodik(value); break;
-            case 'beurteilung': setBeurteilung(value); break;
-            default: setTranscript(value); break;
-          }
-        } else {
-          setTranscript(value);
-        }
-      };
-      
-      const finalRef = getFinalRef();
-      const existingRef = getExistingRef();
-      
-      // Punkt an den letzten Text anhängen (ohne Leerzeichen)
-      if (finalRef.current) {
-        finalRef.current = finalRef.current.replace(/\s*$/, '') + '.';
-      }
-      
-      // Nächster Satz beginnt groß
-      fastWhisperEndsWithPeriodRef.current = true;
-      
-      // Anzeige aktualisieren
-      const targetField: TextInsertionTarget = mode === 'befund'
-        ? (activeField === 'methodik' ? 'methodik' : activeField === 'beurteilung' ? 'beurteilung' : 'befund')
-        : 'transcript';
-      // Bewusst `Boolean` statt `.trim()`: Besteht finalRef.current nur aus
-      // Zeilenumbrüchen ("neue Zeile" als erste Ansage), würde ein Trim-Filter
-      // das als leer werten und den Umbruch verwerfen.
-      const fullText = [existingRef.current, finalRef.current].filter(Boolean).join(' ');
-      replaceTextAtEndOrInsertDelta(targetField, fullText, '.');
-      return; // Fertig, kein weiterer Text zu verarbeiten
-    }
-    
-    // Ersetze "Punkt" überall im Text durch echten Punkt
-    // Verschiedene Muster die der Server senden kann:
-    // 1. "Text, Punkt, weiter" → ", Punkt," zwischen Kommas
-    // 2. "Text Punkt. Weiter" → " Punkt." mit automatischem Punkt
-    // 3. "Text Punkt Weiter" → " Punkt " vor Großbuchstabe
-    // 4. "Text Punkt" → am Ende
-    
-    // Ersetze alle Varianten von "Punkt" als Sprachbefehl
-    // Pattern: Punkt umgeben von Satzzeichen, Leerzeichen, oder am Ende
-    const punktPatterns = [
-      // ", Punkt," oder ", Punkt " → "."
-      { pattern: /,\s*punkt\s*,?\s*/gi, replacement: '. ' },
-      // " Punkt." oder " Punkt. " → "."
-      { pattern: /\s+punkt\s*\.\s*/gi, replacement: '. ' },
-      // " Punkt " gefolgt von Großbuchstabe → ". "
-      { pattern: /\s+punkt\s+(?=[A-ZÄÖÜ])/gi, replacement: '. ' },
-      // " Punkt" am Ende → "."
-      { pattern: /\s+punkt\s*$/i, replacement: '.' },
-    ];
-    
-    for (const { pattern, replacement } of punktPatterns) {
-      if (pattern.test(processedText)) {
-        processedText = processedText.replace(pattern, replacement);
-        console.log('[FastWhisper] Punkt-Befehl erkannt und ersetzt');
-      }
-    }
-    
-    // Bereinige doppelte Leerzeichen und Punkte
-    processedText = processedText.replace(/\s+/g, ' ').replace(/\.+/g, '.').trim();
-    
-    // Prüfe ob "Punkt" explizit diktiert wurde (dann bleibt der Punkt)
-    const hadExplicitPunkt = /punkt/i.test(text);
-    
-    // Entferne automatische Satzzeichen am Ende (wenn KEIN expliziter Punkt-Befehl)
-    // Der Server fügt bei Pausen automatisch Punkte ein, die wollen wir nicht
-    if (!hadExplicitPunkt) {
-      processedText = processedText.replace(/[.!?]+\s*$/, '').trim();
-    }
-    
-    // Prüfe ob der Text mit Punkt endet
-    endsWithPeriod = /\.\s*$/.test(processedText);
-    
-    // Groß-/Kleinschreibung basierend auf vorherigem Satzende
-    if (!fastWhisperEndsWithPeriodRef.current && processedText.length > 0) {
-      // Vorheriger Text endete ohne Punkt → klein schreiben (außer Eigennamen/Nomen)
-      // Wir machen nur den ersten Buchstaben klein, da Nomen im Deutschen groß bleiben sollten
-      // Das LLM kann das später korrigieren wenn nötig
-      const firstChar = processedText[0];
-      // Nur Kleinschreibung wenn es ein typischer Satzanfang ist (Artikel, Pronomen, etc.)
-      const lowercaseWords = ['der', 'die', 'das', 'ein', 'eine', 'es', 'er', 'sie', 'wir', 'ich', 'und', 'oder', 'aber', 'sowie', 'als', 'wenn', 'da', 'dort', 'hier', 'nach', 'bei', 'mit', 'ohne', 'für', 'zu', 'im', 'am', 'an', 'auf', 'in'];
-      const firstWord = processedText.split(/\s+/)[0].toLowerCase();
-      if (lowercaseWords.includes(firstWord)) {
-        processedText = firstChar.toLowerCase() + processedText.slice(1);
-      }
-    }
-    
-    // Update des Refs für den nächsten Satz
-    fastWhisperEndsWithPeriodRef.current = endsWithPeriod;
-
-    // Online-Steuerbefehle auch im WebSocket-Pfad kontextbezogen anwenden.
-    processedText = applyOnlineDictationControlWords(processedText);
-    
-    // Wörterbuch-Ersetzungen anwenden
-    let correctedText = applyDictionaryToText(processedText);
-    if (correctedText !== processedText) {
-      console.log('[FastWhisper] Dictionary corrected:', processedText, '->', correctedText);
-    }
-    
-    // Schnelle LLM-Fachwort-Korrektur (async, nicht blockierend für UX)
-    // OHNE Referenz-Begriffe um Halluzinationen zu vermeiden
-    const llmCorrectedPromise = quickCorrectWithLLM(correctedText);
-    
-    // Finaler Satz: Zum akkumulierten Text hinzufügen
-    const getFinalRef = () => {
-      if (mode === 'befund') {
-        switch (activeField) {
-          case 'methodik': return fastWhisperFinalMethodikRef;
-          case 'beurteilung': return fastWhisperFinalBeurteilungRef;
-          default: return fastWhisperFinalTextRef;
-        }
-      }
-      return fastWhisperFinalTextRef;
-    };
-    
-    const getExistingRef = () => {
-      if (mode === 'befund') {
-        switch (activeField) {
-          case 'methodik': return existingMethodikRef;
-          case 'beurteilung': return existingBeurteilungRef;
-          default: return existingTextRef;
-        }
-      }
-      return existingTextRef;
-    };
-    
-    const finalRef = getFinalRef();
-    const existingRef = getExistingRef();
-    const previousFinalText = finalRef.current;
-    
-    // Text akkumulieren und danach Löschbefehle auf den Gesamtkontext anwenden.
-    finalRef.current = applyOnlineUtteranceToText(finalRef.current, correctedText);
-    
-    // Anzeige aktualisieren
-    const updateDisplay = () => {
-      const targetField: TextInsertionTarget = mode === 'befund'
-        ? (activeField === 'methodik' ? 'methodik' : activeField === 'beurteilung' ? 'beurteilung' : 'befund')
-        : 'transcript';
-      // Bewusst `Boolean` statt `.trim()`: Besteht finalRef.current nur aus
-      // Zeilenumbrüchen ("neue Zeile" als erste Ansage), würde ein Trim-Filter
-      // das als leer werten und den Umbruch verwerfen.
-      const fullText = [existingRef.current, finalRef.current].filter(Boolean).join(' ');
-      const incomingDelta = getIncrementalTranscript(previousFinalText, finalRef.current);
-      replaceTextAtEndOrInsertDelta(targetField, fullText, incomingDelta);
-    };
-    
-    updateDisplay();
-    
-    // LLM-Korrektur im Hintergrund abwarten und dann ersetzen
-    const llmCorrected = await llmCorrectedPromise;
-    // Deterministische, modellunabhängige Durchsetzung der Abkürzungen NACH dem LLM.
-    // Verankert am Input (correctedText enthält die bereits angewendeten Abkürzungen),
-    // damit kurze Kürzel wie "m"/"g" nicht in normalen Text eingreifen.
-    const enforced = enforceAbbreviations(
-      correctedText,
-      llmCorrected,
-      disabledAbbreviationIdsRef.current,
-    ).text;
-    if (enforced !== correctedText) {
-      // Ersetze NUR das letzte Vorkommen von correctedText im finalRef
-      // (split/join war fehlerhaft wenn correctedText mehrfach vorkommt → Duplikation)
-      const current = finalRef.current;
-      const lastIdx = current.lastIndexOf(correctedText);
-      if (lastIdx !== -1) {
-        finalRef.current = current.slice(0, lastIdx) + enforced + current.slice(lastIdx + correctedText.length);
-      }
-      updateDisplay();
-    }
-  }, [mode, activeField, applyDictionaryToText, quickCorrectWithLLM, replaceTextAtEndOrInsertDelta]);
 
   async function startRecording() {
     // Siehe Deklaration von startRecordingRunningRef: schuetzt gegen doppelte
@@ -5315,18 +4658,6 @@ export default function HomePage() {
   }
 
   async function startRecordingImpl() {
-    // `runtimeConfig` laedt asynchron ueber /api/config. Direkt nach einem Reload
-    // kann der allererste Record-Klick schneller sein als diese Antwort – ohne
-    // diese Wartephase wuerde die Aufnahme dann faelschlich den Legacy-
-    // MediaRecorder-Pfad statt des konfigurierten VAD-Pfads nehmen (`useVadMode`
-    // weiter unten).
-    if (!runtimeConfigRef.current && runtimeConfigReadyRef.current) {
-      await Promise.race([
-        runtimeConfigReadyRef.current,
-        new Promise<void>((resolve) => setTimeout(resolve, 3000)),
-      ]);
-    }
-    const config = runtimeConfigRef.current;
 
     setError(null);
     appendAdminConsoleEntry('selection', 'Aufnahme START', formatPipelineDetails({
@@ -5336,353 +4667,9 @@ export default function HomePage() {
       beurteilung: formatCaretSelection(textSelectionsRef.current.beurteilung),
     }));
     recordingStartedAtRef.current = Date.now();
-    // Bestehenden Text behalten
-    existingTextRef.current = transcript;
-    lastTranscriptRef.current = "";
-    allChunksRef.current = [];
 
-    // Für Befund-Modus: Auch die anderen Felder speichern
-    if (mode === 'befund') {
-      existingMethodikRef.current = methodik;
-      existingBeurteilungRef.current = beurteilung;
-      lastMethodikRef.current = "";
-      lastBeurteilungRef.current = "";
-    }
 
-    // Fast Whisper WebSocket Modus
-    if (config?.transcriptionProvider === 'fast_whisper' && config.fastWhisperWsUrl) {
-      // Finale Text-Refs zurücksetzen für neue Session
-      fastWhisperFinalTextRef.current = "";
-      fastWhisperFinalMethodikRef.current = "";
-      fastWhisperFinalBeurteilungRef.current = "";
-      
-      // Stable-Words-Refs zurücksetzen für Wort-für-Wort Anzeige
-      fastWhisperStableWordsRef.current = "";
-      fastWhisperStableMethodikRef.current = "";
-      fastWhisperStableBeurteilungRef.current = "";
-      fastWhisperLastPartialRef.current = "";
-      fastWhisperPartialCountRef.current = 0;
-      
-      // Diktat-Modus: Erster Buchstabe groß (wie Satzanfang)
-      fastWhisperEndsWithPeriodRef.current = true;
-      
-      let wsUrl = config.fastWhisperWsUrl;
-      
-      // HTTPS-Seiten erfordern wss:// (WebSocket Secure)
-      // Automatisch konvertieren wenn nötig
-      if (typeof window !== 'undefined' && window.location.protocol === 'https:') {
-        if (wsUrl.startsWith('ws://')) {
-          wsUrl = wsUrl.replace('ws://', 'wss://');
-          console.log('[FastWhisper] Converted to secure WebSocket:', wsUrl);
-        }
-      }
-      
-      console.log('[FastWhisper] Starting WebSocket recording to', wsUrl);
-      
-      try {
-        // WebSocket verbinden
-        const ws = new WebSocket(wsUrl);
-        fastWhisperWsRef.current = ws;
-        
-        ws.onopen = async () => {
-          console.log('[FastWhisper] WebSocket connected');
-          
-          // Initial Prompt aus Wörterbuch senden (Einträge mit useInPrompt=true)
-          const promptWords = dictionaryEntries
-            .filter(e => e.useInPrompt && e.correct)
-            .map(e => e.correct);
-          
-          if (promptWords.length > 0) {
-            const initialPrompt = promptWords.join(', ');
-            console.log('[FastWhisper] Sending initial_prompt with', promptWords.length, 'words');
-            ws.send(JSON.stringify({ type: 'set_prompt', text: initialPrompt }));
-          }
-          
-          try {
-            // Mikrofon-Stream holen (mit ausgewähltem Gerät)
-            const stream = await getMicStream({
-              sampleRate: 16000,
-              channelCount: 1,
-              echoCancellation: true,
-              noiseSuppression: true,
-            });
-            fastWhisperStreamRef.current = stream;
-            
-            // AudioContext für Resampling und Audio-Level
-            const audioContext = new AudioContext({ sampleRate: 16000 });
-            fastWhisperAudioContextRef.current = audioContext;
-            
-            const source = audioContext.createMediaStreamSource(stream);
-            const analyser = audioContext.createAnalyser();
-            analyser.fftSize = 256;
-            source.connect(analyser);
-            analyserRef.current = analyser;
-            
-            // Audio Level Monitor
-            const dataArray = new Uint8Array(analyser.fftSize);
-            const updateLevel = () => {
-              if (!analyserRef.current || !fastWhisperWsRef.current) return;
-              setAudioLevel(computeMicLevel(analyserRef.current, dataArray));
-              animationFrameRef.current = requestAnimationFrame(updateLevel);
-            };
-            updateLevel();
-            
-            // ScriptProcessorNode für Audio-Chunks
-            const processor = audioContext.createScriptProcessor(4096, 1, 1);
-            fastWhisperProcessorRef.current = processor;
-            
-            processor.onaudioprocess = (e) => {
-              if (!fastWhisperWsRef.current || fastWhisperWsRef.current.readyState !== WebSocket.OPEN) return;
-              
-              const inputData = e.inputBuffer.getChannelData(0);
-              
-              // Konvertiere Float32Array zu Int16Array für RealtimeSTT
-              const int16Data = new Int16Array(inputData.length);
-              for (let i = 0; i < inputData.length; i++) {
-                const s = Math.max(-1, Math.min(1, inputData[i]));
-                int16Data[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
-              }
-              
-              // Sende als Binary
-              fastWhisperWsRef.current.send(int16Data.buffer);
-            };
-            
-            source.connect(processor);
-            processor.connect(audioContext.destination);
-            
-            setRecording(true);
-          } catch (micError: any) {
-            console.error('[FastWhisper] Microphone error:', micError);
-            setError('Mikrofon-Zugriff fehlgeschlagen: ' + micError.message);
-            ws.close();
-          }
-        };
-        
-        ws.onmessage = (event) => {
-          try {
-            // RealtimeSTT sendet verschiedene Formate
-            let text: string = '';
-            let isFinal: boolean = false;
-            
-            if (typeof event.data === 'string') {
-              if (event.data.startsWith('{')) {
-                const data = JSON.parse(event.data);
-                text = data.text || data.transcript || '';
-                // Verschiedene Flags für "final" je nach Server-Implementierung
-                isFinal = data.is_final || data.final || data.type === 'final' || data.message_type === 'FinalTranscript' || false;
-              } else {
-                // Plain text wird als final behandelt
-                text = event.data;
-                isFinal = true;
-              }
-            }
-            
-            if (text && text.trim()) {
-              handleFastWhisperTranscript(text.trim(), isFinal);
-            }
-          } catch (e) {
-            console.warn('[FastWhisper] Parse error:', e);
-          }
-        };
-        
-        ws.onerror = (event) => {
-          console.error('[FastWhisper] WebSocket error:', event);
-          // Bei selbst-signierten Zertifikaten muss das Zertifikat erst im Browser akzeptiert werden
-          const serverUrl = wsUrl.replace('wss://', 'https://').replace('ws://', 'http://');
-          setSslCertWarning({ show: true, serverUrl });
-          setError(`Verbindung fehlgeschlagen - SSL-Zertifikat muss akzeptiert werden (siehe Hinweis oben)`);
-        };
-        
-        ws.onclose = () => {
-          console.log('[FastWhisper] WebSocket closed');
-        };
-        
-      } catch (wsError: any) {
-        console.error('[FastWhisper] Connection error:', wsError);
-        const serverUrl = wsUrl.replace('wss://', 'https://').replace('ws://', 'http://');
-        setSslCertWarning({ show: true, serverUrl });
-        setError('Fast Whisper Verbindung fehlgeschlagen - SSL-Zertifikat prüfen');
-      }
-      
-      return;
-    }
     
-    // Voxtral Local Realtime WebSocket Modus
-    if (
-      config?.transcriptionProvider === 'voxtral_local' &&
-      config.voxtralLocalOnlineMode !== 'chunk' &&
-      config.voxtralLocalWsUrl
-    ) {
-      // Finale Text-Refs zurücksetzen für neue Session
-      fastWhisperFinalTextRef.current = "";
-      fastWhisperFinalMethodikRef.current = "";
-      fastWhisperFinalBeurteilungRef.current = "";
-      
-      // Stable-Words-Refs zurücksetzen
-      fastWhisperStableWordsRef.current = "";
-      fastWhisperStableMethodikRef.current = "";
-      fastWhisperStableBeurteilungRef.current = "";
-      fastWhisperLastPartialRef.current = "";
-      fastWhisperPartialCountRef.current = 0;
-      
-      // Diktat-Modus: Erster Buchstabe groß
-      fastWhisperEndsWithPeriodRef.current = true;
-      
-      const wsUrl = config.voxtralLocalWsUrl;
-      console.log('[Voxtral] Starting Realtime WebSocket recording to', wsUrl);
-      
-      try {
-        const ws = new WebSocket(wsUrl);
-        voxtralWsRef.current = ws;
-        
-        ws.onopen = async () => {
-          console.log('[Voxtral] WebSocket connected');
-          
-          // Session konfigurieren
-          const sessionConfig: any = {
-            type: 'session.update',
-            session: {
-              input_audio_format: 'pcm16',
-              input_audio_sample_rate: 16000,
-            },
-          };
-          
-          // Context Bias aus Wörterbuch (Einträge mit useInPrompt=true)
-          const promptWords = dictionaryEntries
-            .filter(e => e.useInPrompt && e.correct)
-            .map(e => e.correct);
-          
-          if (promptWords.length > 0) {
-            sessionConfig.session.context_bias = promptWords;
-            console.log('[Voxtral] Sending context_bias with', promptWords.length, 'words');
-          }
-          
-          ws.send(JSON.stringify(sessionConfig));
-          
-          try {
-            // Mikrofon-Stream holen (mit ausgewähltem Gerät)
-            const stream = await getMicStream({
-              sampleRate: 16000,
-              channelCount: 1,
-              echoCancellation: true,
-              noiseSuppression: true,
-            });
-            voxtralStreamRef.current = stream;
-            
-            // AudioContext für Resampling und Audio-Level
-            const audioContext = new AudioContext({ sampleRate: 16000 });
-            voxtralAudioContextRef.current = audioContext;
-            
-            const source = audioContext.createMediaStreamSource(stream);
-            const analyser = audioContext.createAnalyser();
-            analyser.fftSize = 256;
-            source.connect(analyser);
-            analyserRef.current = analyser;
-            
-            // Audio Level Monitor
-            const dataArray = new Uint8Array(analyser.fftSize);
-            const updateLevel = () => {
-              if (!analyserRef.current || !voxtralWsRef.current) return;
-              setAudioLevel(computeMicLevel(analyserRef.current, dataArray));
-              animationFrameRef.current = requestAnimationFrame(updateLevel);
-            };
-            updateLevel();
-            
-            // ScriptProcessorNode für Audio-Chunks
-            const processor = audioContext.createScriptProcessor(4096, 1, 1);
-            voxtralProcessorRef.current = processor;
-            
-            processor.onaudioprocess = (e) => {
-              if (!voxtralWsRef.current || voxtralWsRef.current.readyState !== WebSocket.OPEN) return;
-              
-              const inputData = e.inputBuffer.getChannelData(0);
-              
-              // Konvertiere Float32Array zu Int16Array (PCM16)
-              const int16Data = new Int16Array(inputData.length);
-              for (let i = 0; i < inputData.length; i++) {
-                const s = Math.max(-1, Math.min(1, inputData[i]));
-                int16Data[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
-              }
-              
-              // Base64-encode für Voxtral Realtime API
-              const uint8 = new Uint8Array(int16Data.buffer);
-              let binary = '';
-              for (let i = 0; i < uint8.length; i++) {
-                binary += String.fromCharCode(uint8[i]);
-              }
-              const base64Audio = btoa(binary);
-              
-              // Sende als JSON mit input_audio_buffer.append
-              voxtralWsRef.current.send(JSON.stringify({
-                type: 'input_audio_buffer.append',
-                audio: base64Audio,
-              }));
-            };
-            
-            source.connect(processor);
-            processor.connect(audioContext.destination);
-            
-            setRecording(true);
-          } catch (micError: any) {
-            console.error('[Voxtral] Microphone error:', micError);
-            setError('Mikrofon-Zugriff fehlgeschlagen: ' + micError.message);
-            ws.close();
-          }
-        };
-        
-        ws.onmessage = (event) => {
-          try {
-            if (typeof event.data !== 'string') return;
-            const data = JSON.parse(event.data);
-            
-            if (data.type === 'transcription.delta') {
-              // Partielle Transkription
-              const text = data.delta?.text || data.text || '';
-              if (text.trim()) {
-                handleFastWhisperTranscript(text.trim(), false);
-              }
-            } else if (data.type === 'transcription.done') {
-              // Finale Transkription
-              const text = data.text || data.result?.text || '';
-              if (text.trim()) {
-                handleFastWhisperTranscript(text.trim(), true);
-              }
-            } else if (data.type === 'error') {
-              console.error('[Voxtral] Server error:', data.error || data.message);
-              setError('Voxtral Fehler: ' + (data.error?.message || data.message || 'Unbekannt'));
-            } else if (data.type === 'session.created' || data.type === 'session.updated') {
-              console.log('[Voxtral]', data.type);
-            }
-          } catch (e) {
-            console.warn('[Voxtral] Parse error:', e);
-          }
-        };
-        
-        ws.onerror = (event) => {
-          console.error('[Voxtral] WebSocket error:', event);
-          setError('Voxtral Local Verbindung fehlgeschlagen - Server erreichbar?');
-        };
-        
-        ws.onclose = () => {
-          console.log('[Voxtral] WebSocket closed');
-        };
-        
-      } catch (wsError: any) {
-        console.error('[Voxtral] Connection error:', wsError);
-        setError('Voxtral Local Verbindung fehlgeschlagen: ' + wsError.message);
-      }
-      
-      return;
-    }
-    
-    // Standard MediaRecorder Modus (für andere Provider)
-    // VAD-Modus: Nutze Silero VAD für Utterance-basiertes Chunking 
-    // (statt alle 2s den wachsenden Buffer komplett neu zu transkribieren)
-const useVadMode = config?.transcriptionProvider === 'voxtral_local'
-      || config?.transcriptionProvider === 'whisperx'
-      || config?.transcriptionProvider === 'mistral';
-    
-    if (useVadMode) {
       // VAD-Modus: Kein MediaRecorder, VAD übernimmt Mikrofon und liefert Utterances
       // Vor der neuen Session: Warte auf alte Pending-Transkriptionen.
       // Dies verhindert, dass die Session-ID-Weiterschaltung (vadSessionIdRef.current += 1)
@@ -5754,60 +4741,6 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
           : '';
         setError('VAD Mikrofon-Zugriff fehlgeschlagen: ' + msg + hint);
       }
-      return;
-    }
-
-    // Fallback: Klassischer MediaRecorder + setInterval (z.B. für ElevenLabs)
-    const stream = await getMicStream();
-    streamRef.current = stream;
-    
-    // Setup Audio Level Monitor
-    const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
-    const analyser = audioContext.createAnalyser();
-    const microphone = audioContext.createMediaStreamSource(stream);
-    analyser.fftSize = 256;
-    microphone.connect(analyser);
-    
-    audioContextRef.current = audioContext;
-    analyserRef.current = analyser;
-    
-    const dataArray = new Uint8Array(analyser.fftSize);
-    
-    const updateLevel = () => {
-      if (!analyserRef.current) return;
-      setAudioLevel(computeMicLevel(analyserRef.current, dataArray));
-      animationFrameRef.current = requestAnimationFrame(updateLevel);
-    };
-    updateLevel();
-    
-    const mr = new MediaRecorder(stream, { mimeType: 'audio/webm' });
-    
-    mr.ondataavailable = (e) => {
-      if (e.data.size > 0) {
-        allChunksRef.current.push(e.data);
-      }
-    };
-    
-    mr.onstop = () => {
-      stream.getTracks().forEach((t) => t.stop());
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-      }
-      if (audioContextRef.current) {
-        audioContextRef.current.close();
-      }
-      setAudioLevel(0);
-    };
-    
-    mediaRecorderRef.current = mr;
-    // Request data every second for more granular chunks
-    mr.start(1000);
-    setRecording(true);
-    
-    // Starte kontinuierliche Transkription
-    transcriptionIntervalRef.current = setInterval(() => {
-      processLiveTranscription();
-    }, TRANSCRIPTION_INTERVAL);
   }
 
   async function stopRecording() {
@@ -5843,115 +4776,6 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
   }
 
   async function stopRecordingImpl() {
-    // Fast Whisper WebSocket Modus stoppen
-    if (runtimeConfig?.transcriptionProvider === 'fast_whisper') {
-      console.log('[FastWhisper] Stopping WebSocket recording');
-      
-      // Stream stoppen
-      if (fastWhisperStreamRef.current) {
-        fastWhisperStreamRef.current.getTracks().forEach(track => track.stop());
-        fastWhisperStreamRef.current = null;
-      }
-      
-      // Processor trennen
-      if (fastWhisperProcessorRef.current) {
-        fastWhisperProcessorRef.current.disconnect();
-        fastWhisperProcessorRef.current = null;
-      }
-      
-      // AudioContext schließen
-      if (fastWhisperAudioContextRef.current) {
-        fastWhisperAudioContextRef.current.close();
-        fastWhisperAudioContextRef.current = null;
-      }
-      
-      // WebSocket schließen
-      if (fastWhisperWsRef.current) {
-        fastWhisperWsRef.current.close();
-        fastWhisperWsRef.current = null;
-      }
-      
-      // Animation Frame stoppen
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-        animationFrameRef.current = null;
-      }
-      
-      setAudioLevel(0);
-      setRecording(false);
-      recordingStartedAtRef.current = null;
-      
-      // Bei Fast Whisper: Direkt Korrektur anbieten (kein finaler Transkriptions-Chunk nötig)
-      setPendingCorrection(true);
-      return;
-    }
-    
-    // Voxtral Local Realtime WebSocket stoppen
-    if (
-      runtimeConfig?.transcriptionProvider === 'voxtral_local' &&
-      runtimeConfig.voxtralLocalOnlineMode !== 'chunk' &&
-      voxtralWsRef.current
-    ) {
-      console.log('[Voxtral] Stopping Realtime WebSocket recording');
-      
-      // Ressourcen lokal festhalten, damit ein schneller Folge-Start (Toggle)
-      // die alten Timeouts nicht versehentlich auf die neue Session anwendet.
-      const ws = voxtralWsRef.current;
-      const stream = voxtralStreamRef.current;
-      const processor = voxtralProcessorRef.current;
-      const audioContext = voxtralAudioContextRef.current;
-      
-      // Animation Frame stoppen
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-        animationFrameRef.current = null;
-      }
-      
-      // Puffer: ~250 ms weiter aufnehmen, damit der Schwanz des letzten Wortes
-      // noch an den Server gelangt, bevor wir committen. Ohne diesen Puffer wird
-      // das letzte Wort oft abgeschnitten und die Spracherkennung stolpert.
-      const VOXTRAL_STOP_BUFFER_MS = 250;
-      setTimeout(() => {
-        // Stream stoppen
-        if (stream) {
-          stream.getTracks().forEach(track => track.stop());
-        }
-        // Processor trennen
-        if (processor) {
-          processor.disconnect();
-        }
-        // AudioContext schließen
-        if (audioContext) {
-          audioContext.close();
-        }
-        // Signal zum Beenden senden (commit mit final flag)
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({
-            type: 'input_audio_buffer.commit',
-          }));
-        }
-        // Refs nur zuruecksetzen, falls sie noch auf diese Session zeigen.
-        if (voxtralWsRef.current === ws) voxtralWsRef.current = null;
-        if (voxtralStreamRef.current === stream) voxtralStreamRef.current = null;
-        if (voxtralProcessorRef.current === processor) voxtralProcessorRef.current = null;
-        if (voxtralAudioContextRef.current === audioContext) voxtralAudioContextRef.current = null;
-      }, VOXTRAL_STOP_BUFFER_MS);
-      
-      // WebSocket schließen (kurz warten für letzte Antwort)
-      setTimeout(() => {
-        if (ws && voxtralWsRef.current === ws) {
-          ws.close();
-          voxtralWsRef.current = null;
-        }
-      }, VOXTRAL_STOP_BUFFER_MS + 500);
-      
-      setAudioLevel(0);
-      setRecording(false);
-      recordingStartedAtRef.current = null;
-      setPendingCorrection(true);
-      return;
-    }
-    
     // Standard Modus: Stoppe die Intervalle
     // VAD-Modus stoppen (wenn aktiv)
     if (vad.isListening) {
@@ -6049,223 +4873,13 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
       return;
     }
 
-    if (transcriptionIntervalRef.current) {
-      clearInterval(transcriptionIntervalRef.current);
-      transcriptionIntervalRef.current = null;
-    }
-    
-    mediaRecorderRef.current?.stop();
-    setRecording(false);
-    
-    // Finale Transkription und Korrektur mit allen Chunks
-    if (allChunksRef.current.length > 0) {
-      setBusy(true);
-      try {
-        const blob = new Blob(allChunksRef.current, { type: 'audio/webm' });
-        const audioDurationSeconds = recordingStartedAtRef.current
-          ? Math.max(0, (Date.now() - recordingStartedAtRef.current) / 1000)
-          : undefined;
-        recordingStartedAtRef.current = null;
-        const { text: sessionTranscript } = await transcribeChunk(blob, false, audioDurationSeconds);
-        if (sessionTranscript) {
-          queueFinalSessionLiveInject(sessionTranscript);
-
-          // Formatierung, Wörterbuch und phonetische Korrektur anwenden.
-          const formattedTranscript = prepareLiveInjectDelta(sessionTranscript);
-          
-          // Aktiver Baustein-Kontext: gesprochenen Text direkt in den eingefügten Baustein einarbeiten
-          if (autoIntegrateTemplateAudio && activeTemplateContext) {
-            await applyTemplateChanges(activeTemplateContext, formattedTranscript);
-          // TEMPLATE-MODUS: Textbaustein mit diktierten Änderungen kombinieren
-          } else if (templateMode && selectedTemplate) {
-            await applySelectedTemplate(formattedTranscript);
-          } else {
-            // STANDARD-MODUS: Normale Verarbeitung
-            // Verarbeite Transkript und setze Text in Felder
-            if (mode === 'befund') {
-              // Im Befund-Modus: Parse Steuerbefehle und verteile auf Felder
-              const parsed = parseFieldCommands(formattedTranscript);
-              
-              // Aktualisiere die Felder basierend auf parsed results
-              let currentMethodik = methodik;
-              let currentBefund = transcript;
-              let currentBeurteilung = beurteilung;
-              
-              if (parsed.lastField) {
-                // Steuerbefehle erkannt - verteile auf entsprechende Felder
-                if (parsed.methodik !== null) {
-                  currentMethodik = combineTextForField('methodik', existingMethodikRef.current, parsed.methodik);
-                }
-                if (parsed.befund !== null) {
-                  currentBefund = combineTextForField('befund', existingTextRef.current, parsed.befund);
-                }
-                if (parsed.beurteilung !== null) {
-                  currentBeurteilung = combineTextForField('beurteilung', existingBeurteilungRef.current, parsed.beurteilung);
-                }
-              } else {
-              // Kein Steuerbefehl - Text geht ins aktive Feld
-              switch (activeField) {
-                case 'methodik':
-                  currentMethodik = combineTextForField('methodik', existingMethodikRef.current, formattedTranscript);
-                  break;
-                case 'beurteilung':
-                  currentBeurteilung = combineTextForField('beurteilung', existingBeurteilungRef.current, formattedTranscript);
-                  break;
-                case 'befund':
-                default:
-                  currentBefund = combineTextForField('befund', existingTextRef.current, formattedTranscript);
-                  break;
-              }
-            }
-            
-            // Speichere Text VOR der Korrektur für Revert-Funktion (formatierte Version)
-            setPreCorrectionState({
-              methodik: currentMethodik,
-              befund: currentBefund,
-              beurteilung: currentBeurteilung,
-              transcript: ''
-            });
-            
-            // Wenn autoCorrect deaktiviert: Nur Text setzen, keine Korrektur
-            if (!autoCorrect) {
-              setMethodik(currentMethodik);
-              setTranscript(currentBefund);
-              setBeurteilung(currentBeurteilung);
-              setPendingCorrection(true);
-            } else {
-              // Automatische Korrektur durchführen
-              setCorrecting(true);
-              try {
-                // Korrigiere NUR das aktive Feld (oder die Felder mit neuen Steuerbefehlen)
-                // Ermittle welche Felder sich geändert haben
-                const changedFields: { methodik?: string; befund?: string; beurteilung?: string } = {};
-                
-                if (parsed.lastField) {
-                  // Steuerbefehle erkannt - korrigiere nur die betroffenen Felder
-                  if (parsed.methodik !== null) changedFields.methodik = currentMethodik;
-                  if (parsed.befund !== null) changedFields.befund = currentBefund;
-                  if (parsed.beurteilung !== null) changedFields.beurteilung = currentBeurteilung;
-                } else {
-                  // Nur das aktive Feld wurde geändert
-                  switch (activeField) {
-                    case 'methodik':
-                      changedFields.methodik = currentMethodik;
-                      break;
-                    case 'beurteilung':
-                      changedFields.beurteilung = currentBeurteilung;
-                      break;
-                    case 'befund':
-                    default:
-                      changedFields.befund = currentBefund;
-                      break;
-                  }
-                }
-                
-                // Korrigiere nur die geänderten Felder
-                const res = await fetchWithDbToken('/api/correct', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ 
-                    befundFields: changedFields,
-                    username
-                  }),
-                });
-                if (res.ok) {
-                  const data = await res.json();
-                  if (data.befundFields) {
-                    // Speichere Änderungsscores für Ampelsystem
-                    if (data.changeScores) {
-                      setBefundChangeScores(data.changeScores);
-                    }
-                    setChangeScore(data.changeScore ?? null);
-                    
-                    // Setze nur die korrigierten Felder, behalte andere unverändert
-                    if (changedFields.methodik !== undefined) {
-                      setMethodik(data.befundFields.methodik || currentMethodik);
-                    } else {
-                      setMethodik(currentMethodik);
-                    }
-                    if (changedFields.befund !== undefined) {
-                      setTranscript(data.befundFields.befund || currentBefund);
-                    } else {
-                      setTranscript(currentBefund);
-                    }
-                    if (changedFields.beurteilung !== undefined) {
-                      setBeurteilung(data.befundFields.beurteilung || currentBeurteilung);
-                    } else {
-                      setBeurteilung(currentBeurteilung);
-                    }
-                    setCanRevert(true);
-                  }
-                } else {
-                  // Fallback: Setze unkorrigierten Text
-                  setMethodik(currentMethodik);
-                  setTranscript(currentBefund);
-                  setBeurteilung(currentBeurteilung);
-                }
-              } catch {
-                // Bei Fehler: Setze unkorrigierten Text
-                setMethodik(currentMethodik);
-                setTranscript(currentBefund);
-                setBeurteilung(currentBeurteilung);
-              } finally {
-                setCorrecting(false);
-              }
-            }
-          } else {
-            // Im Arztbrief-Modus: Normales Verhalten
-            const fullText = combineTextForField('transcript', existingTextRef.current, formattedTranscript);
-            
-            // Speichere Text VOR der Korrektur für Revert-Funktion (formatierte Version)
-            setPreCorrectionState({
-              methodik: '',
-              befund: '',
-              beurteilung: '',
-              transcript: fullText
-            });
-            
-            // Wenn autoCorrect deaktiviert: Nur Text setzen, keine Korrektur
-            if (!autoCorrect) {
-              setTranscript(fullText);
-              setPendingCorrection(true);
-            } else {
-              // Automatische Korrektur durchführen
-              setCorrecting(true);
-              try {
-                const res = await fetchWithDbToken('/api/correct', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ text: fullText, username }),
-                });
-                if (res.ok) {
-                  const data = await res.json();
-                  setTranscript(data.correctedText || fullText);
-                  setChangeScore(data.changeScore ?? null);
-                  setCanRevert(true);
-                } else {
-                  setTranscript(fullText);
-                  setChangeScore(null);
-                }
-              } catch {
-                setTranscript(fullText);
-              } finally {
-                setCorrecting(false);
-              }
-            }
-          }
-          } // Ende STANDARD-MODUS (else vom Template-Modus)
-        }
-      } finally {
-        setBusy(false);
-      }
-    }
   }
 
   async function handleFile(file: File) {
     setBusy(true);
     setError(null);
     try {
-      const { text } = await transcribeChunk(file, false);
+      const { text } = await transcribeOnce(file, { username, dictionarySet, statsEvent: true });
       // Formatierung auf den Text anwenden (um Steuerwörter sofort zu ersetzen)
       const formattedText = applyFormattingControlWords(text);
       setTranscript(formattedText);
@@ -6302,6 +4916,8 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
         // Wenn autoCorrect deaktiviert, zeige Button für manuelle Korrektur
         setPendingCorrection(true);
       }
+    } catch (err: any) {
+      setError('Transkription fehlgeschlagen: ' + (err?.message || 'Unbekannter Fehler'));
     } finally {
       setBusy(false);
     }
@@ -6337,7 +4953,7 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
 
     try {
       // Transkribieren (die WAV wird serverseitig normalisiert)
-      const { text } = await transcribeChunk(speakingWavFile, false);
+      const { text } = await transcribeOnce(speakingWavFile, { username, dictionarySet, statsEvent: true });
 
       // Formatierung anwenden
       let formattedText = applyFormattingControlWords(text);
@@ -7689,7 +6305,6 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
                         {micBoost ? 'An' : 'Aus'}
                       </button>
                     </div>
-                    {(!recording || !runtimeConfig || runtimeConfig.transcriptionProvider === 'voxtral_local' || runtimeConfig.transcriptionProvider === 'whisperx' || runtimeConfig.transcriptionProvider === 'mistral') && (
                       <div>
                         <div className="mb-1 flex items-center justify-between text-xs text-gray-700 dark:text-gray-300">
                           <span title="Je höher, desto lauter muss Sprache sein um erkannt zu werden">🎚️ Raumlautstärke</span>
@@ -7710,7 +6325,6 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
                           title={`VAD-Empfindlichkeit: ${roomNoiseThreshold.toFixed(2)}`}
                         />
                       </div>
-                    )}
                   </div>
                 )}
               </div>
@@ -7767,42 +6381,6 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
         </div>
       </div>
 
-      {/* SSL-Zertifikat Warnung für Fast Whisper */}
-      {sslCertWarning?.show && (
-        <div className="bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 rounded-lg p-4 shadow-md">
-          <div className="flex items-start gap-3">
-            <span className="text-2xl">🔐</span>
-            <div className="flex-1">
-              <h3 className="font-semibold text-amber-800 dark:text-amber-200 mb-1">
-                SSL-Zertifikat muss akzeptiert werden
-              </h3>
-              <p className="text-sm text-amber-700 dark:text-amber-300 mb-3">
-                Der Fast Whisper Server verwendet ein selbst-signiertes Zertifikat. 
-                Bevor die Echtzeit-Transkription funktioniert, musst du das Zertifikat im Browser akzeptieren.
-              </p>
-              <div className="flex items-center gap-3">
-                <a
-                  href={sslCertWarning.serverUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn btn-primary text-sm py-1.5 px-4"
-                >
-                  🔗 Zertifikat akzeptieren
-                </a>
-                <span className="text-xs text-amber-600 dark:text-amber-400">
-                  → Klicke &quot;Erweitert&quot; → &quot;Weiter zu ...&quot; → dann diese Seite neu laden
-                </span>
-              </div>
-              <button 
-                onClick={() => setSslCertWarning(null)}
-                className="mt-2 text-xs text-amber-600 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-200 underline"
-              >
-                Hinweis ausblenden
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Textbaustein-Hinweis wenn aktiv */}
       {templateMode && selectedTemplate && !recording && (

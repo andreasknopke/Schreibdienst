@@ -47,21 +47,22 @@ Systemkomponenten:
 Für Teams, die die STT-Services getrennt vom Hauptprojekt betreiben möchten:
 
 - WhisperX (HTTP/HTML API): https://github.com/andreasknopke/WhisperX
-- Fast-Whisper / Whisper-Live (WebSocket API): https://github.com/andreasknopke/Whisper-Live
 
 Empfohlene Reihenfolge:
 
 1. **WhisperX** installieren und stabil testen (`WHISPER_SERVICE_URL`).
-2. Danach **Whisper-Live** für Realtime ergänzen (`FAST_WHISPER_WS_URL`).
 
 Minimal-Konfiguration in `.env.local`:
 
 - Für WhisperX:
   - `TRANSCRIPTION_PROVIDER=whisperx`
   - `WHISPER_SERVICE_URL=http://localhost:5000`
-- Für Fast-Whisper:
-  - `TRANSCRIPTION_PROVIDER=fast_whisper`
-  - `FAST_WHISPER_WS_URL=ws://localhost:5001`
+- Für Mistral Cloud:
+  - `TRANSCRIPTION_PROVIDER=mistral`
+  - `MISTRAL_API_KEY=...`
+- Für Voxtral Lokal (vLLM, HTTP):
+  - `TRANSCRIPTION_PROVIDER=voxtral_local`
+  - `VOXTRAL_LOCAL_URL=http://localhost:8000`
 
 ### 2.3 Relevante Startpunkte im Code
 
@@ -113,7 +114,7 @@ Minimal-Konfiguration in `.env.local`:
 **Wie umgesetzt**
 - Browser nimmt Audio-Chunks auf (Intervall 2s in `app/page.tsx`).
 - Chunks/Finalaudio gehen an `POST /api/transcribe`.
-- Transkriptionsprovider wird dynamisch über Runtime-Config gewählt (`whisperx`, `elevenlabs`, `mistral`, `fast_whisper`).
+- Transkriptionsprovider wird dynamisch über Runtime-Config gewählt (`whisperx`, `mistral`, `voxtral_local`). Ein Provider-Fehler bricht den Durchlauf ab; es gibt keinen automatischen Provider-Wechsel.
 - Wörterbuch kann bereits vor LLM-Korrektur einfließen.
 
 **Relevante Dateien**

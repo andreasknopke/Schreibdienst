@@ -14,10 +14,10 @@ interface TranscriptionServiceOption {
 
 interface RuntimeConfig {
   // Legacy
-  transcriptionProvider: 'whisperx' | 'elevenlabs' | 'mistral' | 'fast_whisper' | 'voxtral_local';
+  transcriptionProvider: 'whisperx' | 'mistral' | 'voxtral_local';
   whisperModel?: string;
   whisperOfflineModel?: string;
-  doublePrecisionSecondProvider?: 'whisperx' | 'elevenlabs' | 'mistral';
+  doublePrecisionSecondProvider?: 'whisperx' | 'mistral' | 'voxtral_local';
   doublePrecisionWhisperModel?: string;
   // Unified service selections
   onlineService?: string;
@@ -42,20 +42,16 @@ interface RuntimeConfig {
   // Double Precision Pipeline
   doublePrecisionEnabled?: boolean;
   doublePrecisionMode?: 'parallel' | 'sequential';
-  voxtralLocalOnlineMode?: 'websocket' | 'chunk';
   voxtralLocalUseFinetune?: boolean;
 }
 
 interface EnvInfo {
   hasOpenAIKey: boolean;
-  hasElevenLabsKey: boolean;
   hasWhisperUrl: boolean;
   hasLMStudioUrl: boolean;
   hasMistralKey: boolean;
-  hasFastWhisperUrl: boolean;
   whisperServiceUrl: string;
   lmStudioUrl: string;
-  fastWhisperWsUrl: string;
   openaiModel?: string;
   mistralModel?: string;
 }
@@ -253,33 +249,8 @@ export default function ConfigPanel() {
 
           {((config.onlineService || config.transcriptionProvider).split(':')[0] === 'voxtral_local') && (
             <div className="mt-3 p-3 border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-50 dark:bg-gray-800/50">
-              <label className="text-xs text-gray-500 block mb-1">Voxtral Local Live-Modus</label>
-              <div className="flex gap-4">
-                <label className="flex items-center gap-2 cursor-not-allowed opacity-50" title="WebSocket Realtime ist derzeit nicht verfügbar (Voxtral-Mini-4B-Realtime nicht deployed)">
-                  <input
-                    type="radio"
-                    name="voxtralLocalOnlineMode"
-                    value="websocket"
-                    checked={config.voxtralLocalOnlineMode === 'websocket'}
-                    onChange={() => updateConfig({ voxtralLocalOnlineMode: 'websocket' })}
-                    disabled={true}
-                  />
-                  <span className="text-sm line-through">WebSocket Realtime</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="voxtralLocalOnlineMode"
-                    value="chunk"
-                    checked={config.voxtralLocalOnlineMode !== 'websocket'}
-                    onChange={() => updateConfig({ voxtralLocalOnlineMode: 'chunk' })}
-                    disabled={!isRoot || saving}
-                  />
-                  <span className="text-sm">VAD Chunk-Audio (HTTP)</span>
-                </label>
-              </div>
               <p className="text-xs text-gray-400 mt-1">
-                VAD-Modus: Silero-VAD erkennt Sprachpausen, jede Utterance wird einzeln transkribiert und gelockt. WebSocket Realtime ist deaktiviert bis Voxtral-Mini-4B-Realtime deployed ist.
+                VAD-Modus: Silero-VAD erkennt Sprachpausen, jede Utterance wird einzeln transkribiert und per HTTP als Chunk an Voxtral Local übergeben.
               </p>
 
               <div className="mt-3 pt-3 border-t border-gray-200 dark:border-gray-700">
@@ -344,7 +315,7 @@ export default function ConfigPanel() {
               <div>
                 <label className="text-xs text-gray-500 block mb-1">Zweiter Service</label>
                 <select
-                  value={config.doublePrecisionService || 'elevenlabs'}
+                  value={config.doublePrecisionService || 'voxtral_local'}
                   onChange={(e) => updateConfig({ doublePrecisionService: e.target.value })}
                   disabled={!isRoot || saving}
                   className="input text-sm w-full max-w-md"
@@ -800,10 +771,6 @@ export default function ConfigPanel() {
         <div className="flex items-center gap-2">
           <span className={envInfo?.hasOpenAIKey ? 'text-green-500' : 'text-red-500'}>●</span>
           <span>OpenAI API: {envInfo?.hasOpenAIKey ? 'Konfiguriert' : 'Nicht konfiguriert'}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className={envInfo?.hasElevenLabsKey ? 'text-green-500' : 'text-gray-400'}>●</span>
-          <span>ElevenLabs API: {envInfo?.hasElevenLabsKey ? 'Konfiguriert' : 'Nicht konfiguriert'}</span>
         </div>
         <div className="flex items-center gap-2">
           <span className={envInfo?.hasLMStudioUrl ? 'text-green-500' : 'text-gray-400'}>●</span>

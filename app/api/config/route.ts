@@ -35,15 +35,12 @@ export async function GET(request: NextRequest) {
   // Return config with environment info
   const envInfo = {
     hasOpenAIKey: !!process.env.OPENAI_API_KEY,
-    hasElevenLabsKey: !!process.env.ELEVENLABS_API_KEY,
     hasWhisperUrl: !!process.env.WHISPER_SERVICE_URL,
     hasLMStudioUrl: !!process.env.LLM_STUDIO_URL,
     hasMistralKey: !!process.env.MISTRAL_API_KEY,
-    hasFastWhisperUrl: !!process.env.FAST_WHISPER_WS_URL,
     hasVoxtralLocalUrl: !!process.env.VOXTRAL_LOCAL_URL,
     whisperServiceUrl: process.env.WHISPER_SERVICE_URL || 'http://localhost:5000',
     lmStudioUrl: process.env.LLM_STUDIO_URL || 'http://localhost:1234',
-    fastWhisperWsUrl: process.env.FAST_WHISPER_WS_URL || 'ws://localhost:5001',
     voxtralLocalUrl: process.env.VOXTRAL_LOCAL_URL || 'http://localhost:8000',
     openaiModel: process.env.OPENAI_MODEL || '',
     mistralModel: process.env.MISTRAL_MODEL || '',
@@ -65,18 +62,6 @@ function getAvailableTranscriptionProviders(envInfo: any): { id: string; name: s
       name: 'WhisperX (Lokal/Remote)',
       available: envInfo.hasWhisperUrl,
       reason: envInfo.hasWhisperUrl ? undefined : 'WHISPER_SERVICE_URL nicht konfiguriert',
-    },
-    {
-      id: 'fast_whisper',
-      name: 'Fast Whisper (WebSocket)',
-      available: envInfo.hasFastWhisperUrl,
-      reason: envInfo.hasFastWhisperUrl ? undefined : 'FAST_WHISPER_WS_URL nicht konfiguriert',
-    },
-    {
-      id: 'elevenlabs',
-      name: 'ElevenLabs (Cloud)',
-      available: envInfo.hasElevenLabsKey,
-      reason: envInfo.hasElevenLabsKey ? undefined : 'ELEVENLABS_API_KEY nicht konfiguriert',
     },
     {
       id: 'mistral',
@@ -102,14 +87,6 @@ function getAvailableTranscriptionServices(envInfo: any): { id: string; name: st
       case 'whisperx':
         available = envInfo.hasWhisperUrl;
         reason = available ? undefined : 'WHISPER_SERVICE_URL nicht konfiguriert';
-        break;
-      case 'fast_whisper':
-        available = envInfo.hasFastWhisperUrl;
-        reason = available ? undefined : 'FAST_WHISPER_WS_URL nicht konfiguriert';
-        break;
-      case 'elevenlabs':
-        available = envInfo.hasElevenLabsKey;
-        reason = available ? undefined : 'ELEVENLABS_API_KEY nicht konfiguriert';
         break;
       case 'mistral':
         available = envInfo.hasMistralKey;
@@ -165,7 +142,7 @@ export async function POST(request: NextRequest) {
       ...currentConfig,
     };
     
-    if (body.transcriptionProvider && ['whisperx', 'elevenlabs', 'mistral', 'fast_whisper', 'voxtral_local'].includes(body.transcriptionProvider)) {
+    if (body.transcriptionProvider && ['whisperx', 'mistral', 'voxtral_local'].includes(body.transcriptionProvider)) {
       newConfig.transcriptionProvider = body.transcriptionProvider;
     }
     
@@ -216,7 +193,7 @@ export async function POST(request: NextRequest) {
       newConfig.doublePrecisionEnabled = body.doublePrecisionEnabled;
     }
     
-    if (body.doublePrecisionSecondProvider && ['whisperx', 'elevenlabs', 'mistral'].includes(body.doublePrecisionSecondProvider)) {
+    if (body.doublePrecisionSecondProvider && ['whisperx', 'mistral', 'voxtral_local'].includes(body.doublePrecisionSecondProvider)) {
       newConfig.doublePrecisionSecondProvider = body.doublePrecisionSecondProvider;
     }
     
@@ -263,10 +240,6 @@ export async function POST(request: NextRequest) {
       newConfig.customActionMistralModel = body.customActionMistralModel;
     }
 
-    if (body.voxtralLocalOnlineMode && ['websocket', 'chunk'].includes(body.voxtralLocalOnlineMode)) {
-      newConfig.voxtralLocalOnlineMode = body.voxtralLocalOnlineMode;
-    }
-    
     if (typeof body.voxtralLocalUseFinetune === 'boolean') {
       newConfig.voxtralLocalUseFinetune = body.voxtralLocalUseFinetune;
     }

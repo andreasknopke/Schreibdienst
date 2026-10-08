@@ -1,6 +1,6 @@
 # Railway Deployment - Nur Next.js (ohne WhisperX)
 
-Diese Konfiguration deployt nur die Next.js App auf Railway und nutzt ElevenLabs API für Transkription.
+Diese Konfiguration deployt nur die Next.js App auf Railway und nutzt die Mistral Cloud API für Transkription.
 
 ## Setup
 
@@ -17,7 +17,8 @@ railway link
 
 3. **Umgebungsvariablen setzen**
 ```bash
-railway variables set ELEVENLABS_API_KEY=your_api_key_here
+railway variables set TRANSCRIPTION_PROVIDER=mistral
+railway variables set MISTRAL_API_KEY=your_api_key_here
 railway variables set NODE_ENV=production
 ```
 
@@ -32,7 +33,8 @@ railway up
 2. "New Project" → "Deploy from GitHub repo"
 3. Repository auswählen
 4. Environment Variables setzen:
-   - `ELEVENLABS_API_KEY`
+   - `TRANSCRIPTION_PROVIDER=mistral`
+   - `MISTRAL_API_KEY`
    - `NODE_ENV=production`
 5. Deploy starten
 
@@ -55,4 +57,4 @@ Für diese App reicht der Hobby Plan.
 
 Siehe [RAILWAY.md](RAILWAY.md) für Details, aber:
 - ⚠️ WhisperX ist zu ressourcenintensiv für Railway
-- Empfehlung: Nutze ElevenLabs API oder separaten Server
+- Empfehlung: Nutze die Mistral Cloud API oder einen separaten Server für Voxtral Lokal

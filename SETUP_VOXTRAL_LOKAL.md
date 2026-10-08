@@ -19,7 +19,7 @@ Es wird über **vLLM** als OpenAI-kompatibler Server bereitgestellt.
 | `mistralai/Voxtral-Mini-4B-Realtime-2602` | 4B | ~8-10 GB | Echtzeit-Streaming | 9 (inkl. DE) |
 | `mistralai/Voxtral-Small-24B-2507` | 24B | ~48 GB | Langsamer, höchste Qualität | 9 (inkl. DE) |
 
-**Empfehlung:** `Voxtral-Mini-3B-2507` für Batch-Transkription, `Voxtral-Mini-4B-Realtime-2602` für Live-Diktat.
+**Empfehlung:** `Voxtral-Mini-3B-2507` für die Transkription in Schreibdienst. Schreibdienst spricht Voxtral Lokal ausschließlich über HTTP (`POST /v1/audio/transcriptions`) an — auch für Live-Diktate (Chunk-Modus). Der WebSocket-Realtime-Endpoint (`/v1/realtime`) wird von Schreibdienst nicht mehr verwendet.
 
 ### GPU-Anforderungen
 
@@ -196,7 +196,9 @@ vllm serve mistralai/Voxtral-Mini-3B-2507 \
 
 Der Server ist dann von Windows unter `http://localhost:8000` erreichbar.
 
-### 5. Realtime-Modell unter WSL2 (für Live-Diktat)
+### 5. Realtime-Modell unter WSL2 (optional, von Schreibdienst nicht verwendet)
+
+Schreibdienst benötigt das Realtime-Modell nicht — Live-Diktate laufen über das Batch-Modell (3B) im HTTP-Chunk-Modus. Die folgenden Schritte sind nur relevant, wenn der WebSocket-Endpoint `ws://localhost:8000/v1/realtime` anderweitig genutzt werden soll.
 
 ```bash
 source ~/voxtral-env/bin/activate
@@ -312,13 +314,13 @@ EOF
 # $USER durch tatsächlichen Benutzernamen ersetzen, dann:
 sudo systemctl daemon-reload
 
-# Für Live-Diktat (Realtime):
-sudo systemctl enable voxtral-realtime
-sudo systemctl start voxtral-realtime
-
-# ODER für Batch-Transkription:
+# Für Schreibdienst immer das Batch-Modell (3B) verwenden:
 sudo systemctl enable voxtral
 sudo systemctl start voxtral
+
+# (Nur falls der WebSocket-Realtime-Endpoint anderweitig gebraucht wird:)
+sudo systemctl enable voxtral-realtime
+sudo systemctl start voxtral-realtime
 
 # Zwischen Modi wechseln:
 sudo systemctl stop voxtral-realtime && sudo systemctl start voxtral
@@ -364,9 +366,9 @@ docker run --gpus all -p 8000:8000 \
 
 ---
 
-## Realtime-Modus (Live-Diktat via WebSocket)
+## Chunk-Modus (Live-Diktat und Offline-Diktat)
 
-Für Echtzeit-Transkription während des Diktierens nutzt Schreibdienst das **Realtime-Modell** über eine WebSocket-Verbindung. Text erscheint dabei live während des Sprechens.
+Schreibdienst transkribiert auch Live-Diktate im **Chunk-Modus**: Nach jeder Sprachpause wird ein Audio-Schnipsel per HTTP an `POST /v1/audio/transcriptions` gesendet. Text erscheint daher mit kurzer Verzögerung während des Sprechens.
 
 ### Batch vs. Realtime — wann welches Modell?
 
@@ -374,18 +376,17 @@ Für Echtzeit-Transkription während des Diktierens nutzt Schreibdienst das **Re
 |---|---|---|
 | **Modell** | `Voxtral-Mini-3B-2507` | `Voxtral-Mini-4B-Realtime-2602` |
 | **API** | HTTP `POST /v1/audio/transcriptions` | WebSocket `ws://…/v1/realtime` |
-| **Anwendung** | Offline-Diktat (Aufnahme → Datei → Server) | Online-Diktat (Mikrofon → Live-Text) |
+| **Nutzung in Schreibdienst** | ✅ Live- und Offline-Diktat | ❌ nicht mehr unterstützt |
 | **VRAM** | ~6-8 GB | ~8-10 GB |
-| **Latenz** | Sekunden (gesamte Datei) | Millisekunden (streaming) |
 
-> **Wichtig:** Beide Modelle können **nicht gleichzeitig** auf einer GPU laufen (gleicher Port). Starte das Modell, das zu deinem Haupt-Anwendungsfall passt. Für reines Live-Diktat → Realtime. Für nachträgliche Transkription langer Aufnahmen → Batch.
+> **Wichtig:** Beide Modelle können **nicht gleichzeitig** auf einer GPU laufen (gleicher Port). Für Schreibdienst genügt das Batch-Modell (3B) — es bedient sowohl Live-Diktate (Chunk für Chunk) als auch nachträgliche Transkriptionen.
 
-### Schritt 1: Realtime-Modell starten
+### Schritt 1: Batch-Modell starten (für Schreibdienst erforderlich)
 
 ```bash
 source ~/voxtral-env/bin/activate
 
-vllm serve mistralai/Voxtral-Mini-4B-Realtime-2602 \
+vllm serve mistralai/Voxtral-Mini-3B-2507 \
   --host 0.0.0.0 \
   --port 8000 \
   --tokenizer-mode mistral \
@@ -399,64 +400,33 @@ vllm serve mistralai/Voxtral-Mini-4B-Realtime-2602 \
 
 Erster Start dauert **5-10 Minuten** (Download ~8 GB).
 
-### Schritt 2: WebSocket-Endpoint testen
+### Schritt 2: HTTP-Endpoint testen
 
 ```bash
 # Health-Check (HTTP)
 curl http://localhost:8000/health
 
-# WebSocket Endpoint prüfen (sollte 101 Upgrade zurückgeben)
-curl -i -N \
-  -H "Connection: Upgrade" \
-  -H "Upgrade: websocket" \
-  -H "Sec-WebSocket-Version: 13" \
-  -H "Sec-WebSocket-Key: dGVzdA==" \
-  http://localhost:8000/v1/realtime
+# Transkription testen
+curl -s http://localhost:8000/v1/audio/transcriptions \
+  -F file=@test.wav -F model=mistralai/Voxtral-Mini-3B-2507
 ```
 
 ### Schritt 3: In Schreibdienst nutzen
 
-Keine zusätzliche Konfiguration nötig — der WebSocket-Endpoint wird automatisch aus `VOXTRAL_LOCAL_URL` abgeleitet:
+In der UI den Provider **"Voxtral Lokal (vLLM/GPU)"** wählen. Schreibdienst sendet die Audio-Chunks im Chunk-Modus per HTTP an `POST /v1/audio/transcriptions` (Template `{"text": ...}` als JSON-Antwort, `response_format=json`).
 
-```
-VOXTRAL_LOCAL_URL=http://localhost:8000
-→ WebSocket: ws://localhost:8000/v1/realtime
-```
+### Funktionsweise (Chunk-Modus)
 
-Wähle in der UI den Provider **"Voxtral Lokal (vLLM/GPU)"** und diktiere im Online-Modus.
+Nach jeder Sprachpause schneidet die Browser-Erkennung (VAD) ein Audio-Schnipsel ab und schickt es als WAV an `POST /api/transcribe`. Die Server-Route leitet es an `POST /v1/audio/transcriptions` des vLLM-Servers weiter.
 
-### Funktionsweise (Protokoll-Details)
-
-Der Browser öffnet eine WebSocket-Verbindung und sendet Audio in Echtzeit:
-
-```
-Client                              vLLM Server
-  │                                      │
-  │── session.update ──────────────────→ │  (PCM16 16kHz, context_bias)
-  │←──────────────── session.updated ──  │
-  │                                      │
-  │── input_audio_buffer.append ───────→ │  (base64-kodierte PCM16 Chunks)
-  │── input_audio_buffer.append ───────→ │  (alle ~250ms ein Chunk)
-  │←──────────────── transcription.delta │  (partieller Text)
-  │── input_audio_buffer.append ───────→ │
-  │←──────────────── transcription.done  │  (finaler Satz)
-  │── input_audio_buffer.append ───────→ │
-  │   ...                                │
-  │── input_audio_buffer.commit ───────→ │  (Aufnahme beendet)
-  │←──────────────── transcription.done  │  (letzter Satz)
-  │                                      │
-```
-
-**Audio-Format:** PCM16, 16 kHz, Mono, base64-kodiert  
-**Wörterbuch:** Fachwörter aus dem Schreibdienst-Wörterbuch werden als `context_bias` in der `session.update`-Nachricht übergeben  
+**Audio-Format:** WAV (PCM16, 16 kHz, Mono)  
+**Wörterbuch:** Fachwörter aus dem Schreibdienst-Wörterbuch werden bei Voxtral bewusst **nicht** als Prompt gesendet — beim Voxtral Mini 3B verursacht das prompt-Feld Halluzinationen und Kommentare.  
 **Diktat-Logik:** Sprachbefehle wie "Punkt" werden client-seitig erkannt und in Satzzeichen umgewandelt
 
-### V100-Optimierung für Realtime
-
-Das 4B Realtime-Modell passt gut auf die V100 (32 GB):
+### V100-Optimierung
 
 ```bash
-vllm serve mistralai/Voxtral-Mini-4B-Realtime-2602 \
+vllm serve mistralai/Voxtral-Mini-3B-2507 \
   --host 0.0.0.0 --port 8000 \
   --tokenizer-mode mistral --config-format mistral --load-format mistral \
   --max-model-len 8192 --enforce-eager --dtype half \
@@ -507,9 +477,9 @@ docker run --rm --gpus all nvidia/cuda:12.0.0-base-ubuntu22.04 nvidia-smi
 # ✅ Resources → WSL Integration → Ubuntu aktivieren
 ```
 
-### WebSocket verbindet nicht (Realtime-Modus)
+### HTTP-Endpoint erreichbar? (Chunk-Modus)
 
-- **Falsches Modell?** Der `/v1/realtime` Endpoint existiert nur wenn das Realtime-Modell (`Voxtral-Mini-4B-Realtime-2602`) geladen ist, nicht beim Batch-Modell
+- **Falscher Pfad?** Schreibdienst sendet an `POST /v1/audio/transcriptions` (HTTP), nicht an `/v1/realtime`.
 - **Port blockiert?** `lsof -i :8000` prüfen
 - **Firewall?** WSL2 leitet Ports normalerweise automatisch weiter. Falls nicht: `netsh interface portproxy add v4tov4 listenport=8000 listenaddress=0.0.0.0 connectport=8000 connectaddress=$(wsl hostname -I | awk '{print $1}')` in PowerShell
 - **Browser-Konsole prüfen:** `F12` → Console → nach `[Voxtral]` Meldungen suchen
@@ -517,8 +487,8 @@ docker run --rm --gpus all nvidia/cuda:12.0.0-base-ubuntu22.04 nvidia-smi
 ### Kein Text beim Live-Diktat
 
 - **Mikrofon-Berechtigung?** Browser muss Mikrofon-Zugriff erlauben (HTTPS oder localhost)
-- **vLLM Logs prüfen:** `journalctl -u voxtral-realtime -f` — kommen WebSocket-Verbindungen an?
-- **Audio-Format:** Schreibdienst sendet PCM16 16kHz Mono — das Realtime-Modell erwartet genau dieses Format
+- **vLLM Logs prüfen:** `journalctl -u voxtral -f` — kommen HTTP-Anfragen an `/v1/audio/transcriptions` an?
+- **Audio-Format:** Schreibdienst normalisiert bei Bedarf auf WAV (PCM16, 16 kHz, Mono)
 
 ---
 
@@ -531,8 +501,8 @@ docker run --rm --gpus all nvidia/cuda:12.0.0-base-ubuntu22.04 nvidia-smi
 | **Qualität (DE)** | ⭐⭐⭐⭐⭐ | ⭐⭐⭐⭐⭐ | ⭐⭐⭐⭐ |
 | **Geschwindigkeit** | GPU-abhängig | Schnell | GPU-abhängig |
 | **Timestamps** | ✅ Segmente | ✅ Segmente | ✅ Wort-Level |
-| **context_bias** | ✅ (Realtime session) | ✅ | ❌ (initial_prompt) |
-| **Live-Diktat** | ✅ WebSocket Realtime | ❌ (nur Batch) | ✅ (Fast Whisper) |
+| **context_bias** | ❌ (verursacht Halluzinationen, bewusst nicht gesendet) | ❌ | ❌ (initial_prompt) |
+| **Live-Diktat** | ✅ (HTTP-Chunk-Modus) | ✅ (HTTP-Chunk-Modus) | ✅ (HTTP-Chunk-Modus) |
 | **Min. GPU** | 12 GB VRAM | Keine | 6 GB VRAM |
 | **Setup** | Mittel | Einfach (API Key) | Einfach (Docker) |
 

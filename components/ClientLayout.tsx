@@ -4,7 +4,6 @@ import { usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { AuthProvider, useAuth } from '@/components/AuthProvider';
 import ThemeToggle from '@/components/ThemeToggle';
-import VoiceAgentButton from '@/components/VoiceAgentButton';
 import UserMenu from '@/components/UserMenu';
 import LoginForm from '@/components/LoginForm';
 import SidebarNav from '@/components/SidebarNav';
@@ -92,7 +91,6 @@ function LayoutContent({ children }: { children: ReactNode }) {
           </div>
           <nav className="flex min-w-0 flex-1 items-center justify-end gap-2 text-sm text-gray-600">
             <UserMenu />
-            <VoiceAgentButton />
             <ThemeToggle />
           </nav>
         </div>

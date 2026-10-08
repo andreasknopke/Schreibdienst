@@ -93,9 +93,8 @@ return [transcription_text, gr.File("segments.json")]
 
 ## Code-Stellen im Schreibdienst
 
-### 1. Worker extrahiert Segmente
-**Datei:** `app/api/offline-dictations/worker/route.ts`
-**Zeilen:** 375-454
+### 1. Pipeline extrahiert Segmente
+**Datei:** `lib/transcriptionPipeline.ts` (Funktion `transcribeViaGradio`)
 
 ```typescript
 // Case 1: Direct JSON string
@@ -118,8 +117,7 @@ if (item && typeof item === 'object' && (item.path || item.url)) {
 ```
 
 ### 2. Segmente werden in DB gespeichert
-**Datei:** `app/api/offline-dictations/worker/route.ts`
-**Zeile:** 97
+**Datei:** `lib/dictationProcessor.ts`
 
 ```typescript
 await completeDictationWithRequest(request, dictationId, {
@@ -253,15 +251,16 @@ interface DictionaryEntry {
 ## Initial Prompt Generierung (TypeScript)
 
 ### Schritt 1: Wörterbuch laden und filtern
-**Datei:** `app/api/offline-dictations/worker/route.ts` (Zeilen 137-156)
+**Datei:** `lib/dictationProcessor.ts`
 
 ```typescript
-// Lade Wörterbuch für initial_prompt bei WhisperX
+// Lade Wörterbuch für initial_prompt bei WhisperX und für Double Precision Merge
 // Nur Einträge mit useInPrompt=true werden verwendet
 let initialPrompt: string | undefined;
-if (username && provider !== 'elevenlabs') {
+let dictionaryEntries: DictionaryEntry[] = [];
+if (username) {
   const dictionary = await loadDictionaryWithRequest(request, username);
-  
+  dictionaryEntries = dictionary.entries;
   // Extrahiere einzigartige korrekte Wörter nur von Einträgen mit useInPrompt=true
   const correctWords = new Set<string>();
   for (const entry of dictionary.entries) {
@@ -269,16 +268,18 @@ if (username && provider !== 'elevenlabs') {
       correctWords.add(entry.correct);
     }
   }
-  
+
   if (correctWords.size > 0) {
     initialPrompt = Array.from(correctWords).join(', ');
-    console.log(`[Worker] Using ${correctWords.size} dictionary words as initial_prompt`);
   }
 }
 ```
 
+Hinweis: `initialPrompt` wird nur an WhisperX übergeben. Bei Voxtral Lokal
+verursacht das prompt-Feld Halluzinationen und wird bewusst nicht gesendet.
+
 ### Schritt 2: An Gradio-API übergeben
-**Datei:** `app/api/offline-dictations/worker/route.ts` (Zeilen 296-307)
+**Datei:** `lib/transcriptionPipeline.ts` (Funktion `transcribeViaGradio`)
 
 ```typescript
 const processRes = await fetch(`${whisperUrl}/gradio_api/call/start_process`, {
@@ -296,8 +297,8 @@ const processRes = await fetch(`${whisperUrl}/gradio_api/call/start_process`, {
 });
 ```
 
-### Schritt 3: An FastAPI übergeben (Fallback)
-**Datei:** `app/api/offline-dictations/worker/route.ts` (Zeilen 466-469)
+### Schritt 3: An FastAPI übergeben (Standardpfad, wenn die URL nicht auf :7860 zeigt)
+**Datei:** `lib/transcriptionPipeline.ts` (Funktion `transcribeWithWhisperX`)
 
 ```typescript
 const formData = new FormData();
@@ -380,25 +381,18 @@ def start_process(audio_file, language, model, device, initial_prompt):
 
 Whisper kann bei langen initial_prompts "halluzinieren" (Prompt-Wörter wiederholen statt Audio transkribieren).
 
-**Datei:** `app/api/offline-dictations/worker/route.ts` (Zeilen 166-184)
+**Datei:** `lib/transcriptionPipeline.ts` (Funktionen `looksLikePromptParrot` und `transcribe`)
 
 ```typescript
-// Detect if Whisper is hallucinating/repeating the initial_prompt
-if (initialPrompt && result.text) {
-  const promptWords = initialPrompt.split(',').map(w => w.trim().toLowerCase());
-  const transcriptionWords = result.text.toLowerCase().split(/\s+/);
-  
-  // Zähle wie viele Prompt-Wörter in Transkription vorkommen
-  let matchCount = 0;
-  for (const pw of promptWords) {
-    if (transcriptionWords.some(tw => tw.includes(pw))) matchCount++;
-  }
-  
-  // Wenn >50% der Prompt-Wörter in Transkription → wahrscheinlich Halluzination
-  if (matchCount / promptWords.length > 0.5) {
-    console.warn(`[Worker] Detected Whisper hallucination. Retrying without initial_prompt...`);
-    return transcribeWithWhisperX(request, audioBlob, undefined); // Retry ohne Prompt
-  }
+// In transcribe(): wiederholt die Transkription nur Prompt-Wörter,
+// wird ein Durchlauf ohne initial_prompt gewagt.
+if (
+  options.provider === 'whisperx' &&
+  options.initialPrompt &&
+  result.text &&
+  looksLikePromptParrot(result.text, options.initialPrompt)
+) {
+  return transcribeOnce(audio, { ...options, initialPrompt: undefined });
 }
 ```
 

@@ -995,7 +995,7 @@ function CentralViewHeader({
 }
 
 export default function HomePage() {
-  const { username, isAdmin, autoCorrect, setAutoCorrect, defaultMode, logout, canViewAllDictations, getAuthHeader, getDbTokenHeader } = useAuth();
+  const { username, isAdmin, defaultMode, logout, canViewAllDictations, getAuthHeader, getDbTokenHeader } = useAuth();
   const { micBoost, setMicBoost, deviceReady } = useMicrophone();
   const [showMicSettings, setShowMicSettings] = useState(false);
   const micSettingsRef = useRef<HTMLDivElement | null>(null);
@@ -4892,8 +4892,8 @@ export default function HomePage() {
           transcript: formattedText
         });
       }
-      // Korrektur nach Upload nur wenn autoCorrect aktiviert
-      if (formattedText && autoCorrect) {
+      // Upload-Pfad (offline): Korrektur läuft automatisch durch.
+      if (formattedText) {
         setCorrecting(true);
         try {
           const res = await fetchWithDbToken('/api/correct', {
@@ -4912,9 +4912,6 @@ export default function HomePage() {
         } finally {
           setCorrecting(false);
         }
-      } else if (formattedText && !autoCorrect) {
-        // Wenn autoCorrect deaktiviert, zeige Button für manuelle Korrektur
-        setPendingCorrection(true);
       }
     } catch (err: any) {
       setError('Transkription fehlgeschlagen: ' + (err?.message || 'Unbekannter Fehler'));
@@ -4995,8 +4992,8 @@ export default function HomePage() {
         });
       }
       
-      // Auto-Korrektur wenn aktiviert
-      if (formattedText && autoCorrect) {
+      // Upload-Pfad (offline): Korrektur läuft automatisch durch.
+      if (formattedText) {
         setCorrecting(true);
         try {
           const res = await fetchWithDbToken('/api/correct', {
@@ -5015,8 +5012,6 @@ export default function HomePage() {
         } finally {
           setCorrecting(false);
         }
-      } else if (formattedText && !autoCorrect) {
-        setPendingCorrection(true);
       }
       
       // Aufräumen
@@ -5931,26 +5926,6 @@ export default function HomePage() {
 
               {/* Persönliche Einstellungen: Darstellung und Gruppenzugehörigkeit */}
               <UserPreferencesCard />
-
-              {/* Autokorrektur – wirkt sofort */}
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-[rgb(var(--border))] p-4">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-gray-900 dark:text-gray-100">Automatische Korrektur</p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Diktierter Text wird nach der Transkription automatisch korrigiert.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => { void setAutoCorrect(!autoCorrect); }}
-                  className={`inline-flex h-8 shrink-0 items-center rounded-lg px-3 text-xs font-medium transition-colors ${
-                    autoCorrect ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'
-                  }`}
-                  aria-pressed={autoCorrect}
-                >
-                  {autoCorrect ? 'An' : 'Aus'}
-                </button>
-              </div>
 
               {/* Aktionen */}
               <div className="overflow-hidden rounded-xl border border-[rgb(var(--border))]">
@@ -7080,8 +7055,10 @@ export default function HomePage() {
 
       {/* Exportieren-Leiste: für Befund- und Arztbrief-Modus gemeinsam sichtbar.
           Bewusst eine einzige Zeile – die Knöpfe teilen sich die Breite und
-          kürzen ihre Beschriftung, statt umzubrechen. */}
-      <div className="card mt-4">
+          kürzen ihre Beschriftung, statt umzubrechen. `sticky bottom-0` hält sie
+          am unteren Rand des scrollenden Inhaltsbereichs, damit sie bei langen
+          Formatvorlagen/Feldern nicht unter dem Umbruch verschwindet. */}
+      <div className="card sticky bottom-0 z-30 mt-4">
         <div className="card-body flex items-stretch gap-2 py-3" role="group" aria-label="Exportieren">
           <button
             className={`btn text-sm py-2 px-2 flex-1 min-w-0 relative overflow-hidden ${liveInjectEnabled ? 'btn-success' : 'btn-outline'} ${autoIntegrateTemplateAudio ? 'opacity-50 cursor-not-allowed' : ''}`}

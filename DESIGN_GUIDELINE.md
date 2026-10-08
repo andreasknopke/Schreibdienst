@@ -355,7 +355,7 @@ zufälligen Stellen landen und Nutzer sie nicht finden.
 | Hauptfunktion, ganzer Arbeitsbereich | **Linke Navigation**, oberer Block | Diktat, Offline-Diktat, Vorlagen, Wörterbuch |
 | Nur für Admins / Sekretariat / root | **Linke Navigation**, Block unter der Überschrift **Admin** | Benutzer, Gruppen, Standard-Wörterbuch, Statistik, Training, Prompts, System-Einstellungen |
 | Globale Info-/Hilfeseite | **Linke Navigation**, unterer Block | Hilfe, Updates |
-| Persönliche Einstellung des Nutzers | **Einstellungen-Ansicht** (`centralView === 'settings'`) als Karte | Darstellung, Gruppe, Autokorrektur |
+| Persönliche Einstellung des Nutzers | **Einstellungen-Ansicht** (`centralView === 'settings'`) als Karte | Darstellung, Gruppe |
 | Kontoaktion (Passwort, Melden, Abmelden) | **Einstellungen-Ansicht**, Karte „Aktionen“ | Passwort ändern, Problem melden, Abmelden |
 | Steuert Aufnahme/Modus (Diktat) | **Diktat-Steuerleiste** (oberste Karte) | Aufnahmeknopf, Pegel, Medizinisch/Alltagssprache, Mikro-Einstellungen |
 | Verändert das Dokument (Text, Blöcke, Format, Korrektur) | **Rechte Werkzeugleiste** | KI-Assistent, Rechtschreibkorrektur, Widerspruchsprüfung, Vorlagen |

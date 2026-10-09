@@ -1379,32 +1379,26 @@ async function transcribeWithVoxtralLocal(file: Blob, useFinetune?: boolean): Pr
   const arrayBuffer = await file.arrayBuffer();
   let audioBuffer = Buffer.from(arrayBuffer);
   let mimeType = file.type || 'audio/webm';
-
-  // WICHTIG: vLLM/Voxtral (mistral-common/libsndfile) akzeptiert OGG/Opus NICHT
-  // ("Invalid or unsupported audio file"). Offline-Audio liegt aber als OGG/Opus
-  // vor (compressAudioForSpeech), daher MUSS vor dem Senden nach WAV (16 kHz mono
-  // PCM) konvertiert werden – exakt wie im Online-Pfad
-  // (app/api/transcribe/route.ts → transcribeWithVoxtralLocal).
-  const originalMime = mimeType;
-  try {
-    const { data: normalizedData, mimeType: normalizedMime, normalized } =
-      await normalizeAudioForWhisper(audioBuffer, mimeType);
-    if (normalized) {
-      audioBuffer = Buffer.from(normalizedData);
-      mimeType = normalizedMime;
-      console.log(
-        `[Worker Voxtral-Local] Converted ${originalMime} → ${mimeType} ` +
-        `(${fileSizeMB}MB → ${(audioBuffer.length / 1024 / 1024).toFixed(2)}MB)`
-      );
-    } else {
-      console.warn(`[Worker Voxtral-Local] Konvertierung nicht möglich, sende Original (${originalMime})`);
-    }
-  } catch (convError: any) {
-    console.warn(`[Worker Voxtral-Local] Konvertierung fehlgeschlagen (ignoriert): ${convError?.message || convError}`);
-  }
-
+  
+  // Voxtral/vLLM unterstützt komprimierte Formate (OGG, MP3, WebM) nativ –
+  // keine WAV-Konvertierung nötig, die die Dateigröße 10x aufblähen würde.
+  const mimeToExt: Record<string, string> = {
+    'audio/webm': 'webm',
+    'audio/wav': 'wav',
+    'audio/wave': 'wav',
+    'audio/x-wav': 'wav',
+    'audio/mpeg': 'mp3',
+    'audio/mp3': 'mp3',
+    'audio/ogg': 'ogg',
+    'audio/opus': 'opus',
+    'audio/mp4': 'm4a',
+    'audio/x-m4a': 'm4a',
+  };
+  const fileExt = mimeToExt[mimeType] || 'webm';
+  console.log(`[Worker Voxtral-Local] Using original ${mimeType} (${fileSizeMB}MB, no WAV conversion)`);
+  
   const formData = new FormData();
-  const audioFile = new File([audioBuffer], 'audio.wav', { type: mimeType });
+  const audioFile = new File([audioBuffer], `audio.${fileExt}`, { type: mimeType });
   formData.append('file', audioFile);
   formData.append('model', modelName);
   formData.append('language', 'de');

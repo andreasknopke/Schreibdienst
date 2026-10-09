@@ -16,6 +16,8 @@ type RichTextFormatKey = 'bold' | 'italic' | 'underline';
 
 const BRACKET_OPEN = '[';
 const BRACKET_CLOSE = ']';
+const OPTIONAL_OPEN = '{{';
+const OPTIONAL_CLOSE = '}}';
 
 /** Prüft ob eine Cursor-Position innerhalb eines [...] Klammerpaars liegt */
 function isCursorInsideBrackets(text: string, cursorPos: number): boolean {
@@ -196,12 +198,43 @@ export default function TemplateRichTextEditor({
     onChange(newText, shiftedFormats);
   }, [onChange, syncSelection]);
 
+  /** Markierten Text in {{ }} setzen (optionaler Satz). */
+  const handleOptionalAction = useCallback(() => {
+    const currentValue = valueRef.current;
+    const liveSelection = editorRef.current ? getRichTextSelection(editorRef.current) : null;
+    const nextSelection = liveSelection ?? selectionRef.current ?? getDefaultSelection(currentValue);
+    const { start, end } = getRichTextSelectionBounds(nextSelection);
+
+    if (end <= start) return; // Nichts selektiert
+
+    const newText =
+      currentValue.slice(0, start) +
+      OPTIONAL_OPEN +
+      currentValue.slice(start, end) +
+      OPTIONAL_CLOSE +
+      currentValue.slice(end);
+
+    const shiftedFormats = remapRichTextRanges(currentValue, newText, formatsRef.current);
+
+    valueRef.current = newText;
+    formatsRef.current = shiftedFormats;
+
+    // Selection auf den eingeschlossenen Bereich setzen (hinter das {{).
+    const optionalSel: RichTextSelection = {
+      start: start + OPTIONAL_OPEN.length,
+      end: end + OPTIONAL_OPEN.length,
+      direction: 'none',
+    };
+    syncSelection(optionalSel);
+
+    onChange(newText, shiftedFormats);
+  }, [onChange, syncSelection]);
+
   const buttons = useMemo<Array<{ key: RichTextFormatKey; label: string; className: string; title: string }>>(() => ([
     { key: 'bold', label: 'B', className: 'font-bold', title: 'Fett' },
     { key: 'italic', label: 'I', className: 'italic', title: 'Kursiv' },
     { key: 'underline', label: 'U', className: 'underline', title: 'Unterstrichen' },
   ]), []);
-
   const getButtonActive = useCallback((key: RichTextFormatKey) => {
     const currentValue = valueRef.current;
     const currentSelection = selectionRef.current ?? getDefaultSelection(currentValue);
@@ -271,6 +304,19 @@ export default function TemplateRichTextEditor({
         >
           <span className="font-mono font-bold">/</span>
           Trenner
+        </button>
+        <button
+          type="button"
+          onMouseDown={(event) => {
+            event.preventDefault();
+            handleOptionalAction();
+          }}
+          disabled={disabled}
+          className="inline-flex h-7 items-center gap-1 rounded border border-gray-300 bg-white px-2 text-xs text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
+          title={'Markierten Text in {{ }} setzen – optionaler Satz, der nur eingesetzt wird, wenn ein markantes Wort daraus gesagt wird (sonst entfernt)'}
+        >
+          <span className="bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 rounded px-0.5 font-medium font-mono">{'{{ }}'}</span>
+          Optional
         </button>
       </div>
 

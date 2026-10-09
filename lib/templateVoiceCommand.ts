@@ -37,10 +37,12 @@
  * | `[a/b]` (mit `/` oder `|`) | Einfachauswahl (genau eine Option) |
  * | `[name]` / `[name=Standard]` | **Eingabefeld** für angesagte Werte |
  * | `Schober: (Schober)` | **Eingabefeld** (runde Klammer mit eigener Beschriftung) |
+ * | `{{ … }}` | **Optionaler Satz** (nur einsetzen, wenn ein markantes Wort daraus gesagt wird; sonst entfernen) |
  *
  * Damit gibt es EIN Klammer-System: `[…]` ist immer „hier wird eingesetzt“,
- * die Frage ist nur woher (Diktat-Option vs. freier Wert). `{…}` wird nicht mehr
- * verwendet (der frühere Wiederholungs-Absatzmarker ist abgeschafft).
+ * die Frage ist nur woher (Diktat-Option vs. freier Wert). Einfaches `{…}` wird
+ * nicht verwendet (der frühere Wiederholungs-Absatzmarker ist abgeschafft);
+ * doppelte `{{…}}` sind der optionale Satz (siehe `resolveTemplateOptionalBlocks`).
  *
  * **Zwei Wege (Hybrid):**
  *
@@ -615,6 +617,135 @@ export function resolveTemplateOptions(
 }
 
 /**
+ * Optionale Sätze: `{{ … }}`.
+ *
+ * Ein optionaler Satz wird nur eingesetzt, wenn der Arzt ein **markantes Wort**
+ * daraus gesagt hat – sonst verschwindet der ganze Block inklusive der
+ * `{{ }}`. Bewusst ohne expliziten Schlüssel: die Auslösewörter ergeben sich
+ * aus dem Satz selbst (siehe `optionalBlockKeywords`).
+ *
+ * `{{ … }}` ist **kein** Pflichtfeld: Eine Vorlage mit ausschließlich optionalen
+ * Sätzen gilt als sofort vollständig (löst keinen Füll-Modus aus).
+ */
+export interface TemplateOptionalBlock {
+  /** Inhalt zwischen den Klammern (getrimmt). */
+  text: string;
+  /** Startindex von `{{`. */
+  start: number;
+  /** Endindex direkt hinter `}}`. */
+  end: number;
+}
+
+/** `{{ … }}` – der Inhalt darf keine geschweiften Klammern enthalten. */
+const OPTIONAL_BLOCK_SOURCE = '\\{\\{([^{}]*)\\}\\}';
+
+/** Kürzere Wörter sind keine guten Auslöser („der“, „ist“, „mit“ …). */
+const OPTIONAL_MIN_KEYWORD_LEN = 5;
+
+/**
+ * Häufige Wörter, die NICHT als Auslöser zählen – sonst würde fast jede
+ * Äußerung den Block aktivieren. Deutsche Funktionswörter plus sehr generische
+ * Befund-Vokabeln.
+ */
+const OPTIONAL_STOPWORDS = new Set<string>([
+  'der', 'die', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einer', 'einen', 'einem', 'eines',
+  'und', 'oder', 'sowie', 'aber', 'mit', 'ohne', 'bei', 'auf', 'aus', 'im', 'am', 'an', 'in',
+  'ist', 'sind', 'war', 'waren', 'wird', 'werden', 'wurde', 'wurden', 'hat', 'haben', 'hatte', 'hatten',
+  'nicht', 'kein', 'keine', 'keinen', 'keinem', 'keiner', 'keines',
+  'für', 'von', 'zu', 'zur', 'zum', 'nach', 'vor', 'über', 'unter', 'durch', 'gegen', 'zwischen',
+  'sich', 'dieser', 'diese', 'dieses', 'diesem', 'diesen', 'jener', 'jene',
+  'kann', 'können', 'muss', 'müssen', 'soll', 'sollen', 'darf', 'dürfen', 'mag', 'mögen',
+  'sehr', 'auch', 'noch', 'nur', 'schon', 'wie', 'als', 'wenn', 'dass', 'dann', 'beim', 'bereits',
+  'aktuell', 'zudem', 'hierbei', 'hierzu', 'daher', 'ebenso', 'jedoch',
+  'patient', 'patientin', 'patienten', 'patientinnen',
+  'befund', 'befunde', 'untersuchung', 'untersuchungen', 'therapie', 'klinik',
+]);
+
+/** Zerlegt Text in normalisierte Wort-Token (Buchstaben/Ziffern inkl. Umlaute). */
+function optionalTokens(text: string): string[] {
+  return [...(text || '').matchAll(/[\p{L}\p{N}]+/gu)]
+    .map((match) => normalizeName(match[0]))
+    .filter(Boolean);
+}
+
+/**
+ * Die „markanten“ Wörter eines Satzes: lang genug, kein Stoppwort und mit
+ * mindestens einem Buchstaben (reine Zahlen sind keine Auslöser).
+ */
+export function optionalBlockKeywords(text: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const token of optionalTokens(text)) {
+    if (token.length < OPTIONAL_MIN_KEYWORD_LEN) continue;
+    if (OPTIONAL_STOPWORDS.has(token)) continue;
+    if (!/\p{L}/u.test(token)) continue;
+    if (seen.has(token)) continue;
+    seen.add(token);
+    out.push(token);
+  }
+  return out;
+}
+
+/** `true`, wenn ein markantes Wort des Blocks im gesprochenen Text vorkommt. */
+export function matchesOptionalBlock(blockText: string, spokenText: string): boolean {
+  const keywords = optionalBlockKeywords(blockText);
+  if (keywords.length === 0) return false;
+  const spoken = optionalTokens(spokenText);
+  if (spoken.length === 0) return false;
+  const spokenSet = new Set(spoken);
+  return keywords.some(
+    (keyword) => spokenSet.has(keyword) || spoken.some((word) => isSimilarWord(word, keyword)),
+  );
+}
+
+/** Alle optionalen Blöcke eines Vorlageninhalts in Reihenfolge. */
+export function parseTemplateOptionalBlocks(content: string): TemplateOptionalBlock[] {
+  if (!content) return [];
+  const out: TemplateOptionalBlock[] = [];
+  for (const match of content.matchAll(new RegExp(OPTIONAL_BLOCK_SOURCE, 'g'))) {
+    const start = match.index ?? 0;
+    out.push({ text: match[1].trim(), start, end: start + match[0].length });
+  }
+  return out;
+}
+
+/**
+ * Löst optionale Blöcke mit dem gesprochenen Text auf:
+ * - Auslöser genannt → Block durch seinen Inhalt ersetzt (Klammern weg).
+ * - Sonst → ganzer Block entfernt (inkl. einem angrenzenden Leerzeichen).
+ */
+export function resolveTemplateOptionalBlocks(
+  content: string,
+  spokenText: string,
+): { content: string; included: string[]; removed: string[] } {
+  const blocks = parseTemplateOptionalBlocks(content);
+  if (blocks.length === 0) return { content, included: [], removed: [] };
+
+  let out = content;
+  const included: string[] = [];
+  const removed: string[] = [];
+
+  // Von hinten nach vorne, damit die Offsets der übrigen Blöcke gültig bleiben.
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const block = blocks[i];
+    if (matchesOptionalBlock(block.text, spokenText)) {
+      included.push(block.text);
+      out = out.slice(0, block.start) + block.text + out.slice(block.end);
+    } else {
+      removed.push(block.text);
+      // Ein angrenzendes Leerzeichen mitentfernen (keine Doppel-Leerzeichen).
+      let start = block.start;
+      let end = block.end;
+      if (out[start - 1] === ' ') start -= 1;
+      else if (out[end] === ' ') end += 1;
+      out = out.slice(0, start) + out.slice(end);
+    }
+  }
+
+  return { content: out, included, removed };
+}
+
+/**
  * Wandelt Markdown-Fett (`**Text**`) im Vorlageninhalt in echte Formate um und
  * entfernt die Sternchen. Viele Bausteine wurden als Markdown gepflegt; ohne
  * diese Umwandlung erschienen die `**` beim Diktieren wörtlich im Text.
@@ -1010,8 +1141,14 @@ export function parseTemplateVoiceCommand(
   // weil dafür Namen und Werte zusammen betrachtet werden müssen. Beschriftungen
   // vor Optionsklammern beenden den Wert der vorherigen Zeile und halten ihren
   // eigenen Text für die Optionsauflösung frei.
-  const initialPlaceholders = parseTemplatePlaceholders(markdown.text);
-  const optionLabels = parseOptionLabels(markdown.text);
+  // Schritt 1a: optionale Sätze `{{ … }}` auflösen – VOR Feldern und Optionen,
+  // damit markante Wörter im eingeschlossenen Satz normal aufgelöst werden und
+  // bei Ausschluss mitverschwinden.
+  const optionalResolved = resolveTemplateOptionalBlocks(markdown.text, valueText);
+  const baseContent = optionalResolved.content;
+
+  const initialPlaceholders = parseTemplatePlaceholders(baseContent);
+  const optionLabels = parseOptionLabels(baseContent);
   const values: Record<string, string> = {};
   let leftoverText = valueText;
 
@@ -1030,15 +1167,15 @@ export function parseTemplateVoiceCommand(
   // Werte werden dabei verbraucht, damit sie nicht zusätzlich in ein Feld rutschen.
   let pool = splitTemplateValues(leftoverText);
   const initialPoolSize = pool.length;
-  const optionResolved = resolveTemplateOptions(markdown.text, pool);
+  const optionResolved = resolveTemplateOptions(baseContent, pool);
   let workingContent = optionResolved.content;
   pool = optionResolved.remaining;
   const workingRanges = remapRichTextRangesByContent(markdown.text, workingContent, markdown.ranges);
 
   // Positionen der Felder im **Original**-Inhalt: `workingContent` verschiebt die
   // Indizes durch die Optionsauflösung, die Anzeige soll aber mit den
-  // Optionspositionen (beide in `markdown.text`) sortierbar sein.
-  const sourceOccurrences = parseTemplatePlaceholders(markdown.text, { duplicates: true });
+  // Optionspositionen (beide in `baseContent`) sortierbar sein.
+  const sourceOccurrences = parseTemplatePlaceholders(baseContent, { duplicates: true });
 
   // Schritt 3: verbleibende Werte der Reihe nach in die Eingabefelder `[name]`.
   // Mehrfach vorkommende Namen („Bei Aufnahme [Wert], vor Entlassung [Wert]“)
@@ -1109,7 +1246,7 @@ export function parseTemplateVoiceCommand(
   // Eine aufgelöste Klammer verschwindet aus dem Text. Was danach noch als
   // Klammer in `filledContent` steht, wurde nicht aufgelöst (bleibt offen).
   const openOptionKeys = new Set(parseTemplateOptionBrackets(filledContent).map(optionKey));
-  const optionGroups: TemplateVoiceOptionGroupInfo[] = parseTemplateOptionBrackets(markdown.text)
+  const optionGroups: TemplateVoiceOptionGroupInfo[] = parseTemplateOptionBrackets(baseContent)
     .map((bracket) => ({
       options: bracket.options.map((option) => option.raw),
       multiple: bracket.multiple,

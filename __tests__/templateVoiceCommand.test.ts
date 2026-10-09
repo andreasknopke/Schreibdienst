@@ -9,6 +9,10 @@ import {
   parseTemplateVoiceCommand,
   templateVoiceBlockText,
   isTemplateBlockAtTail,
+  parseTemplateOptionalBlocks,
+  resolveTemplateOptionalBlocks,
+  optionalBlockKeywords,
+  matchesOptionalBlock,
   type VoiceTemplate,
 } from '@/lib/templateVoiceCommand';
 
@@ -423,5 +427,76 @@ describe('templateVoiceBlockText / isTemplateBlockAtTail', () => {
     const block = templateVoiceBlockText(repeat);
     const existing = `Befund.\n${block}`;
     expect(isTemplateBlockAtTail(existing, templateVoiceBlockText(repeat))).toBe(true);
+  });
+});
+
+describe('Optionale Sätze {{ … }}', () => {
+  it('findet optionale Blöcke in Reihenfolge', () => {
+    const blocks = parseTemplateOptionalBlocks('A.{{ eins }} B {{ zwei }}');
+    expect(blocks.map((b) => b.text)).toEqual(['eins', 'zwei']);
+  });
+
+  it('liefert markante Wörter (ohne Stoppwörter und zu kurze Wörter)', () => {
+    const kws = optionalBlockKeywords('Der Patient ist mobil und schmerzfrei.');
+    expect(kws).toContain('mobil');
+    expect(kws).toContain('schmerzfrei');
+    expect(kws).not.toContain('patient');
+    expect(kws).not.toContain('ist');
+    expect(kws).not.toContain('und');
+  });
+
+  it('matcht nur, wenn ein markantes Wort gesagt wurde', () => {
+    expect(matchesOptionalBlock('Der Patient ist mobil.', 'der patient ist mobil')).toBe(true);
+    expect(matchesOptionalBlock('Der Patient ist mobil.', 'der patient ist stabil')).toBe(false);
+  });
+
+  it('ersetzt bei Treffer, entfernt sonst den ganzen Block', () => {
+    const content = 'Befund.{{ Zusatz Mobilisation }} Ende.';
+    expect(resolveTemplateOptionalBlocks(content, 'mobilisation').content).toBe('Befund.Zusatz Mobilisation Ende.');
+    expect(resolveTemplateOptionalBlocks(content, 'nichts').content).toBe('Befund.Ende.');
+  });
+
+  it('entfernt ein angrenzendes Leerzeichen beim Ausschluss', () => {
+    expect(resolveTemplateOptionalBlocks('A {{ weg }} B', 'nichts').content).toBe('A B');
+  });
+
+  describe('im Sprachbefehl', () => {
+    const template: VoiceTemplate = {
+      id: 20,
+      name: 'Wirbelsäule',
+      content: 'Befund: unauffällig.{{ Der Patient ist mobil und schmerzfrei. }}',
+    };
+
+    it('nennt der Arzt den Block nicht, wird der Satz weggelassen', () => {
+      const result = parseTemplateVoiceCommand('Vorlage Wirbelsäule', [template])!;
+      expect(result.filledContent).not.toContain('mobil');
+      expect(result.filledContent).toBe('Befund: unauffällig.');
+    });
+
+    it('nennt der Arzt ein markantes Wort, wird der Satz eingesetzt', () => {
+      const result = parseTemplateVoiceCommand('Vorlage Wirbelsäule mobil', [template])!;
+      expect(result.filledContent).toContain('Der Patient ist mobil und schmerzfrei.');
+    });
+
+    it('füllt Felder innerhalb eines eingeschlossenen Blocks', () => {
+      const withField: VoiceTemplate = {
+        id: 21,
+        name: 'Befund',
+        content: 'Grundbefund.{{ Bei Aufnahme [Wert] mg. }}',
+      };
+      const result = parseTemplateVoiceCommand('Vorlage Befund aufnahme 40', [withField])!;
+      expect(result.filledContent).toContain('Bei Aufnahme 40 mg.');
+    });
+
+    it('entfernt Felder eines ausgeschlossenen Blocks mit', () => {
+      const withField: VoiceTemplate = {
+        id: 22,
+        name: 'Befund',
+        content: 'Grundbefund.{{ Bei Aufnahme [Wert] mg. }}',
+      };
+      const result = parseTemplateVoiceCommand('Vorlage Befund', [withField])!;
+      expect(result.filledContent).toBe('Grundbefund.');
+      expect(result.fields).toHaveLength(0);
+    });
   });
 });

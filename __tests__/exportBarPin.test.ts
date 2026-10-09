@@ -1,0 +1,39 @@
+/**
+ * Regressionstest für die anpinnbare Export-Leiste im Live-Diktat.
+ *
+ * Bei langen Texten lag die Export-Leiste (Direkt-Diktat/Kopieren/Word/PDF/
+ * Drucken) ganz unten und musste mühsam erreicht werden. Sie ist jetzt
+ * standardmäßig am unteren Rand angepinnt und über ein dezentes 📌-Symbol
+ * optional ablösbar.
+ *
+ * Da die Leiste in `app/page.tsx` (riesige Client-Komponente) liegt und sich
+ * nicht isoliert rendern lässt, prüfen wir – wie beim Layout-Test in
+ * `controlBarLayout.test.ts` – direkt den Quelltext auf die entscheidenden
+ * Muster.
+ */
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
+const source = readFileSync(join(__dirname, '../app/page.tsx'), 'utf-8');
+
+describe('Export-Leiste anpinnen', () => {
+  it('pinnt die Leiste per Sticky-Klasse am unteren Rand', () => {
+    expect(source).toContain("exportBarPinned ? 'sticky bottom-0 z-30 mt-4' : 'mt-4'");
+  });
+
+  it('merkt sich den Pin-Zustand pro Gerät', () => {
+    expect(source).toContain("'schreibdienst:export-bar-pinned'");
+  });
+
+  it('hat einen dezenten Pin-Umschalter mit aria-pressed', () => {
+    // aria-pressed koppelt den Zustand des Symbols an die Anpinnung.
+    expect(source).toMatch(/onClick=\{toggleExportBarPinned\}/);
+    expect(source).toMatch(/aria-pressed=\{exportBarPinned\}/);
+    expect(source).toMatch(/Export-Leiste ablösen/);
+    expect(source).toMatch(/Export-Leiste anpinnen/);
+  });
+
+  it('ist standardmäßig angepinnt', () => {
+    expect(source).toMatch(/const \[exportBarPinned, setExportBarPinned\] = useState\(true\)/);
+  });
+});

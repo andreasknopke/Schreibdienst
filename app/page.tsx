@@ -1012,7 +1012,7 @@ function CentralViewHeader({
 }
 
 export default function HomePage() {
-  const { username, isAdmin, autoCorrect, setAutoCorrect, defaultMode, logout, canViewAllDictations, getAuthHeader, getDbTokenHeader } = useAuth();
+  const { username, isAdmin, defaultMode, logout, canViewAllDictations, getAuthHeader, getDbTokenHeader } = useAuth();
   const { getStream: getMicStream, micBoost, setMicBoost, deviceReady } = useMicrophone();
   const [showMicSettings, setShowMicSettings] = useState(false);
   const micSettingsRef = useRef<HTMLDivElement | null>(null);
@@ -1060,6 +1060,17 @@ export default function HomePage() {
   disabledAbbreviationIdsRef.current = disabledAbbreviationIds;
   // Flag um zu tracken ob nach Aufnahme noch keine Korrektur durchgeführt wurde
   const [pendingCorrection, setPendingCorrection] = useState(false);
+  // Export-Leiste am unteren Rand anpinnen (Default: angepinnt). Pro Gerät gemerkt.
+  const [exportBarPinned, setExportBarPinned] = useState(true);
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('schreibdienst:export-bar-pinned');
+      if (stored !== null) setExportBarPinned(stored !== 'false');
+    } catch {
+      // localStorage nicht verfügbar – Standard (angeheftet) beibehalten.
+    }
+  }, []);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const allChunksRef = useRef<BlobPart[]>([]);
@@ -6228,92 +6239,11 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
               transcript: ''
             });
             
-            // Wenn autoCorrect deaktiviert: Nur Text setzen, keine Korrektur
-            if (!autoCorrect) {
-              setMethodik(currentMethodik);
-              setTranscript(currentBefund);
-              setBeurteilung(currentBeurteilung);
-              setPendingCorrection(true);
-            } else {
-              // Automatische Korrektur durchführen
-              setCorrecting(true);
-              try {
-                // Korrigiere NUR das aktive Feld (oder die Felder mit neuen Steuerbefehlen)
-                // Ermittle welche Felder sich geändert haben
-                const changedFields: { methodik?: string; befund?: string; beurteilung?: string } = {};
-                
-                if (parsed.lastField) {
-                  // Steuerbefehle erkannt - korrigiere nur die betroffenen Felder
-                  if (parsed.methodik !== null) changedFields.methodik = currentMethodik;
-                  if (parsed.befund !== null) changedFields.befund = currentBefund;
-                  if (parsed.beurteilung !== null) changedFields.beurteilung = currentBeurteilung;
-                } else {
-                  // Nur das aktive Feld wurde geändert
-                  switch (activeField) {
-                    case 'methodik':
-                      changedFields.methodik = currentMethodik;
-                      break;
-                    case 'beurteilung':
-                      changedFields.beurteilung = currentBeurteilung;
-                      break;
-                    case 'befund':
-                    default:
-                      changedFields.befund = currentBefund;
-                      break;
-                  }
-                }
-                
-                // Korrigiere nur die geänderten Felder
-                const res = await fetchWithDbToken('/api/correct', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ 
-                    befundFields: changedFields,
-                    username
-                  }),
-                });
-                if (res.ok) {
-                  const data = await res.json();
-                  if (data.befundFields) {
-                    // Speichere Änderungsscores für Ampelsystem
-                    if (data.changeScores) {
-                      setBefundChangeScores(data.changeScores);
-                    }
-                    setChangeScore(data.changeScore ?? null);
-                    
-                    // Setze nur die korrigierten Felder, behalte andere unverändert
-                    if (changedFields.methodik !== undefined) {
-                      setMethodik(data.befundFields.methodik || currentMethodik);
-                    } else {
-                      setMethodik(currentMethodik);
-                    }
-                    if (changedFields.befund !== undefined) {
-                      setTranscript(data.befundFields.befund || currentBefund);
-                    } else {
-                      setTranscript(currentBefund);
-                    }
-                    if (changedFields.beurteilung !== undefined) {
-                      setBeurteilung(data.befundFields.beurteilung || currentBeurteilung);
-                    } else {
-                      setBeurteilung(currentBeurteilung);
-                    }
-                    setCanRevert(true);
-                  }
-                } else {
-                  // Fallback: Setze unkorrigierten Text
-                  setMethodik(currentMethodik);
-                  setTranscript(currentBefund);
-                  setBeurteilung(currentBeurteilung);
-                }
-              } catch {
-                // Bei Fehler: Setze unkorrigierten Text
-                setMethodik(currentMethodik);
-                setTranscript(currentBefund);
-                setBeurteilung(currentBeurteilung);
-              } finally {
-                setCorrecting(false);
-              }
-            }
+            // Korrektur erfolgt ausschließlich manuell über den Korrektur-Button.
+            setMethodik(currentMethodik);
+            setTranscript(currentBefund);
+            setBeurteilung(currentBeurteilung);
+            setPendingCorrection(true);
           } else {
             // Im Arztbrief-Modus: Normales Verhalten
             const fullText = combineTextForField('transcript', existingTextRef.current, formattedTranscript);
@@ -6326,34 +6256,9 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
               transcript: fullText
             });
             
-            // Wenn autoCorrect deaktiviert: Nur Text setzen, keine Korrektur
-            if (!autoCorrect) {
-              setTranscript(fullText);
-              setPendingCorrection(true);
-            } else {
-              // Automatische Korrektur durchführen
-              setCorrecting(true);
-              try {
-                const res = await fetchWithDbToken('/api/correct', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ text: fullText, username }),
-                });
-                if (res.ok) {
-                  const data = await res.json();
-                  setTranscript(data.correctedText || fullText);
-                  setChangeScore(data.changeScore ?? null);
-                  setCanRevert(true);
-                } else {
-                  setTranscript(fullText);
-                  setChangeScore(null);
-                }
-              } catch {
-                setTranscript(fullText);
-              } finally {
-                setCorrecting(false);
-              }
-            }
+            // Korrektur erfolgt ausschließlich manuell über den Korrektur-Button.
+            setTranscript(fullText);
+            setPendingCorrection(true);
           }
           } // Ende STANDARD-MODUS (else vom Template-Modus)
         }
@@ -6380,28 +6285,8 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
           transcript: formattedText
         });
       }
-      // Korrektur nach Upload nur wenn autoCorrect aktiviert
-      if (formattedText && autoCorrect) {
-        setCorrecting(true);
-        try {
-          const res = await fetchWithDbToken('/api/correct', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: formattedText, username }),
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (data.correctedText) {
-              setTranscript(data.correctedText);
-              setChangeScore(data.changeScore ?? null);
-              setCanRevert(true);
-            }
-          }
-        } finally {
-          setCorrecting(false);
-        }
-      } else if (formattedText && !autoCorrect) {
-        // Wenn autoCorrect deaktiviert, zeige Button für manuelle Korrektur
+      // Korrektur erfolgt ausschließlich manuell über den Korrektur-Button.
+      if (formattedText) {
         setPendingCorrection(true);
       }
     } finally {
@@ -6481,27 +6366,8 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
         });
       }
       
-      // Auto-Korrektur wenn aktiviert
-      if (formattedText && autoCorrect) {
-        setCorrecting(true);
-        try {
-          const res = await fetchWithDbToken('/api/correct', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: formattedText, username }),
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (data.correctedText) {
-              setTranscript(data.correctedText);
-              setChangeScore(data.changeScore ?? null);
-              setCanRevert(true);
-            }
-          }
-        } finally {
-          setCorrecting(false);
-        }
-      } else if (formattedText && !autoCorrect) {
+      // Korrektur erfolgt ausschließlich manuell über den Korrektur-Button.
+      if (formattedText) {
         setPendingCorrection(true);
       }
       
@@ -6822,6 +6688,17 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
    */
   function handleExportPdf() {
     exportPdf(getDocumentFullText(), mode, getDocumentFormats());
+  }
+
+  /** Export-Leiste an-/ablösen (Pin-Zustand bleibt pro Gerät erhalten). */
+  function toggleExportBarPinned() {
+    const next = !exportBarPinned;
+    setExportBarPinned(next);
+    try {
+      localStorage.setItem('schreibdienst:export-bar-pinned', String(next));
+    } catch {
+      // Persistenz ist optional.
+    }
   }
 
   function handlePrintDocument() {
@@ -7417,26 +7294,6 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
 
               {/* Persönliche Einstellungen: Darstellung und Gruppenzugehörigkeit */}
               <UserPreferencesCard />
-
-              {/* Autokorrektur – wirkt sofort */}
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-[rgb(var(--border))] p-4">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-gray-900 dark:text-gray-100">Automatische Korrektur</p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Diktierter Text wird nach der Transkription automatisch korrigiert.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => { void setAutoCorrect(!autoCorrect); }}
-                  className={`inline-flex h-8 shrink-0 items-center rounded-lg px-3 text-xs font-medium transition-colors ${
-                    autoCorrect ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'
-                  }`}
-                  aria-pressed={autoCorrect}
-                >
-                  {autoCorrect ? 'An' : 'Aus'}
-                </button>
-              </div>
 
               {/* Aktionen */}
               <div className="overflow-hidden rounded-xl border border-[rgb(var(--border))]">
@@ -8604,58 +8461,82 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
 
       {/* Exportieren-Leiste: für Befund- und Arztbrief-Modus gemeinsam sichtbar.
           Bewusst eine einzige Zeile – die Knöpfe teilen sich die Breite und
-          kürzen ihre Beschriftung, statt umzubrechen. */}
-      <div className="card mt-4">
-        <div className="card-body flex items-stretch gap-2 py-3" role="group" aria-label="Exportieren">
+          kürzen ihre Beschriftung, statt umzubrechen.
+          Optional angepinnt (Default): bleibt beim Scrollen langer Texte am
+          unteren Rand sichtbar. Das 📌-Symbol löst sie bei Bedarf wieder. */}
+      <div className={exportBarPinned ? 'sticky bottom-0 z-30 mt-4' : 'mt-4'}>
+        {exportBarPinned && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 -top-4 h-4 bg-gradient-to-t from-[rgb(var(--bg))] to-transparent"
+          />
+        )}
+        <div className="card relative">
           <button
-            className={`btn text-sm py-2 px-2 flex-1 min-w-0 relative overflow-hidden ${liveInjectEnabled ? 'btn-success' : 'btn-outline'} ${autoIntegrateTemplateAudio ? 'opacity-50 cursor-not-allowed' : ''}`}
-            onClick={() => {
-              void handleToggleLiveInject();
-            }}
-            title={autoIntegrateTemplateAudio
-              ? 'Direkt-Diktat nicht verfügbar – bitte zuerst den Baustein-Modus deaktivieren'
-              : liveInjectEnabled
-                ? 'Live-Übertragung an Ziel-App ist aktiv'
-                : 'Live-Übertragung an Ziel-App aktivieren'}
-            aria-pressed={liveInjectEnabled}
-            disabled={injectorCheckInProgress || autoIntegrateTemplateAudio}
+            type="button"
+            onClick={toggleExportBarPinned}
+            aria-pressed={exportBarPinned}
+            title={exportBarPinned ? 'Export-Leiste ablösen' : 'Export-Leiste anpinnen'}
+            aria-label={exportBarPinned ? 'Export-Leiste ablösen' : 'Export-Leiste anpinnen'}
+            className={`absolute -top-3 right-3 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full border text-[11px] leading-none shadow-sm transition-colors ${
+              exportBarPinned
+                ? 'border-blue-200 bg-blue-50 text-blue-600 dark:border-blue-500/50 dark:bg-blue-900/40 dark:text-blue-300'
+                : 'border-[rgb(var(--border))] bg-[rgb(var(--card))] text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800'
+            }`}
           >
-            {/* Beschriftung bleibt konstant – der aktive Zustand wird nur über
-                die Farbe (btn-success) und aria-pressed gezeigt. */}
-            <span className="truncate">🎯 Direkt-Diktat</span>
+            📌
           </button>
-          <button
-            className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
-            onClick={handleCopy}
-            title="In die Zwischenablage kopieren"
-            disabled={!getDocumentFullText() && !showMultiBausteinMode}
-          >
-            <span className="truncate">📋 Kopieren</span>
-          </button>
-          <button
-            className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
-            onClick={handleExportDocx}
-            title="Als Word-Dokument (.docx) exportieren"
-            disabled={!getDocumentFullText() && !showMultiBausteinMode}
-          >
-            <span className="truncate">📄 Word</span>
-          </button>
-          <button
-            className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
-            onClick={handleExportPdf}
-            title="Als PDF-Datei speichern (ohne Druckdialog)"
-            disabled={!getDocumentFullText() && !showMultiBausteinMode}
-          >
-            <span className="truncate">🖨️ PDF</span>
-          </button>
-          <button
-            className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
-            onClick={handlePrintDocument}
-            title="Drucken"
-            disabled={!getDocumentFullText() && !showMultiBausteinMode}
-          >
-            <span className="truncate">🖨️ Drucken</span>
-          </button>
+          <div className="card-body flex items-stretch gap-2 py-3" role="group" aria-label="Exportieren">
+            <button
+              className={`btn text-sm py-2 px-2 flex-1 min-w-0 relative overflow-hidden ${liveInjectEnabled ? 'btn-success' : 'btn-outline'} ${autoIntegrateTemplateAudio ? 'opacity-50 cursor-not-allowed' : ''}`}
+              onClick={() => {
+                void handleToggleLiveInject();
+              }}
+              title={autoIntegrateTemplateAudio
+                ? 'Direkt-Diktat nicht verfügbar – bitte zuerst den Baustein-Modus deaktivieren'
+                : liveInjectEnabled
+                  ? 'Live-Übertragung an Ziel-App ist aktiv'
+                  : 'Live-Übertragung an Ziel-App aktivieren'}
+              aria-pressed={liveInjectEnabled}
+              disabled={injectorCheckInProgress || autoIntegrateTemplateAudio}
+            >
+              {/* Beschriftung bleibt konstant – der aktive Zustand wird nur über
+                  die Farbe (btn-success) und aria-pressed gezeigt. */}
+              <span className="truncate">🎯 Direkt-Diktat</span>
+            </button>
+            <button
+              className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
+              onClick={handleCopy}
+              title="In die Zwischenablage kopieren"
+              disabled={!getDocumentFullText() && !showMultiBausteinMode}
+            >
+              <span className="truncate">📋 Kopieren</span>
+            </button>
+            <button
+              className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
+              onClick={handleExportDocx}
+              title="Als Word-Dokument (.docx) exportieren"
+              disabled={!getDocumentFullText() && !showMultiBausteinMode}
+            >
+              <span className="truncate">📄 Word</span>
+            </button>
+            <button
+              className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
+              onClick={handleExportPdf}
+              title="Als PDF-Datei speichern (ohne Druckdialog)"
+              disabled={!getDocumentFullText() && !showMultiBausteinMode}
+            >
+              <span className="truncate">🖨️ PDF</span>
+            </button>
+            <button
+              className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
+              onClick={handlePrintDocument}
+              title="Drucken"
+              disabled={!getDocumentFullText() && !showMultiBausteinMode}
+            >
+              <span className="truncate">🖨️ Drucken</span>
+            </button>
+          </div>
         </div>
       </div>
 

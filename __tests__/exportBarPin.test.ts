@@ -56,3 +56,19 @@ describe('Mikrofon-Box und Diktat-Kopfzeile anpinnen', () => {
     expect(source).toMatch(/\{renderRichTextToolbar\('transcript'\)\}/);
   });
 });
+
+describe('Befund-Modus: gemeinsame angepinnte Diktat-Zeile', () => {
+  it('klebt die gemeinsame Diktat-Zeile (Undo/Redo/Löschen + Formatierung)', () => {
+    expect(source).toContain('sticky z-30 -mx-3 flex items-center justify-between gap-2 bg-[rgb(var(--bg))]');
+  });
+
+  it('setzt Fett/Kursiv/Unterstrichen in die gemeinsame Zeile (für das aktive Feld)', () => {
+    expect(source).toMatch(/\{renderRichTextToolbar\(activeField\)\}/);
+  });
+
+  it('zeigt die Formattoolbar NICHT mehr in den einzelnen Feldkopfzeilen', () => {
+    expect(source).not.toMatch(/renderRichTextToolbar\('methodik'\)/);
+    expect(source).not.toMatch(/renderRichTextToolbar\('befund'\)/);
+    expect(source).not.toMatch(/renderRichTextToolbar\('beurteilung'\)/);
+  });
+});

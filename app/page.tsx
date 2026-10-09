@@ -8017,9 +8017,23 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
       {/* Befund-Modus: Drei separate Felder */}
       {mode === 'befund' ? (
         <div className="space-y-3">
-          <div className="flex items-center gap-2 px-1">
-            <label className="text-xs font-medium">Diktat</label>
-            {UndoRedoDeleteButtons}
+          {/* Gemeinsame Diktat-Zeile: bleibt beim Scrollen kleben, damit Undo/Redo/
+              Löschen und Fett/Kursiv/Unterstrichen (für das aktive Feld) immer
+              sichtbar sind. */}
+          <div
+            className="sticky z-30 -mx-3 flex items-center justify-between gap-2 bg-[rgb(var(--bg))] px-3 py-1.5"
+            style={{ top: 'var(--mic-pin-h, 0px)' }}
+          >
+            <div className="flex items-center gap-2">
+              <label className="text-xs font-medium">Diktat</label>
+              {UndoRedoDeleteButtons}
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="hidden text-[10px] uppercase tracking-wider text-gray-400 sm:inline">
+                {activeField === 'methodik' ? 'Methodik' : activeField === 'beurteilung' ? 'Zusammenfassung' : 'Befund'}
+              </span>
+              {renderRichTextToolbar(activeField)}
+            </div>
           </div>
           {/* Methodik-Feld mit Action-Buttons */}
           <div className="card">
@@ -8051,7 +8065,6 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
                       <DiffStats originalText={preCorrectionState.methodik} correctedText={methodik} />
                     )}
                     <span className="text-xs text-gray-400">{methodik ? `${methodik.length}` : ''}</span>
-                    {renderRichTextToolbar('methodik')}
                   </div>
                 </div>
                 {/* Diff View für Methodik */}
@@ -8136,7 +8149,6 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
                       <DiffStats originalText={preCorrectionState.befund} correctedText={transcript} />
                     )}
                     <span className="text-xs text-gray-400">{transcript ? `${transcript.length}` : ''}</span>
-                    {renderRichTextToolbar('befund')}
                   </div>
                 </div>
                 {/* Diff View für Befund */}
@@ -8235,7 +8247,6 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
                       <DiffStats originalText={preCorrectionState.beurteilung} correctedText={beurteilung} />
                     )}
                     <span className="text-xs text-gray-400">{beurteilung ? `${beurteilung.length}` : ''}</span>
-                    {renderRichTextToolbar('beurteilung')}
                   </div>
                 </div>
                 {/* Diff View für Beurteilung */}

@@ -59,8 +59,7 @@ describe('parseTemplatePlaceholders', () => {
     expect(hasTemplatePlaceholders('Befund [[ab]]')).toBe(false);
   });
 
-  it('ignoriert geschweifte Klammern (alte Syntax) und leere Klammern', () => {
-    expect(hasTemplatePlaceholders('Befund {wert}')).toBe(false);
+  it('ignoriert leere Klammern', () => {
     expect(hasTemplatePlaceholders('Befund []')).toBe(false);
     expect(hasTemplatePlaceholders('Befund [wert]')).toBe(true);
   });

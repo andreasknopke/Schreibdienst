@@ -7026,6 +7026,24 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
 
   // Ref für den Mikrofon-Button
   const recordButtonRef = useRef<HTMLButtonElement>(null);
+  // Mikrofon-Box: ihre Höhe wird gemessen, damit die Diktat-Kopfzeile beim
+  // Scrollen langer Texte direkt darunter klebt (beide bleiben so sichtbar).
+  const micPanelRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = micPanelRef.current;
+    if (!el) return;
+    const apply = () => {
+      document.documentElement.style.setProperty('--mic-pin-h', `${el.offsetHeight}px`);
+    };
+    apply();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(apply) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', apply);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', apply);
+    };
+  }, [centralView]);
   const hasCorrectionText = mode === 'befund'
     ? Boolean(methodik.trim() || transcript.trim() || beurteilung.trim())
     : Boolean(transcript.trim());
@@ -7600,6 +7618,11 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
         <>
           {/* --- Diktat-Arbeitsbereich (wird von Vorlagen/Wörterbuch ersetzt) --- */}
           {/* Kompakte Steuerleiste */}
+      {/* Mikrofon-/Aufnahme-Box: bleibt beim Scrollen langer Diktate oben stehen. */}
+      <div
+        ref={micPanelRef}
+        className="sticky top-0 z-40 -mx-3 bg-[rgb(var(--bg))] px-3 pb-1 pt-1"
+      >
       <div className="card relative">
         <span className="absolute top-1 right-2 text-[10px] text-gray-300 dark:text-gray-600 select-none">Schreibdienst Dashboard</span>
         <div className="card-body py-3 space-y-2">
@@ -7724,6 +7747,7 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
             </div>
           )}
         </div>
+      </div>
       </div>
 
       {/* SSL-Zertifikat Warnung für Fast Whisper */}
@@ -8330,7 +8354,10 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
         /* Arztbrief-Modus: Ein einzelnes Feld */
         <div className="card">
           <div className="card-body py-3 space-y-2">
-            <div className="flex items-center justify-between">
+            <div
+              className="sticky z-30 -mx-5 flex items-center justify-between border-b border-[rgb(var(--border))] bg-[rgb(var(--card))] px-5 py-1.5"
+              style={{ top: 'var(--mic-pin-h, 0px)' }}
+            >
               <div className="flex items-center gap-2">
                 <label className="text-xs font-medium">Diktat</label>
                 {changeScore !== null && !isProcessing && (

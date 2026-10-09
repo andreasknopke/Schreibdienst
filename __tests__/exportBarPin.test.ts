@@ -37,3 +37,22 @@ describe('Export-Leiste anpinnen', () => {
     expect(source).toMatch(/const \[exportBarPinned, setExportBarPinned\] = useState\(true\)/);
   });
 });
+
+describe('Mikrofon-Box und Diktat-Kopfzeile anpinnen', () => {
+  it('pinnt die Mikrofon-Box fest am oberen Rand (nicht optional)', () => {
+    expect(source).toMatch(/ref=\{micPanelRef\}/);
+    expect(source).toContain('sticky top-0 z-40 -mx-3 bg-[rgb(var(--bg))] px-3 pb-1 pt-1');
+  });
+
+  it('misst die Höhe der Mikrofon-Box in eine CSS-Variable', () => {
+    expect(source).toContain("'--mic-pin-h'");
+    expect(source).toContain('new ResizeObserver(apply)');
+  });
+
+  it('klebt die Arztbrief-Kopfzeile direkt unter der Mikrofon-Box', () => {
+    expect(source).toContain('sticky z-30 -mx-5 flex items-center justify-between');
+    expect(source).toContain("top: 'var(--mic-pin-h, 0px)'");
+    // Die angepinnte Kopfzeile trägt die Formatierungs-/Undo-Knöpfe.
+    expect(source).toMatch(/\{renderRichTextToolbar\('transcript'\)\}/);
+  });
+});

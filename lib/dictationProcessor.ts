@@ -1379,9 +1379,29 @@ async function transcribeWithVoxtralLocal(file: Blob, useFinetune?: boolean): Pr
   const arrayBuffer = await file.arrayBuffer();
   let audioBuffer = Buffer.from(arrayBuffer);
   let mimeType = file.type || 'audio/webm';
-  
-  // Voxtral/vLLM unterstützt komprimierte Formate (OGG, MP3, WebM) nativ –
-  // keine WAV-Konvertierung nötig, die die Dateigröße 10x aufblähen würde.
+
+  // Voxtral/vLLM unterstützt WAV, Ogg/Opus und MP4 nativ – WebM und unbekannte
+  // Container führen sonst zu "unsupported audio stream". Diese Formate werden
+  // vorab per FFmpeg nach WAV normalisiert.
+  const voxtralSupportedMimeTypes = new Set([
+    'audio/wav',
+    'audio/wave',
+    'audio/x-wav',
+    'audio/ogg',
+    'audio/opus',
+    'audio/mp4',
+    'audio/x-m4a',
+    'audio/mpeg',
+    'audio/mp3',
+  ]);
+  if (!voxtralSupportedMimeTypes.has(mimeType)) {
+    console.log(`[Worker Voxtral-Local] ${mimeType} not supported by vLLM, normalizing to WAV...`);
+    const normalized = await normalizeAudioForWhisper(audioBuffer, mimeType);
+    audioBuffer = normalized.data;
+    mimeType = normalized.mimeType;
+    console.log(`[Worker Voxtral-Local] Normalization ${normalized.normalized ? 'succeeded' : 'skipped (FFmpeg unavailable or failed)'} - now ${mimeType}`);
+  }
+
   const mimeToExt: Record<string, string> = {
     'audio/webm': 'webm',
     'audio/wav': 'wav',

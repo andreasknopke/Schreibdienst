@@ -283,23 +283,38 @@ export default function OfflineRecorder({ username, onSubmit, onCancel, availabl
   useEffect(() => {
     const handleHidMediaControl = (event: Event) => {
       const detail = (event as CustomEvent<HidMediaControlEventDetail>).detail;
-      if (!detail || detail.phase !== 'keydown' || detail.action !== 'record') {
+      if (!detail || detail.phase !== 'keydown') {
         return;
       }
 
-      if (isRecording) {
+      if (detail.action === 'record') {
+        // Record -> Start, erneuter Druck -> Pause/Fortsetzen
+        if (isRecording) {
+          togglePause();
+        } else if (!audioUrl) {
+          void startRecording();
+        }
+        return;
+      }
+
+      if (detail.action === 'pause' && isRecording) {
+        togglePause();
+        return;
+      }
+
+      if (detail.action === 'play' && isRecording && isPaused) {
+        togglePause();
+        return;
+      }
+
+      if (detail.action === 'stop' && isRecording) {
         stopRecording();
-        return;
-      }
-
-      if (!audioUrl) {
-        void startRecording();
       }
     };
 
     window.addEventListener(HID_MEDIA_CONTROL_EVENT, handleHidMediaControl as EventListener);
     return () => window.removeEventListener(HID_MEDIA_CONTROL_EVENT, handleHidMediaControl as EventListener);
-  }, [isRecording, audioUrl]);
+  }, [isRecording, isPaused, audioUrl]);
 
   // Pause/Resume recording
   const togglePause = () => {

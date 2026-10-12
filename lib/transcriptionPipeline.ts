@@ -670,12 +670,29 @@ async function transcribeWithVoxtralLocal(
   let audioBuffer = Buffer.from(arrayBuffer);
   let mimeType = file.type || 'audio/webm';
 
-  // Nach WAV normalisieren, wenn die Konvertierung verfügbar ist
-  const { data: normalizedData, mimeType: normalizedMime, normalized } =
-    await normalizeAudioForWhisper(audioBuffer, mimeType);
-  if (normalized) {
-    audioBuffer = Buffer.from(normalizedData);
-    mimeType = normalizedMime;
+  // Voxtral/vLLM unterstützt WAV, Ogg/Opus und MP4 nativ – WebM und unbekannte
+  // Container führen sonst zu "unsupported audio stream". Diese Formate werden
+  // vorab per FFmpeg nach WAV normalisiert.
+  const voxtralSupportedMimeTypes = new Set([
+    'audio/wav',
+    'audio/wave',
+    'audio/x-wav',
+    'audio/ogg',
+    'audio/opus',
+    'audio/mp4',
+    'audio/x-m4a',
+    'audio/mpeg',
+    'audio/mp3',
+  ]);
+  if (!voxtralSupportedMimeTypes.has(mimeType)) {
+    console.log(`[Voxtral-Local] ${mimeType} not supported by vLLM, normalizing to WAV...`);
+    const { data: normalizedData, mimeType: normalizedMime, normalized } =
+      await normalizeAudioForWhisper(audioBuffer, mimeType);
+    if (normalized) {
+      audioBuffer = Buffer.from(normalizedData);
+      mimeType = normalizedMime;
+    }
+    console.log(`[Voxtral-Local] Normalization ${normalized ? 'succeeded' : 'skipped (FFmpeg unavailable or failed)'} - now ${mimeType}`);
   }
 
   // vLLM OpenAI-kompatible API: POST /v1/audio/transcriptions

@@ -370,7 +370,7 @@ Health- und Diagnosedaten (inkl. LM Studio Connectivity).
 - `POST` Config ändern (**nur root**)
 
 **Wichtige POST-Felder**
-- `transcriptionProvider`: `whisperx | elevenlabs | mistral | fast_whisper`
+- `transcriptionProvider`: `whisperx | mistral | voxtral_local`
 - `llmProvider`: `openai | lmstudio | mistral`
 - `whisperModel`, `openaiModel`, `mistralModel`
 - `llmPromptAddition`

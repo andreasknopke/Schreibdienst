@@ -43,10 +43,10 @@ export const WHISPER_OFFLINE_MODELS: { id: WhisperOfflineModel; name: string; mo
 // Ein Service-Eintrag kombiniert Provider + ggf. WhisperX-Modell
 // ============================================================
 
-export type TranscriptionProvider = 'whisperx' | 'elevenlabs' | 'mistral' | 'fast_whisper' | 'voxtral_local';
+export type TranscriptionProvider = 'whisperx' | 'mistral' | 'voxtral_local';
 
 export interface TranscriptionServiceOption {
-  /** Unique service ID, e.g. "elevenlabs" or "whisperx:large-v3" */
+  /** Unique service ID, e.g. "mistral" or "whisperx:large-v3" */
   id: string;
   /** Display name shown in UI */
   name: string;
@@ -60,10 +60,8 @@ export interface TranscriptionServiceOption {
 
 /** All available transcription services (static list). Availability is checked at runtime via env vars. */
 export const TRANSCRIPTION_SERVICES: TranscriptionServiceOption[] = [
-  { id: 'elevenlabs',                                       name: 'ElevenLabs (Cloud)',                    provider: 'elevenlabs',    isCloud: true },
   { id: 'mistral',                                          name: 'Mistral Voxtral Mini (Cloud)',          provider: 'mistral',       isCloud: true },
   { id: 'voxtral_local',                                     name: 'Voxtral Lokal (vLLM/GPU)',              provider: 'voxtral_local', isCloud: false },
-  { id: 'fast_whisper',                                     name: 'Fast Whisper (WebSocket)',               provider: 'fast_whisper',  isCloud: false },
   { id: 'whisperx:large-v3',                                name: 'WhisperX: Model 1 (large-v3)',          provider: 'whisperx',      isCloud: false, whisperModel: 'large-v3' },
   { id: 'whisperx:guillaumekln/faster-whisper-large-v2',    name: 'WhisperX: Model 2 (large-v2, empfohlen)', provider: 'whisperx',    isCloud: false, whisperModel: 'guillaumekln/faster-whisper-large-v2' },
   { id: 'whisperx:large-v2',                                name: 'WhisperX: Model 3 (large-v2)',          provider: 'whisperx',      isCloud: false, whisperModel: 'large-v2' },
@@ -78,7 +76,7 @@ export function parseServiceId(serviceId: string): { provider: TranscriptionProv
     return { provider: svc.provider, whisperModel: svc.whisperModel };
   }
   // Legacy fallback: bare provider names
-  if (['whisperx', 'elevenlabs', 'mistral', 'fast_whisper', 'voxtral_local'].includes(normalizedServiceId)) {
+  if (['whisperx', 'mistral', 'voxtral_local'].includes(normalizedServiceId)) {
     return { provider: normalizedServiceId as TranscriptionProvider };
   }
   // Default
@@ -109,11 +107,11 @@ export interface RuntimeConfig {
   transcriptionProvider: TranscriptionProvider;
   whisperModel?: string;
   whisperOfflineModel?: WhisperOfflineModel;
-  doublePrecisionSecondProvider?: 'whisperx' | 'elevenlabs' | 'mistral';
+  doublePrecisionSecondProvider?: 'whisperx' | 'mistral' | 'voxtral_local';
   doublePrecisionWhisperModel?: string;
 
   // --- New unified service fields ---
-  onlineService?: string;         // e.g. "elevenlabs" or "whisperx:large-v3"
+  onlineService?: string;         // e.g. "mistral" or "whisperx:large-v3"
   offlineService?: string;        // e.g. "whisperx:guillaumekln/faster-whisper-large-v2"
   doublePrecisionService?: string; // e.g. "mistral" or "whisperx:large-v2"
 
@@ -139,8 +137,6 @@ export interface RuntimeConfig {
   // Double Precision Pipeline
   doublePrecisionEnabled?: boolean;
   doublePrecisionMode?: 'parallel' | 'sequential';
-  // Voxtral Local Online-Modus
-  voxtralLocalOnlineMode?: 'websocket' | 'chunk';
   // Voxtral Local Finetune
   voxtralLocalUseFinetune?: boolean;
 }
@@ -169,7 +165,7 @@ export function getEffectiveDoublePrecisionService(config: RuntimeConfig): { pro
     return parseServiceId(config.doublePrecisionService);
   }
   // Legacy fallback
-  return { provider: (config.doublePrecisionSecondProvider || 'elevenlabs') as TranscriptionProvider, whisperModel: config.doublePrecisionWhisperModel };
+  return { provider: (config.doublePrecisionSecondProvider || 'voxtral_local') as TranscriptionProvider, whisperModel: config.doublePrecisionWhisperModel };
 }
 
 const DEFAULT_ONLINE_SERVICE = buildServiceId(
@@ -198,10 +194,9 @@ const DEFAULT_CONFIG: RuntimeConfig = {
   customActionOpenaiModel: undefined,
   customActionMistralModel: undefined,
   doublePrecisionEnabled: false,
-  doublePrecisionSecondProvider: 'elevenlabs',
-  doublePrecisionService: 'elevenlabs',
+  doublePrecisionSecondProvider: 'voxtral_local',
+  doublePrecisionService: 'voxtral_local',
   doublePrecisionMode: 'parallel',
-  voxtralLocalOnlineMode: 'chunk',
   voxtralLocalUseFinetune: false,
 };
 
@@ -217,7 +212,7 @@ export async function getRuntimeConfig(): Promise<RuntimeConfig> {
     for (const row of rows) {
       switch (row.config_key) {
         case 'transcriptionProvider':
-          if (['whisperx', 'elevenlabs', 'mistral', 'fast_whisper', 'voxtral_local'].includes(row.config_value)) {
+          if (['whisperx', 'mistral', 'voxtral_local'].includes(row.config_value)) {
             config.transcriptionProvider = row.config_value as any;
           }
           break;
@@ -248,7 +243,7 @@ export async function getRuntimeConfig(): Promise<RuntimeConfig> {
           config.doublePrecisionEnabled = row.config_value === 'true';
           break;
         case 'doublePrecisionSecondProvider':
-          if (['whisperx', 'elevenlabs', 'mistral'].includes(row.config_value)) {
+          if (['whisperx', 'mistral', 'voxtral_local'].includes(row.config_value)) {
             config.doublePrecisionSecondProvider = row.config_value as any;
           }
           break;
@@ -274,11 +269,6 @@ export async function getRuntimeConfig(): Promise<RuntimeConfig> {
           break;
         case 'doublePrecisionService':
           config.doublePrecisionService = normalizeServiceId(row.config_value);
-          break;
-        case 'voxtralLocalOnlineMode':
-          if (['websocket', 'chunk'].includes(row.config_value)) {
-            config.voxtralLocalOnlineMode = row.config_value as 'websocket' | 'chunk';
-          }
           break;
         case 'voxtralLocalUseFinetune':
           config.voxtralLocalUseFinetune = row.config_value === 'true';
@@ -379,7 +369,7 @@ export async function getRuntimeConfigWithRequest(request: NextRequest): Promise
     for (const row of rows as { config_key: string; config_value: string }[]) {
       switch (row.config_key) {
         case 'transcriptionProvider':
-          if (['whisperx', 'elevenlabs', 'mistral', 'fast_whisper', 'voxtral_local'].includes(row.config_value)) {
+          if (['whisperx', 'mistral', 'voxtral_local'].includes(row.config_value)) {
             config.transcriptionProvider = row.config_value as any;
           }
           break;
@@ -410,7 +400,7 @@ export async function getRuntimeConfigWithRequest(request: NextRequest): Promise
           config.doublePrecisionEnabled = row.config_value === 'true';
           break;
         case 'doublePrecisionSecondProvider':
-          if (['whisperx', 'elevenlabs', 'mistral'].includes(row.config_value)) {
+          if (['whisperx', 'mistral', 'voxtral_local'].includes(row.config_value)) {
             config.doublePrecisionSecondProvider = row.config_value as any;
           }
           break;
@@ -436,11 +426,6 @@ export async function getRuntimeConfigWithRequest(request: NextRequest): Promise
           break;
         case 'doublePrecisionService':
           config.doublePrecisionService = normalizeServiceId(row.config_value);
-          break;
-        case 'voxtralLocalOnlineMode':
-          if (['websocket', 'chunk'].includes(row.config_value)) {
-            config.voxtralLocalOnlineMode = row.config_value as 'websocket' | 'chunk';
-          }
           break;
         case 'voxtralLocalUseFinetune':
           config.voxtralLocalUseFinetune = row.config_value === 'true';

@@ -70,7 +70,7 @@ Internet → Reverse Proxy → Next.js App
 |---------|-------------|
 | Frontend | Next.js 14, React 18, TypeScript, Tailwind CSS |
 | Backend | Next.js API-Routen, Node.js |
-| Speech-to-Text | KI-Transkriptionssysteme (HTTP oder WebSocket) |
+| Speech-to-Text | KI-Transkriptionssysteme (HTTP): WhisperX, Mistral Cloud, Voxtral Lokal |
 | KI-Korrektur | Lokale oder cloudbasierte KI-Systeme |
 | Datenbank | MySQL (mandantenfähig) |
 | Offline-Speicher | Browser (IndexedDB, PWA / Service Worker) |
@@ -235,12 +235,10 @@ curl http://localhost:3000/api/health
 
 | Variable | Beschreibung |
 |----------|--------------|
-| `TRANSCRIPTION_PROVIDER` | Auswahl des Transkriptions-Anbieters (lokal oder Cloud) |
-| `WHISPER_SERVICE_URL` | URL des lokalen Transkriptions-Service |
-| `FAST_WHISPER_WS_URL` | WebSocket-URL für Echtzeit-Transkription (optional) |
-| `ELEVENLABS_API_KEY` | API-Key für optionale Cloud-Dienste (optional) |
-| `NEXT_PUBLIC_ENABLE_AGENT` | Aktiviert den optionalen Sprach-Agenten (`1`) |
-| `NEXT_PUBLIC_ELEVENLABS_AGENT_ID` | Agent-ID des Sprach-Agenten |
+| `TRANSCRIPTION_PROVIDER` | Auswahl des Transkriptions-Anbieters: `whisperx` (Standard), `mistral` oder `voxtral_local` |
+| `WHISPER_SERVICE_URL` | URL des lokalen Transkriptions-Service (WhisperX) |
+| `MISTRAL_API_KEY` | API-Key für die Mistral Cloud (nur bei `TRANSCRIPTION_PROVIDER=mistral`) |
+| `VOXTRAL_LOCAL_URL` | URL des lokalen Voxtral-HTTP-Dienstes (nur bei `TRANSCRIPTION_PROVIDER=voxtral_local`) |
 
 ### Transkriptions-Service (`.env`)
 

@@ -254,37 +254,3 @@ describe('Regression: sofortiges Einsetzen bleibt unverändert', () => {
     expect(command.filledContent).toBe('Puls 72/min.');
   });
 });
-
-/**
- * Die Werte-Karte des Füll-Modus zeigt dieselben optionalen Sätze wie die
- * Erkennungs-Karte: nicht ausgelöste Blöcke bleiben als `{{ … }}` sichtbar,
- * eingesetzt werden sie trotzdem nicht.
- */
-describe('Vorschau optionaler Sätze im Füll-Modus', () => {
-  const thorax: VoiceTemplate = {
-    id: 15,
-    name: 'Schober',
-    content: 'Schober: (Schober) cm.{{ Der Patient ist mobil. }}',
-  };
-
-  it('zeigt den offenen Block als {{ … }} und listet ihn als nicht ausgelöst', () => {
-    const session = startFrom('Vorlage Schober', thorax);
-    expect(session.result.previewContent).toBe('Schober: (Schober) cm.{{ Der Patient ist mobil. }}');
-    expect(session.result.optionalBlocks.map((block) => block.included)).toEqual([false]);
-    // Eingesetzt wird der Block weiterhin nicht.
-    expect(session.result.filledContent).toBe('Schober: (Schober) cm.');
-  });
-
-  it('nimmt angesagte Werte in die Vorschau auf, ohne den Block anzufassen', () => {
-    const outcome = step(startFrom('Vorlage Schober', thorax), '5', T0 + 5_000);
-    expect(outcome.session.result.previewContent).toBe('Schober: 5 cm.{{ Der Patient ist mobil. }}');
-    expect(outcome.session.result.filledContent).toBe('Schober: 5 cm.');
-  });
-
-  it('setzt den Block ein, sobald ein Stichwort gesagt wurde', () => {
-    const result = recomputeFillResult(thorax, { schober: '5' }, '', 'mobil');
-    expect(result.optionalBlocks.map((block) => block.included)).toEqual([true]);
-    expect(result.previewContent).toBe('Schober: 5 cm.Der Patient ist mobil.');
-    expect(result.previewContent).toBe(result.filledContent);
-  });
-});

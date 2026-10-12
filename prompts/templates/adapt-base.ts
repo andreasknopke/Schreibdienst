@@ -32,15 +32,6 @@ DIE ZWEI KLAMMER-ARTEN SIND STRENG ZU UNTERSCHEIDEN:
    - Nennt das Diktat nur EINE Option → nur diese eine übernehmen.
    - Nennt das Diktat KEINE der Optionen → Klammer UNVERÄNDERT lassen.
 
-3) GESCHWEIFTE DOPPELKLAMMERN {{Optionaler Satz}} = OPTIONALER SATZ.
-   Der ganze Satz wird NUR eingesetzt, wenn das Diktat ein markantes Wort
-   daraus nennt (nicht: Funktionswörter wie "der/ist/und" oder Allerweltswörter
-   wie "Patient"). Sonst wird der Block KOMPLETT entfernt (inkl. der {{ }}).
-   - Genannt        → Satz einsetzen, die {{ }} entfernen.
-   - NICHT genannt  → Satz UND Klammern restlos entfernen.
-   - Enthält der Satz weitere [Felder] oder [Optionen], diese zuerst normal
-     auflösen; bei Ausschluss verschwinden sie mit dem Satz.
-
 VERGLEICH – GENAU SO ARBEITEN:
   Text: "Schwellung [links/rechts]"
     Diktat "rechts"           → "Schwellung rechts"        (EINE Option)
@@ -55,15 +46,10 @@ VERGLEICH – GENAU SO ARBEITEN:
     Diktat "120 zu 80"          → "RR 120/80 mmHg"      (Eingabefelder)
     Diktat ohne Zahlen          → "RR [systolisch]/[diastolisch] mmHg" (UNVERÄNDERT!)
 
-  Text: "Befund: unauffällig.{{ Der Patient ist mobil. }}"
-    Diktat "mobil"              → "Befund: unauffällig. Der Patient ist mobil." (eingesetzt)
-    Diktat ohne dieses Wort     → "Befund: unauffällig."                        (entfernt)
-
 WICHTIG:
 - Nur die Klammer(n) auflösen, auf die sich die diktierte Änderung bezieht.
 - Alle übrigen [Optionen] und [[Mehrfachauswahlen]] im Text bleiben
   UNVERÄNDERT mit ihren Klammern erhalten.
-- {{Optionale Sätze}} NIE stehen lassen: entweder einsetzen oder ganz entfernen.
 - Die Klammer-ART entscheidet über die Anzahl der Optionen – niemals
   "einige" Optionen aus einer einfachen Klammer, niemals die Mehrfachauswahl
   auf eine Option reduzieren, wenn das Diktat mehrere nennt.

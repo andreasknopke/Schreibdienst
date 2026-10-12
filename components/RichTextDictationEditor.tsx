@@ -328,11 +328,6 @@ function EnterKeyPlugin() {
 const BRACKET_OPT_COUNT = 3;
 const BRACKET_OPT_NAMES = ['bracket-opt-0', 'bracket-opt-1', 'bracket-opt-2'];
 const BRACKET_NESTED_BOX_NAME = 'bracket-nested-box';
-const BRACKET_OPTIONAL_NAME = 'bracket-optional';
-
-/** Bucket-Indizes in `BracketRangeEntry.ranges`. */
-const BUCKET_NESTED = 3;    // neutrale Box um verschachtelte Klammern
-const BUCKET_OPTIONAL = 4;  // optionale Sätze {{ … }}
 
 interface BracketRangeEntry {
   ranges: Range[][]; // pro Highlight-Name ein Array
@@ -342,7 +337,6 @@ interface BracketRangeEntry {
 const bracketEntries = new Map<number, BracketRangeEntry>();
 const bracketOptHighlights: (Highlight | null)[] = [null, null, null];
 let bracketNestedBoxHighlight: Highlight | null = null;
-let bracketOptionalHighlight: Highlight | null = null;
 let nextBracketEntryId = 0;
 let bracketRebuildPending = false;
 
@@ -368,15 +362,6 @@ function ensureNestedBoxHighlight(): Highlight | null {
   return bracketNestedBoxHighlight;
 }
 
-function ensureOptionalHighlight(): Highlight | null {
-  if (typeof CSS === 'undefined' || !CSS.highlights) return null;
-  if (!bracketOptionalHighlight) {
-    bracketOptionalHighlight = new Highlight();
-    CSS.highlights.set(BRACKET_OPTIONAL_NAME, bracketOptionalHighlight);
-  }
-  return bracketOptionalHighlight;
-}
-
 function scheduleBracketRebuild() {
   if (bracketRebuildPending) return;
   bracketRebuildPending = true;
@@ -384,11 +369,9 @@ function scheduleBracketRebuild() {
     bracketRebuildPending = false;
     const highlights = ensureBracketOptHighlights();
     const nestedBox = ensureNestedBoxHighlight();
-    const optional = ensureOptionalHighlight();
     if (highlights.length === 0) return;
     for (const h of highlights) h.clear();
     nestedBox?.clear();
-    optional?.clear();
     for (const entry of bracketEntries.values()) {
       if (!entry.dirty) continue;
       for (let i = 0; i < BRACKET_OPT_COUNT && i < entry.ranges.length; i++) {
@@ -396,14 +379,9 @@ function scheduleBracketRebuild() {
           try { highlights[i].add(range); } catch { /* ignore */ }
         }
       }
-      if (nestedBox && entry.ranges.length > BUCKET_NESTED) {
-        for (const range of entry.ranges[BUCKET_NESTED]) {
+      if (nestedBox && entry.ranges.length > BRACKET_OPT_COUNT) {
+        for (const range of entry.ranges[BRACKET_OPT_COUNT]) {
           try { nestedBox.add(range); } catch { /* ignore */ }
-        }
-      }
-      if (optional && entry.ranges.length > BUCKET_OPTIONAL) {
-        for (const range of entry.ranges[BUCKET_OPTIONAL]) {
-          try { optional.add(range); } catch { /* ignore */ }
         }
       }
     }
@@ -447,7 +425,6 @@ function BracketHighlightPlugin() {
         new Array<Range>(), // 1: option 1
         new Array<Range>(), // 2: option 2
         new Array<Range>(), // 3: nested bracket box background
-        new Array<Range>(), // 4: optional sentence {{ … }}
       ],
       dirty: false,
     };
@@ -528,18 +505,6 @@ function BracketHighlightPlugin() {
         const openIdx = text.indexOf('[', i);
         if (openIdx === -1) break;
         i = walkBracket(openIdx);
-      }
-
-      // Optionale Sätze {{ … }} (unabhängig von den eckigen Klammern). Der
-      // Inhalt wird mitmarkiert (ohne die {{ }} selbst).
-      let s = 0;
-      while (s < text.length) {
-        const open = text.indexOf('{{', s);
-        if (open === -1) break;
-        const close = text.indexOf('}}', open + 2);
-        if (close === -1) break;
-        addRange(open, close + 2, BUCKET_OPTIONAL);
-        s = close + 2;
       }
     }
 

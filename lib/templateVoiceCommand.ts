@@ -37,12 +37,10 @@
  * | `[a/b]` (mit `/` oder `|`) | Einfachauswahl (genau eine Option) |
  * | `[name]` / `[name=Standard]` | **Eingabefeld** für angesagte Werte |
  * | `Schober: (Schober)` | **Eingabefeld** (runde Klammer mit eigener Beschriftung) |
- * | `{{ … }}` | **Optionaler Satz** (nur einsetzen, wenn ein markantes Wort daraus gesagt wird; sonst entfernen) |
  *
  * Damit gibt es EIN Klammer-System: `[…]` ist immer „hier wird eingesetzt“,
- * die Frage ist nur woher (Diktat-Option vs. freier Wert). Einfaches `{…}` wird
- * nicht verwendet (der frühere Wiederholungs-Absatzmarker ist abgeschafft);
- * doppelte `{{…}}` sind der optionale Satz (siehe `resolveTemplateOptionalBlocks`).
+ * die Frage ist nur woher (Diktat-Option vs. freier Wert). `{…}` wird nicht mehr
+ * verwendet (der frühere Wiederholungs-Absatzmarker ist abgeschafft).
  *
  * **Zwei Wege (Hybrid):**
  *
@@ -64,14 +62,6 @@
 import { remapRichTextRangesByContent, type RichTextFormatRange } from '@/lib/richTextFormatting';
 import { trimHorizontalWhitespace } from '@/lib/textStructure';
 import { isSimilarWord, normalizeWord } from '@/lib/wordSimilarity';
-
-/**
- * Masken für offene `{{ … }}`-Blöcke in der Vorschau-Fassung. Sie müssen
- * außerhalb jeder Vorlagen-Syntax liegen: `splitTemplateValues` benutzt bereits
- * `\u0000` als Trenner, deshalb Private-Use-Zeichen.
- */
-const OPTIONAL_MASK_OPEN = '\uE000';
-const OPTIONAL_MASK_CLOSE = '\uE001';
 
 /** Vorlage, wie sie für die Erkennung benötigt wird (Teilmenge von `Template`). */
 export interface VoiceTemplate {
@@ -141,26 +131,6 @@ export interface TemplateVoiceOptionGroupInfo {
   position: number;
 }
 
-/**
- * Ein optionaler Satz `{{ … }}` aus Sicht der Anzeige.
- *
- * Anders als Felder und Optionsklammern ist ein optionaler Satz **kein**
- * Pflichtteil: Ohne markantes Wort verschwindet er beim Einsetzen restlos. Für
- * den Arzt ist gerade das die wichtige Information – deshalb listet die
- * Vorschau ihn mit Status und Auslösewörtern auf (siehe
- * {@link resolveTemplateOptionalPreview}).
- */
-export interface TemplateVoiceOptionalBlockInfo {
-  /** Der Satz ohne die `{{ }}`. */
-  text: string;
-  /** `true`, wenn ein markantes Wort gesagt wurde und der Satz eingesetzt wird. */
-  included: boolean;
-  /** Die markanten Wörter, mit denen der Satz ausgelöst wird (klein, normalisiert). */
-  keywords: string[];
-  /** Startindex des Blocks im Vorlageninhalt (für die Anzeige-Reihenfolge). */
-  position: number;
-}
-
 export interface TemplateVoiceCommandResult {
   templateId: number;
   templateName: string;
@@ -203,15 +173,6 @@ export interface TemplateVoiceCommandResult {
   fields: TemplateVoiceFieldInfo[];
   /** Optionsklammern der Vorlage, inkl. Auflösungsstatus (Anzeige). */
   optionGroups: TemplateVoiceOptionGroupInfo[];
-  /** Optionale Sätze `{{ … }}` der Vorlage, inkl. Auslösestatus (Anzeige). */
-  optionalBlocks: TemplateVoiceOptionalBlockInfo[];
-  /**
-   * Vorschau-Fassung des eingesetzten Texts: nicht ausgelöste optionale Sätze
-   * stehen darin weiterhin als `{{ … }}`, damit der Arzt sieht, was er noch
-   * ansagen kann. `undefined`, wenn die Vorlage keine optionalen Sätze hat –
-   * dann ist `filledContent` bereits die richtige Vorschau.
-   */
-  previewContent?: string;
 }
 
 /**
@@ -654,228 +615,6 @@ export function resolveTemplateOptions(
 }
 
 /**
- * Optionale Sätze: `{{ … }}`.
- *
- * Ein optionaler Satz wird nur eingesetzt, wenn der Arzt ein **markantes Wort**
- * daraus gesagt hat – sonst verschwindet der ganze Block inklusive der
- * `{{ }}`. Bewusst ohne expliziten Schlüssel: die Auslösewörter ergeben sich
- * aus dem Satz selbst (siehe `optionalBlockKeywords`).
- *
- * `{{ … }}` ist **kein** Pflichtfeld: Eine Vorlage mit ausschließlich optionalen
- * Sätzen gilt als sofort vollständig (löst keinen Füll-Modus aus).
- */
-export interface TemplateOptionalBlock {
-  /** Inhalt zwischen den Klammern (getrimmt). */
-  text: string;
-  /** Startindex von `{{`. */
-  start: number;
-  /** Endindex direkt hinter `}}`. */
-  end: number;
-}
-
-/** `{{ … }}` – der Inhalt darf keine geschweiften Klammern enthalten. */
-const OPTIONAL_BLOCK_SOURCE = '\\{\\{([^{}]*)\\}\\}';
-
-/** Kürzere Wörter sind keine guten Auslöser („der“, „ist“, „mit“ …). */
-const OPTIONAL_MIN_KEYWORD_LEN = 5;
-
-/**
- * Häufige Wörter, die NICHT als Auslöser zählen – sonst würde fast jede
- * Äußerung den Block aktivieren. Deutsche Funktionswörter plus sehr generische
- * Befund-Vokabeln.
- */
-const OPTIONAL_STOPWORDS = new Set<string>([
-  'der', 'die', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einer', 'einen', 'einem', 'eines',
-  'und', 'oder', 'sowie', 'aber', 'mit', 'ohne', 'bei', 'auf', 'aus', 'im', 'am', 'an', 'in',
-  'ist', 'sind', 'war', 'waren', 'wird', 'werden', 'wurde', 'wurden', 'hat', 'haben', 'hatte', 'hatten',
-  'nicht', 'kein', 'keine', 'keinen', 'keinem', 'keiner', 'keines',
-  'für', 'von', 'zu', 'zur', 'zum', 'nach', 'vor', 'über', 'unter', 'durch', 'gegen', 'zwischen',
-  'sich', 'dieser', 'diese', 'dieses', 'diesem', 'diesen', 'jener', 'jene',
-  'kann', 'können', 'muss', 'müssen', 'soll', 'sollen', 'darf', 'dürfen', 'mag', 'mögen',
-  'sehr', 'auch', 'noch', 'nur', 'schon', 'wie', 'als', 'wenn', 'dass', 'dann', 'beim', 'bereits',
-  'aktuell', 'zudem', 'hierbei', 'hierzu', 'daher', 'ebenso', 'jedoch',
-  'patient', 'patientin', 'patienten', 'patientinnen',
-  'befund', 'befunde', 'untersuchung', 'untersuchungen', 'therapie', 'klinik',
-]);
-
-/** Zerlegt Text in normalisierte Wort-Token (Buchstaben/Ziffern inkl. Umlaute). */
-function optionalTokens(text: string): string[] {
-  return [...(text || '').matchAll(/[\p{L}\p{N}]+/gu)]
-    .map((match) => normalizeName(match[0]))
-    .filter(Boolean);
-}
-
-/**
- * Die „markanten“ Wörter eines Satzes: lang genug, kein Stoppwort und mit
- * mindestens einem Buchstaben (reine Zahlen sind keine Auslöser).
- */
-export function optionalBlockKeywords(text: string): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const token of optionalTokens(text)) {
-    if (token.length < OPTIONAL_MIN_KEYWORD_LEN) continue;
-    if (OPTIONAL_STOPWORDS.has(token)) continue;
-    if (!/\p{L}/u.test(token)) continue;
-    if (seen.has(token)) continue;
-    seen.add(token);
-    out.push(token);
-  }
-  return out;
-}
-
-/**
- * Wörter der Äußerung, die **noch nicht** im Baustein stehen – also das, was der
- * Arzt tatsächlich Neues gesagt hat.
- *
- * Hintergrund: Ein optionaler Satz wird durch Wörter aus dem Satz selbst
- * ausgelöst („… akuter Schub“ → „einem akuten Schub der rheumatoiden
- * Arthritis“). Diese Wörter sind **kein Wert** – sie stehen durch den
- * ausgelösten Satz bereits im Text. Gibt man sie trotzdem an die KI-Integration
- * weiter, schreibt das Modell den gerade eingesetzten Satz um; im Extremfall
- * fällt der Rest des Satzes weg.
- *
- * Funktionswörter zählen nicht mit: Sie tragen keine Information und stehen in
- * fast jedem Satz. Der Abgleich ist tolerant (wie bei Feldnamen), damit ein
- * verhörtes Wort („akuter“ für „akuten“) als Echo erkannt wird.
- */
-export function spokenWordsOutsideTemplate(templateText: string, spokenText: string): string[] {
-  const templateWords = optionalTokens(templateText);
-  const seen = new Set<string>();
-  const outside: string[] = [];
-
-  for (const word of optionalTokens(spokenText)) {
-    if (OPTIONAL_STOPWORDS.has(word)) continue;
-    if (seen.has(word)) continue;
-    seen.add(word);
-    if (templateWords.some((candidate) => isSimilarWord(candidate, word))) continue;
-    outside.push(word);
-  }
-
-  return outside;
-}
-
-/** `true`, wenn ein markantes Wort des Blocks im gesprochenen Text vorkommt. */
-export function matchesOptionalBlock(blockText: string, spokenText: string): boolean {
-  const keywords = optionalBlockKeywords(blockText);
-  if (keywords.length === 0) return false;
-  const spoken = optionalTokens(spokenText);
-  if (spoken.length === 0) return false;
-  const spokenSet = new Set(spoken);
-  return keywords.some(
-    (keyword) => spokenSet.has(keyword) || spoken.some((word) => isSimilarWord(word, keyword)),
-  );
-}
-
-/** Alle optionalen Blöcke eines Vorlageninhalts in Reihenfolge. */
-export function parseTemplateOptionalBlocks(content: string): TemplateOptionalBlock[] {
-  if (!content) return [];
-  const out: TemplateOptionalBlock[] = [];
-  for (const match of content.matchAll(new RegExp(OPTIONAL_BLOCK_SOURCE, 'g'))) {
-    const start = match.index ?? 0;
-    out.push({ text: match[1].trim(), start, end: start + match[0].length });
-  }
-  return out;
-}
-
-/**
- * Löst optionale Blöcke mit dem gesprochenen Text auf:
- * - Auslöser genannt → Block durch seinen Inhalt ersetzt (Klammern weg).
- * - Sonst → ganzer Block entfernt (inkl. einem angrenzenden Leerzeichen).
- */
-export function resolveTemplateOptionalBlocks(
-  content: string,
-  spokenText: string,
-): { content: string; included: string[]; removed: string[] } {
-  const blocks = parseTemplateOptionalBlocks(content);
-  if (blocks.length === 0) return { content, included: [], removed: [] };
-
-  let out = content;
-  const included: string[] = [];
-  const removed: string[] = [];
-
-  // Von hinten nach vorne, damit die Offsets der übrigen Blöcke gültig bleiben.
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const block = blocks[i];
-    if (matchesOptionalBlock(block.text, spokenText)) {
-      included.push(block.text);
-      out = out.slice(0, block.start) + block.text + out.slice(block.end);
-    } else {
-      removed.push(block.text);
-      // Ein angrenzendes Leerzeichen mitentfernen (keine Doppel-Leerzeichen).
-      let start = block.start;
-      let end = block.end;
-      if (out[start - 1] === ' ') start -= 1;
-      else if (out[end] === ' ') end += 1;
-      out = out.slice(0, start) + out.slice(end);
-    }
-  }
-
-  return { content: out, included, removed };
-}
-
-/**
- * Anzeige-Daten der optionalen Sätze **plus** die Vorschau-Fassung des
- * Vorlageninhalts.
- *
- * Beim Einsetzen verschwindet ein nicht ausgelöster Block restlos
- * ({@link resolveTemplateOptionalBlocks}) – in der Vorschau wäre das falsch: Der
- * Arzt soll sehen, welche optionalen Sätze die Vorlage bereithält, mit welchem
- * Wort er sie auslöst und ob er sie schon ausgelöst hat. Deshalb bleiben offene
- * Blöcke hier als `{{ … }}` stehen, ausgelöste werden wie beim Einsetzen ohne
- * Klammern gesetzt.
- *
- * Felder **innerhalb** eines offenen Blocks werden nicht gefüllt: Sie sind nicht
- * Teil des eingesetzten Texts und tauchen deshalb auch nicht in `fields` auf.
- * Die Vorschau zeigt sie unverändert (samt Klammer), damit klar ist, was der
- * Block mitbringt.
- *
- * @param markdownContent Vorlageninhalt nach der Markdown-Umwandlung.
- * @param spokenText Gesprochener Wertetext – er entscheidet über die Blöcke.
- * @param values Bereits zugeordnete Werte (füllen die Vorschau wie den Text).
- * @param poolText Text, aus dem Optionsklammern aufgelöst werden – derselbe, den
- *   der Aufrufer für den eingesetzten Text verwendet (im Füll-Modus leer, weil
- *   dort keine Optionen aufgelöst werden).
- * @returns `previewContent: undefined`, wenn die Vorlage keine optionalen Sätze
- *   hat – dann ist der eingesetzte Text schon die richtige Vorschau.
- */
-export function resolveTemplateOptionalPreview(
-  markdownContent: string,
-  spokenText: string,
-  values: Record<string, string>,
-  poolText = '',
-): { blocks: TemplateVoiceOptionalBlockInfo[]; previewContent?: string } {
-  const parsed = parseTemplateOptionalBlocks(markdownContent);
-  if (parsed.length === 0) return { blocks: [], previewContent: undefined };
-
-  const blocks: TemplateVoiceOptionalBlockInfo[] = parsed.map((block) => ({
-    text: block.text,
-    included: matchesOptionalBlock(block.text, spokenText),
-    keywords: optionalBlockKeywords(block.text),
-    position: block.start,
-  }));
-
-  // Offene Blöcke durch inerte Masken ersetzen – so füllt die Auflösung weder
-  // Optionen noch Werte in einen Satz, der gar nicht eingesetzt wird.
-  let masked = '';
-  let cursor = 0;
-  parsed.forEach((block, index) => {
-    masked += markdownContent.slice(cursor, block.start);
-    masked += blocks[index].included ? block.text : `${OPTIONAL_MASK_OPEN}${index}${OPTIONAL_MASK_CLOSE}`;
-    cursor = block.end;
-  });
-  masked += markdownContent.slice(cursor);
-
-  const optionResolved = resolveTemplateOptions(masked, splitTemplateValues(poolText));
-  const filled = trimHorizontalWhitespace(fillTemplateContent(optionResolved.content, values));
-  const previewContent = filled.replace(
-    new RegExp(`${OPTIONAL_MASK_OPEN}(\\d+)${OPTIONAL_MASK_CLOSE}`, 'g'),
-    (_match, index: string) => `{{ ${blocks[Number(index)].text} }}`,
-  );
-
-  return { blocks, previewContent };
-}
-
-/**
  * Wandelt Markdown-Fett (`**Text**`) im Vorlageninhalt in echte Formate um und
  * entfernt die Sternchen. Viele Bausteine wurden als Markdown gepflegt; ohne
  * diese Umwandlung erschienen die `**` beim Diktieren wörtlich im Text.
@@ -1271,14 +1010,8 @@ export function parseTemplateVoiceCommand(
   // weil dafür Namen und Werte zusammen betrachtet werden müssen. Beschriftungen
   // vor Optionsklammern beenden den Wert der vorherigen Zeile und halten ihren
   // eigenen Text für die Optionsauflösung frei.
-  // Schritt 1a: optionale Sätze `{{ … }}` auflösen – VOR Feldern und Optionen,
-  // damit markante Wörter im eingeschlossenen Satz normal aufgelöst werden und
-  // bei Ausschluss mitverschwinden.
-  const optionalResolved = resolveTemplateOptionalBlocks(markdown.text, valueText);
-  const baseContent = optionalResolved.content;
-
-  const initialPlaceholders = parseTemplatePlaceholders(baseContent);
-  const optionLabels = parseOptionLabels(baseContent);
+  const initialPlaceholders = parseTemplatePlaceholders(markdown.text);
+  const optionLabels = parseOptionLabels(markdown.text);
   const values: Record<string, string> = {};
   let leftoverText = valueText;
 
@@ -1297,15 +1030,15 @@ export function parseTemplateVoiceCommand(
   // Werte werden dabei verbraucht, damit sie nicht zusätzlich in ein Feld rutschen.
   let pool = splitTemplateValues(leftoverText);
   const initialPoolSize = pool.length;
-  const optionResolved = resolveTemplateOptions(baseContent, pool);
+  const optionResolved = resolveTemplateOptions(markdown.text, pool);
   let workingContent = optionResolved.content;
   pool = optionResolved.remaining;
   const workingRanges = remapRichTextRangesByContent(markdown.text, workingContent, markdown.ranges);
 
   // Positionen der Felder im **Original**-Inhalt: `workingContent` verschiebt die
   // Indizes durch die Optionsauflösung, die Anzeige soll aber mit den
-  // Optionspositionen (beide in `baseContent`) sortierbar sein.
-  const sourceOccurrences = parseTemplatePlaceholders(baseContent, { duplicates: true });
+  // Optionspositionen (beide in `markdown.text`) sortierbar sein.
+  const sourceOccurrences = parseTemplatePlaceholders(markdown.text, { duplicates: true });
 
   // Schritt 3: verbleibende Werte der Reihe nach in die Eingabefelder `[name]`.
   // Mehrfach vorkommende Namen („Bei Aufnahme [Wert], vor Entlassung [Wert]“)
@@ -1343,16 +1076,7 @@ export function parseTemplateVoiceCommand(
   // Wurde nichts verbraucht, bleibt der Originalwortlaut erhalten („120 zu 80“
   // statt „120 80“) – das ist für das Modell die bessere Eingabe.
   const remainingValues = (pool.length === initialPoolSize ? leftoverText : pool.join(' ')).trim();
-  // Ein optionaler Satz `{{ … }}` wird durch Wörter aus dem Satz selbst
-  // ausgelöst. Hat der Arzt nichts darüber hinaus gesagt, ist der Baustein
-  // bereits vollständig – eine KI-Integration würde den gerade eingesetzten Satz
-  // nur umschreiben (und dabei Wörter verlieren). Übrige Angaben („… und der
-  // Patient ist stabil“) gehen weiterhin an die Integration.
-  const optionalTriggered = optionalResolved.included.length > 0;
-  const saysSomethingNew =
-    !optionalTriggered ||
-    spokenWordsOutsideTemplate(filledContent, remainingValues).length > 0;
-  const needsIntegration = !hasPlaceholders && remainingValues.length > 0 && saysSomethingNew;
+  const needsIntegration = !hasPlaceholders && remainingValues.length > 0;
 
   // Was die KI noch einbaut, ist NICHT „nicht eingebaut“.
   const unusedChunks = needsIntegration ? [] : pool.filter(isValueChunk);
@@ -1385,7 +1109,7 @@ export function parseTemplateVoiceCommand(
   // Eine aufgelöste Klammer verschwindet aus dem Text. Was danach noch als
   // Klammer in `filledContent` steht, wurde nicht aufgelöst (bleibt offen).
   const openOptionKeys = new Set(parseTemplateOptionBrackets(filledContent).map(optionKey));
-  const optionGroups: TemplateVoiceOptionGroupInfo[] = parseTemplateOptionBrackets(baseContent)
+  const optionGroups: TemplateVoiceOptionGroupInfo[] = parseTemplateOptionBrackets(markdown.text)
     .map((bracket) => ({
       options: bracket.options.map((option) => option.raw),
       multiple: bracket.multiple,
@@ -1393,10 +1117,6 @@ export function parseTemplateVoiceCommand(
       label: bracket.label,
       position: bracket.start,
     }));
-
-  // Anzeige der optionalen Sätze: offene Blöcke bleiben in der Vorschau als
-  // `{{ … }}` sichtbar, obwohl sie beim Einsetzen verschwinden.
-  const optionalPreview = resolveTemplateOptionalPreview(markdown.text, valueText, values, leftoverText);
 
   return {
     templateId: match.template.id,
@@ -1414,8 +1134,6 @@ export function parseTemplateVoiceCommand(
     values,
     fields,
     optionGroups,
-    optionalBlocks: optionalPreview.blocks,
-    previewContent: optionalPreview.previewContent,
   };
 }
 

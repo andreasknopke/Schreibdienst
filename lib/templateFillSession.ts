@@ -45,8 +45,6 @@ import {
   parseTemplatePlaceholders,
   parseTemplateVoiceCommand,
   placeholderValueKey,
-  resolveTemplateOptionalBlocks,
-  resolveTemplateOptionalPreview,
   type TemplateOptionBracket,
   type TemplatePlaceholder,
   type TemplateVoiceCommandResult,
@@ -112,23 +110,10 @@ interface FieldEntry {
   end: number;
 }
 
-/**
- * Vorlageninhalt mit aufgelösten optionalen Sätzen (`{{ … }}`). Die markanten
- * Wörter im gesprochenen Text entscheiden, ob ein Block eingesetzt oder entfernt
- * wird. Grundlage für Feld-Erkennung und reduzierte Vorlage (gleiche Offsets!).
- */
-function resolveOptionalContent(template: VoiceTemplate, spokenText: string): string {
+/** Alle Feld-Vorkommen einer Vorlage in Reihenfolge (inkl. Mehrfachfelder). */
+function fieldEntries(template: VoiceTemplate): FieldEntry[] {
   const markdown = convertTemplateMarkdownBold(template.content).text;
-  return resolveTemplateOptionalBlocks(markdown, spokenText).content;
-}
-
-/**
- * Alle Feld-Vorkommen einer Vorlage in Reihenfolge (inkl. Mehrfachfelder),
- * OHNE Felder in ausgeschlossenen optionalen Blöcken.
- */
-function fieldEntries(template: VoiceTemplate, spokenText = ''): FieldEntry[] {
-  const base = resolveOptionalContent(template, spokenText);
-  return parseTemplatePlaceholders(base, { duplicates: true }).map(toFieldEntry);
+  return parseTemplatePlaceholders(markdown, { duplicates: true }).map(toFieldEntry);
 }
 
 function toFieldEntry(placeholder: TemplatePlaceholder): FieldEntry {
@@ -171,9 +156,10 @@ function buildReducedTemplate(
   template: VoiceTemplate,
   entries: FieldEntry[],
   values: Record<string, string>,
-  baseContent: string,
 ): { template: VoiceTemplate; openEntries: FieldEntry[] } {
-  let content = baseContent;
+  const markdown = convertTemplateMarkdownBold(template.content).text;
+
+  let content = markdown;
   for (let i = entries.length - 1; i >= 0; i--) {
     const entry = entries[i];
     const value = values[entry.key] ?? entry.defaultValue;
@@ -201,16 +187,12 @@ export function recomputeFillResult(
   template: VoiceTemplate,
   values: Record<string, string>,
   trailingProse = '',
-  spokenText = '',
 ): TemplateVoiceCommandResult {
   const markdown = convertTemplateMarkdownBold(template.content, template.formatRanges ?? []);
-  // Optionale Sätze `{{ … }}` zuerst auflösen: markante Wörter im gesprochenen
-  // Text entscheiden, ob der Block eingesetzt oder entfernt wird.
-  const baseContent = resolveTemplateOptionalBlocks(markdown.text, spokenText).content;
-  const placeholders = parseTemplatePlaceholders(baseContent, { duplicates: true });
+  const placeholders = parseTemplatePlaceholders(markdown.text, { duplicates: true });
   // Nur horizontale Ränder trimmen, damit bewusst definierte leere Zeilen am
   // Vorlagenanfang beim Einsetzen erhalten bleiben.
-  const filledContent = trimHorizontalWhitespace(fillTemplateContent(baseContent, values));
+  const filledContent = trimHorizontalWhitespace(fillTemplateContent(markdown.text, values));
   const formatRanges = markdown.ranges.length > 0
     ? remapRichTextRangesByContent(markdown.text, filledContent, markdown.ranges)
     : [];
@@ -246,10 +228,6 @@ export function recomputeFillResult(
       position: bracket.start,
     }));
 
-  // Anzeige der optionalen Sätze – auch hier bleiben offene Blöcke in der
-  // Vorschau als `{{ … }}` sichtbar (eingesetzt werden sie nicht).
-  const optionalPreview = resolveTemplateOptionalPreview(markdown.text, spokenText, values);
-
   return {
     templateId: template.id,
     templateName: template.name,
@@ -264,8 +242,6 @@ export function recomputeFillResult(
     values,
     fields,
     optionGroups,
-    optionalBlocks: optionalPreview.blocks,
-    previewContent: optionalPreview.previewContent,
   };
 }
 
@@ -310,7 +286,6 @@ function resolveUtteranceValues(
   entries: FieldEntry[],
   values: Record<string, string>,
   text: string,
-  spokenText = '',
 ): { added: Record<string, string>; unused: string } {
   const full = parseTemplateVoiceCommand(`Vorlage ${template.name} ${text}`, [template]);
 
@@ -330,7 +305,7 @@ function resolveUtteranceValues(
   // ohne Ziffer darf kein offenes Feld belegen.
   if (!/\d/.test(text)) return { added: {}, unused: '' };
 
-  const { template: reduced, openEntries } = buildReducedTemplate(template, entries, values, resolveOptionalContent(template, spokenText));
+  const { template: reduced, openEntries } = buildReducedTemplate(template, entries, values);
   if (openEntries.length === 0) return { added: {}, unused: '' };
 
   const positional = parseTemplateVoiceCommand(`Vorlage ${template.name} ${text}`, [reduced]);
@@ -364,16 +339,16 @@ export function startFillSession(
   rawValueText: string,
   now: number,
 ): TemplateFillSession | null {
-  const text = rawValueText.trim();
-  const entries = fieldEntries(template, text);
+  const entries = fieldEntries(template);
   if (entries.length === 0) return null;
 
+  const text = rawValueText.trim();
   const values: Record<string, string> = {};
   let unusedText = '';
   let trailingProse = '';
 
   if (text) {
-    const resolved = resolveUtteranceValues(template, entries, {}, text, text);
+    const resolved = resolveUtteranceValues(template, entries, {}, text);
     Object.assign(values, resolved.added);
     unusedText = resolved.unused;
     // Fließtext im selben Atemzug wie der Name („Vorlage Wirbelsäule, und der
@@ -391,7 +366,7 @@ export function startFillSession(
   return {
     template,
     values,
-    result: recomputeFillResult(template, values, trailingProse, text),
+    result: recomputeFillResult(template, values, trailingProse),
     unusedText,
     trailingProse,
     spoken: text,
@@ -419,19 +394,17 @@ export function applyFillUtterance(
   if (ABORT_PATTERN.test(text)) return { kind: 'abort', session };
   if (FINISH_PATTERN.test(text)) return { kind: 'complete', session };
 
-  const combinedSpoken = session.spoken ? `${session.spoken} ${text}` : text;
-  const entries = fieldEntries(session.template, combinedSpoken);
+  const entries = fieldEntries(session.template);
   const { added, unused } = resolveUtteranceValues(
     session.template,
     entries,
     session.values,
     text,
-    combinedSpoken,
   );
 
   if (Object.keys(added).length > 0) {
     const values = { ...session.values, ...added };
-    const result = recomputeFillResult(session.template, values, session.trailingProse, combinedSpoken);
+    const result = recomputeFillResult(session.template, values, session.trailingProse);
     const next: TemplateFillSession = {
       ...session,
       values,

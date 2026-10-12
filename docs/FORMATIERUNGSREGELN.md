@@ -85,7 +85,7 @@ ein. Fundort: `lib/templateVoiceCommand.ts`, verdrahtet im VAD-Commit
 | `Vorlage Wirbelsäule` … *Pause* … `Schober 5` `Ott 10` | **Füll-Modus**: Karte zeigt die offenen Felder, Baustein kommt erst am Ende |
 | `Vorlage Standardbefund 120 zu 80` | Vorlage **ohne** Felder → Werte per LLM einbauen |
 
-**Klammersystem (EIN System, fünf Bedeutungen):**
+**Klammersystem (EIN System, vier Bedeutungen):**
 
 | Schreibweise | Bedeutung |
 |---|---|
@@ -93,7 +93,6 @@ ein. Fundort: `lib/templateVoiceCommand.ts`, verdrahtet im VAD-Commit
 | `[a/b]` (mit `/` oder `\|`) | Einfachauswahl – genau eine Option |
 | `[name]` / `[name=Standard]` | **Eingabefeld** für angesagte Werte |
 | `Schober: (Schober)` | **Eingabefeld** – runde Klammer, die ihre eigene Term-Beschriftung wiederholt |
-| `{{ … }}` | **Optionaler Satz** – wird nur eingesetzt, wenn ein markantes Wort daraus gesagt wird, sonst restlos entfernt |
 
 Die runde Schreibweise ist eine in Befunden verbreitete Ausfüll-Form. Sie gilt
 nur als Feld, wenn der Inhalt der Klammer (normalisiert) **identisch** mit der
@@ -102,30 +101,8 @@ erhoben“) bleiben Fließtext und werden nie gefüllt. Der Vorteil: solche Vorl
 brauchen **kein LLM**, und ein verhörtes Beschriftungswort kann gar nicht erst in
 den Text rutschen.
 
-**Optionale Sätze `{{ … }}`**: Der ganze Satz wird nur eingesetzt, wenn der Arzt
-ein **markantes Wort** daraus nennt. Als markant gilt ein Wort mit mindestens
-fünf Buchstaben, das kein Funktionswort („der“, „ist“, „und“ …) und kein
-Allerweltswort („Patient“, „Befund“ …) ist; der Abgleich ist tolerant (eine
-Editier-Operation, wie bei Feldnamen). Wird kein markantes Wort gesagt, wird der
-Block **inklusive der `{{ }}` restlos entfernt** (ein angrenzendes Leerzeichen
-geht mit). Eine Vorlage mit nur optionalen Sätzen gilt als sofort vollständig
-(kein Füll-Modus). Umsetzung: `parseTemplateOptionalBlocks` /
-`resolveTemplateOptionalBlocks` in `lib/templateVoiceCommand.ts`; die Auflösung
-läuft **vor** Options- und Feldauflösung, damit Blöcke mit `[Feldern]`/`[a/b]`
-korrekt gefüllt und bei Ausschluss mitentfernt werden.
-
-**Vorschau:** Der eingesetzte Text enthält einen ausgeschlossenen Satz nicht – die
-Baustein-Karte („📋 Baustein erkannt“ / „📝 Werte ansagen“) zeigt ihn aber
-weiterhin als `{{ … }}` (amber hervorgehoben) und listet ihn in Amber mit
-Auslösewörtern im Tooltip auf. Sonst wüsste der Arzt nicht, dass die Vorlage den
-Satz überhaupt vorsieht. Bewusst **ohne** erklärenden Text: der Status ergibt
-sich aus Farbe und Kästchen (amber/leer = nur auf Ansage, grau/abgehakt =
-eingesetzt). Umsetzung: `resolveTemplateOptionalPreview` in
-`lib/templateVoiceCommand.ts`; die Vorschau steht getrennt vom eingesetzten Text
-in `previewContent`.
-
-Einfaches `{…}` wird **nicht** verwendet (der frühere Wiederholungs-Absatzmarker
-ist im Multi-Baustein-Modus abgeschafft, der Code dazu ist tot).
+`{…}` wird **nicht** mehr verwendet (der frühere Wiederholungs-Absatzmarker ist
+im Multi-Baustein-Modus abgeschafft, der Code dazu ist tot).
 
 Regeln:
 
@@ -214,12 +191,6 @@ Regeln:
      (`lib/adaptTextGuard.ts`) entfernt anschließend ein verhörtes Diktatwort,
      das direkt neben seinem gleichlautenden Vorlagenwort steht
      („Schober:Schuber 5 cm“ → „Schober: 5 cm“).
-     **Ausnahme – optionale Sätze:** Hat ein optionaler Satz den Wert geliefert,
-     geht die Äußerung **nicht** an die KI-Integration, wenn sie nichts enthält,
-     was nicht schon im Baustein steht (`spokenWordsOutsideTemplate`). Sonst
-     würde das Modell den gerade eingesetzten Satz umschreiben – im Extremfall
-     fällt sein Rest weg. Sagt der Arzt zusätzlich etwas Neues
-     („… und der Patient ist stabil“), läuft die Integration wie bisher.
 - **Eingabefelder** in der Vorlage: `[name]`, Standardwert `[name=Standard]`,
   sowie runde Beschriftungs-Klammern (`Schober: (Schober)`).
   Ohne Wert und ohne Standard bleibt `[name]` sichtbar stehen. Optionsklammern

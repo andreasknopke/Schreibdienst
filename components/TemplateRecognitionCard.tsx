@@ -2,10 +2,8 @@
 
 import type {
   TemplateVoiceFieldInfo,
-  TemplateVoiceOptionalBlockInfo,
   TemplateVoiceOptionGroupInfo,
 } from '@/lib/templateVoiceCommand';
-import BracketHighlight from './BracketHighlight';
 
 /**
  * Anzeige-Daten des zuletzt erkannten Vorlagen-Sprachbefehls.
@@ -25,15 +23,6 @@ export interface TemplateRecognition {
    * ansagen muss.
    */
   content: string;
-  /**
-   * Vorschau-Fassung für die Anzeige. Sie enthält zusätzlich die **nicht**
-   * ausgelösten optionalen Sätze als `{{ … }}` (siehe `previewContent` im
-   * Parser-Ergebnis); `content` ist der Text, der wirklich eingesetzt wurde.
-   * Fehlt sie, zeigt die Karte `content`.
-   */
-  previewContent?: string;
-  /** Optionale Sätze `{{ … }}` mit Auslösestatus (Anzeige). */
-  optionalBlocks?: TemplateVoiceOptionalBlockInfo[];
   /** `true`, solange der Füll-Modus läuft (Werte werden noch eingesammelt). */
   fillMode?: boolean;
 }
@@ -76,8 +65,6 @@ export default function TemplateRecognitionCard({
   onClose,
 }: TemplateRecognitionCardProps) {
   const { name, fields, optionGroups, unused, needsIntegration, content, fillMode } = recognition;
-  const previewContent = recognition.previewContent ?? content;
-  const optionalBlocks = recognition.optionalBlocks ?? [];
   // Ein Standardwert versorgt das Feld auch ohne Ansage – es gilt nicht als offen.
   const openFields = fields.filter((field) => !field.filled && !field.defaultValue);
 
@@ -86,12 +73,10 @@ export default function TemplateRecognitionCard({
   // `position` aus dem Vorlageninhalt.
   type RecognitionItem =
     | { kind: 'field'; position: number; field: TemplateVoiceFieldInfo }
-    | { kind: 'option'; position: number; group: TemplateVoiceOptionGroupInfo }
-    | { kind: 'optional'; position: number; block: TemplateVoiceOptionalBlockInfo };
+    | { kind: 'option'; position: number; group: TemplateVoiceOptionGroupInfo };
   const items: RecognitionItem[] = [
     ...fields.map((field): RecognitionItem => ({ kind: 'field', position: field.position, field })),
     ...optionGroups.map((group): RecognitionItem => ({ kind: 'option', position: group.position, group })),
-    ...optionalBlocks.map((block): RecognitionItem => ({ kind: 'optional', position: block.position, block })),
   ].sort((a, b) => a.position - b.position);
 
   return (
@@ -165,34 +150,6 @@ export default function TemplateRecognitionCard({
               );
             }
 
-            if (item.kind === 'optional') {
-              const block = item.block;
-              // Kein Text für den Status: Die Farbe sagt, ob der Satz eingesetzt
-              // wird (amber = nur auf Ansage, grau = eingesetzt wie der Text).
-              return (
-                <li key={`optional-${index}`} className="flex items-start gap-2">
-                  <StatusCheckbox done={block.included} />
-                  <span className="sr-only">
-                    {block.included ? 'eingesetzt' : 'nicht eingesetzt – nur auf Ansage'}
-                  </span>
-                  <span
-                    className={
-                      block.included
-                        ? 'text-gray-700 dark:text-gray-200'
-                        : 'font-medium text-amber-800 dark:text-amber-200'
-                    }
-                    title={
-                      block.keywords.length > 0
-                        ? `Optionaler Satz – Auslöser: ${block.keywords.join(', ')}`
-                        : 'Optionaler Satz ohne Auslösewort – wird nie eingesetzt'
-                    }
-                  >
-                    {block.text}
-                  </span>
-                </li>
-              );
-            }
-
             const group = item.group;
             return (
               <li key={`option-${index}`} className="flex items-start gap-2">
@@ -214,14 +171,13 @@ export default function TemplateRecognitionCard({
           })}
         </ul>
       )}
-      {previewContent && (
+
+      {content && (
         <pre
           className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-white/70 p-2 font-mono text-xs leading-snug text-gray-700 dark:bg-gray-900/60 dark:text-gray-200"
           aria-label={`Baustein ${name}`}
         >
-          {/* Nicht ausgelöste optionale Sätze erscheinen hier als {{ … }}
-              (amber). Der eingesetzte Text enthält sie nicht. */}
-          <BracketHighlight text={previewContent} />
+          {content}
         </pre>
       )}
 

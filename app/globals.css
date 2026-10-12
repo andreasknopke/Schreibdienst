@@ -91,23 +91,6 @@ html, body, #__next {
   color: inherit;
 }
 
-/* Optionale Sätze {{ … }}: amber/gelblich, klar unterscheidbar von den
-   farbigen Optionsklammern. */
-:root {
-  --bracket-optional-bg: #fef3c7;
-  --bracket-optional-text: #92400e;
-  --bracket-optional-bg-dark: rgba(245, 158, 11, 0.25);
-  --bracket-optional-text-dark: #fcd34d;
-}
-::highlight(bracket-optional) {
-  background-color: var(--bracket-optional-bg);
-  color: var(--bracket-optional-text);
-}
-.dark ::highlight(bracket-optional) {
-  background-color: var(--bracket-optional-bg-dark);
-  color: var(--bracket-optional-text-dark);
-}
-
 body {
   color: rgb(var(--fg));
   background: rgb(var(--bg));

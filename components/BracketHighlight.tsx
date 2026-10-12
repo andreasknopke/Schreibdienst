@@ -50,28 +50,6 @@ function parseAndRender(input: string, depth = 0, styles: [string, string, strin
   let i = 0;
 
   while (i < input.length) {
-    // Optionale Sätze {{ … }}: amber hervorgehoben und immer sichtbar (der
-    // Editor markiert denselben Bereich; hier in der Vorschau als Block).
-    if (input[i] === '{' && input[i + 1] === '{') {
-      const close = input.indexOf('}}', i + 2);
-      if (close !== -1) {
-        const inner = input.slice(i + 2, close);
-        segments.push(
-          <span
-            key={`opt-${i}-${depth}`}
-            className="rounded bg-amber-100 px-0.5 font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200 whitespace-nowrap border border-dashed border-amber-400 dark:border-amber-600"
-            title="Optionaler Satz – wird nur eingesetzt, wenn ein markantes Wort daraus gesagt wird"
-          >
-            <span className="opacity-40">{'{{ '}</span>
-            {parseAndRender(inner, depth + 1, styles, customHex)}
-            <span className="opacity-40">{' }}'}</span>
-          </span>,
-        );
-        i = close + 2;
-        continue;
-      }
-    }
-
     if (input[i] === '[') {
       // Doppelte Klammer [[...]] = Mehrfachauswahl: mehrere Optionen können
       // gleichzeitig zutreffen. Wird mit ☑-Marker und gestricheltem Rahmen
@@ -121,10 +99,8 @@ function parseAndRender(input: string, depth = 0, styles: [string, string, strin
       );
       i = j;
     } else {
-      // Mindestens ein Zeichen vorrücken, damit ein einzelnes `{` keine
-      // Endlos-Schleife erzeugt; nur ein echtes `{{` beendet den Textabschnitt.
-      let end = i + 1;
-      while (end < input.length && input[end] !== '[' && !(input[end] === '{' && input[end + 1] === '{')) end++;
+      let end = i;
+      while (end < input.length && input[end] !== '[') end++;
       segments.push(<span key={`t-${i}-${depth}`}>{input.slice(i, end)}</span>);
       i = end;
     }

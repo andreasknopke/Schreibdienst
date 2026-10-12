@@ -16,9 +16,7 @@ interface AuthContextType {
   password: string | null;
   isAdmin: boolean;
   canViewAllDictations: boolean;
-  autoCorrect: boolean;
   defaultMode: 'befund' | 'arztbrief';
-  setAutoCorrect: (value: boolean) => Promise<boolean>;
   setDefaultMode: (value: 'befund' | 'arztbrief') => Promise<boolean>;
   login: (username: string, password: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
@@ -32,7 +30,6 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | null>(null);
 
 const AUTH_STORAGE_KEY = "schreibdienst_auth";
-const AUTO_CORRECT_KEY = "schreibdienst_autocorrect"; // Separate storage for autoCorrect per user
 const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000; // Auto-Logout nach 30 Minuten Inaktivität
 
 // Events, die als Nutzer-Aktivität gewertet werden
@@ -55,7 +52,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [username, setUsername] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [canViewAllDictations, setCanViewAllDictations] = useState(false);
-  const [autoCorrect, setAutoCorrectState] = useState(true);
   const [defaultMode, setDefaultModeState] = useState<'befund' | 'arztbrief'>('befund');
   const [password, setPassword] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -87,7 +83,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setUsername(data.username);
           setIsAdmin(data.isAdmin || false);
           setCanViewAllDictations(data.canViewAllDictations || data.isAdmin || false);
-          setAutoCorrectState(data.autoCorrect !== false);
           setDefaultModeState(data.defaultMode || 'befund');
           setPassword(data.password || null);
           setIsLoggedIn(true);
@@ -122,17 +117,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const data = await response.json();
       
       if (data.success) {
-        // Check for locally saved autoCorrect setting for this user
-        const localAutoCorrectKey = `${AUTO_CORRECT_KEY}_${data.username?.toLowerCase()}`;
-        const localAutoCorrect = localStorage.getItem(localAutoCorrectKey);
-        const effectiveAutoCorrect = localAutoCorrect !== null 
-          ? localAutoCorrect === 'true' 
-          : data.autoCorrect !== false;
-        
         setUsername(data.username);
         setIsAdmin(data.isAdmin || false);
         setCanViewAllDictations(data.canViewAllDictations || data.isAdmin || false);
-        setAutoCorrectState(effectiveAutoCorrect);
         setDefaultModeState(data.defaultMode || 'befund');
         setPassword(pass);
         setIsLoggedIn(true);
@@ -140,7 +127,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           username: data.username, 
           isAdmin: data.isAdmin || false,
           canViewAllDictations: data.canViewAllDictations || data.isAdmin || false,
-          autoCorrect: effectiveAutoCorrect,
           defaultMode: data.defaultMode || 'befund',
           password: pass
         }));
@@ -157,7 +143,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUsername(null);
     setIsAdmin(false);
     setCanViewAllDictations(false);
-    setAutoCorrectState(true);
     setDefaultModeState('befund');
     setPassword(null);
     setIsLoggedIn(false);
@@ -191,43 +176,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoggedIn]);
-
-  // Funktion um autoCorrect-Einstellung zu ändern und zu speichern
-  const setAutoCorrect = async (value: boolean): Promise<boolean> => {
-    // Always save locally first (per-user key)
-    if (username) {
-      const localAutoCorrectKey = `${AUTO_CORRECT_KEY}_${username.toLowerCase()}`;
-      localStorage.setItem(localAutoCorrectKey, String(value));
-    }
-    setAutoCorrectState(value);
-    
-    // Update auth storage
-    const stored = localStorage.getItem(AUTH_STORAGE_KEY);
-    if (stored) {
-      try {
-        const authData = JSON.parse(stored);
-        authData.autoCorrect = value;
-        localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authData));
-      } catch { /* ignore */ }
-    }
-    
-    // Also try to save to database (best effort, for non-root users)
-    if (username?.toLowerCase() !== 'root') {
-      try {
-        await fetch('/api/users/settings', {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': getAuthHeader(),
-            ...getDbTokenHeader()
-          },
-          body: JSON.stringify({ autoCorrect: value })
-        });
-      } catch { /* ignore DB errors, local save is already done */ }
-    }
-    
-    return true;
-  };
 
   // Darstellung (Arztbrief/Befund) ändern und für den nächsten Login speichern
   const setDefaultMode = async (value: 'befund' | 'arztbrief'): Promise<boolean> => {
@@ -330,9 +278,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       password,
       isAdmin, 
       canViewAllDictations, 
-      autoCorrect,
       defaultMode,
-      setAutoCorrect,
       setDefaultMode,
       login, 
       logout,

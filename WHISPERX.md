@@ -74,9 +74,9 @@ In `.env.local`:
 TRANSCRIPTION_PROVIDER=whisperx
 WHISPER_SERVICE_URL=http://localhost:5000
 
-# Oder ElevenLabs verwenden
-TRANSCRIPTION_PROVIDER=elevenlabs
-ELEVENLABS_API_KEY=your_key
+# Oder Mistral Cloud verwenden
+TRANSCRIPTION_PROVIDER=mistral
+MISTRAL_API_KEY=your_key
 
 # Oder remote WhisperX
 TRANSCRIPTION_PROVIDER=whisperx
@@ -98,7 +98,7 @@ docker-compose logs whisper
 - Kleineres Modell verwenden
 - Oder: `WHISPER_MODEL=tiny` für Tests
 
-## Vorteile gegenüber ElevenLabs
+## Vorteile gegenüber Cloud-Providern (Mistral Cloud)
 
 ✅ Vollständig lokal - keine Daten verlassen den Server  
 ✅ Keine API-Kosten  
@@ -110,7 +110,7 @@ docker-compose logs whisper
 
 | Setup | Geschwindigkeit | Kosten | Datenschutz |
 |-------|----------------|--------|-------------|
-| ElevenLabs | Schnell | $$$ pro Minute | Cloud |
+| Mistral Cloud (voxtral-mini-latest) | Schnell | ~$0.02 pro Minute | Cloud |
 | WhisperX (CPU small) | 5-10x Echtzeit | Keine | Lokal |
 | WhisperX (GPU large-v2) | 1-2x Echtzeit | Keine | Lokal |
 

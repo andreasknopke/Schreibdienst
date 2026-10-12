@@ -22,14 +22,15 @@ Railway eignet sich **bedingt** für WhisperX-Deployment:
 
 ### Option 1: Monolith (Nur Next.js, ohne WhisperX)
 
-Am einfachsten: Verzichte auf WhisperX und nutze ElevenLabs API.
+Am einfachsten: Verzichte auf WhisperX und nutze die Mistral Cloud API.
 
 ```bash
 # 1. Repository verbinden
 railway link
 
 # 2. Umgebungsvariablen setzen
-railway variables set ELEVENLABS_API_KEY=your_key
+railway variables set TRANSCRIPTION_PROVIDER=mistral
+railway variables set MISTRAL_API_KEY=your_key
 
 # 3. Deploy
 railway up

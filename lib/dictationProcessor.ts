@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server';
+import { transcribe, TranscriptionProviderId } from '@/lib/transcriptionPipeline';
 import {
   getPendingDictationsWithRequest,
   markDictationProcessingWithRequest,
@@ -15,7 +16,7 @@ import {
   logLLMCorrectionWithRequest,
   logDoublePrecisionCorrectionWithRequest,
 } from '@/lib/correctionLogDb';
-import { getRuntimeConfigWithRequest, getWhisperOfflineModelPath, getEffectiveOfflineService, getEffectiveDoublePrecisionService, getVoxtralLocalModelName, RuntimeConfig } from '@/lib/configDb';
+import { getRuntimeConfigWithRequest, getWhisperOfflineModelPath, getEffectiveOfflineService, getEffectiveDoublePrecisionService } from '@/lib/configDb';
 import { loadDictionaryWithRequest, DictionaryEntry } from '@/lib/dictionaryDb';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
 import { formatGroupPromptInsertSection, getPromptInsertsForUserGroupsWithRequest } from '@/lib/groupDictionaryDb';
@@ -23,7 +24,7 @@ import { calculateChangeScore } from '@/lib/changeScore';
 import { preprocessTranscriptionDetailed, removeMarkdownFormatting } from '@/lib/textFormatting';
 import { applyLLMPhoneticGuard, PHONETIC_DEBUG_LOGGING, buildProtectedWordsFromOperations } from '@/lib/phoneticMatch';
 import { enforceAbbreviations } from '@/lib/abbreviationGuard';
-import { compressAudioForSpeech, normalizeAudioForWhisper } from '@/lib/audioCompression';
+import { compressAudioForSpeech } from '@/lib/audioCompression';
 import { mergeTranscriptionsWithMarkers, createMergePrompt, stripNovelWordsFromMergeOutput, restoreMissingMedicalCodes, TranscriptionResult, MergeContext } from '@/lib/doublePrecision';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { DICTATION_PROCESSOR_PROMPT } from '@/prompts/worker/dictation-processor-prompt';
@@ -36,69 +37,6 @@ import {
   splitTextIntoChunksByCharLimit,
   CLOUD_LLM_MAX_CHARS,
 } from '@/lib/textStructure';
-
-/**
- * Parst eine Gradio SSE-Antwort und extrahiert Daten oder Fehler
- * SSE Format:
- *   event: complete\ndata: [...] - Erfolg
- *   event: error\ndata: {...} - Fehler mit Details
- *   event: error\ndata: null - Fehler ohne Details
- */
-function parseGradioSSE(sseText: string): { success: boolean; data?: any; error?: string } {
-  // Log the raw SSE response for debugging
-  console.log(`[Worker Gradio SSE] Raw response (${sseText.length} chars):\n${sseText.substring(0, 1000)}`);
-  
-  // Split into lines and parse events
-  const lines = sseText.split('\n');
-  let currentEvent = '';
-  let currentData = '';
-  
-  for (const line of lines) {
-    if (line.startsWith('event:')) {
-      currentEvent = line.substring(6).trim();
-    } else if (line.startsWith('data:')) {
-      currentData = line.substring(5).trim();
-    }
-  }
-  
-  console.log(`[Worker Gradio SSE] Parsed - Event: "${currentEvent}", Data preview: ${currentData.substring(0, 200)}`);
-  
-  // Check for error event
-  if (currentEvent === 'error') {
-    let errorMessage = 'Unknown Gradio error';
-    
-    if (currentData && currentData !== 'null') {
-      try {
-        const errorObj = JSON.parse(currentData);
-        // Gradio error format may vary
-        errorMessage = errorObj.message || errorObj.error || errorObj.detail || JSON.stringify(errorObj);
-      } catch {
-        errorMessage = currentData;
-      }
-    }
-    
-    console.error(`[Worker Gradio SSE] ✗ Error event received: ${errorMessage}`);
-    return { success: false, error: errorMessage };
-  }
-  
-  // Check for complete event with data
-  if (currentEvent === 'complete' || currentData.startsWith('[')) {
-    const dataMatch = sseText.match(/data:\s*(\[.*\])/s);
-    if (dataMatch) {
-      try {
-        const data = JSON.parse(dataMatch[1]);
-        return { success: true, data };
-      } catch (e) {
-        console.error(`[Worker Gradio SSE] ✗ Failed to parse data JSON: ${e}`);
-        return { success: false, error: `JSON parse error: ${e}` };
-      }
-    }
-  }
-  
-  // Unknown format
-  console.error(`[Worker Gradio SSE] ✗ Unexpected response format. Event: "${currentEvent}", Data: "${currentData.substring(0, 100)}"`);
-  return { success: false, error: `Unexpected SSE format: event=${currentEvent}, data=${currentData.substring(0, 100)}` };
-}
 
 // Worker state - avoid concurrent processing
 let isProcessing = false;
@@ -366,41 +304,40 @@ export async function processDictation(request: NextRequest, dictationId: number
   }
 }
 
-// Transcribe with a specific provider
+// Dateiname für den Provider-Upload aus dem MIME-Typ ableiten
+function audioUploadFilename(blob: Blob): string {
+  const mimeToExt: Record<string, string> = {
+    'audio/webm': 'webm', 'audio/wav': 'wav', 'audio/wave': 'wav', 'audio/x-wav': 'wav',
+    'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/ogg': 'ogg', 'audio/opus': 'opus',
+    'audio/aiff': 'aiff', 'audio/x-aiff': 'aiff', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a',
+  };
+  return `audio.${mimeToExt[blob.type] || 'webm'}`;
+}
+
+// Transcribe with a specific provider (delegates to the unified transcription pipeline)
 async function transcribeWithProvider(
-  request: NextRequest, 
-  audioBlob: Blob, 
-  provider: 'whisperx' | 'elevenlabs' | 'mistral' | 'fast_whisper' | 'voxtral_local',
+  audioBlob: Blob,
+  provider: TranscriptionProviderId,
   initialPrompt?: string,
   whisperModel?: string,
   voxtralUseFinetune?: boolean
 ): Promise<TranscriptionResult> {
-  // fast_whisper is WebSocket-based and only works client-side, fallback to whisperx for batch processing
-  const effectiveProvider = provider === 'fast_whisper' ? 'whisperx' : provider;
-  console.log(`[Worker] Transcribing with ${effectiveProvider}${provider === 'fast_whisper' ? ' (fallback from fast_whisper)' : ''}${whisperModel ? ` (model: ${whisperModel})` : ''}...`);
-  
-  let result: { text: string; segments?: any[] };
-  
-  switch (effectiveProvider) {
-    case 'elevenlabs':
-      result = await transcribeWithElevenLabs(audioBlob);
-      break;
-    case 'mistral':
-      result = await transcribeWithMistral(audioBlob);
-      break;
-    case 'voxtral_local':
-      result = await transcribeWithVoxtralLocal(audioBlob, voxtralUseFinetune);
-      break;
-    case 'whisperx':
-    default:
-      result = await transcribeWithWhisperX(request, audioBlob, initialPrompt, whisperModel);
-      break;
-  }
-  
+  console.log(`[Worker] Transcribing with ${provider}${whisperModel ? ` (model: ${whisperModel})` : ''}...`);
+
+  const result = await transcribe(audioBlob, {
+    filename: audioUploadFilename(audioBlob),
+    provider,
+    initialPrompt,
+    // Offline-Modus immer mit Alignment (Word-Level-Timestamps für die Mitlesefunktion)
+    speedMode: 'precision',
+    whisperModel,
+    voxtralUseFinetune,
+  });
+
   return {
     text: result.text,
     segments: result.segments,
-    provider: effectiveProvider,
+    provider: result.provider,
   };
 }
 
@@ -576,7 +513,7 @@ async function transcribeAudio(
   // Nur Einträge mit useInPrompt=true werden verwendet
   let initialPrompt: string | undefined;
   let dictionaryEntries: DictionaryEntry[] = [];
-  if (username && provider !== 'elevenlabs' && provider !== 'mistral') {
+  if (username) {
     try {
       const dictionary = await loadDictionaryWithRequest(request, username);
       dictionaryEntries = dictionary.entries;
@@ -698,8 +635,8 @@ async function transcribeAudio(
     const voxtralFinetune = runtimeConfig.voxtralLocalUseFinetune;
     if (mode === 'parallel') {
       const [r1, r2] = await Promise.allSettled([
-        transcribeWithProvider(request, audioBlob, provider, initialPrompt, primaryWhisperModel, provider === 'voxtral_local' ? voxtralFinetune : undefined),
-        transcribeWithProvider(request, audioBlob, secondProvider, initialPrompt, dpWhisperModel, secondProvider === 'voxtral_local' ? voxtralFinetune : undefined),
+        transcribeWithProvider(audioBlob, provider, initialPrompt, primaryWhisperModel, provider === 'voxtral_local' ? voxtralFinetune : undefined),
+        transcribeWithProvider(audioBlob, secondProvider, initialPrompt, dpWhisperModel, secondProvider === 'voxtral_local' ? voxtralFinetune : undefined),
       ]);
 
       if (r1.status === 'fulfilled' && r2.status === 'fulfilled') {
@@ -715,14 +652,14 @@ async function transcribeAudio(
       }
     } else {
       // Sequential execution
-      result1 = await transcribeWithProvider(request, audioBlob, provider, initialPrompt, primaryWhisperModel, provider === 'voxtral_local' ? voxtralFinetune : undefined);
+      result1 = await transcribeWithProvider(audioBlob, provider, initialPrompt, primaryWhisperModel, provider === 'voxtral_local' ? voxtralFinetune : undefined);
       
       // Small delay to allow GPU resources to be released
       console.log(`[Worker DoublePrecision] First transcription complete, starting second...`);
       await new Promise(resolve => setTimeout(resolve, 500));
 
       try {
-        result2 = await transcribeWithProvider(request, audioBlob, secondProvider, initialPrompt, dpWhisperModel, secondProvider === 'voxtral_local' ? voxtralFinetune : undefined);
+        result2 = await transcribeWithProvider(audioBlob, secondProvider, initialPrompt, dpWhisperModel, secondProvider === 'voxtral_local' ? voxtralFinetune : undefined);
       } catch (error) {
         console.warn(`[Worker DoublePrecision] Secondary transcription failed, falling back to primary: ${error instanceof Error ? error.message : String(error)}`);
         return fallbackToPrimaryTranscription(result1, error);
@@ -834,632 +771,19 @@ async function transcribeAudio(
     return doublePrecisionMerge(request, dictationId, result1, result2, mergeContext, preprocessingMetadata);
   }
   
-  // ElevenLabs jetzt im Offline-Modus unterstützt mit Word-Level Timestamps für Mitlesefunktion
-  if (provider === 'elevenlabs') {
-    console.log('[Worker] Using ElevenLabs Scribe with word-level timestamps');
-    return transcribeWithElevenLabs(audioBlob);
-  }
-  
-  if (provider === 'mistral') {
-    return transcribeWithMistral(audioBlob);
-  }
-
-  if (provider === 'voxtral_local') {
-    console.log('[Worker] Using Voxtral Local (vLLM) for transcription');
-    return transcribeWithVoxtralLocal(audioBlob, runtimeConfig.voxtralLocalUseFinetune);
-  }
-  
-  try {
-    const result = await transcribeWithWhisperX(request, audioBlob, initialPrompt);
-    
-    // Detect if Whisper is hallucinating/repeating the initial_prompt
-    // This is a known Whisper bug where it repeats prompt words instead of transcribing
-    if (initialPrompt && result.text) {
-      const promptWords = initialPrompt.split(',').map(w => w.trim().toLowerCase());
-      const transcriptionWords = result.text.toLowerCase().split(/\s+/);
-      
-      // Check if transcription is just repeating prompt words
-      const uniqueTranscriptionWords = [...new Set(transcriptionWords)] as string[];
-      const allWordsFromPrompt = uniqueTranscriptionWords.every((word: string) => 
-        promptWords.some(promptWord => promptWord.includes(word) || word.includes(promptWord))
-      );
-      
-      // If transcription only contains prompt words and is repetitive, retry without prompt
-      if (allWordsFromPrompt && transcriptionWords.length > 2 && uniqueTranscriptionWords.length <= 3) {
-        console.warn(`[Worker] Detected Whisper hallucination (repeating prompt words). Retrying without initial_prompt...`);
-        const retryResult = await transcribeWithWhisperX(request, audioBlob, undefined);
-        return retryResult;
-      }
-    }
-    
-    return result;
-  } catch (error: any) {
-    console.warn('[Worker] WhisperX failed:', error.message);
-    // Fallback auf Mistral wenn WhisperX fehlschlägt (Mistral unterstützt Timestamps)
-    if (process.env.MISTRAL_API_KEY) {
-      console.log('[Worker] Falling back to Mistral...');
-      return transcribeWithMistral(audioBlob);
-    }
-    throw error;
-  }
-}
-
-async function transcribeWithWhisperX(request: NextRequest, file: Blob, initialPrompt?: string, whisperModelOverride?: string): Promise<{ text: string; segments?: any[] }> {
-  const whisperUrl = process.env.WHISPER_SERVICE_URL || 'http://localhost:5000';
-  const isGradio = whisperUrl.includes(':7860');
-  
-  // WhisperX/Gradio can handle webm, mp3, ogg natively - no need to convert
-  // Only normalize if the original format fails (as fallback)
-  let audioFile = file;
-  let audioMimeType = file.type || 'audio/webm';
-  const originalSize = file.size;
-  
-  console.log(`[Worker] Using original audio format: ${audioMimeType} (${(originalSize / 1024).toFixed(1)} KB)`);
-  
-  if (isGradio) {
-    // Get auth credentials
-    const authUser = process.env.WHISPER_AUTH_USERNAME;
-    let authPass = process.env.WHISPER_AUTH_PASSWORD;
-    
-    if (!authPass) {
-      const whisperEnvVars = Object.keys(process.env).filter(k => k.includes('WHISPER'));
-      for (const key of whisperEnvVars) {
-        if (key.includes('PASSWORD')) {
-          authPass = process.env[key] || '';
-        }
-      }
-    }
-    
-    // Log authentication attempt
-    console.log(`[Worker Gradio Auth] ===== LOGIN ATTEMPT =====`);
-    console.log(`[Worker Gradio Auth] URL: ${whisperUrl}/login`);
-    console.log(`[Worker Gradio Auth] Username: "${authUser || '(not set)'}"`);
-    console.log(`[Worker Gradio Auth] Password: "${authPass ? authPass.substring(0, 3) + '***' : '(not set)'}"`);
-    console.log(`[Worker Gradio Auth] ENV vars with WHISPER: ${Object.keys(process.env).filter(k => k.includes('WHISPER')).join(', ') || 'none'}`);
-    
-    // Login
-    const loginRes = await fetch(`${whisperUrl}/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: `username=${encodeURIComponent(authUser || '')}&password=${encodeURIComponent(authPass || '')}`,
-    });
-    
-    console.log(`[Worker Gradio Auth] Login response: ${loginRes.status} ${loginRes.statusText}`);
-    
-    if (!loginRes.ok) {
-      const errorBody = await loginRes.text();
-      console.error(`[Worker Gradio Auth] ✗ Login failed: ${errorBody.substring(0, 200)}`);
-      throw new Error(`Gradio login failed (${loginRes.status}): ${errorBody.substring(0, 100)}`);
-    }
-    
-    const sessionCookie = loginRes.headers.get('set-cookie')?.split(';')[0] || '';
-    console.log(`[Worker Gradio Auth] ✓ Login successful, cookie: ${sessionCookie.substring(0, 50)}...`);
-    console.log(`[Worker Gradio Auth] ================================`);
-    
-    // Determine the correct file extension based on MIME type
-    const mimeToExt: Record<string, string> = {
-      'audio/webm': 'webm',
-      'audio/wav': 'wav',
-      'audio/wave': 'wav',
-      'audio/x-wav': 'wav',
-      'audio/mpeg': 'mp3',
-      'audio/mp3': 'mp3',
-      'audio/ogg': 'ogg',
-      'audio/opus': 'opus',
-      'audio/aiff': 'aiff',
-      'audio/x-aiff': 'aiff',
-      'audio/mp4': 'm4a',
-      'audio/x-m4a': 'm4a',
-    };
-    const fileExt = mimeToExt[audioMimeType] || 'webm';
-    const fileName = `audio.${fileExt}`;
-    console.log(`[Worker] Using filename: ${fileName} for MIME type: ${audioMimeType}`);
-    
-    // Upload file (use normalized version)
-    const uploadFormData = new FormData();
-    uploadFormData.append('files', audioFile, fileName);
-    
-    console.log(`[Worker] Uploading audio to Gradio: size=${audioFile.size}, type=${audioMimeType}`);
-    
-    const uploadRes = await fetch(`${whisperUrl}/gradio_api/upload?upload_id=${Date.now()}`, {
-      method: 'POST',
-      headers: { 'Cookie': sessionCookie },
-      body: uploadFormData,
-    });
-    
-    if (!uploadRes.ok) {
-      const errorText = await uploadRes.text();
-      console.error(`[Worker] Gradio upload failed: ${uploadRes.status} - ${errorText.substring(0, 200)}`);
-      throw new Error(`Gradio upload failed (${uploadRes.status}): ${errorText.substring(0, 100)}`);
-    }
-    const uploadData = await uploadRes.json();
-    console.log(`[Worker] Gradio upload response:`, JSON.stringify(uploadData).substring(0, 200));
-    const filePath = uploadData[0]?.path || uploadData[0];
-    console.log(`[Worker] Gradio file path: ${filePath}`);
-    
-    // Use whisperOfflineModel (German-optimized) for Gradio, with full HuggingFace path
-    // Load from runtime config (which reads from DB)
-    // whisperModelOverride can be used for Double Precision with a different model
-    const runtimeConfig = await getRuntimeConfigWithRequest(request);
-    const modelToUse = whisperModelOverride || runtimeConfig.whisperOfflineModel;
-    const whisperModel = getWhisperOfflineModelPath(modelToUse);
-    console.log(`[Worker] Using Gradio model: ${whisperModel} (from ${whisperModelOverride ? 'double precision override' : 'offline config'}: ${modelToUse || 'default'})`);
-    
-    // Log initial_prompt usage for medical terminology
-    if (initialPrompt) {
-      console.log(`[Worker] Using initial_prompt with ${initialPrompt.split(', ').length} medical terms for Gradio`);
-    }
-    
-    // Language for WhisperX Gradio - must match dropdown options (full name, not ISO code)
-    const languageCode = 'German';
-    
-    // Build request body for logging
-    // Note: Gradio API expects 6 parameters - the 6th is skip_alignment (false for offline/precision mode)
-    const gradioRequestBody = {
-      data: [
-        { path: filePath, orig_name: fileName, size: audioFile.size, mime_type: audioMimeType, meta: { _type: 'gradio.FileData' } },
-        languageCode,
-        whisperModel,
-        "cuda",
-        initialPrompt || "", // medical dictionary terms for better recognition
-        false // skip_alignment: false for offline/precision mode (enables word-level timestamps)
-      ]
-    };
-    
-    // Log the complete Gradio API request
-    console.log(`[Worker Gradio Request] ===== START PROCESS API CALL =====`);
-    console.log(`[Worker Gradio Request] URL: ${whisperUrl}/gradio_api/call/start_process`);
-    console.log(`[Worker Gradio Request] Method: POST`);
-    console.log(`[Worker Gradio Request] Headers: { 'Content-Type': 'application/json', 'Cookie': '${sessionCookie}' }`);
-    console.log(`[Worker Gradio Request] Body: ${JSON.stringify(gradioRequestBody, null, 2)}`);
-    console.log(`[Worker Gradio Request] ================================`);
-    
-    const processRes = await fetch(`${whisperUrl}/gradio_api/call/start_process`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Cookie': sessionCookie },
-      body: JSON.stringify(gradioRequestBody),
-    });
-    
-    if (!processRes.ok) {
-      const errorText = await processRes.text();
-      console.error(`[Worker] Gradio process start failed: ${processRes.status} - ${errorText.substring(0, 200)}`);
-      throw new Error(`Gradio process failed (${processRes.status}): ${errorText.substring(0, 100)}`);
-    }
-    const processData = await processRes.json();
-    console.log(`[Worker] Gradio process started: event_id=${processData.event_id}`);
-    
-    // Get result
-    const resultUrl = `${whisperUrl}/gradio_api/call/start_process/${processData.event_id}`;
-    console.log(`[Worker Gradio Request] ===== GET RESULT API CALL =====`);
-    console.log(`[Worker Gradio Request] URL: ${resultUrl}`);
-    console.log(`[Worker Gradio Request] Method: GET`);
-    console.log(`[Worker Gradio Request] Headers: { 'Cookie': '${sessionCookie}' }`);
-    console.log(`[Worker Gradio Request] ==============================`);
-    
-    const resultRes = await fetch(resultUrl, {
-      headers: { 'Cookie': sessionCookie },
-    });
-    
-    if (!resultRes.ok) throw new Error(`Gradio result failed (${resultRes.status})`);
-    
-    // Parse SSE response with improved error handling
-    const resultText = await resultRes.text();
-    const sseResult = parseGradioSSE(resultText);
-    
-    if (!sseResult.success) {
-      throw new Error(`Gradio SSE error: ${sseResult.error}`);
-    }
-    
-    const resultData = sseResult.data;
-    
-    // DEBUG: Log the entire resultData structure to understand Gradio's output format
-    console.log(`[Worker] Gradio resultData length: ${resultData.length}`);
-    for (let i = 0; i < resultData.length; i++) {
-      const item = resultData[i];
-      const itemType = typeof item;
-      let preview = '';
-      if (itemType === 'string') {
-        preview = item.substring(0, 100);
-      } else if (item && itemType === 'object') {
-        preview = JSON.stringify(item).substring(0, 150);
-      } else {
-        preview = String(item);
-      }
-      console.log(`[Worker] resultData[${i}] type: ${itemType}, preview: ${preview}`);
-    }
-    
-    // Gradio returns array of results - the structure may vary:
-    // Some indices contain file objects with {path, url} for downloadable files
-    // We need to find the JSON segments file and download it
-    
-    let transcriptionText = '';
-    let segments: any[] = [];
-    
-    // Extract transcription text from first result
-    const firstResult = resultData[0];
-    
-    if (typeof firstResult === 'string') {
-      transcriptionText = firstResult;
-    } else if (firstResult && typeof firstResult === 'object') {
-      if (firstResult.value) {
-        // Check if it's an error message
-        if (firstResult.value.toString().startsWith('Error')) {
-          console.error(`[Worker] WhisperX server error: ${firstResult.value}`);
-          throw new Error(`WhisperX server error: ${firstResult.value}`);
-        }
-        transcriptionText = firstResult.value;
-      }
-    }
-    
-    // Extract segments with timestamps
-    // Gradio may return JSON directly OR as a file reference that needs to be downloaded
-    // Look through all result items to find the JSON segments
-    try {
-      for (let i = 0; i < resultData.length; i++) {
-        const item = resultData[i];
-        
-        // Skip if already found segments
-        if (segments.length > 0) break;
-        
-        // Case 1: Direct JSON string
-        if (typeof item === 'string' && item.startsWith('[') && item.includes('"start"')) {
-          try {
-            const parsed = JSON.parse(item);
-            if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].start !== undefined) {
-              segments = parsed;
-              console.log(`[Worker] Found segments as direct JSON string at index ${i}: ${segments.length} segments`);
-              break;
-            }
-          } catch (e) { /* not valid JSON */ }
-        }
-        
-        // Case 2: Object with 'value' property containing JSON
-        if (item && typeof item === 'object' && item.value) {
-          const val = item.value;
-          if (typeof val === 'string' && val.startsWith('[')) {
-            try {
-              const parsed = JSON.parse(val);
-              if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].start !== undefined) {
-                segments = parsed;
-                console.log(`[Worker] Found segments in object.value at index ${i}: ${segments.length} segments`);
-                break;
-              }
-            } catch (e) { /* not valid JSON */ }
-          }
-        }
-        
-        // Case 3: File reference object - need to download the file
-        // Look for JSON file (not VTT or SRT)
-        if (item && typeof item === 'object' && (item.path || item.url)) {
-          const filePath = item.path || '';
-          const fileUrl = item.url || '';
-          
-          // Check if it's a JSON file with segments
-          if (filePath.endsWith('.json') || filePath.includes('segment') || filePath.includes('output.json')) {
-            console.log(`[Worker] Found potential segments file at index ${i}: ${filePath}`);
-            
-            // Download the file using the Gradio file API
-            if (fileUrl) {
-              try {
-                const fileRes = await fetch(fileUrl, {
-                  headers: { 'Cookie': sessionCookie },
-                });
-                if (fileRes.ok) {
-                  const fileContent = await fileRes.text();
-                  const parsed = JSON.parse(fileContent);
-                  if (Array.isArray(parsed) && parsed.length > 0) {
-                    segments = parsed;
-                    console.log(`[Worker] Downloaded segments from ${fileUrl}: ${segments.length} segments`);
-                    break;
-                  }
-                }
-              } catch (e) {
-                console.warn(`[Worker] Failed to download segments file: ${e}`);
-              }
-            }
-          }
-        }
-      }
-      
-      if (segments.length === 0) {
-        console.warn('[Worker] Could not find segments in any resultData index');
-      }
-    } catch (e) {
-      console.warn('[Worker] Error extracting segments:', e);
-    }
-    
-    if (!transcriptionText || transcriptionText.length === 0) {
-      console.warn(`[Worker] Warning: Empty transcription returned from WhisperX`);
-    }
-    
-    return { text: transcriptionText, segments };
-  }
-  
-  // FastAPI implementation - use normalized file
-  const formData = new FormData();
-  const fastApiExt = audioMimeType === 'audio/wav' ? 'wav' : 'webm';
-  formData.append('file', audioFile, `audio.${fastApiExt}`);
-  formData.append('language', 'de');
-  formData.append('align', 'true');
-  
-  // Füge initial_prompt hinzu wenn Wörterbuch-Wörter vorhanden
-  if (initialPrompt) {
-    formData.append('initial_prompt', initialPrompt);
-    console.log(`[Worker] Using initial_prompt: "${initialPrompt.substring(0, 100)}${initialPrompt.length > 100 ? '...' : ''}"`);
-  }
-  
-  const res = await fetch(`${whisperUrl}/transcribe`, { method: 'POST', body: formData });
-  if (!res.ok) throw new Error(`WhisperX API error (${res.status})`);
-  
-  const data = await res.json();
-  return { text: data.text ?? '', segments: data.segments || [] };
-}
-
-async function transcribeWithElevenLabs(file: Blob): Promise<{ text: string; segments?: any[] }> {
-  const apiKey = process.env.ELEVENLABS_API_KEY;
-  if (!apiKey) throw new Error('ELEVENLABS_API_KEY not configured');
-  
-  const fileSizeMB = (file.size / 1024 / 1024).toFixed(2);
-  console.log(`[Worker ElevenLabs] Starting transcription - Size: ${fileSizeMB}MB, Type: ${file.type}`);
-  const startTime = Date.now();
-  
-  const formData = new FormData();
-  formData.append('file', file, 'audio.webm');
-  formData.append('model_id', 'scribe_v1');
-  formData.append('language_code', 'de');
-  formData.append('tag_audio_events', 'false');
-  // Request word-level timestamps for Mitlesen feature
-  formData.append('timestamps_granularity', 'word');
-  
-  const res = await fetch('https://api.elevenlabs.io/v1/speech-to-text', {
-    method: 'POST',
-    headers: { 'xi-api-key': apiKey },
-    body: formData,
+  // Transkription über die einheitliche Transkriptions-Pipeline.
+  // Kein Provider-Fallback: schlägt der Provider fehl, schlägt die Verarbeitung fehl.
+  const defaultModel = getWhisperOfflineModelPath(runtimeConfig.whisperOfflineModel);
+  const result = await transcribe(audioBlob, {
+    filename: audioUploadFilename(audioBlob),
+    provider: provider,
+    initialPrompt,
+    speedMode: 'precision',
+    whisperModel: defaultModel,
+    voxtralUseFinetune: runtimeConfig.voxtralLocalUseFinetune,
   });
-  
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`ElevenLabs API error (${res.status}): ${text}`);
-  }
-  
-  const data = await res.json();
-  const duration = ((Date.now() - startTime) / 1000).toFixed(2);
-  console.log(`[Worker ElevenLabs] API response received in ${duration}s`);
-  console.log(`[Worker ElevenLabs] Response keys: ${Object.keys(data).join(', ')}`);
-  
-  // Extract text and build segments from ElevenLabs word timestamps
-  const transcriptionText = data.text || '';
-  let segments: any[] = [];
-  
-  // ElevenLabs returns words array with start_time, end_time, text, type
-  if (data.words && Array.isArray(data.words)) {
-    // Group words into segments (sentences/phrases)
-    // For simplicity, create one segment with all words
-    const words = data.words
-      .filter((w: any) => w.type === 'word' || !w.type) // Filter out spacing/punctuation if present
-      .map((w: any) => ({
-        word: w.text || w.word,
-        start: w.start_time ?? w.start,
-        end: w.end_time ?? w.end
-      }));
-    
-    if (words.length > 0) {
-      segments = [{
-        text: transcriptionText,
-        start: words[0].start,
-        end: words[words.length - 1].end,
-        words: words
-      }];
-    }
-    console.log(`[Worker ElevenLabs] Received ${words.length} words with timestamps`);
-  }
-  
-  console.log(`[Worker ElevenLabs] ✓ Transcription complete - Text length: ${transcriptionText.length} chars, Words: ${segments[0]?.words?.length || 0}`);
-  
-  return { text: transcriptionText, segments };
-}
+  return { text: result.text, segments: result.segments };
 
-/**
- * Transkription mit Mistral AI Voxtral Mini
- * Verwendet den Audio-Transkriptions-Endpunkt mit Timestamps für die Mitlesefunktion
- * API-Dokumentation: https://docs.mistral.ai/capabilities/audio/
- * Blog: https://mistral.ai/news/voxtral-transcribe-2
- */
-async function transcribeWithMistral(file: Blob): Promise<{ text: string; segments?: any[] }> {
-  const apiKey = process.env.MISTRAL_API_KEY;
-  if (!apiKey) throw new Error('MISTRAL_API_KEY not configured');
-  
-  const fileSizeMB = (file.size / 1024 / 1024).toFixed(2);
-  console.log(`[Worker Mistral] Starting transcription - Size: ${fileSizeMB}MB, Type: ${file.type}`);
-  const startTime = Date.now();
-  
-  // Convert audio to Buffer first
-  const arrayBuffer = await file.arrayBuffer();
-  let audioBuffer = Buffer.from(arrayBuffer);
-  let mimeType = file.type || 'audio/webm';
-  
-  // ALWAYS convert to WAV for reliable Mistral API compatibility
-  console.log(`[Worker Mistral] Converting ${mimeType} to WAV for reliable Mistral API...`);
-  const { data: normalizedData, mimeType: normalizedMime, normalized } = 
-    await normalizeAudioForWhisper(audioBuffer, mimeType);
-  if (normalized) {
-    audioBuffer = Buffer.from(normalizedData);
-    mimeType = normalizedMime;
-    console.log(`[Worker Mistral] Converted to WAV: ${(audioBuffer.length / 1024 / 1024).toFixed(2)}MB`);
-  } else {
-    console.log(`[Worker Mistral] Warning: Could not convert audio to WAV`);
-  }
-  
-  const formData = new FormData();
-  
-  console.log(`[Worker Mistral] Sending file as audio.wav with mime ${mimeType}`);
-  
-  const audioFile = new File([audioBuffer], 'audio.wav', { type: mimeType });
-  formData.append('file', audioFile);
-  formData.append('model', 'voxtral-mini-latest');
-  formData.append('language', 'de');
-  formData.append('timestamp_granularities[]', 'segment');
-
-  const res = await fetch('https://api.mistral.ai/v1/audio/transcriptions', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${apiKey}`,
-    },
-    body: formData,
-  });
-
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Mistral API error (${res.status}): ${text}`);
-  }
-
-  const responseText = await res.text();
-  const duration = ((Date.now() - startTime) / 1000).toFixed(2);
-  console.log(`[Worker Mistral] API response received in ${duration}s`);
-  console.log(`[Worker Mistral] Raw response (first 500 chars): ${responseText.substring(0, 500)}`);
-  
-  let data: any;
-  try {
-    data = JSON.parse(responseText);
-  } catch (e) {
-    console.error(`[Worker Mistral] JSON parse error: ${e}`);
-    throw new Error(`Failed to parse Mistral response: ${responseText.substring(0, 200)}`);
-  }
-  
-  console.log(`[Worker Mistral] Response keys: ${Object.keys(data).join(', ')}`);
-  
-  // Extract transcription text and segments from API response
-  const transcriptionText = data.text || '';
-  let segments: any[] = [];
-  
-  // Mistral returns segments with start/end timestamps and words array
-  if (data.segments && Array.isArray(data.segments)) {
-    segments = data.segments.map((seg: any) => {
-      // Mistral returns words with 'word', 'start', 'end' properties
-      let words = seg.words;
-      if (!words || words.length === 0) {
-        // Fallback: split segment text into words and distribute timestamps
-        const segWords = seg.text.trim().split(/\s+/);
-        const segDuration = seg.end - seg.start;
-        const wordDuration = segDuration / segWords.length;
-        words = segWords.map((w: string, i: number) => ({
-          word: w,
-          start: seg.start + i * wordDuration,
-          end: seg.start + (i + 1) * wordDuration
-        }));
-      }
-      return {
-        text: seg.text,
-        start: seg.start,
-        end: seg.end,
-        words: words
-      };
-    });
-    const totalWords = segments.reduce((acc, seg) => acc + (seg.words?.length || 0), 0);
-    console.log(`[Worker Mistral] Received ${segments.length} segments with ${totalWords} words`);
-  }
-  
-  console.log(`[Worker Mistral] ✓ Transcription complete - Text length: ${transcriptionText.length} chars, Segments: ${segments.length}`);
-  
-  return { text: transcriptionText, segments };
-}
-
-/**
- * Transkription mit lokalem Voxtral via vLLM
- * vLLM bietet OpenAI-kompatible /v1/audio/transcriptions API
- */
-async function transcribeWithVoxtralLocal(file: Blob, useFinetune?: boolean): Promise<{ text: string; segments?: any[] }> {
-  const baseUrl = (process.env.VOXTRAL_LOCAL_URL || 'http://localhost:8000').replace(/\/+$/, '');
-  const modelName = getVoxtralLocalModelName(useFinetune);
-  
-  const fileSizeMB = (file.size / 1024 / 1024).toFixed(2);
-  console.log(`[Worker Voxtral-Local] Starting transcription - Size: ${fileSizeMB}MB, Type: ${file.type}`);
-  const startTime = Date.now();
-  
-  const arrayBuffer = await file.arrayBuffer();
-  let audioBuffer = Buffer.from(arrayBuffer);
-  let mimeType = file.type || 'audio/webm';
-
-  // Voxtral/vLLM unterstützt WAV, Ogg/Opus und MP4 nativ – WebM und unbekannte
-  // Container führen sonst zu "unsupported audio stream". Diese Formate werden
-  // vorab per FFmpeg nach WAV normalisiert.
-  const voxtralSupportedMimeTypes = new Set([
-    'audio/wav',
-    'audio/wave',
-    'audio/x-wav',
-    'audio/ogg',
-    'audio/opus',
-    'audio/mp4',
-    'audio/x-m4a',
-    'audio/mpeg',
-    'audio/mp3',
-  ]);
-  if (!voxtralSupportedMimeTypes.has(mimeType)) {
-    console.log(`[Worker Voxtral-Local] ${mimeType} not supported by vLLM, normalizing to WAV...`);
-    const normalized = await normalizeAudioForWhisper(audioBuffer, mimeType);
-    audioBuffer = normalized.data;
-    mimeType = normalized.mimeType;
-    console.log(`[Worker Voxtral-Local] Normalization ${normalized.normalized ? 'succeeded' : 'skipped (FFmpeg unavailable or failed)'} - now ${mimeType}`);
-  }
-
-  const mimeToExt: Record<string, string> = {
-    'audio/webm': 'webm',
-    'audio/wav': 'wav',
-    'audio/wave': 'wav',
-    'audio/x-wav': 'wav',
-    'audio/mpeg': 'mp3',
-    'audio/mp3': 'mp3',
-    'audio/ogg': 'ogg',
-    'audio/opus': 'opus',
-    'audio/mp4': 'm4a',
-    'audio/x-m4a': 'm4a',
-  };
-  const fileExt = mimeToExt[mimeType] || 'webm';
-  console.log(`[Worker Voxtral-Local] Using original ${mimeType} (${fileSizeMB}MB, no WAV conversion)`);
-  
-  const formData = new FormData();
-  const audioFile = new File([audioBuffer], `audio.${fileExt}`, { type: mimeType });
-  formData.append('file', audioFile);
-  formData.append('model', modelName);
-  formData.append('language', 'de');
-  formData.append('response_format', 'verbose_json');
-  formData.append('temperature', '0.0');
-
-  const res = await fetch(`${baseUrl}/v1/audio/transcriptions`, {
-    method: 'POST',
-    body: formData,
-  });
-
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Voxtral-Local API error (${res.status}): ${text}`);
-  }
-
-  const data = await res.json();
-  const transcriptionText = data.text || '';
-  
-  let segments: any[] = [];
-  if (data.segments && Array.isArray(data.segments)) {
-    segments = data.segments.map((seg: any) => {
-      let words = seg.words;
-      if (!words || words.length === 0) {
-        const segWords = seg.text.trim().split(/\s+/);
-        const segDuration = seg.end - seg.start;
-        const wordDuration = segDuration / segWords.length;
-        words = segWords.map((w: string, i: number) => ({
-          word: w,
-          start: seg.start + i * wordDuration,
-          end: seg.start + (i + 1) * wordDuration
-        }));
-      }
-      return { text: seg.text, start: seg.start, end: seg.end, words };
-    });
-  }
-
-  const duration = ((Date.now() - startTime) / 1000).toFixed(2);
-  console.log(`[Worker Voxtral-Local] ✓ Transcription complete - Duration: ${duration}s, Text length: ${transcriptionText.length} chars, Segments: ${segments.length}`);
-  
-  return { text: transcriptionText, segments };
 }
 
 // Correct text using LLM

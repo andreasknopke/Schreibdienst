@@ -1,13 +1,12 @@
 # Transkriptions-Provider Konfiguration
 
-Diese App unterstützt flexible Transkriptions-Provider: **WhisperX** (lokal/remote) oder **ElevenLabs** (Cloud).
+Diese App unterstützt flexible Transkriptions-Provider: **WhisperX** (lokal/remote), **Mistral Cloud** (voxtral-mini-latest) und **Voxtral Lokal** (vLLM, HTTP-Chunk).
 
 ## Repositories für lokale Provider
 
 - **WhisperX (HTTP/HTML API):** https://github.com/andreasknopke/WhisperX
-- **Whisper-Live / Fast-Whisper (WebSocket API):** https://github.com/andreasknopke/Whisper-Live
 
-Empfehlung: erst WhisperX stabil in Betrieb nehmen, danach Fast-Whisper für Realtime ergänzen.
+Empfehlung: erst WhisperX stabil in Betrieb nehmen. Für die Double-Precision-Diktate kann zusätzlich Voxtral Lokal (vLLM) als zweiter Durchlauf betrieben werden.
 
 ## Konfigurations-Optionen
 
@@ -99,7 +98,7 @@ server {
 
 ---
 
-### ☁️ Option 3: ElevenLabs Cloud
+### ☁️ Option 3: Mistral Cloud (voxtral-mini-latest)
 
 **Vorteile:**
 - Keine eigene Infrastruktur nötig
@@ -107,68 +106,48 @@ server {
 - Keine Hardware-Anforderungen
 
 **Nachteile:**
-- Kosten: ~$0.10 pro Minute
+- Kosten: ~$0.02 pro Minute
 - Daten gehen an Drittanbieter
 - Internet-Verbindung erforderlich
 
 **Setup:**
 ```bash
 # In .env.local
-TRANSCRIPTION_PROVIDER=elevenlabs
-ELEVENLABS_API_KEY=your_elevenlabs_api_key
+TRANSCRIPTION_PROVIDER=mistral
+MISTRAL_API_KEY=your_mistral_api_key
 ```
 
-API-Key erhalten: https://elevenlabs.io/
+API-Key erhalten: https://console.mistral.ai/
 
 ---
 
-### ⚡ Option 4: Fast-Whisper lokal (WebSocket / Realtime)
+### 🖥️ Option 4: Voxtral Lokal (vLLM, HTTP-Chunk)
 
 **Vorteile:**
-- Sehr niedrige Latenz für Live-Mitlesen
-- Echtzeit-Streaming via WebSocket
-- Lokal betreibbar
+- 100% lokal, keine Cloud
+- Keine API-Kosten
+- Gute deutsche Qualität (Voxtral Mini 3B)
+
+**Voraussetzung:** NVIDIA-GPU mit mindestens 6–8 GB VRAM.
 
 **Setup:**
 ```bash
 # In .env.local
-TRANSCRIPTION_PROVIDER=fast_whisper
-FAST_WHISPER_WS_URL=ws://localhost:5001
+TRANSCRIPTION_PROVIDER=voxtral_local
+VOXTRAL_LOCAL_URL=http://localhost:8000
 ```
 
-**Installation (externes Repo):**
-```bash
-cd /workspaces
-git clone https://github.com/andreasknopke/Whisper-Live.git
-cd Whisper-Live
-# Start gemäß README (Docker oder Python)
-```
+**Installation:** siehe [SETUP_VOXTRAL_LOKAL.md](SETUP_VOXTRAL_LOKAL.md).
 
 **Wichtig:**
-- Fast-Whisper wird in Schreibdienst primär für Live-WebSocket genutzt.
-- Serverseitige Batch-Wege fallen bei Bedarf auf WhisperX zurück.
+- Schreibdienst spricht Voxtral Lokal über HTTP (`POST /v1/audio/transcriptions`) an.
+- Bei Double-Precision-Diktaten ist Voxtral Lokal standardmäßig der zweite Durchlauf.
 
 ---
 
-### 🔄 Option 5: WhisperX mit ElevenLabs Fallback
-
-**Vorteile:**
-- Primär lokal (WhisperX)
-- Fallback wenn WhisperX down ist
-- Best of both worlds
-
-**Setup:**
-```bash
-# In .env.local
-TRANSCRIPTION_PROVIDER=whisperx
-WHISPER_SERVICE_URL=http://localhost:5000
-ELEVENLABS_API_KEY=your_key  # Wird nur bei Fehler verwendet
-```
-
-**Verhalten:**
-1. Versucht WhisperX
-2. Bei Fehler automatisch ElevenLabs
-3. Logs zeigen welcher Provider genutzt wurde
+**Hinweis:** Ein automatischer Provider-Wechsel bei Provider-Fehlern existiert nicht.
+Schlägt der gewählte Provider fehl, schlägt der Durchlauf fehl und die Fehlermeldung
+im UI sichtbar.
 
 ---
 
@@ -196,7 +175,8 @@ Keine Code-Änderungen nötig!
 |----------|--------------|-----------------|---------|
 | WhisperX lokal | €0 (oder Hardware) | ~€10 Strom | **€10/Monat** |
 | WhisperX remote | €18.50 (Hetzner CPX31) | €0 | **€18.50/Monat** |
-| ElevenLabs | €0 | €600 (100h × €6/h) | **€600/Monat** |
+| Mistral Cloud | €0 | ~$120 (100h × ~$0.02/min) | **~€110/Monat** |
+| Voxtral Lokal | €0 (oder Hardware) | ~€10 Strom | **€10/Monat** |
 
 ---
 
@@ -207,7 +187,8 @@ Keine Code-Änderungen nötig!
 | WhisperX lokal (GPU) | large-v2 | 2-4x Echtzeit | ⭐⭐⭐⭐⭐ | ✅ |
 | WhisperX lokal (CPU) | medium | 10-20x Echtzeit | ⭐⭐⭐⭐ | ✅ |
 | WhisperX remote | large-v2 | 2-4x Echtzeit | ⭐⭐⭐⭐⭐ | ❌ |
-| ElevenLabs | scribe_v1 | ~1x Echtzeit | ⭐⭐⭐⭐ | ❌ |
+| Mistral Cloud | voxtral-mini-latest | ~1x Echtzeit | ⭐⭐⭐⭐⭐ | ❌ |
+| Voxtral Lokal | Voxtral Mini 3B | GPU-abhängig | ⭐⭐⭐⭐⭐ | ✅ |
 
 ---
 
@@ -236,9 +217,9 @@ WHISPER_MODEL=large-v2
 
 ### Für Evaluierung/PoC:
 ```bash
-TRANSCRIPTION_PROVIDER=elevenlabs
-ELEVENLABS_API_KEY=your_key
-# Schnell loslegen, später zu WhisperX wechseln
+TRANSCRIPTION_PROVIDER=mistral
+MISTRAL_API_KEY=your_key
+# Schnell loslegen ohne eigene GPU, später zu WhisperX oder Voxtral Lokal wechseln
 ```
 
 ---
@@ -261,14 +242,14 @@ docker-compose logs whisper
 docker-compose restart whisper
 ```
 
-### ElevenLabs API-Fehler
+### Mistral API-Fehler
 
-**Problem:** `Error: ELEVENLABS_API_KEY not configured`
+**Problem:** `Error: MISTRAL_API_KEY not configured`
 
 **Lösung:**
 ```bash
 # API-Key in .env.local setzen
-echo "ELEVENLABS_API_KEY=sk_..." >> .env.local
+echo "MISTRAL_API_KEY=..." >> .env.local
 
 # Next.js neu starten
 npm run dev
@@ -281,8 +262,12 @@ npm run dev
 - Kleineres Modell: `WHISPER_MODEL=medium`
 - Batch-Size erhöhen
 
-**ElevenLabs:**
+**Mistral Cloud:**
 - Bereits optimiert, ~1x Echtzeit
+
+**Voxtral Lokal:**
+- Kleinere Batch-Längen verwenden
+- GPU mit mehr VRAM einsetzen
 
 ---
 
@@ -295,7 +280,7 @@ Die API gibt den verwendeten Provider zurück:
   "text": "Transkribierter Text...",
   "segments": [...],
   "language": "de",
-  "provider": "whisperx"  // oder "elevenlabs"
+  "provider": "whisperx"  // oder "mistral", "voxtral_local"
 }
 ```
 
@@ -308,7 +293,7 @@ Transcription successful with whisperx
 
 ## Migrations-Guide
 
-### Von ElevenLabs zu WhisperX wechseln
+### Von einem Cloud-Provider zu WhisperX wechseln
 
 1. **WhisperX installieren:**
    ```bash
@@ -319,7 +304,6 @@ Transcription successful with whisperx
    ```bash
    TRANSCRIPTION_PROVIDER=whisperx
    WHISPER_SERVICE_URL=http://localhost:5000
-   # ELEVENLABS_API_KEY als Fallback behalten
    ```
 
 3. **Testen:**
@@ -331,7 +315,6 @@ Transcription successful with whisperx
 4. **Produktiv schalten:**
    - Monitoring aktivieren
    - Backup-Strategie für WhisperX-Service
-   - Optional: ElevenLabs-Fallback behalten
 
 ### Von WhisperX zu Remote wechseln
 

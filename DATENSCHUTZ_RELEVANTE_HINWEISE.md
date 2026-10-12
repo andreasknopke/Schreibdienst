@@ -8,7 +8,7 @@
 
 ## Datenschutz
 
-⚠️ **Wichtig**: Die Audio-Verarbeitung erfolgt **vollständig lokal** auf deinem Server. Es werden keine Daten an Drittanbieter gesendet (außer optional ElevenLabs für den Voice Agent).
+⚠️ **Wichtig**: Bei lokaler Konfiguration (WhisperX oder Voxtral Lokal) erfolgt die Audio-Verarbeitung **vollständig lokal** auf deinem Server. Es werden keine Daten an Drittanbieter gesendet. Nur mit der optionalen Mistral Cloud (TRANSCRIPTION_PROVIDER=mistral) werden Audiodaten an einen Drittanbieter übertragen.
 
 - WhisperX läuft komplett lokal
 - Transkriptionen verlassen nicht deinen Server
@@ -29,4 +29,4 @@
 
 ## 3. Rechtlicher Hinweis zu optionalen Abhängigkeiten (entfernt aus README.md, Abschnitt Lizenz)
 
-Hinweis zu optionalen Abhängigkeiten/Integrationen: Dieses Repository kann mit externen (lokalen oder Cloud-)Services wie WhisperX, Fast-Whisper/Whisper-Live, vLLM/Mistral oder ElevenLabs zusammenarbeiten. Diese Komponenten sind **optional** und werden getrennt installiert/betrieben; ihre jeweiligen Lizenzen gelten unabhängig von der MIT-Lizenz dieses Projekts.
+Hinweis zu optionalen Abhängigkeiten/Integrationen: Dieses Repository kann mit externen (lokalen oder Cloud-)Services wie WhisperX, vLLM (Voxtral Lokal) oder der Mistral Cloud zusammenarbeiten. Diese Komponenten sind **optional** und werden getrennt installiert/betrieben; ihre jeweiligen Lizenzen gelten unabhängig von der MIT-Lizenz dieses Projekts.

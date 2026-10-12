@@ -65,6 +65,14 @@ import { remapRichTextRangesByContent, type RichTextFormatRange } from '@/lib/ri
 import { trimHorizontalWhitespace } from '@/lib/textStructure';
 import { isSimilarWord, normalizeWord } from '@/lib/wordSimilarity';
 
+/**
+ * Masken für offene `{{ … }}`-Blöcke in der Vorschau-Fassung. Sie müssen
+ * außerhalb jeder Vorlagen-Syntax liegen: `splitTemplateValues` benutzt bereits
+ * `\u0000` als Trenner, deshalb Private-Use-Zeichen.
+ */
+const OPTIONAL_MASK_OPEN = '\uE000';
+const OPTIONAL_MASK_CLOSE = '\uE001';
+
 /** Vorlage, wie sie für die Erkennung benötigt wird (Teilmenge von `Template`). */
 export interface VoiceTemplate {
   id: number;
@@ -133,6 +141,26 @@ export interface TemplateVoiceOptionGroupInfo {
   position: number;
 }
 
+/**
+ * Ein optionaler Satz `{{ … }}` aus Sicht der Anzeige.
+ *
+ * Anders als Felder und Optionsklammern ist ein optionaler Satz **kein**
+ * Pflichtteil: Ohne markantes Wort verschwindet er beim Einsetzen restlos. Für
+ * den Arzt ist gerade das die wichtige Information – deshalb listet die
+ * Vorschau ihn mit Status und Auslösewörtern auf (siehe
+ * {@link resolveTemplateOptionalPreview}).
+ */
+export interface TemplateVoiceOptionalBlockInfo {
+  /** Der Satz ohne die `{{ }}`. */
+  text: string;
+  /** `true`, wenn ein markantes Wort gesagt wurde und der Satz eingesetzt wird. */
+  included: boolean;
+  /** Die markanten Wörter, mit denen der Satz ausgelöst wird (klein, normalisiert). */
+  keywords: string[];
+  /** Startindex des Blocks im Vorlageninhalt (für die Anzeige-Reihenfolge). */
+  position: number;
+}
+
 export interface TemplateVoiceCommandResult {
   templateId: number;
   templateName: string;
@@ -175,6 +203,15 @@ export interface TemplateVoiceCommandResult {
   fields: TemplateVoiceFieldInfo[];
   /** Optionsklammern der Vorlage, inkl. Auflösungsstatus (Anzeige). */
   optionGroups: TemplateVoiceOptionGroupInfo[];
+  /** Optionale Sätze `{{ … }}` der Vorlage, inkl. Auslösestatus (Anzeige). */
+  optionalBlocks: TemplateVoiceOptionalBlockInfo[];
+  /**
+   * Vorschau-Fassung des eingesetzten Texts: nicht ausgelöste optionale Sätze
+   * stehen darin weiterhin als `{{ … }}`, damit der Arzt sieht, was er noch
+   * ansagen kann. `undefined`, wenn die Vorlage keine optionalen Sätze hat –
+   * dann ist `filledContent` bereits die richtige Vorschau.
+   */
+  previewContent?: string;
 }
 
 /**
@@ -746,6 +783,68 @@ export function resolveTemplateOptionalBlocks(
 }
 
 /**
+ * Anzeige-Daten der optionalen Sätze **plus** die Vorschau-Fassung des
+ * Vorlageninhalts.
+ *
+ * Beim Einsetzen verschwindet ein nicht ausgelöster Block restlos
+ * ({@link resolveTemplateOptionalBlocks}) – in der Vorschau wäre das falsch: Der
+ * Arzt soll sehen, welche optionalen Sätze die Vorlage bereithält, mit welchem
+ * Wort er sie auslöst und ob er sie schon ausgelöst hat. Deshalb bleiben offene
+ * Blöcke hier als `{{ … }}` stehen, ausgelöste werden wie beim Einsetzen ohne
+ * Klammern gesetzt.
+ *
+ * Felder **innerhalb** eines offenen Blocks werden nicht gefüllt: Sie sind nicht
+ * Teil des eingesetzten Texts und tauchen deshalb auch nicht in `fields` auf.
+ * Die Vorschau zeigt sie unverändert (samt Klammer), damit klar ist, was der
+ * Block mitbringt.
+ *
+ * @param markdownContent Vorlageninhalt nach der Markdown-Umwandlung.
+ * @param spokenText Gesprochener Wertetext – er entscheidet über die Blöcke.
+ * @param values Bereits zugeordnete Werte (füllen die Vorschau wie den Text).
+ * @param poolText Text, aus dem Optionsklammern aufgelöst werden – derselbe, den
+ *   der Aufrufer für den eingesetzten Text verwendet (im Füll-Modus leer, weil
+ *   dort keine Optionen aufgelöst werden).
+ * @returns `previewContent: undefined`, wenn die Vorlage keine optionalen Sätze
+ *   hat – dann ist der eingesetzte Text schon die richtige Vorschau.
+ */
+export function resolveTemplateOptionalPreview(
+  markdownContent: string,
+  spokenText: string,
+  values: Record<string, string>,
+  poolText = '',
+): { blocks: TemplateVoiceOptionalBlockInfo[]; previewContent?: string } {
+  const parsed = parseTemplateOptionalBlocks(markdownContent);
+  if (parsed.length === 0) return { blocks: [], previewContent: undefined };
+
+  const blocks: TemplateVoiceOptionalBlockInfo[] = parsed.map((block) => ({
+    text: block.text,
+    included: matchesOptionalBlock(block.text, spokenText),
+    keywords: optionalBlockKeywords(block.text),
+    position: block.start,
+  }));
+
+  // Offene Blöcke durch inerte Masken ersetzen – so füllt die Auflösung weder
+  // Optionen noch Werte in einen Satz, der gar nicht eingesetzt wird.
+  let masked = '';
+  let cursor = 0;
+  parsed.forEach((block, index) => {
+    masked += markdownContent.slice(cursor, block.start);
+    masked += blocks[index].included ? block.text : `${OPTIONAL_MASK_OPEN}${index}${OPTIONAL_MASK_CLOSE}`;
+    cursor = block.end;
+  });
+  masked += markdownContent.slice(cursor);
+
+  const optionResolved = resolveTemplateOptions(masked, splitTemplateValues(poolText));
+  const filled = trimHorizontalWhitespace(fillTemplateContent(optionResolved.content, values));
+  const previewContent = filled.replace(
+    new RegExp(`${OPTIONAL_MASK_OPEN}(\\d+)${OPTIONAL_MASK_CLOSE}`, 'g'),
+    (_match, index: string) => `{{ ${blocks[Number(index)].text} }}`,
+  );
+
+  return { blocks, previewContent };
+}
+
+/**
  * Wandelt Markdown-Fett (`**Text**`) im Vorlageninhalt in echte Formate um und
  * entfernt die Sternchen. Viele Bausteine wurden als Markdown gepflegt; ohne
  * diese Umwandlung erschienen die `**` beim Diktieren wörtlich im Text.
@@ -1255,6 +1354,10 @@ export function parseTemplateVoiceCommand(
       position: bracket.start,
     }));
 
+  // Anzeige der optionalen Sätze: offene Blöcke bleiben in der Vorschau als
+  // `{{ … }}` sichtbar, obwohl sie beim Einsetzen verschwinden.
+  const optionalPreview = resolveTemplateOptionalPreview(markdown.text, valueText, values, leftoverText);
+
   return {
     templateId: match.template.id,
     templateName: match.template.name,
@@ -1271,6 +1374,8 @@ export function parseTemplateVoiceCommand(
     values,
     fields,
     optionGroups,
+    optionalBlocks: optionalPreview.blocks,
+    previewContent: optionalPreview.previewContent,
   };
 }
 

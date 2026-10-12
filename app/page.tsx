@@ -4054,9 +4054,11 @@ export default function HomePage() {
       name: command.templateName,
       fields: command.fields,
       optionGroups: command.optionGroups,
+      optionalBlocks: command.optionalBlocks,
       unused: command.unused,
       needsIntegration: command.needsIntegration,
       content: command.filledContent,
+      previewContent: command.previewContent,
       fillMode: false,
     });
 
@@ -4093,9 +4095,11 @@ export default function HomePage() {
       name: session.result.templateName,
       fields: session.result.fields,
       optionGroups: session.result.optionGroups,
+      optionalBlocks: session.result.optionalBlocks,
       unused: session.unusedText || session.result.unused,
       needsIntegration: false,
       content: session.result.filledContent,
+      previewContent: session.result.previewContent,
       fillMode: true,
     });
   }, []);

@@ -46,6 +46,7 @@ import {
   parseTemplateVoiceCommand,
   placeholderValueKey,
   resolveTemplateOptionalBlocks,
+  resolveTemplateOptionalPreview,
   type TemplateOptionBracket,
   type TemplatePlaceholder,
   type TemplateVoiceCommandResult,
@@ -245,6 +246,10 @@ export function recomputeFillResult(
       position: bracket.start,
     }));
 
+  // Anzeige der optionalen Sätze – auch hier bleiben offene Blöcke in der
+  // Vorschau als `{{ … }}` sichtbar (eingesetzt werden sie nicht).
+  const optionalPreview = resolveTemplateOptionalPreview(markdown.text, spokenText, values);
+
   return {
     templateId: template.id,
     templateName: template.name,
@@ -259,6 +264,8 @@ export function recomputeFillResult(
     values,
     fields,
     optionGroups,
+    optionalBlocks: optionalPreview.blocks,
+    previewContent: optionalPreview.previewContent,
   };
 }
 

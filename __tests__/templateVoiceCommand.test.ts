@@ -11,6 +11,7 @@ import {
   isTemplateBlockAtTail,
   parseTemplateOptionalBlocks,
   resolveTemplateOptionalBlocks,
+  resolveTemplateOptionalPreview,
   optionalBlockKeywords,
   matchesOptionalBlock,
   type VoiceTemplate,
@@ -497,6 +498,97 @@ describe('Optionale Sätze {{ … }}', () => {
       const result = parseTemplateVoiceCommand('Vorlage Befund', [withField])!;
       expect(result.filledContent).toBe('Grundbefund.');
       expect(result.fields).toHaveLength(0);
+    });
+  });
+
+  /**
+   * Die Vorschau-Karte („Baustein erkannt“ / „Werte ansagen“) soll zeigen,
+   * welche optionalen Sätze die Vorlage bereithält: eingesetzte Blöcke ohne
+   * Klammern, nicht ausgelöste weiterhin als `{{ … }}`. Der Text, der ins Feld
+   * kommt (`filledContent`), bleibt davon unberührt.
+   */
+  describe('Vorschau (Anzeige)', () => {
+    const thorax: VoiceTemplate = {
+      id: 30,
+      name: 'CT Thorax',
+      content: 'CT Thorax.{{ Bei Aufnahme bestand Fieber. }} Kein Erguss.',
+    };
+
+    it('hält einen nicht ausgelösten Satz als {{ … }} in der Vorschau', () => {
+      const result = parseTemplateVoiceCommand('Vorlage CT Thorax', [thorax])!;
+      expect(result.previewContent).toBe('CT Thorax.{{ Bei Aufnahme bestand Fieber. }} Kein Erguss.');
+      // Der eingesetzte Text bleibt ohne den optionalen Satz (mitsamt dem
+      // angrenzenden Leerzeichen, siehe `resolveTemplateOptionalBlocks`).
+      expect(result.filledContent).toBe('CT Thorax.Kein Erguss.');
+    });
+
+    it('listet den Block mit Auslösewörtern', () => {
+      const result = parseTemplateVoiceCommand('Vorlage CT Thorax', [thorax])!;
+      expect(result.optionalBlocks).toHaveLength(1);
+      expect(result.optionalBlocks[0].included).toBe(false);
+      expect(result.optionalBlocks[0].keywords).toEqual(['aufnahme', 'bestand', 'fieber']);
+    });
+
+    it('setzt einen ausgelösten Satz auch in der Vorschau ohne Klammern', () => {
+      const result = parseTemplateVoiceCommand('Vorlage CT Thorax fieber', [thorax])!;
+      expect(result.optionalBlocks[0].included).toBe(true);
+      expect(result.previewContent).toBe('CT Thorax.Bei Aufnahme bestand Fieber. Kein Erguss.');
+      expect(result.previewContent).toBe(result.filledContent);
+    });
+
+    it('füllt Werte außerhalb, aber nicht innerhalb eines offenen Blocks', () => {
+      const withField: VoiceTemplate = {
+        id: 31,
+        name: 'Grundbefund',
+        content: 'Grundbefund: [Befund].{{ Bei Aufnahme [Wert] mg. }}',
+      };
+      const result = parseTemplateVoiceCommand('Vorlage Grundbefund unauffällig', [withField])!;
+      expect(result.previewContent).toBe('Grundbefund: unauffällig.{{ Bei Aufnahme [Wert] mg. }}');
+      expect(result.filledContent).toBe('Grundbefund: unauffällig.');
+    });
+
+    it('löst Optionsklammern außerhalb des offenen Blocks wie beim Einsetzen auf', () => {
+      const withOption: VoiceTemplate = {
+        id: 32,
+        name: 'Position',
+        content: 'Position: [links/rechts].{{ Bei Aufnahme [Wert] mg. }}',
+      };
+      const result = parseTemplateVoiceCommand('Vorlage Position rechts', [withOption])!;
+      expect(result.filledContent).toBe('Position: rechts.');
+      expect(result.previewContent).toBe('Position: rechts.{{ Bei Aufnahme [Wert] mg. }}');
+    });
+
+    it('lässt die Vorschau weg, wenn die Vorlage keine optionalen Sätze hat', () => {
+      const result = parseTemplateVoiceCommand('Vorlage Puls', [puls])!;
+      expect(result.optionalBlocks).toEqual([]);
+      expect(result.previewContent).toBeUndefined();
+    });
+
+    it('behält die Vorschau-Maske aus dem Inhalt heraus', () => {
+      const withMarker: VoiceTemplate = {
+        id: 33,
+        name: 'Marker',
+        content: 'A.{{ Zusatz Mobilisation }} B',
+      };
+      const result = parseTemplateVoiceCommand('Vorlage Marker', [withMarker])!;
+      expect(result.previewContent).toBe('A.{{ Zusatz Mobilisation }} B');
+    });
+  });
+
+  describe('resolveTemplateOptionalPreview', () => {
+    it('gibt ohne optionale Sätze keine Vorschau zurück', () => {
+      const { blocks, previewContent } = resolveTemplateOptionalPreview('Puls [puls]/min.', '', {});
+      expect(blocks).toEqual([]);
+      expect(previewContent).toBeUndefined();
+    });
+
+    it('verschiebt den Block nicht, wenn davor Werte eingesetzt werden', () => {
+      const { previewContent } = resolveTemplateOptionalPreview(
+        'Schober: [schober] cm {{ Der Patient ist mobil. }}',
+        '',
+        { schober: '5' },
+      );
+      expect(previewContent).toBe('Schober: 5 cm {{ Der Patient ist mobil. }}');
     });
   });
 });

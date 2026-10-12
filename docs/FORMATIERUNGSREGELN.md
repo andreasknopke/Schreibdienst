@@ -114,6 +114,14 @@ geht mit). Eine Vorlage mit nur optionalen Sätzen gilt als sofort vollständig
 läuft **vor** Options- und Feldauflösung, damit Blöcke mit `[Feldern]`/`[a/b]`
 korrekt gefüllt und bei Ausschluss mitentfernt werden.
 
+**Vorschau:** Der eingesetzte Text enthält einen ausgeschlossenen Satz nicht – die
+Baustein-Karte („📋 Baustein erkannt“ / „📝 Werte ansagen“) zeigt ihn aber
+weiterhin als `{{ … }}` (amber hervorgehoben) und listet ihn als
+„Optional – nicht angesagt“ mit seinen Auslösewörtern. Sonst wüsste der Arzt
+nicht, dass die Vorlage den Satz überhaupt vorsieht. Umsetzung:
+`resolveTemplateOptionalPreview` in `lib/templateVoiceCommand.ts`; die Vorschau
+steht getrennt vom eingesetzten Text in `previewContent`.
+
 Einfaches `{…}` wird **nicht** verwendet (der frühere Wiederholungs-Absatzmarker
 ist im Multi-Baustein-Modus abgeschafft, der Code dazu ist tot).
 

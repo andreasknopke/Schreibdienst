@@ -258,6 +258,12 @@ function extractSuggestionTokens(text: string): string[] {
   return text.match(/[A-Za-zÄÖÜäöüß0-9]+(?:[-'][A-Za-zÄÖÜäöüß0-9]+)*/g) || [];
 }
 
+/** Wortzahl für die Diktatzeile (Wörter, nicht Zeichen). */
+function countDictationWords(text: string): number {
+  const trimmed = text.trim();
+  return trimmed ? trimmed.split(/\s+/).length : 0;
+}
+
 /**
  * Sucht den zuletzt eingefügten Baustein im Feldtext (für die nachträgliche
  * Werte-Integration per LLM).
@@ -7229,6 +7235,10 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
   const customActionText = mode === 'befund'
     ? (activeField === 'methodik' ? methodik : activeField === 'beurteilung' ? beurteilung : transcript)
     : getDocumentFullText();
+  // Wortzahl der angepinnten Diktatzeile: Arztbrief = Haupttext, Befund = das
+  // aktive Feld (dort wirken Formatierung und Feld-Aktionen der Zeile).
+  const briefWordCount = countDictationWords(transcript);
+  const activeFieldWordCount = countDictationWords(customActionText);
   // Feld-Knöpfe wirken genau auf ihr Feld (Methodik / Befund / Beurteilung) und
   // schreiben das Ergebnis auch dorthin – unabhängig vom gerade aktiven Feld.
   const applyCustomActionResult = useCallback((field: BefundField, result: string) => {
@@ -8026,13 +8036,27 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
           >
             <div className="flex items-center gap-2">
               <label className="text-xs font-medium">Diktat</label>
-              {UndoRedoDeleteButtons}
-            </div>
-            <div className="flex items-center gap-2">
               <span className="hidden text-[10px] uppercase tracking-wider text-gray-400 sm:inline">
                 {activeField === 'methodik' ? 'Methodik' : activeField === 'beurteilung' ? 'Zusammenfassung' : 'Befund'}
               </span>
+            </div>
+            {/* Rechtsbündig, feste Reihenfolge: Wortzahl, optionale
+                Feld-Aktionen, Formatierung, Undo/Redo/Löschen. */}
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-gray-400" title="Wörter">
+                {activeFieldWordCount > 0 ? activeFieldWordCount : ''}
+              </span>
+              <CustomActionButtons
+                scope="field"
+                currentField={activeField}
+                layout="horizontal"
+                getText={() => customActionText}
+                onResult={(result) => applyCustomActionResult(activeField, result)}
+                onManageClick={() => setShowCustomActionsManager(true)}
+                disabled={isProcessing}
+              />
               {renderRichTextToolbar(activeField)}
+              {UndoRedoDeleteButtons}
             </div>
           </div>
           {/* Methodik-Feld mit Action-Buttons */}
@@ -8374,14 +8398,27 @@ const useVadMode = config?.transcriptionProvider === 'voxtral_local'
                 {changeScore !== null && !isProcessing && (
                   <ChangeIndicator score={changeScore} size="sm" />
                 )}
-                {UndoRedoDeleteButtons}
               </div>
+              {/* Rechtsbündig, feste Reihenfolge: Wortzahl, optionale
+                  Feld-Aktionen, Formatierung, Undo/Redo/Löschen. */}
               <div className="flex items-center gap-2">
                 {showDiffView && preCorrectionState && (
                   <DiffStats originalText={preCorrectionState.transcript} correctedText={transcript} />
                 )}
-                <span className="text-xs text-gray-400">{transcript ? `${transcript.length}` : ''}</span>
+                <span className="text-xs text-gray-400" title="Wörter">
+                  {briefWordCount > 0 ? briefWordCount : ''}
+                </span>
+                <CustomActionButtons
+                  scope="field"
+                  currentField="transcript"
+                  layout="horizontal"
+                  getText={() => customActionText}
+                  onResult={handleCustomActionResult}
+                  onManageClick={() => setShowCustomActionsManager(true)}
+                  disabled={isProcessing}
+                />
                 {renderRichTextToolbar('transcript')}
+                {UndoRedoDeleteButtons}
               </div>
             </div>
             

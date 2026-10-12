@@ -1136,3 +1136,32 @@ export function parseTemplateVoiceCommand(
     optionGroups,
   };
 }
+
+/**
+ * Baut den beim Einsetzen anzuhängenden Text eines Vorlagen-Befehls: Fließtext
+ * vor dem Befehl, gefüllter Baustein und Fließtext danach – in dieser
+ * Reihenfolge. Zwischen zwei Teilen steht kein Trenner, wenn der bisherige Text
+ * schon mit Leerraum endet oder der neue Teil mit Leerraum beginnt.
+ */
+export function templateVoiceBlockText(command: TemplateVoiceCommandResult): string {
+  const parts = [command.before, command.filledContent, command.after]
+    .map((part) => trimHorizontalWhitespace(part))
+    .filter((part) => part !== '');
+  return parts.reduce((acc, part) => {
+    const separator = !acc || /[\s]$/.test(acc) || /^\s/.test(part) ? '' : ' ';
+    return `${acc}${separator}${part}`;
+  }, '');
+}
+
+/**
+ * `true`, wenn genau dieser Bausteinblock bereits am **Ende** von `existing`
+ * steht.
+ *
+ * Dient als Dopplungs-Schutz: Nennt der Arzt denselben Baustein erneut, nachdem
+ * er schon eingesetzt wurde (z. B. um eine offene Optionsklammer nachzutragen),
+ * darf die ganze Vorlage nicht ein zweites Mal im Text landen.
+ */
+export function isTemplateBlockAtTail(existing: string, block: string): boolean {
+  if (!existing || !block.trim()) return false;
+  return existing.replace(/\s+$/, '').endsWith(block.trim());
+}

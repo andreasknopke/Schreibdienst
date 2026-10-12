@@ -56,7 +56,6 @@ Login.
   "username": "root",
   "isAdmin": true,
   "canViewAllDictations": true,
-  "autoCorrect": true,
   "defaultMode": "befund"
 }
 ```
@@ -118,7 +117,7 @@ Eigene Einstellungen speichern.
 **Body (JSON)**
 ```json
 {
-  "autoCorrect": true
+  "defaultMode": "befund"
 }
 ```
 

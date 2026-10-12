@@ -9,7 +9,6 @@ export interface User {
   password_hash: string;
   is_admin: boolean;
   can_view_all_dictations: boolean;
-  auto_correct: boolean;
   dictionary_set?: 'alltag' | 'medical';
   default_mode: 'befund' | 'arztbrief';
   department?: string;
@@ -33,7 +32,7 @@ function getRootPassword(): string {
 }
 
 // Authenticate user - returns user info if successful
-export async function authenticateUser(username: string, password: string): Promise<{ success: boolean; user?: { username: string; isAdmin: boolean; canViewAllDictations: boolean; autoCorrect: boolean; defaultMode: 'befund' | 'arztbrief' }; error?: string }> {
+export async function authenticateUser(username: string, password: string): Promise<{ success: boolean; user?: { username: string; isAdmin: boolean; canViewAllDictations: boolean; defaultMode: 'befund' | 'arztbrief' }; error?: string }> {
   // Check for root user first
   if (username.toLowerCase() === 'root') {
     const rootPassword = getRootPassword();
@@ -42,7 +41,7 @@ export async function authenticateUser(username: string, password: string): Prom
     }
     if (password === rootPassword) {
       // TEMPORÄR (Debug): root auf arztbrief umgestellt, damit der Cursor-Sprung-Bug im Einzelfeld reproduziert werden kann. Zurück auf 'befund' nach Debug-Ende!
-      return { success: true, user: { username: 'root', isAdmin: true, canViewAllDictations: true, autoCorrect: true, defaultMode: 'arztbrief' } };
+      return { success: true, user: { username: 'root', isAdmin: true, canViewAllDictations: true, defaultMode: 'arztbrief' } };
     }
     return { success: false, error: 'Falsches Passwort' };
   }
@@ -64,7 +63,7 @@ export async function authenticateUser(username: string, password: string): Prom
       return { success: false, error: 'Falsches Passwort' };
     }
     
-    return { success: true, user: { username: user.username, isAdmin: user.is_admin, canViewAllDictations: user.can_view_all_dictations || user.is_admin, autoCorrect: user.auto_correct !== false, defaultMode: user.default_mode || 'befund' } };
+    return { success: true, user: { username: user.username, isAdmin: user.is_admin, canViewAllDictations: user.can_view_all_dictations || user.is_admin, defaultMode: user.default_mode || 'befund' } };
   } catch (error) {
     console.error('[Users] Auth error:', error);
     return { success: false, error: 'Datenbankfehler' };
@@ -241,7 +240,7 @@ export async function authenticateUserWithRequest(
   request: NextRequest,
   username: string, 
   password: string
-): Promise<{ success: boolean; user?: { username: string; isAdmin: boolean; canViewAllDictations: boolean; autoCorrect: boolean; defaultMode: 'befund' | 'arztbrief' }; error?: string }> {
+): Promise<{ success: boolean; user?: { username: string; isAdmin: boolean; canViewAllDictations: boolean; defaultMode: 'befund' | 'arztbrief' }; error?: string }> {
   const start = Date.now();
   
   // Check for root user first (no DB needed)
@@ -252,7 +251,7 @@ export async function authenticateUserWithRequest(
     }
     if (password === rootPassword) {
       // TEMPORÄR (Debug): root auf arztbrief umgestellt, damit der Cursor-Sprung-Bug im Einzelfeld reproduziert werden kann. Zurück auf 'befund' nach Debug-Ende!
-      return { success: true, user: { username: 'root', isAdmin: true, canViewAllDictations: true, autoCorrect: true, defaultMode: 'arztbrief' } };
+      return { success: true, user: { username: 'root', isAdmin: true, canViewAllDictations: true, defaultMode: 'arztbrief' } };
     }
     return { success: false, error: 'Falsches Passwort' };
   }
@@ -285,7 +284,7 @@ export async function authenticateUserWithRequest(
       return { success: false, error: 'Falsches Passwort' };
     }
     
-    return { success: true, user: { username: user.username, isAdmin: user.is_admin, canViewAllDictations: user.can_view_all_dictations || user.is_admin, autoCorrect: user.auto_correct !== false, defaultMode: user.default_mode || 'befund' } };
+    return { success: true, user: { username: user.username, isAdmin: user.is_admin, canViewAllDictations: user.can_view_all_dictations || user.is_admin, defaultMode: user.default_mode || 'befund' } };
   } catch (error) {
     console.error('[Users] Auth error (with request):', error);
     return { success: false, error: 'Datenbankfehler' };
@@ -310,14 +309,13 @@ export interface CustomFormattingOverride {
 export async function getUserSettingsWithRequest(
   request: NextRequest,
   username: string
-): Promise<{ autoCorrect: boolean; defaultMode: 'befund' | 'arztbrief'; dictionarySet: 'alltag' | 'medical'; disabledFormattings?: string[]; disabledAbbreviations?: string[]; customFormattings?: Record<string, CustomFormattingOverride> } | null> {
+): Promise<{ defaultMode: 'befund' | 'arztbrief'; dictionarySet: 'alltag' | 'medical'; disabledFormattings?: string[]; disabledAbbreviations?: string[]; customFormattings?: Record<string, CustomFormattingOverride> } | null> {
   // Load custom formattings from config table (works for ALL users including root)
   const configCustomFormattings = username ? await getCustomFormattingsForUser(request, username).catch(() => undefined) : undefined;
 
-  // Root user always has autoCorrect enabled
   if (username.toLowerCase() === 'root') {
     // TEMPORÄR (Debug): root auf arztbrief umgestellt, damit der Cursor-Sprung-Bug im Einzelfeld reproduziert werden kann. Zurück auf 'befund' nach Debug-Ende!
-    return { autoCorrect: true, defaultMode: 'arztbrief', dictionarySet: 'medical', disabledFormattings: [], disabledAbbreviations: [], customFormattings: configCustomFormattings || {} };
+    return { defaultMode: 'arztbrief', dictionarySet: 'medical', disabledFormattings: [], disabledAbbreviations: [], customFormattings: configCustomFormattings || {} };
   }
 
   try {
@@ -325,7 +323,7 @@ export async function getUserSettingsWithRequest(
     let rows: any[] = [];
     try {
       const [result] = await db.execute<any[]>(
-        'SELECT auto_correct, default_mode, dictionary_set, disabled_formattings, disabled_abbreviations FROM users WHERE username = ?',
+        'SELECT default_mode, dictionary_set, disabled_formattings, disabled_abbreviations FROM users WHERE username = ?',
         [username]
       );
       rows = result;
@@ -336,7 +334,7 @@ export async function getUserSettingsWithRequest(
 
       // Fallback für Datenbanken ohne neue Spalten.
       const [result] = await db.execute<any[]>(
-        'SELECT auto_correct, default_mode FROM users WHERE username = ?',
+        'SELECT default_mode FROM users WHERE username = ?',
         [username]
       );
       rows = result;
@@ -353,7 +351,6 @@ export async function getUserSettingsWithRequest(
     // customFormattings from config table (loaded above — more reliable than users column)
     const customFormattings = configCustomFormattings;
     return {
-      autoCorrect: user.auto_correct !== false,
       defaultMode: user.default_mode || 'befund',
       dictionarySet: dictionarySet === 'alltag' || dictionarySet === 'medical' ? dictionarySet : 'medical',
       disabledFormattings,
@@ -370,7 +367,7 @@ export async function getUserSettingsWithRequest(
 export async function updateUserSettingsWithRequest(
   request: NextRequest,
   username: string,
-  settings: { autoCorrect?: boolean; defaultMode?: 'befund' | 'arztbrief'; dictionarySet?: 'alltag' | 'medical'; disabledFormattings?: string[]; disabledAbbreviations?: string[]; customFormattings?: Record<string, CustomFormattingOverride> }
+  settings: { defaultMode?: 'befund' | 'arztbrief'; dictionarySet?: 'alltag' | 'medical'; disabledFormattings?: string[]; disabledAbbreviations?: string[]; customFormattings?: Record<string, CustomFormattingOverride> }
 ): Promise<{ success: boolean; error?: string }> {
   // Save customFormattings to config table (works for ALL users, no migration needed)
   if (settings.customFormattings !== undefined) {
@@ -384,11 +381,8 @@ export async function updateUserSettingsWithRequest(
 
   if (username.toLowerCase() === 'root') {
     // Root has no DB row — only customFormattings (handled above) can be saved
-    if (settings.autoCorrect !== undefined || settings.dictionarySet !== undefined) {
-      const onlyFormatting = settings.autoCorrect === undefined && settings.dictionarySet === undefined;
-      if (!onlyFormatting) {
-        return { success: false, error: 'Root-Benutzer-Einstellungen können nicht geändert werden' };
-      }
+    if (settings.dictionarySet !== undefined) {
+      return { success: false, error: 'Root-Benutzer-Einstellungen können nicht geändert werden' };
     }
     return { success: true };
   }
@@ -397,11 +391,6 @@ export async function updateUserSettingsWithRequest(
     const updates: string[] = [];
     const params: any[] = [];
     
-    if (settings.autoCorrect !== undefined) {
-      updates.push('auto_correct = ?');
-      params.push(settings.autoCorrect);
-    }
-
     if (settings.defaultMode !== undefined) {
       updates.push('default_mode = ?');
       params.push(settings.defaultMode);

@@ -223,7 +223,6 @@ export async function initDatabase(): Promise<void> {
       password_hash VARCHAR(255) NOT NULL,
       is_admin BOOLEAN DEFAULT FALSE,
       can_view_all_dictations BOOLEAN DEFAULT FALSE,
-      auto_correct BOOLEAN DEFAULT TRUE,
       dictionary_set ENUM('alltag', 'medical') DEFAULT 'medical',
       default_mode ENUM('befund', 'arztbrief') DEFAULT 'befund',
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -243,7 +242,6 @@ export async function initDatabase(): Promise<void> {
 
   const userMigrations = [
     { column: 'can_view_all_dictations', sql: 'ADD COLUMN can_view_all_dictations BOOLEAN DEFAULT FALSE' },
-    { column: 'auto_correct', sql: 'ADD COLUMN auto_correct BOOLEAN DEFAULT TRUE' },
     { column: 'dictionary_set', sql: "ADD COLUMN dictionary_set ENUM('alltag', 'medical') DEFAULT 'medical'" },
     { column: 'default_mode', sql: "ADD COLUMN default_mode ENUM('befund', 'arztbrief') DEFAULT 'befund'" },
     { column: 'department', sql: "ADD COLUMN department VARCHAR(255) DEFAULT ''" },
@@ -301,7 +299,6 @@ export async function initDatabaseWithRequest(request: NextRequest): Promise<voi
       password_hash VARCHAR(255) NOT NULL,
       is_admin BOOLEAN DEFAULT FALSE,
       can_view_all_dictations BOOLEAN DEFAULT FALSE,
-      auto_correct BOOLEAN DEFAULT TRUE,
       dictionary_set ENUM('alltag', 'medical') DEFAULT 'medical',
       default_mode ENUM('befund', 'arztbrief') DEFAULT 'befund',
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -321,7 +318,6 @@ export async function initDatabaseWithRequest(request: NextRequest): Promise<voi
 
   const userMigrations = [
     { column: 'can_view_all_dictations', sql: 'ADD COLUMN can_view_all_dictations BOOLEAN DEFAULT FALSE' },
-    { column: 'auto_correct', sql: 'ADD COLUMN auto_correct BOOLEAN DEFAULT TRUE' },
     { column: 'dictionary_set', sql: "ADD COLUMN dictionary_set ENUM('alltag', 'medical') DEFAULT 'medical'" },
     { column: 'default_mode', sql: "ADD COLUMN default_mode ENUM('befund', 'arztbrief') DEFAULT 'befund'" },
     { column: 'department', sql: "ADD COLUMN department VARCHAR(255) DEFAULT ''" },

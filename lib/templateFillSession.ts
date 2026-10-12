@@ -258,6 +258,16 @@ export function isFillComplete(result: TemplateVoiceCommandResult): boolean {
   );
 }
 
+/**
+ * `true`, wenn die Vorlage Eingabefelder hat und mindestens eines noch offen ist
+ * (kein Wert, kein Standardwert). Genau dann wird der eingesetzte Baustein zum
+ * „aktiven Baustein“, damit weitere Diktat-Runden die fehlenden Stellen
+ * nachtragen können, statt den ganzen Baustein erneut einzusetzen.
+ */
+export function hasOpenFields(result: TemplateVoiceCommandResult): boolean {
+  return result.fields.length > 0 && !isFillComplete(result);
+}
+
 /** `true`, wenn zu lange kein neuer Wert kam. */
 export function isFillIdle(session: TemplateFillSession, now: number): boolean {
   return now - session.lastValueAt >= FILL_IDLE_TIMEOUT_MS;

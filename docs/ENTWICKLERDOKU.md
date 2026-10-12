@@ -340,7 +340,7 @@ Minimal-Konfiguration in `.env.local`:
 1. Login mit gültig/ungültig.
 2. Admin erstellt/löscht User, setzt Berechtigungen.
 3. Sekretariatsnutzer sieht globale Queue, Standardnutzer nur eigene Daten.
-4. Rechtschreibkorrektur im Diktat-Pfad nur per Knopfdruck auslösen; im Upload-Pfad (Offline-Diktat, SpeaKING-Import) läuft sie automatisch nach der Transkription.
+4. Rechtschreibkorrektur im Diktat-Pfad und nach Upload nur per Knopfdruck auslösen.
 
 ---
 

@@ -94,7 +94,7 @@
       ],
       "body": {
         "mimeType": "application/json",
-        "text": "{\n  \"autoCorrect\": true\n}"
+        "text": "{\n  \"defaultMode\": \"befund\"\n}"
       }
     },
     {

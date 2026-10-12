@@ -71,9 +71,15 @@ import {
 import { buildFolderTreeFromFlat, buildFolderPathMap, assembleBlocksWithFolderHeadings } from '@/lib/complexBriefFolders';
 import { type DictionarySet, readDictionarySet, DICTIONARY_SET_CHANGED_EVENT } from '@/lib/dictionarySet';
 import { templatesListUrl, SHOW_COMPLEX_TEMPLATES } from '@/lib/templateScope';
-import { parseTemplateVoiceCommand, type TemplateVoiceCommandResult } from '@/lib/templateVoiceCommand';
+import {
+  parseTemplateVoiceCommand,
+  templateVoiceBlockText,
+  isTemplateBlockAtTail,
+  type TemplateVoiceCommandResult,
+} from '@/lib/templateVoiceCommand';
 import {
   applyFillUtterance,
+  hasOpenFields,
   isFillComplete,
   isFillIdle,
   startFillSession,
@@ -239,6 +245,12 @@ const EMPTY_VOICE_FORMATTING_STATE: VoiceFormattingState = {
 
 function extractSuggestionTokens(text: string): string[] {
   return text.match(/[A-Za-zÄÖÜäöüß0-9]+(?:[-'][A-Za-zÄÖÜäöüß0-9]+)*/g) || [];
+}
+
+/** Wortzahl für die Diktatzeile (Wörter, nicht Zeichen). */
+function countDictationWords(text: string): number {
+  const trimmed = text.trim();
+  return trimmed ? trimmed.split(/\s+/).length : 0;
 }
 
 /**
@@ -1043,6 +1055,17 @@ export default function HomePage() {
   disabledAbbreviationIdsRef.current = disabledAbbreviationIds;
   // Flag um zu tracken ob nach Aufnahme noch keine Korrektur durchgeführt wurde
   const [pendingCorrection, setPendingCorrection] = useState(false);
+  // Export-Leiste am unteren Rand anpinnen (Default: angepinnt). Pro Gerät gemerkt.
+  const [exportBarPinned, setExportBarPinned] = useState(true);
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('schreibdienst:export-bar-pinned');
+      if (stored !== null) setExportBarPinned(stored !== 'false');
+    } catch {
+      // localStorage nicht verfügbar – Standard (angeheftet) beibehalten.
+    }
+  }, []);
   const recordingStartedAtRef = useRef<number | null>(null);
   const manualCorrectionTimersRef = useRef<Partial<Record<TextInsertionTarget, ReturnType<typeof setTimeout>>>>({});
   const machineBaselineRef = useRef<Record<TextStateKey, string>>({ transcript: '', methodik: '', beurteilung: '' });
@@ -2065,6 +2088,12 @@ export default function HomePage() {
     field: TextInsertionTarget;
     ranges: RichTextFormatRange[];
   }>>([]);
+  /**
+   * Der zuletzt per Sprachbefehl eingesetzte Baustein (ID + eingefügter Text).
+   * Verhindert, dass derselbe Baustein – etwa wenn der Arzt ihn nach dem Füllen
+   * noch einmal nennt – ein zweites Mal eingesetzt wird.
+   */
+  const lastVoiceTemplateInsertRef = useRef<{ id: number; block: string } | null>(null);
   const voiceTemplateProcessingRef = useRef(false);
   /**
    * Der Vorlagen-Sprachbefehl fügt einen **kompletten Baustein** ein, keinen
@@ -3679,20 +3708,39 @@ export default function HomePage() {
    * Gibt den anzuhängenden Text zurück (Baustein plus Prosa davor/danach) –
    * **angefügt wird er vom Aufrufer**, weil nur der dort den laufenden Diktattext
    * kennt. `seq` dient nur dem Log (beim Füll-Modus gibt es keine Äußerungs-Nr.).
+   *
+   * `existingText` ist der aktuelle Diktattext. Steht der Baustein dort bereits
+   * am Ende, wird er **nicht erneut** eingesetzt (siehe Dopplungs-Schutz unten).
    */
   const commitVoiceTemplate = useCallback((
     command: TemplateVoiceCommandResult,
     seq: number | undefined,
     suffix: string,
     original: string,
+    existingText = '',
   ): string => {
-    // Baustein + Prosa davor/danach zusammenfügen. `appendVoiceBlock` setzt
+    // Baustein + Prosa davor/danach zusammenfügen. `templateVoiceBlockText` setzt
     // keinen Trenner, wenn der Baustein mit einem Umbruch beginnt – so bleiben
     // bewusst definierte leere Zeilen am Vorlagenanfang erhalten.
-    const inserted = [command.before, command.filledContent, command.after]
-      .map((part) => trimHorizontalWhitespace(part))
-      .filter((part) => part !== '')
-      .reduce((acc, part) => appendVoiceBlock(acc, part), '');
+    const inserted = templateVoiceBlockText(command);
+
+    // Dopplungs-Schutz: Nennt der Arzt denselben Baustein erneut, nachdem er
+    // bereits eingesetzt wurde (z. B. um eine offene Optionsklammer
+    // nachzutragen), steht der Block schon am Ende. Dann NICHT erneut einsetzen –
+    // sonst stünde die ganze Vorlage zweimal im Feld. Der Aufrufer behandelt die
+    // neuen Werte stattdessen über den Weg des aktiven Bausteins.
+    if (isTemplateBlockAtTail(existingText, inserted)) {
+      appendAdminConsoleEntry(
+        'pipeline',
+        `${seq === undefined ? '' : `VAD #${seq}: `}Vorlage „${command.templateName}“ steht bereits am Ende – nicht erneut eingesetzt`,
+        formatPipelineDetails({ original, erneut: getVadLogPreview(inserted) }),
+      );
+      return '';
+    }
+
+    // Merken, welcher Baustein zuletzt eingesetzt wurde, damit eine erneute
+    // Nennung desselben Bausteins (auch ohne Werte) nicht wieder einsetzt.
+    lastVoiceTemplateInsertRef.current = { id: command.templateId, block: inserted };
 
     // Vorlage ohne Eingabefelder: Der Baustein wird roh eingesetzt, die Werte
     // baut das LLM danach an die passende Stelle ein. Im Baustein-/Multi-Block-
@@ -3745,6 +3793,22 @@ export default function HomePage() {
       nichtEingebaut: command.unused,
     }));
 
+    // Bleiben noch Eingabefelder offen, wird der eingesetzte Baustein zum
+    // „aktiven Baustein“ (wie beim Öffnen per Klick): Weitere Diktat-Runden
+    // füllen dann genau die fehlenden Stellen über die LLM-Anpassung nach,
+    // statt den gesamten Baustein erneut einzusetzen.
+    if (hasOpenFields(command)) {
+      const template = templatesRef.current.find((candidate) => candidate.id === command.templateId);
+      if (template) {
+        setActiveTemplateContext({
+          ...template,
+          content: command.filledContent,
+          formatRanges: command.formatRanges,
+        });
+        setAutoIntegrateTemplateAudio(true);
+      }
+    }
+
     return inserted;
   }, [appendAdminConsoleEntry, formatPipelineDetails, getVadLogPreview, mode]);
 
@@ -3770,7 +3834,13 @@ export default function HomePage() {
     if (!session) return;
     templateFillSessionRef.current = null;
 
-    const inserted = commitVoiceTemplate(session.result, undefined, suffix, '');
+    const inserted = commitVoiceTemplate(
+      session.result,
+      undefined,
+      suffix,
+      '',
+      committedUtterancesRef.current.join(' '),
+    );
     if (!inserted) return;
 
     const previous = committedUtterancesRef.current.join(' ');
@@ -3822,10 +3892,16 @@ export default function HomePage() {
       const fillSession = templateFillSessionRef.current;
       if (fillSession) {
         const now = Date.now();
-        const startsNewCommand = parseTemplateVoiceCommand(entry.text, templatesRef.current) !== null;
+        const fillCommand = parseTemplateVoiceCommand(entry.text, templatesRef.current);
+        // Derselbe Baustein erneut genannt („Vorlage Wirbelsäule … noch offene
+        // Werte“)? Dann die Sitzung weiterführen und nur die Werte übernehmen.
+        // Sonst würde der halb gefüllte Baustein eingesetzt und anschließend der
+        // vollständige erneut – eine Dopplung im Feld.
+        const continuesTemplate = fillCommand !== null && fillCommand.templateId === fillSession.template.id;
+        const startsNewCommand = fillCommand !== null && !continuesTemplate;
         const idle = isFillIdle(fillSession, now);
 
-        if (startsNewCommand || idle) {
+        if (startsNewCommand || (idle && !continuesTemplate)) {
           // Beenden und die Äußerung normal weiterlaufen lassen (ggf. neuer Baustein).
           templateFillSessionRef.current = null;
           appendBlock(commitVoiceTemplate(
@@ -3833,9 +3909,14 @@ export default function HomePage() {
             seq,
             idle ? 'Füll-Modus beendet (Leerlauf)' : 'Füll-Modus beendet (neuer Baustein)',
             entry.text,
+            combinedCommittedText,
           ));
         } else {
-          const outcome = applyFillUtterance(fillSession, entry.text, now);
+          const outcome = applyFillUtterance(
+            fillSession,
+            continuesTemplate ? fillCommand!.rawValueText : entry.text,
+            now,
+          );
           if (outcome.kind === 'collect') {
             templateFillSessionRef.current = outcome.session;
             publishFillRecognition(outcome.session);
@@ -3854,7 +3935,7 @@ export default function HomePage() {
             : outcome.kind === 'abort'
               ? 'Füll-Modus abgebrochen'
               : 'Füll-Modus beendet (Themenwechsel)';
-          appendBlock(commitVoiceTemplate(outcome.session.result, seq, suffix, entry.text));
+          appendBlock(commitVoiceTemplate(outcome.session.result, seq, suffix, entry.text, combinedCommittedText));
           // Nur beim Themenwechsel gehört die Äußerung noch dem normalen Diktat.
           if (outcome.kind !== 'leave') continue;
         }
@@ -3865,6 +3946,43 @@ export default function HomePage() {
       // Kein LLM, keine Rückfrage – greift nur bei einem bekannten Vorlagennamen.
       const voiceCommand = parseTemplateVoiceCommand(entry.text, templatesRef.current);
       if (voiceCommand) {
+        // Läuft für dieselbe Vorlage bereits ein aktiver Baustein (z. B. weil
+        // nach dem Füll-Modus noch Felder offen sind), wird der Baustein NICHT
+        // erneut eingesetzt: Die genannten Werte gehören als Änderung in den
+        // aktiven Baustein – wie beim Öffnen per Klick.
+        const activeContext = activeTemplateContextRef.current;
+        if (
+          activeContext
+          && autoIntegrateTemplateAudioRef.current
+          && voiceCommand.templateId === activeContext.id
+        ) {
+          appendBlock(voiceCommand.rawValueText.trim());
+          appendAdminConsoleEntry('pipeline', `VAD #${seq}: Werte in aktiven Baustein „${voiceCommand.templateName}“`, formatPipelineDetails({
+            original: entry.text,
+            werte: voiceCommand.rawValueText,
+          }));
+          continue;
+        }
+
+        // Derselbe Baustein wurde gerade eben schon eingesetzt und steht noch am
+        // Ende des Textes (typisch: der Arzt nennt die Vorlage nach dem Füllen
+        // erneut, um noch eine offene Optionsklammer zu ergänzen). Dann weder
+        // einen neuen Füll-Modus starten noch erneut einsetzen – das würde die
+        // ganze Vorlage ein zweites Mal in das Feld schreiben.
+        const lastInsert = lastVoiceTemplateInsertRef.current;
+        if (
+          lastInsert
+          && lastInsert.id === voiceCommand.templateId
+          && isTemplateBlockAtTail(combinedCommittedText, lastInsert.block)
+        ) {
+          appendAdminConsoleEntry(
+            'pipeline',
+            `VAD #${seq}: Baustein „${voiceCommand.templateName}“ steht bereits am Ende – erneute Nennung ignoriert`,
+            formatPipelineDetails({ original: entry.text, werte: voiceCommand.rawValueText }),
+          );
+          continue;
+        }
+
         // Offene Eingabefelder? Dann nicht sofort einen unvollständigen Baustein
         // einsetzen, sondern den Füll-Modus starten: Der Arzt sieht in der
         // Werkzeugleiste, was fehlt, und sagt die Werte nacheinander an.
@@ -3886,7 +4004,7 @@ export default function HomePage() {
         }
 
         // Alles gefüllt (oder Vorlage ohne Felder): wie bisher einsetzen.
-        appendBlock(commitVoiceTemplate(voiceCommand, seq, 'eingefügt', entry.text));
+        appendBlock(commitVoiceTemplate(voiceCommand, seq, 'eingefügt', entry.text, combinedCommittedText));
         continue;
       }
 
@@ -4329,6 +4447,7 @@ export default function HomePage() {
     setTemplateUnusedText('');
     setTemplateRecognition(null);
     templateFillSessionRef.current = null;
+    lastVoiceTemplateInsertRef.current = null;
     setPendingTemplateInsertChoice(null);
     templateAudioBufferRef.current = '';
     pendingTemplateIntegrationRef.current = false;
@@ -4892,26 +5011,9 @@ export default function HomePage() {
           transcript: formattedText
         });
       }
-      // Upload-Pfad (offline): Korrektur läuft automatisch durch.
+      // Korrektur erfolgt ausschließlich manuell über den Korrektur-Button.
       if (formattedText) {
-        setCorrecting(true);
-        try {
-          const res = await fetchWithDbToken('/api/correct', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: formattedText, username }),
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (data.correctedText) {
-              setTranscript(data.correctedText);
-              setChangeScore(data.changeScore ?? null);
-              setCanRevert(true);
-            }
-          }
-        } finally {
-          setCorrecting(false);
-        }
+        setPendingCorrection(true);
       }
     } catch (err: any) {
       setError('Transkription fehlgeschlagen: ' + (err?.message || 'Unbekannter Fehler'));
@@ -4992,26 +5094,9 @@ export default function HomePage() {
         });
       }
       
-      // Upload-Pfad (offline): Korrektur läuft automatisch durch.
+      // Korrektur erfolgt ausschließlich manuell über den Korrektur-Button.
       if (formattedText) {
-        setCorrecting(true);
-        try {
-          const res = await fetchWithDbToken('/api/correct', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: formattedText, username }),
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (data.correctedText) {
-              setTranscript(data.correctedText);
-              setChangeScore(data.changeScore ?? null);
-              setCanRevert(true);
-            }
-          }
-        } finally {
-          setCorrecting(false);
-        }
+        setPendingCorrection(true);
       }
       
       // Aufräumen
@@ -5331,6 +5416,17 @@ export default function HomePage() {
    */
   function handleExportPdf() {
     exportPdf(getDocumentFullText(), mode, getDocumentFormats());
+  }
+
+  /** Export-Leiste an-/ablösen (Pin-Zustand bleibt pro Gerät erhalten). */
+  function toggleExportBarPinned() {
+    const next = !exportBarPinned;
+    setExportBarPinned(next);
+    try {
+      localStorage.setItem('schreibdienst:export-bar-pinned', String(next));
+    } catch {
+      // Persistenz ist optional.
+    }
   }
 
   function handlePrintDocument() {
@@ -5658,6 +5754,24 @@ export default function HomePage() {
 
   // Ref für den Mikrofon-Button
   const recordButtonRef = useRef<HTMLButtonElement>(null);
+  // Mikrofon-Box: ihre Höhe wird gemessen, damit die Diktat-Kopfzeile beim
+  // Scrollen langer Texte direkt darunter klebt (beide bleiben so sichtbar).
+  const micPanelRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = micPanelRef.current;
+    if (!el) return;
+    const apply = () => {
+      document.documentElement.style.setProperty('--mic-pin-h', `${el.offsetHeight}px`);
+    };
+    apply();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(apply) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', apply);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', apply);
+    };
+  }, [centralView]);
   const hasCorrectionText = mode === 'befund'
     ? Boolean(methodik.trim() || transcript.trim() || beurteilung.trim())
     : Boolean(transcript.trim());
@@ -5843,6 +5957,10 @@ export default function HomePage() {
   const customActionText = mode === 'befund'
     ? (activeField === 'methodik' ? methodik : activeField === 'beurteilung' ? beurteilung : transcript)
     : getDocumentFullText();
+  // Wortzahl der angepinnten Diktatzeile: Arztbrief = Haupttext, Befund = das
+  // aktive Feld (dort wirken Formatierung und Feld-Aktionen der Zeile).
+  const briefWordCount = countDictationWords(transcript);
+  const activeFieldWordCount = countDictationWords(customActionText);
   // Feld-Knöpfe wirken genau auf ihr Feld (Methodik / Befund / Beurteilung) und
   // schreiben das Ergebnis auch dorthin – unabhängig vom gerade aktiven Feld.
   const applyCustomActionResult = useCallback((field: BefundField, result: string) => {
@@ -6232,6 +6350,11 @@ export default function HomePage() {
         <>
           {/* --- Diktat-Arbeitsbereich (wird von Vorlagen/Wörterbuch ersetzt) --- */}
           {/* Kompakte Steuerleiste */}
+      {/* Mikrofon-/Aufnahme-Box: bleibt beim Scrollen langer Diktate oben stehen. */}
+      <div
+        ref={micPanelRef}
+        className="sticky top-0 z-40 -mx-3 bg-[rgb(var(--bg))] px-3 pb-1 pt-1"
+      >
       <div className="card relative">
         <span className="absolute top-1 right-2 text-[10px] text-gray-300 dark:text-gray-600 select-none">Schreibdienst Dashboard</span>
         <div className="card-body py-3 space-y-2">
@@ -6354,6 +6477,7 @@ export default function HomePage() {
             </div>
           )}
         </div>
+      </div>
       </div>
 
 
@@ -6587,9 +6711,37 @@ export default function HomePage() {
       {/* Befund-Modus: Drei separate Felder */}
       {mode === 'befund' ? (
         <div className="space-y-3">
-          <div className="flex items-center gap-2 px-1">
-            <label className="text-xs font-medium">Diktat</label>
-            {UndoRedoDeleteButtons}
+          {/* Gemeinsame Diktat-Zeile: bleibt beim Scrollen kleben, damit Undo/Redo/
+              Löschen und Fett/Kursiv/Unterstrichen (für das aktive Feld) immer
+              sichtbar sind. */}
+          <div
+            className="sticky z-30 -mx-3 flex items-center justify-between gap-2 bg-[rgb(var(--bg))] px-3 py-1.5"
+            style={{ top: 'var(--mic-pin-h, 0px)' }}
+          >
+            <div className="flex items-center gap-2">
+              <label className="text-xs font-medium">Diktat</label>
+              <span className="hidden text-[10px] uppercase tracking-wider text-gray-400 sm:inline">
+                {activeField === 'methodik' ? 'Methodik' : activeField === 'beurteilung' ? 'Zusammenfassung' : 'Befund'}
+              </span>
+            </div>
+            {/* Rechtsbündig, feste Reihenfolge: Wortzahl, optionale
+                Feld-Aktionen, Formatierung, Undo/Redo/Löschen. */}
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-gray-400" title="Wörter">
+                {activeFieldWordCount > 0 ? activeFieldWordCount : ''}
+              </span>
+              <CustomActionButtons
+                scope="field"
+                currentField={activeField}
+                layout="horizontal"
+                getText={() => customActionText}
+                onResult={(result) => applyCustomActionResult(activeField, result)}
+                onManageClick={() => setShowCustomActionsManager(true)}
+                disabled={isProcessing}
+              />
+              {renderRichTextToolbar(activeField)}
+              {UndoRedoDeleteButtons}
+            </div>
           </div>
           {/* Methodik-Feld mit Action-Buttons */}
           <div className="card">
@@ -6621,7 +6773,6 @@ export default function HomePage() {
                       <DiffStats originalText={preCorrectionState.methodik} correctedText={methodik} />
                     )}
                     <span className="text-xs text-gray-400">{methodik ? `${methodik.length}` : ''}</span>
-                    {renderRichTextToolbar('methodik')}
                   </div>
                 </div>
                 {/* Diff View für Methodik */}
@@ -6706,7 +6857,6 @@ export default function HomePage() {
                       <DiffStats originalText={preCorrectionState.befund} correctedText={transcript} />
                     )}
                     <span className="text-xs text-gray-400">{transcript ? `${transcript.length}` : ''}</span>
-                    {renderRichTextToolbar('befund')}
                   </div>
                 </div>
                 {/* Diff View für Befund */}
@@ -6805,7 +6955,6 @@ export default function HomePage() {
                       <DiffStats originalText={preCorrectionState.beurteilung} correctedText={beurteilung} />
                     )}
                     <span className="text-xs text-gray-400">{beurteilung ? `${beurteilung.length}` : ''}</span>
-                    {renderRichTextToolbar('beurteilung')}
                   </div>
                 </div>
                 {/* Diff View für Beurteilung */}
@@ -6924,20 +7073,36 @@ export default function HomePage() {
         /* Arztbrief-Modus: Ein einzelnes Feld */
         <div className="card">
           <div className="card-body py-3 space-y-2">
-            <div className="flex items-center justify-between">
+            <div
+              className="sticky z-30 -mx-5 flex items-center justify-between border-b border-[rgb(var(--border))] bg-[rgb(var(--card))] px-5 py-1.5"
+              style={{ top: 'var(--mic-pin-h, 0px)' }}
+            >
               <div className="flex items-center gap-2">
                 <label className="text-xs font-medium">Diktat</label>
                 {changeScore !== null && !isProcessing && (
                   <ChangeIndicator score={changeScore} size="sm" />
                 )}
-                {UndoRedoDeleteButtons}
               </div>
+              {/* Rechtsbündig, feste Reihenfolge: Wortzahl, optionale
+                  Feld-Aktionen, Formatierung, Undo/Redo/Löschen. */}
               <div className="flex items-center gap-2">
                 {showDiffView && preCorrectionState && (
                   <DiffStats originalText={preCorrectionState.transcript} correctedText={transcript} />
                 )}
-                <span className="text-xs text-gray-400">{transcript ? `${transcript.length}` : ''}</span>
+                <span className="text-xs text-gray-400" title="Wörter">
+                  {briefWordCount > 0 ? briefWordCount : ''}
+                </span>
+                <CustomActionButtons
+                  scope="field"
+                  currentField="transcript"
+                  layout="horizontal"
+                  getText={() => customActionText}
+                  onResult={handleCustomActionResult}
+                  onManageClick={() => setShowCustomActionsManager(true)}
+                  disabled={isProcessing}
+                />
                 {renderRichTextToolbar('transcript')}
+                {UndoRedoDeleteButtons}
               </div>
             </div>
             
@@ -7055,60 +7220,82 @@ export default function HomePage() {
 
       {/* Exportieren-Leiste: für Befund- und Arztbrief-Modus gemeinsam sichtbar.
           Bewusst eine einzige Zeile – die Knöpfe teilen sich die Breite und
-          kürzen ihre Beschriftung, statt umzubrechen. `sticky bottom-0` hält sie
-          am unteren Rand des scrollenden Inhaltsbereichs, damit sie bei langen
-          Formatvorlagen/Feldern nicht unter dem Umbruch verschwindet. */}
-      <div className="card sticky bottom-0 z-30 mt-4">
-        <div className="card-body flex items-stretch gap-2 py-3" role="group" aria-label="Exportieren">
+          kürzen ihre Beschriftung, statt umzubrechen.
+          Optional angepinnt (Default): bleibt beim Scrollen langer Texte am
+          unteren Rand sichtbar. Das 📌-Symbol löst sie bei Bedarf wieder. */}
+      <div className={exportBarPinned ? 'sticky bottom-0 z-30 mt-4' : 'mt-4'}>
+        {exportBarPinned && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 -top-4 h-4 bg-gradient-to-t from-[rgb(var(--bg))] to-transparent"
+          />
+        )}
+        <div className="card relative">
           <button
-            className={`btn text-sm py-2 px-2 flex-1 min-w-0 relative overflow-hidden ${liveInjectEnabled ? 'btn-success' : 'btn-outline'} ${autoIntegrateTemplateAudio ? 'opacity-50 cursor-not-allowed' : ''}`}
-            onClick={() => {
-              void handleToggleLiveInject();
-            }}
-            title={autoIntegrateTemplateAudio
-              ? 'Direkt-Diktat nicht verfügbar – bitte zuerst den Baustein-Modus deaktivieren'
-              : liveInjectEnabled
-                ? 'Live-Übertragung an Ziel-App ist aktiv'
-                : 'Live-Übertragung an Ziel-App aktivieren'}
-            aria-pressed={liveInjectEnabled}
-            disabled={injectorCheckInProgress || autoIntegrateTemplateAudio}
+            type="button"
+            onClick={toggleExportBarPinned}
+            aria-pressed={exportBarPinned}
+            title={exportBarPinned ? 'Export-Leiste ablösen' : 'Export-Leiste anpinnen'}
+            aria-label={exportBarPinned ? 'Export-Leiste ablösen' : 'Export-Leiste anpinnen'}
+            className={`absolute -top-3 right-3 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full border text-[11px] leading-none shadow-sm transition-colors ${
+              exportBarPinned
+                ? 'border-blue-200 bg-blue-50 text-blue-600 dark:border-blue-500/50 dark:bg-blue-900/40 dark:text-blue-300'
+                : 'border-[rgb(var(--border))] bg-[rgb(var(--card))] text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800'
+            }`}
           >
-            {/* Beschriftung bleibt konstant – der aktive Zustand wird nur über
-                die Farbe (btn-success) und aria-pressed gezeigt. */}
-            <span className="truncate">🎯 Direkt-Diktat</span>
+            📌
           </button>
-          <button
-            className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
-            onClick={handleCopy}
-            title="In die Zwischenablage kopieren"
-            disabled={!getDocumentFullText() && !showMultiBausteinMode}
-          >
-            <span className="truncate">📋 Kopieren</span>
-          </button>
-          <button
-            className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
-            onClick={handleExportDocx}
-            title="Als Word-Dokument (.docx) exportieren"
-            disabled={!getDocumentFullText() && !showMultiBausteinMode}
-          >
-            <span className="truncate">📄 Word</span>
-          </button>
-          <button
-            className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
-            onClick={handleExportPdf}
-            title="Als PDF-Datei speichern (ohne Druckdialog)"
-            disabled={!getDocumentFullText() && !showMultiBausteinMode}
-          >
-            <span className="truncate">🖨️ PDF</span>
-          </button>
-          <button
-            className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
-            onClick={handlePrintDocument}
-            title="Drucken"
-            disabled={!getDocumentFullText() && !showMultiBausteinMode}
-          >
-            <span className="truncate">🖨️ Drucken</span>
-          </button>
+          <div className="card-body flex items-stretch gap-2 py-3" role="group" aria-label="Exportieren">
+            <button
+              className={`btn text-sm py-2 px-2 flex-1 min-w-0 relative overflow-hidden ${liveInjectEnabled ? 'btn-success' : 'btn-outline'} ${autoIntegrateTemplateAudio ? 'opacity-50 cursor-not-allowed' : ''}`}
+              onClick={() => {
+                void handleToggleLiveInject();
+              }}
+              title={autoIntegrateTemplateAudio
+                ? 'Direkt-Diktat nicht verfügbar – bitte zuerst den Baustein-Modus deaktivieren'
+                : liveInjectEnabled
+                  ? 'Live-Übertragung an Ziel-App ist aktiv'
+                  : 'Live-Übertragung an Ziel-App aktivieren'}
+              aria-pressed={liveInjectEnabled}
+              disabled={injectorCheckInProgress || autoIntegrateTemplateAudio}
+            >
+              {/* Beschriftung bleibt konstant – der aktive Zustand wird nur über
+                  die Farbe (btn-success) und aria-pressed gezeigt. */}
+              <span className="truncate">🎯 Direkt-Diktat</span>
+            </button>
+            <button
+              className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
+              onClick={handleCopy}
+              title="In die Zwischenablage kopieren"
+              disabled={!getDocumentFullText() && !showMultiBausteinMode}
+            >
+              <span className="truncate">📋 Kopieren</span>
+            </button>
+            <button
+              className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
+              onClick={handleExportDocx}
+              title="Als Word-Dokument (.docx) exportieren"
+              disabled={!getDocumentFullText() && !showMultiBausteinMode}
+            >
+              <span className="truncate">📄 Word</span>
+            </button>
+            <button
+              className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
+              onClick={handleExportPdf}
+              title="Als PDF-Datei speichern (ohne Druckdialog)"
+              disabled={!getDocumentFullText() && !showMultiBausteinMode}
+            >
+              <span className="truncate">🖨️ PDF</span>
+            </button>
+            <button
+              className="btn btn-outline text-sm py-2 px-2 flex-1 min-w-0"
+              onClick={handlePrintDocument}
+              title="Drucken"
+              disabled={!getDocumentFullText() && !showMultiBausteinMode}
+            >
+              <span className="truncate">🖨️ Drucken</span>
+            </button>
+          </div>
         </div>
       </div>
 

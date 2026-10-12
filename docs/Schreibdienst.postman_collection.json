@@ -126,7 +126,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"autoCorrect\": true\n}",
+              "raw": "{\n  \"defaultMode\": \"befund\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

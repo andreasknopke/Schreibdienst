@@ -214,6 +214,12 @@ Regeln:
      (`lib/adaptTextGuard.ts`) entfernt anschließend ein verhörtes Diktatwort,
      das direkt neben seinem gleichlautenden Vorlagenwort steht
      („Schober:Schuber 5 cm“ → „Schober: 5 cm“).
+     **Ausnahme – optionale Sätze:** Hat ein optionaler Satz den Wert geliefert,
+     geht die Äußerung **nicht** an die KI-Integration, wenn sie nichts enthält,
+     was nicht schon im Baustein steht (`spokenWordsOutsideTemplate`). Sonst
+     würde das Modell den gerade eingesetzten Satz umschreiben – im Extremfall
+     fällt sein Rest weg. Sagt der Arzt zusätzlich etwas Neues
+     („… und der Patient ist stabil“), läuft die Integration wie bisher.
 - **Eingabefelder** in der Vorlage: `[name]`, Standardwert `[name=Standard]`,
   sowie runde Beschriftungs-Klammern (`Schober: (Schober)`).
   Ohne Wert und ohne Standard bleibt `[name]` sichtbar stehen. Optionsklammern

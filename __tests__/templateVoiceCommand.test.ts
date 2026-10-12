@@ -12,6 +12,7 @@ import {
   parseTemplateOptionalBlocks,
   resolveTemplateOptionalBlocks,
   resolveTemplateOptionalPreview,
+  spokenWordsOutsideTemplate,
   optionalBlockKeywords,
   matchesOptionalBlock,
   type VoiceTemplate,
@@ -589,6 +590,68 @@ describe('Optionale Sätze {{ … }}', () => {
         { schober: '5' },
       );
       expect(previewContent).toBe('Schober: 5 cm {{ Der Patient ist mobil. }}');
+    });
+  });
+
+  describe('spokenWordsOutsideTemplate', () => {
+    const text = 'Auf Grund von einem akuten Schub der rheumatoiden Arthritis.';
+
+    it('meldet keine Wörter, wenn die Äußerung nur Wörter des Bausteins wiederholt', () => {
+      expect(spokenWordsOutsideTemplate(text, 'grund war ein akuter schub')).toEqual([]);
+    });
+
+    it('meldet nur die wirklich neuen Wörter', () => {
+      expect(spokenWordsOutsideTemplate(text, 'grund war ein akuter schub und der Patient ist stabil'))
+        .toEqual(['stabil']);
+    });
+
+    it('ignoriert Funktionswörter', () => {
+      expect(spokenWordsOutsideTemplate('Puls 72/min.', 'und der ist bei')).toEqual([]);
+    });
+  });
+
+  /**
+   * Die Wörter, die einen optionalen Satz auslösen, sind kein Wert: Sie stehen
+   * durch den eingesetzten Satz bereits im Text. Wurden sie früher an die
+   * KI-Integration gegeben, hat das Modell den gerade eingesetzten Satz
+   * umgeschrieben – im Extremfall fiel der Rest des Satzes weg.
+   */
+  describe('keine KI-Integration, wenn der ausgelöste Satz schon alles sagt', () => {
+    const aufnahme: VoiceTemplate = {
+      id: 40,
+      name: 'Aufnahme',
+      content:
+        'Eine stationäre Aufnahme war auf Grund von {{ einem akuten Schub der rheumatoiden Arthritis }} aktuell notwendig.',
+    };
+
+    it('setzt den Satz ein und fordert keine Integration an', () => {
+      const result = parseTemplateVoiceCommand('Vorlage Aufnahme grund war ein akuter schub', [aufnahme])!;
+      expect(result.optionalBlocks[0].included).toBe(true);
+      expect(result.filledContent).toBe(
+        'Eine stationäre Aufnahme war auf Grund von einem akuten Schub der rheumatoiden Arthritis aktuell notwendig.',
+      );
+      expect(result.needsIntegration).toBe(false);
+    });
+
+    it('fordert die Integration weiterhin, wenn der Arzt etwas Neues dazu sagt', () => {
+      const result = parseTemplateVoiceCommand(
+        'Vorlage Aufnahme grund war ein akuter schub und der Patient ist stabil',
+        [aufnahme],
+      )!;
+      expect(result.needsIntegration).toBe(true);
+      expect(result.valueText).toContain('stabil');
+    });
+
+    it('lässt die Integration ohne optionale Sätze unverändert', () => {
+      const result = parseTemplateVoiceCommand('Vorlage Standardbefund 120 zu 80', [standard])!;
+      expect(result.needsIntegration).toBe(true);
+      expect(result.valueText).toBe('120 zu 80');
+    });
+
+    it('fordert die Integration, wenn der Block nicht ausgelöst wurde', () => {
+      const result = parseTemplateVoiceCommand('Vorlage Aufnahme 120 zu 80', [aufnahme])!;
+      expect(result.optionalBlocks[0].included).toBe(false);
+      expect(result.needsIntegration).toBe(true);
     });
   });
 });

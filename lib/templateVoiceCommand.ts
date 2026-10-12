@@ -723,6 +723,37 @@ export function optionalBlockKeywords(text: string): string[] {
   return out;
 }
 
+/**
+ * Wörter der Äußerung, die **noch nicht** im Baustein stehen – also das, was der
+ * Arzt tatsächlich Neues gesagt hat.
+ *
+ * Hintergrund: Ein optionaler Satz wird durch Wörter aus dem Satz selbst
+ * ausgelöst („… akuter Schub“ → „einem akuten Schub der rheumatoiden
+ * Arthritis“). Diese Wörter sind **kein Wert** – sie stehen durch den
+ * ausgelösten Satz bereits im Text. Gibt man sie trotzdem an die KI-Integration
+ * weiter, schreibt das Modell den gerade eingesetzten Satz um; im Extremfall
+ * fällt der Rest des Satzes weg.
+ *
+ * Funktionswörter zählen nicht mit: Sie tragen keine Information und stehen in
+ * fast jedem Satz. Der Abgleich ist tolerant (wie bei Feldnamen), damit ein
+ * verhörtes Wort („akuter“ für „akuten“) als Echo erkannt wird.
+ */
+export function spokenWordsOutsideTemplate(templateText: string, spokenText: string): string[] {
+  const templateWords = optionalTokens(templateText);
+  const seen = new Set<string>();
+  const outside: string[] = [];
+
+  for (const word of optionalTokens(spokenText)) {
+    if (OPTIONAL_STOPWORDS.has(word)) continue;
+    if (seen.has(word)) continue;
+    seen.add(word);
+    if (templateWords.some((candidate) => isSimilarWord(candidate, word))) continue;
+    outside.push(word);
+  }
+
+  return outside;
+}
+
 /** `true`, wenn ein markantes Wort des Blocks im gesprochenen Text vorkommt. */
 export function matchesOptionalBlock(blockText: string, spokenText: string): boolean {
   const keywords = optionalBlockKeywords(blockText);
@@ -1312,7 +1343,16 @@ export function parseTemplateVoiceCommand(
   // Wurde nichts verbraucht, bleibt der Originalwortlaut erhalten („120 zu 80“
   // statt „120 80“) – das ist für das Modell die bessere Eingabe.
   const remainingValues = (pool.length === initialPoolSize ? leftoverText : pool.join(' ')).trim();
-  const needsIntegration = !hasPlaceholders && remainingValues.length > 0;
+  // Ein optionaler Satz `{{ … }}` wird durch Wörter aus dem Satz selbst
+  // ausgelöst. Hat der Arzt nichts darüber hinaus gesagt, ist der Baustein
+  // bereits vollständig – eine KI-Integration würde den gerade eingesetzten Satz
+  // nur umschreiben (und dabei Wörter verlieren). Übrige Angaben („… und der
+  // Patient ist stabil“) gehen weiterhin an die Integration.
+  const optionalTriggered = optionalResolved.included.length > 0;
+  const saysSomethingNew =
+    !optionalTriggered ||
+    spokenWordsOutsideTemplate(filledContent, remainingValues).length > 0;
+  const needsIntegration = !hasPlaceholders && remainingValues.length > 0 && saysSomethingNew;
 
   // Was die KI noch einbaut, ist NICHT „nicht eingebaut“.
   const unusedChunks = needsIntegration ? [] : pool.filter(isValueChunk);

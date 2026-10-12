@@ -44,11 +44,20 @@ function recognitionFor(utterance: string): TemplateRecognition {
 }
 
 describe('TemplateRecognitionCard: optionale Sätze', () => {
-  it('listet einen nicht ausgelösten Satz als nicht angesagt', () => {
+  it('listet einen nicht ausgelösten Satz ohne erklärenden Text', () => {
     const html = render(recognitionFor('Vorlage CT Thorax'));
-    expect(html).toContain('nicht angesagt');
-    expect(html).toContain('Optional: ');
     expect(html).toContain('Bei Aufnahme bestand Fieber.');
+    // Der Status wird nur über Farbe/Symbol signalisiert, nicht über Text.
+    expect(html).not.toContain('Optional: ');
+    expect(html).not.toContain('nicht angesagt');
+    expect(html).not.toContain('Optionale Sätze in');
+    // Die Auslösewörter stehen nur im Tooltip (title), nicht sichtbar.
+    expect(html).toContain('title="Optionaler Satz – Auslöser: aufnahme, bestand, fieber"');
+  });
+
+  it('hebt einen nicht ausgelösten Satz amber hervor', () => {
+    const html = render(recognitionFor('Vorlage CT Thorax'));
+    expect(html).toContain('text-amber-800 dark:text-amber-200');
   });
 
   it('zeigt den nicht ausgelösten Satz im Vorschautext als {{ … }} (amber)', () => {
@@ -61,14 +70,16 @@ describe('TemplateRecognitionCard: optionale Sätze', () => {
     expect(preview).toContain('bg-amber-100');
   });
 
-  it('zeigt einen ausgelösten Satz als eingesetzt und ohne Klammern', () => {
+  it('zeigt einen ausgelösten Satz wie normalen Text (nicht amber) und ohne Klammern', () => {
     const html = render(recognitionFor('Vorlage CT Thorax fieber'));
-    expect(html).toContain('eingesetzt');
+    expect(html).toContain('Bei Aufnahme bestand Fieber.');
+    // Eingesetzt = normale Textfarbe; kein Amber-Marker, keine Klammern.
     expect(html).not.toContain('{{');
     expect(html).not.toContain('bg-amber-100');
+    expect(html).not.toContain('text-amber-800 dark:text-amber-200');
   });
 
-  it('lässt den Optional-Hinweis weg, wenn die Vorlage keine optionalen Sätze hat', () => {
+  it('lässt den optionalen Eintrag weg, wenn die Vorlage keine optionalen Sätze hat', () => {
     const puls: VoiceTemplate = { id: 2, name: 'Puls', content: 'Puls [puls=72]/min.' };
     const command = parseTemplateVoiceCommand('Vorlage Puls', [puls])!;
     const html = render({
@@ -82,8 +93,8 @@ describe('TemplateRecognitionCard: optionale Sätze', () => {
       previewContent: command.previewContent,
       fillMode: false,
     });
-    expect(html).not.toContain('Optional: ');
-    expect(html).not.toContain('Optionale Sätze');
+    expect(html).not.toContain('Optional');
+    expect(html).not.toContain('text-amber-800 dark:text-amber-200');
     // Ohne optionale Sätze bleibt die Vorschau der eingesetzte Text.
     expect(html).toContain('Puls 72/min.');
   });

@@ -80,10 +80,6 @@ export default function TemplateRecognitionCard({
   const optionalBlocks = recognition.optionalBlocks ?? [];
   // Ein Standardwert versorgt das Feld auch ohne Ansage – es gilt nicht als offen.
   const openFields = fields.filter((field) => !field.filled && !field.defaultValue);
-  // Ein nicht ausgelöster optionaler Satz bleibt in der Vorschau stehen, wird
-  // aber nicht eingesetzt – das ist für den Arzt die Information, was er noch
-  // ansagen kann.
-  const openOptionalBlocks = optionalBlocks.filter((block) => !block.included);
 
   // Felder und Optionsklammern in der Reihenfolge der Vorlage anzeigen – nicht
   // erst alle Felder, dann alle Optionen. Dafür tragen beide Anzeige-Typen eine
@@ -146,13 +142,6 @@ export default function TemplateRecognitionCard({
         </p>
       )}
 
-      {openOptionalBlocks.length > 0 && (
-        <p className="mb-2 text-xs text-amber-700 dark:text-amber-300">
-          Optionale Sätze in <span className="font-mono">{'{{ }}'}</span> werden nur eingesetzt, wenn Sie
-          ein Stichwort daraus ansagen – sonst bleiben sie außen vor.
-        </p>
-      )}
-
       {items.length > 0 && (
         <ul className="space-y-1 text-sm">
           {items.map((item, index) => {
@@ -178,29 +167,27 @@ export default function TemplateRecognitionCard({
 
             if (item.kind === 'optional') {
               const block = item.block;
+              // Kein Text für den Status: Die Farbe sagt, ob der Satz eingesetzt
+              // wird (amber = nur auf Ansage, grau = eingesetzt wie der Text).
               return (
                 <li key={`optional-${index}`} className="flex items-start gap-2">
                   <StatusCheckbox done={block.included} />
                   <span className="sr-only">
                     {block.included ? 'eingesetzt' : 'nicht eingesetzt – nur auf Ansage'}
                   </span>
-                  <span className="text-gray-700 dark:text-gray-200">
-                    <span className="font-medium text-amber-800 dark:text-amber-200">Optional: </span>
-                    {block.text}
-                  </span>
                   <span
-                    className={`ml-auto shrink-0 text-right ${
+                    className={
                       block.included
-                        ? 'font-medium text-emerald-800 dark:text-emerald-200'
-                        : 'text-gray-500 dark:text-gray-400'
-                    }`}
+                        ? 'text-gray-700 dark:text-gray-200'
+                        : 'font-medium text-amber-800 dark:text-amber-200'
+                    }
                     title={
                       block.keywords.length > 0
-                        ? `Auslöser: ${block.keywords.join(', ')}`
-                        : 'Kein Auslösewort im Satz – wird nie eingesetzt'
+                        ? `Optionaler Satz – Auslöser: ${block.keywords.join(', ')}`
+                        : 'Optionaler Satz ohne Auslösewort – wird nie eingesetzt'
                     }
                   >
-                    {block.included ? 'eingesetzt' : 'nicht angesagt'}
+                    {block.text}
                   </span>
                 </li>
               );

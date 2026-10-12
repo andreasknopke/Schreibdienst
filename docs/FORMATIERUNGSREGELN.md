@@ -116,11 +116,13 @@ korrekt gefüllt und bei Ausschluss mitentfernt werden.
 
 **Vorschau:** Der eingesetzte Text enthält einen ausgeschlossenen Satz nicht – die
 Baustein-Karte („📋 Baustein erkannt“ / „📝 Werte ansagen“) zeigt ihn aber
-weiterhin als `{{ … }}` (amber hervorgehoben) und listet ihn als
-„Optional – nicht angesagt“ mit seinen Auslösewörtern. Sonst wüsste der Arzt
-nicht, dass die Vorlage den Satz überhaupt vorsieht. Umsetzung:
-`resolveTemplateOptionalPreview` in `lib/templateVoiceCommand.ts`; die Vorschau
-steht getrennt vom eingesetzten Text in `previewContent`.
+weiterhin als `{{ … }}` (amber hervorgehoben) und listet ihn in Amber mit
+Auslösewörtern im Tooltip auf. Sonst wüsste der Arzt nicht, dass die Vorlage den
+Satz überhaupt vorsieht. Bewusst **ohne** erklärenden Text: der Status ergibt
+sich aus Farbe und Kästchen (amber/leer = nur auf Ansage, grau/abgehakt =
+eingesetzt). Umsetzung: `resolveTemplateOptionalPreview` in
+`lib/templateVoiceCommand.ts`; die Vorschau steht getrennt vom eingesetzten Text
+in `previewContent`.
 
 Einfaches `{…}` wird **nicht** verwendet (der frühere Wiederholungs-Absatzmarker
 ist im Multi-Baustein-Modus abgeschafft, der Code dazu ist tot).

@@ -347,6 +347,80 @@ describe('optionale Sätze (Checkliste)', () => {
   });
 });
 
+/**
+ * Abschluss des Füll-Modus: Nach „Vorlage Anamnese“ gibt es drei Wege weiter
+ * (Diktat, andere Vorlage, weitere Schlagwörter). Die Einordnung darf nicht aus
+ * der *Form* der Äußerung geraten werden.
+ *
+ * Regression: Vorher galt „mindestens drei Wörter und keine Ziffer“ als Diktat.
+ * Kurze und ziffernhaltige Sätze wurden stillschweigend verschluckt, und die
+ * Wörter `passt`/`fertig` beendeten die Sitzung, wenn sie im Satz vorkamen.
+ */
+describe('Füll-Modus: Einordnung der Folgeäußerungen', () => {
+  const anamnese: VoiceTemplate = {
+    id: 30,
+    name: 'Anamnese',
+    content: 'Anamnese:',
+    optionalSentences: [
+      { keyword: 'Trauma', sentence: 'Der Patient berichtet über ein Trauma.' },
+      { keyword: 'Allergien', sentence: 'Allergien sind bekannt.' },
+    ],
+  };
+
+  const wirbelsaeule: VoiceTemplate = {
+    id: 31,
+    name: 'Wirbelsäule',
+    content: 'Schober: (Schober) cm\nOtt: (Ott) cm',
+  };
+
+  it('wertet kurzes Diktat als Themenwechsel, statt es zu verschlucken', () => {
+    expect(step(startFillSession(anamnese, '', T0)!, 'Reizlos', T0 + 1000).kind).toBe('leave');
+    expect(step(startFillSession(anamnese, '', T0)!, 'Akute Schmerzen', T0 + 1000).kind).toBe('leave');
+  });
+
+  it('wertet Diktat mit Ziffer als Themenwechsel, statt es zu verschlucken', () => {
+    expect(step(startFillSession(anamnese, '', T0)!, 'Der Patient hat 3 Kinder', T0 + 1000).kind).toBe('leave');
+    expect(step(startFillSession(anamnese, '', T0)!, 'Fieber seit 4 Tagen', T0 + 1000).kind).toBe('leave');
+  });
+
+  it('beendet nicht, wenn ein Abschluss-Wort nur im Fließtext vorkommt', () => {
+    // „passt“ und „fertig“ stehen im FINISH_Muster – im Satz dürfen sie aber
+    // nicht abschließen, sonst geht die Äußerung verloren.
+    expect(step(startFillSession(anamnese, '', T0)!, 'Das passt zur bekannten Diagnose', T0 + 1000).kind).toBe('leave');
+    expect(step(startFillSession(anamnese, '', T0)!, 'Die Therapie ist fertig geplant', T0 + 1000).kind).toBe('leave');
+  });
+
+  it('schließt bei einem reinen Abschluss-Befehl ab', () => {
+    expect(step(startFillSession(anamnese, '', T0)!, 'fertig', T0 + 1000).kind).toBe('complete');
+    expect(step(startFillSession(anamnese, '', T0)!, 'ja fertig', T0 + 1000).kind).toBe('complete');
+  });
+
+  it('bricht bei einem reinen Abbruch-Befehl ab', () => {
+    expect(step(startFillSession(anamnese, '', T0)!, 'abbrechen', T0 + 1000).kind).toBe('abort');
+    expect(step(startFillSession(anamnese, '', T0)!, 'bitte abbrechen', T0 + 1000).kind).toBe('abort');
+  });
+
+  it('hält die Sitzung bei reinen Füllwörtern offen', () => {
+    for (const filler of ['ähm', 'hm', 'ja', 'okay', 'genau', 'ach so', 'und']) {
+      expect(step(startFillSession(anamnese, '', T0)!, filler, T0 + 1000).kind).toBe('collect');
+    }
+  });
+
+  it('füllt bei offenen Pflichtfeldern eine Ziffer weiterhin als Wert', () => {
+    // Regression-Gegenprobe: Die Ziffer darf nicht als Diktat gelten, solange
+    // noch ein Feld versorgt werden will.
+    const outcome = step(startFillSession(wirbelsaeule, '', T0)!, 'Schober 5', T0 + 1000);
+    expect(outcome.kind).toBe('collect');
+    expect(outcome.session.values).toEqual({ schober: '5' });
+  });
+
+  it('übernimmt Diktat aus der Startäußerung auch mit Ziffer', () => {
+    const command = parseTemplateVoiceCommand('Vorlage Anamnese 3 Kinder', [anamnese])!;
+    const session = startFillSession(anamnese, command.rawValueText, T0)!;
+    expect(session.trailingProse).toBe('3 Kinder');
+  });
+});
+
 describe('Regression: sofortiges Einsetzen bleibt unverändert', () => {
   it('füllt alle Felder in einer Äußerung vollständig', () => {
     const command = parseTemplateVoiceCommand(

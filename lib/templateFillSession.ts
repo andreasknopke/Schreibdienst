@@ -68,14 +68,56 @@ import {
  */
 export const FILL_IDLE_TIMEOUT_MS = 30_000;
 
-/** Ab so vielen Wörtern ohne Ziffer gilt eine Äußerung als Themenwechsel. */
-const PROSE_WORD_THRESHOLD = 3;
+/**
+ * Wörter, die allein gesprochen **keinen** Beitrag sind: Sie halten den
+ * Füll-Modus offen, statt ihn zu beenden. Kurz gehalten und auf echte
+ * Füllwörter/Flusen beschränkt – ein fälschlich als Diktat gewertetes „ähm“
+ * wäre harmlos, ein dadurch beendeter Füll-Modus dagegen teuer.
+ */
+const FILLER_WORDS = new Set([
+  'ähm', 'äh', 'öhm', 'hm', 'hmm', 'mmm',
+  'ja', 'jawohl', 'nein', 'ok', 'okay', 'gut', 'genau', 'korrekt', 'richtig',
+  'ach', 'achso', 'so', 'also', 'halt', 'eben', 'na', 'naja', 'quasi',
+  'und', 'oder', 'beziehungsweise', 'bzw',
+]);
+
+/**
+ * Höchstens so viele Wörter, damit eine Äußerung als **reiner** Befehl gilt.
+ * „fertig“ und „ja fertig“ beenden den Modus, „die Therapie ist fertig geplant“
+ * nicht – sonst würde ein Wort im Fließtext die Sitzung abräumen und die
+ * Äußerung verloren gehen.
+ */
+const COMMAND_MAX_WORDS = 3;
 
 /** Ansagen, die den Füll-Modus sofort verwerfen (Baustein wird trotzdem gesetzt). */
 const ABORT_PATTERN = /\b(?:abbrechen|abbruch|vergiss\s+die\s+vorlage|stop)\b/i;
 
 /** Ansagen, die den Füll-Modus sofort abschließen. */
 const FINISH_PATTERN = /\b(?:fertig|einfügen|einfuegen|passt|übernehmen|uebernehmen)\b/i;
+
+/** Zerlegt eine Äußerung in kleingeschriebene Wörter ohne Satzzeichen. */
+function spokenWords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/** `true`, wenn die Äußerung ausschließlich aus Füllwörtern besteht. */
+function isFillerOnly(text: string): boolean {
+  const list = spokenWords(text);
+  return list.length > 0 && list.every((word) => FILLER_WORDS.has(word));
+}
+
+/**
+ * `true`, wenn die Äußerung den Befehl nennt **und nur ihn** (kurz genug).
+ * Damit zählt das Wort im Fließtext nicht als Befehl.
+ */
+function isStandaloneCommand(text: string, pattern: RegExp): boolean {
+  if (!pattern.test(text)) return false;
+  return spokenWords(text).length <= COMMAND_MAX_WORDS;
+}
 
 export interface TemplateFillSession {
   template: VoiceTemplate;
@@ -396,8 +438,7 @@ export function startFillSession(
       Object.keys(resolved.added).length === 0 &&
       !resolved.unused &&
       !hit &&
-      !/\d/.test(text) &&
-      text.split(/\s+/).filter(Boolean).length >= PROSE_WORD_THRESHOLD
+      !isFillerOnly(text)
     ) {
       trailingProse = text;
     }
@@ -420,10 +461,19 @@ export function startFillSession(
 /**
  * Wendet eine Äußerung auf eine laufende Füll-Sitzung an.
  *
- * - Beitragende Äußerung → `collect` (oder `complete`, wenn alles versorgt ist).
- * - Zusammenhängender Text ohne Ziffer („und dann klagt der Patient …“) →
- *   `leave`: der Arzt ist thematisch weiter.
- * - Kurzes Füllwort ohne Beitrag („ähm“) → verworfen, der Stand bleibt.
+ * Die Einordnung ist eine Prioritätsleiter:
+ *
+ * 1. **Reiner Befehl** (kurz, nur der Befehl): `abbrechen` → `abort`,
+ *    `fertig` → `complete`.
+ * 2. **Schlagwort** eines optionalen Satzes → Auswahl, Sitzung bleibt offen.
+ * 3. **Feldwert** → Zuordnung (ggf. `complete`, wenn alles versorgt ist).
+ * 4. **Füllwort** („ähm“, „ja“) → verworfen, Sitzung bleibt offen.
+ * 5. **Alles Übrige** → `leave`: Diktat. Der Baustein wird mit dem bisherigen
+ *    Stand eingesetzt, die Äußerung läuft normal weiter.
+ *
+ * Punkt 5 ist der **Default**: Der Normalfall Diktat wird nicht mehr aus der
+ * Form der Äußerung erraten (früher: „mindestens drei Wörter und keine
+ * Ziffer“), sondern ist das, was übrig bleibt.
  */
 export function applyFillUtterance(
   session: TemplateFillSession,
@@ -433,8 +483,8 @@ export function applyFillUtterance(
   const text = utterance.trim();
   if (!text) return { kind: 'collect', session };
 
-  if (ABORT_PATTERN.test(text)) return { kind: 'abort', session };
-  if (FINISH_PATTERN.test(text)) return { kind: 'complete', session };
+  if (isStandaloneCommand(text, ABORT_PATTERN)) return { kind: 'abort', session };
+  if (isStandaloneCommand(text, FINISH_PATTERN)) return { kind: 'complete', session };
 
   // Optionale Sätze zuerst prüfen: Ein Schlagwort (oder eine Variante) wählt
   // seinen Satz aus. Die Sitzung bleibt danach offen – für optionale Sätze gibt
@@ -498,11 +548,13 @@ export function applyFillUtterance(
     ? { ...session, unusedText: [session.unusedText, unused].filter(Boolean).join(' ') }
     : session;
 
-  // Zusammenhängender Text ohne Ziffer → Themenwechsel.
-  if (!/\d/.test(text) && text.split(/\s+/).filter(Boolean).length >= PROSE_WORD_THRESHOLD) {
-    return { kind: 'leave', session: withUnused };
-  }
-
-  // Füllwort/Kurzkommentar ohne Beitrag – nicht übernehmen.
-  return { kind: 'collect', session: withUnused };
+  // Alles, was kein Befehl, kein Schlagwort und kein Feldwert war, ist **Diktat**
+  // – es sei denn, es besteht nur aus Füllwörtern.
+  //
+  // Vorher war es umgekehrt: Diktat musste sich über „mindestens drei Wörter
+  // und keine Ziffer“ aus der Verschluckung befreien. Dadurch gingen kurze
+  // („Reizlos“) und ziffernhaltige Sätze („Der Patient hat 3 Kinder“) still
+  // verloren. Diktat ist der Normalfall und darf nicht der Ausnahmezweig sein.
+  if (isFillerOnly(text)) return { kind: 'collect', session: withUnused };
+  return { kind: 'leave', session: withUnused };
 }

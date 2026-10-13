@@ -115,20 +115,38 @@ Regeln:
 - Der Befehl greift **nur**, wenn direkt danach ein **bekannter** Vorlagenname
   folgt (längster Treffer gewinnt). Sonst bleibt die Äußerung normaler Diktattext
   – schützt vor Fehlauslösungen wie „in der Vorlage steht …“.
-- **Füll-Modus (wenn Felder offen sind):** Nennt der Arzt nur den Namen und macht
-  eine Pause (die die VAD-Äußerung beendet), wird der Baustein **noch nicht**
-  eingesetzt. Stattdessen zeigt die Werkzeugleiste eine Karte mit den erwarteten
-  Feldern, der Arzt sagt die Werte nacheinander an, und der Baustein wird erst
-  eingesetzt, wenn alle Felder versorgt sind. Details:
+- **Füll-Modus (wenn Werte oder Schlagwörter zu sammeln sind):** Nennt der Arzt
+  nur den Namen und macht eine Pause (die die VAD-Äußerung beendet), wird der
+  Baustein **noch nicht** eingesetzt. Stattdessen zeigt die Werkzeugleiste eine
+  Karte mit den erwarteten Feldern und Schlagwörtern, der Arzt sagt sie
+  nacheinander an, und der Baustein wird eingesetzt, sobald nichts mehr zu
+  sammeln ist. Details:
   - **Benannte Ansage** („Schober 5“, auch verhört „Schuber 5“) ordnet über den
     Parser zu und darf ein bereits gefülltes Feld **überschreiben** (Korrektur).
   - **Ansage ohne Namen** („10“) füllt **der Reihe nach** das nächste offene
     Feld – umgesetzt über eine reduzierte Vorlage, damit nichts an einem
     bereits gefüllten Feld hängen bleibt.
-  - **Ende** bei: alle Felder versorgt · `fertig` / `einfügen` · `abbrechen` ·
-    30 s ohne neuen Wert · Themenwechsel (zusammenhängender Text ohne Ziffer) ·
-    Aufnahme-Stopp · Schließen der Karte. Danach wird der Baustein mit dem
-    bisherigen Stand eingesetzt, offene Felder bleiben sichtbar stehen.
+  - **Einordnung der Folgeäußerungen** (Prioritätsleiter, damit die drei Wege
+    nach dem Aufruf eindeutig sind):
+    1. **Reiner Befehl** (kurz, höchstens drei Wörter): `abbrechen`/`stop` →
+       abbrechen, `fertig`/`einfügen`/`passt`/`übernehmen` → einsetzen.
+    2. **Schlagwort** eines optionalen Satzes → Satz aufnehmen.
+    3. **Feldwert** → zuordnen.
+    4. **Füllwort** („ähm“, „ja“, „okay“, „genau“, „ach so“, „und“ …) →
+       verworfen, die Sitzung bleibt offen.
+    5. **Alles Übrige → Diktat** (`leave`): Der Baustein wird mit dem bisherigen
+       Stand eingesetzt, die Äußerung läuft normal weiter.
+    Der **Default ist Diktat** – er wird nicht mehr aus der Form geraten.
+    Früher galt „mindestens drei Wörter und keine Ziffer“ als Diktat; dadurch
+    gingen kurze („Reizlos“) und ziffernhaltige Sätze („Der Patient hat 3
+    Kinder“) still verloren. Ebenso zählt ein Abschluss-Wort nur als Befehl,
+    wenn die Äußerung **nur** daraus besteht – „Die Therapie ist fertig geplant“
+    beendet den Modus also nicht mehr.
+  - **Ende** bei: alle Pflichtfelder versorgt (nur wenn die Vorlage **keine**
+    optionalen Sätze hat) · reiner Abschluss-Befehl · reiner Abbruch-Befehl ·
+    30 s ohne neuen Wert · Aufnahme-Stopp · Schließen der Karte · Diktat
+    („Themenwechsel“). Danach wird der Baustein mit dem bisherigen Stand
+    eingesetzt, offene Felder bleiben sichtbar stehen.
   - **Fortsetzen:** Nennt der Arzt denselben Baustein während des Füll-Modus
     erneut („Vorlage Wirbelsäule … weitere Werte“), laufen die Werte in
     **dieselbe** Sitzung – der Baustein wird nicht doppelt eingesetzt.
@@ -166,9 +184,10 @@ Regeln:
     — „Belastungsschmerzen“ trifft „Belastungsschmerz“, „Trama“ trifft „Trauma“.
   - **Abschluss:** Optionale Sätze lösen **nie** selbst einen Abschluss aus (es
     gibt kein „alles versorgt“). Eine Vorlage mit optionalen Sätzen endet über
-    `fertig` / Leerlauf (30 s) / Aufnahme-Stopp / Schließen der Karte. Auch wenn
-    alle Pflichtfelder gefüllt sind, bleibt die Sitzung offen, solange Sätze
-    verfügbar sind.
+    einen reinen Abschluss-Befehl (`fertig` …) / einen reinen Abbruch-Befehl /
+    Leerlauf (30 s) / Aufnahme-Stopp / Schließen der Karte / **Diktat**. Auch
+    wenn alle Pflichtfelder gefüllt sind, bleibt die Sitzung offen, solange
+    Sätze verfügbar sind.
   - Eine erneute Nennung desselben Schlagworts (oder einer Variante)
     **überschreibt** die Wahl — der Arzt kann seine Auswahl korrigieren.
   - Geteilte (Abteilungs-)Bausteine tragen derzeit **keine** optionalen Sätze.

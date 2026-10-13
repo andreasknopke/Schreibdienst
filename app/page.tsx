@@ -25,6 +25,7 @@ import UpdatePanel from '@/components/UpdatePanel';
 import InjectorDownloadDialog from '@/components/InjectorDownloadDialog';
 import RichTextDictationEditor, { getRichTextSelection } from '@/components/RichTextDictationEditor';
 import TemplateRichTextEditor from '@/components/TemplateRichTextEditor';
+import OptionalSentencesEditor from '@/components/OptionalSentencesEditor';
 import { parseSpeaKINGXml, readFileAsText, SpeaKINGMetadata } from '@/lib/audio';
 import TemplatesManager from '@/components/TemplatesManager';
 import BausteinPalette from '@/components/BausteinPalette';
@@ -85,6 +86,7 @@ import {
   startFillSession,
   type TemplateFillSession,
 } from '@/lib/templateFillSession';
+import type { OptionalSentence } from '@/lib/templateOptionalSentences';
 
 const DICTIONARY_CHANGED_EVENT = 'schreibdienst:dictionary-changed';
 
@@ -162,6 +164,8 @@ interface Template {
   scope?: 'private' | 'group';
   groupName?: string;
   folderId?: number | null;
+  /** Optionale Sätze mit Schlagwörtern (Checkliste beim Sprachbefehl). */
+  optionalSentences?: OptionalSentence[];
 }
 
 interface PendingTemplateInsertChoice {
@@ -2052,6 +2056,7 @@ export default function HomePage() {
   const [newTemplateContent, setNewTemplateContent] = useState('');
   const [newTemplateFormats, setNewTemplateFormats] = useState<RichTextFormatRange[]>([]);
   const [newTemplateFolderId, setNewTemplateFolderId] = useState<number | null>(null);
+  const [newTemplateOptionalSentences, setNewTemplateOptionalSentences] = useState<OptionalSentence[]>([]);
   const [creatingTemplate, setCreatingTemplate] = useState(false);
   const [templateUnusedText, setTemplateUnusedText] = useState('');
   /**
@@ -2761,6 +2766,7 @@ export default function HomePage() {
           formatRanges: normalizeRichTextRanges(newTemplateFormats, content.length),
           field,
           folderId: newTemplateFolderId,
+          optionalSentences: newTemplateOptionalSentences,
         }),
       });
       const data = await response.json();
@@ -2771,6 +2777,7 @@ export default function HomePage() {
         setNewTemplateContent('');
         setNewTemplateFormats([]);
         setNewTemplateFolderId(null);
+        setNewTemplateOptionalSentences([]);
       } else {
         setError(data.error || 'Fehler beim Anlegen des Bausteins');
       }
@@ -2779,7 +2786,7 @@ export default function HomePage() {
     } finally {
       setCreatingTemplate(false);
     }
-  }, [newTemplateName, newTemplateContent, newTemplateFormats, newTemplateFolderId, mode, activeField, getAuthHeader, getDbTokenHeader, fetchTemplates]);
+  }, [newTemplateName, newTemplateContent, newTemplateFormats, newTemplateFolderId, newTemplateOptionalSentences, mode, activeField, getAuthHeader, getDbTokenHeader, fetchTemplates]);
 
   // Wörterbuch-Einträge für Echtzeit-Korrektur und Initial Prompt
   interface DictionaryEntry {
@@ -3779,6 +3786,7 @@ export default function HomePage() {
       name: command.templateName,
       fields: command.fields,
       optionGroups: command.optionGroups,
+      optionalSentences: command.optionalSentences,
       unused: command.unused,
       needsIntegration: command.needsIntegration,
       content: command.filledContent,
@@ -3818,6 +3826,7 @@ export default function HomePage() {
       name: session.result.templateName,
       fields: session.result.fields,
       optionGroups: session.result.optionGroups,
+      optionalSentences: session.result.optionalSentences,
       unused: session.unusedText || session.result.unused,
       needsIntegration: false,
       content: session.result.filledContent,
@@ -3983,10 +3992,11 @@ export default function HomePage() {
           continue;
         }
 
-        // Offene Eingabefelder? Dann nicht sofort einen unvollständigen Baustein
-        // einsetzen, sondern den Füll-Modus starten: Der Arzt sieht in der
-        // Werkzeugleiste, was fehlt, und sagt die Werte nacheinander an.
-        if (voiceCommand.fields.length > 0 && !isFillComplete(voiceCommand)) {
+        // Offene Eingabefelder ODER optionale Sätze? Dann nicht sofort einsetzen,
+        // sondern den Füll-Modus starten: Der Arzt sieht in der Werkzeugleiste,
+        // was fehlt, und sagt die Werte/Schlagwörter nacheinander an.
+        const hasOptionalSentences = voiceCommand.optionalSentences.length > 0;
+        if (hasOptionalSentences || (voiceCommand.fields.length > 0 && !isFillComplete(voiceCommand))) {
           const template = templatesRef.current.find((t) => t.id === voiceCommand.templateId);
           const session = template ? startFillSession(template, voiceCommand.rawValueText, Date.now()) : null;
           if (session) {
@@ -5725,6 +5735,13 @@ export default function HomePage() {
                 disabled={creatingTemplate}
               />
             </div>
+            <div id="inline-template-dialog-optional-group" className="flex-shrink-0">
+              <OptionalSentencesEditor
+                value={newTemplateOptionalSentences}
+                onChange={setNewTemplateOptionalSentences}
+                disabled={creatingTemplate}
+              />
+            </div>
             <div id="inline-template-dialog-actions" className="flex items-center gap-2 flex-shrink-0">
               <button
                 className="btn btn-primary text-sm"
@@ -5741,6 +5758,7 @@ export default function HomePage() {
                   setNewTemplateContent('');
                   setNewTemplateFormats([]);
                   setNewTemplateFolderId(null);
+                  setNewTemplateOptionalSentences([]);
                 }}
               >
                 Abbrechen

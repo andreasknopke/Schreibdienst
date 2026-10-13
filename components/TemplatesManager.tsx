@@ -2,12 +2,14 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useAuth } from './AuthProvider';
 import TemplateRichTextEditor from './TemplateRichTextEditor';
+import OptionalSentencesEditor from './OptionalSentencesEditor';
 import BracketHighlight from './BracketHighlight';
 import FolderSelect from './FolderSelect';
 import { normalizeRichTextRanges, type RichTextFormatRange } from '@/lib/richTextFormatting';
 import { templatesListUrl } from '@/lib/templateScope';
 import { SHOW_COMPLEX_TEMPLATES } from '@/lib/templateScope';
 import { buildFolderTreeFromFlat, buildFolderCopyPlan, type FolderTreeNode } from '@/lib/complexBriefFolders';
+import type { OptionalSentence } from '@/lib/templateOptionalSentences';
 
 /** Schlüssel der Gruppe „Ohne Ordner“ im Klapp-Zustand. */
 const ORPHAN_GROUP_KEY = -1;
@@ -30,6 +32,8 @@ interface Template {
   folderId?: number | null;
   /** Nur bei geteilten Bausteinen: wer hat ihn in die Gruppe gelegt. */
   addedBy?: string;
+  /** Optionale Sätze mit Schlagwörtern (Checkliste beim Sprachbefehl). */
+  optionalSentences?: OptionalSentence[];
 }
 
 /** Komplexbrief (mehrere Bausteine in fester Reihenfolge). */
@@ -96,6 +100,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
   const [adding, setAdding] = useState(false);
   const [selectedGroupIds, setSelectedGroupIds] = useState<Set<number>>(new Set());
   const [folderId, setFolderId] = useState<number | null>(null);
+  const [optionalSentences, setOptionalSentences] = useState<OptionalSentence[]>([]);
   const [editFolderId, setEditFolderId] = useState<number | null>(null);
   
   // User-Gruppen (für Gruppenauswahl)
@@ -109,6 +114,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
   const [editContent, setEditContent] = useState('');
   const [editContentFormats, setEditContentFormats] = useState<RichTextFormatRange[]>([]);
   const [editField, setEditField] = useState<'methodik' | 'befund' | 'beurteilung'>('befund');
+  const [editOptionalSentences, setEditOptionalSentences] = useState<OptionalSentence[]>([]);
 
   const fetchTemplates = async () => {
     try {
@@ -331,6 +337,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
           folderId,
           formatRanges: normalizeRichTextRanges(contentFormats, content.length),
           groupIds: selectedGroupIds.size > 0 ? Array.from(selectedGroupIds) : false,
+          optionalSentences,
         })
       });
 
@@ -354,6 +361,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
         setField('befund');
         setFolderId(null);
         setSelectedGroupIds(new Set());
+        setOptionalSentences([]);
         // In der Verwaltungsansicht schließt sich das Formular, damit der Baum
         // (mit dem neuen Baustein) wieder sichtbar ist.
         setShowCreateForm(false);
@@ -378,6 +386,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     setField('befund');
     setFolderId(null);
     setSelectedGroupIds(new Set());
+    setOptionalSentences([]);
     setError('');
   };
 
@@ -390,6 +399,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     setEditContentFormats(template.formatRanges ?? []);
     setEditField(template.field);
     setEditFolderId(template.folderId ?? null);
+    setEditOptionalSentences(template.optionalSentences ?? []);
   };
 
   const handleCancelEdit = () => {
@@ -401,6 +411,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     setEditContentFormats([]);
     setEditField('befund');
     setEditFolderId(null);
+    setEditOptionalSentences([]);
   };
 
   const handleSaveEdit = async () => {
@@ -433,6 +444,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
           folderId: editFolderId,
           groupIds: editSelectedGroupIds.size > 0 ? Array.from(editSelectedGroupIds) : false,
           formatRanges: normalizeRichTextRanges(editContentFormats, editContent.length),
+          optionalSentences: editOptionalSentences,
         })
       });
 
@@ -1321,6 +1333,14 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
         disabled={adding}
       />
 
+      <div className="flex-shrink-0">
+        <OptionalSentencesEditor
+          value={optionalSentences}
+          onChange={setOptionalSentences}
+          disabled={adding}
+        />
+      </div>
+
       <div className="flex gap-2 flex-shrink-0">
         <button
           type="submit"
@@ -1432,6 +1452,12 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
                     }}
                     className="w-full px-2 py-1 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 bg-white flex-1 min-h-0 overflow-y-auto"
                   />
+                  <div className="flex-shrink-0">
+                    <OptionalSentencesEditor
+                      value={editOptionalSentences}
+                      onChange={setEditOptionalSentences}
+                    />
+                  </div>
                   {template.scope === 'group' ? (
                     <div className="flex items-center gap-2 text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 px-2 py-1 rounded flex-shrink-0">
                       <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>

@@ -1,6 +1,7 @@
 'use client';
 
 import type {
+  TemplateOptionalInfo,
   TemplateVoiceFieldInfo,
   TemplateVoiceOptionGroupInfo,
 } from '@/lib/templateVoiceCommand';
@@ -15,6 +16,11 @@ export interface TemplateRecognition {
   name: string;
   fields: TemplateVoiceFieldInfo[];
   optionGroups: TemplateVoiceOptionGroupInfo[];
+  /**
+   * Optionale Sätze der Vorlage als Checkliste: Schlagwort + Auswahlstatus.
+   * Leer, wenn die Vorlage keine definiert.
+   */
+  optionalSentences?: TemplateOptionalInfo[];
   unused: string;
   needsIntegration: boolean;
   /**
@@ -64,9 +70,10 @@ export default function TemplateRecognitionCard({
   recognition,
   onClose,
 }: TemplateRecognitionCardProps) {
-  const { name, fields, optionGroups, unused, needsIntegration, content, fillMode } = recognition;
+  const { name, fields, optionGroups, optionalSentences, unused, needsIntegration, content, fillMode } = recognition;
   // Ein Standardwert versorgt das Feld auch ohne Ansage – es gilt nicht als offen.
   const openFields = fields.filter((field) => !field.filled && !field.defaultValue);
+  const optionals = optionalSentences ?? [];
 
   // Felder und Optionsklammern in der Reihenfolge der Vorlage anzeigen – nicht
   // erst alle Felder, dann alle Optionen. Dafür tragen beide Anzeige-Typen eine
@@ -117,7 +124,9 @@ export default function TemplateRecognitionCard({
         <p className="mb-2 text-xs text-blue-700 dark:text-blue-300">
           {openFields.length > 0
             ? 'Bitte die Werte nacheinander ansagen – „fertig“ setzt den Baustein ein.'
-            : '„fertig“ setzt den Baustein ein.'}
+            : optionals.length > 0
+              ? 'Bitte die Schlagwörter ansagen – „fertig“ setzt den Baustein ein.'
+              : '„fertig“ setzt den Baustein ein.'}
         </p>
       )}
 
@@ -170,6 +179,30 @@ export default function TemplateRecognitionCard({
             );
           })}
         </ul>
+      )}
+
+      {/* Optionale Sätze: nur die Schlagwörter (wie im Workflow-Beispiel). Der
+          eingesetzte Wortlaut steht darunter in der Baustein-Vorschau. */}
+      {optionals.length > 0 && (
+        <div className="mt-2">
+          <p className="mb-1 text-xs font-medium text-gray-600 dark:text-gray-300">
+            Optionale Sätze
+          </p>
+          <ul className="space-y-1 text-sm">
+            {optionals.map((item, index) => (
+              <li key={`optional-${index}`} className="flex items-start gap-2">
+                <StatusCheckbox done={item.selected} />
+                <span className="sr-only">{item.selected ? 'aufgenommen' : 'nicht aufgenommen'}</span>
+                <span
+                  className="text-gray-700 dark:text-gray-200"
+                  title={item.selected ? item.sentence : undefined}
+                >
+                  {item.keyword}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {content && (

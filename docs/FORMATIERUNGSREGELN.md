@@ -83,6 +83,7 @@ ein. Fundort: `lib/templateVoiceCommand.ts`, verdrahtet im VAD-Commit
 | `Vorlage Blutdruck systolisch 120 diastolisch 80` | benannte Zuordnung zu `[systolisch]` / `[diastolisch]` |
 | `Vorlage Puls` | Standardwert `[puls=72]` → `Puls 72/min.` |
 | `Vorlage Wirbelsäule` … *Pause* … `Schober 5` `Ott 10` | **Füll-Modus**: Karte zeigt die offenen Felder, Baustein kommt erst am Ende |
+| `Vorlage Anamnese` … *Pause* … `Trauma` … `Keine Allergien` … `fertig` | **Optionale Sätze**: Karte zeigt die Schlagwörter als Checkliste, gewählte Sätze kommen am Ende dazu |
 | `Vorlage Standardbefund 120 zu 80` | Vorlage **ohne** Felder → Werte per LLM einbauen |
 
 **Klammersystem (EIN System, vier Bedeutungen):**
@@ -103,6 +104,10 @@ den Text rutschen.
 
 `{…}` wird **nicht** mehr verwendet (der frühere Wiederholungs-Absatzmarker ist
 im Multi-Baustein-Modus abgeschafft, der Code dazu ist tot).
+
+**Optionale Sätze** sind **kein** Klammersystem-Element. Sie liegen in einer
+eigenen Spalte (`templates.optional_sentences`) und werden im Baustein-Editor
+gepflegt — die Klammer-Bedeutungen bleiben deshalb vier.
 
 Regeln:
 
@@ -143,6 +148,30 @@ Regeln:
     übertragen (Live-Injektion pausiert), und es läuft **kein** LLM.
   - Vorlagen mit Feldern *und* Optionsklammern sind hier nicht vorgesehen;
     nicht genannte Optionsklammern bleiben sichtbar stehen.
+- **Optionale Sätze (Checkliste):** Eine Vorlage kann zusätzlich *optionale
+  Sätze* mit je einem **Schlagwort** tragen. Nennt der Arzt beim Aufruf nur den
+  Namen und pausiert, zeigt die Karte die Schlagwörter als Checkliste; jedes
+  angesagte Schlagwort nimmt seinen Satz auf. Gewählte Sätze werden **hinten**
+  an den Baustein angehängt (durch Leerzeile getrennt), in Reihenfolge der
+  Liste. Fundort: `lib/templateOptionalSentences.ts`, Editor
+  `components/OptionalSentencesEditor.tsx`.
+  - **Ausdrückliche Schlagwörter:** Der Auslöser ist eine Angabe des Autors und
+    wird **nicht** aus dem Satz geraten — deshalb deterministisch, ohne LLM.
+    Die Karte zeigt genau die Schlagwörter, die im Editor stehen.
+  - **Varianten:** Ein Eintrag kann weitere Sprechweisen mit eigenem Satz
+    tragen — typisch für Verneinungen: „Allergien“ → „Allergien sind bekannt.“,
+    Variante „keine Allergien“ → „Allergien werden verneint.“ Bei einem Treffer
+    gewinnt der **spezifischere** Auslöser (mehr Wörter).
+  - **Toleranz:** Wie bei Feldnamen (eine Editier-Operation) **plus Wortstamm**
+    — „Belastungsschmerzen“ trifft „Belastungsschmerz“, „Trama“ trifft „Trauma“.
+  - **Abschluss:** Optionale Sätze lösen **nie** selbst einen Abschluss aus (es
+    gibt kein „alles versorgt“). Eine Vorlage mit optionalen Sätzen endet über
+    `fertig` / Leerlauf (30 s) / Aufnahme-Stopp / Schließen der Karte. Auch wenn
+    alle Pflichtfelder gefüllt sind, bleibt die Sitzung offen, solange Sätze
+    verfügbar sind.
+  - Eine erneute Nennung desselben Schlagworts (oder einer Variante)
+    **überschreibt** die Wahl — der Arzt kann seine Auswahl korrigieren.
+  - Geteilte (Abteilungs-)Bausteine tragen derzeit **keine** optionalen Sätze.
 - **Optionsklammern werden deterministisch aufgelöst** (nach denselben Regeln wie
   der Options-Modus der Baustein-Anpassung):
   - `[links/rechts]` → nur bei **genau einer** passenden Option, sonst unverändert.
@@ -310,6 +339,7 @@ Whisper-Output
 | `formattings/online-commands.ts` | Befehlsmuster für Live/VAD-Pfad |
 | `lib/templateVoiceCommand.ts` | Vorlagen-Sprachbefehl: Felder, Werte, Optionen (deterministisch) |
 | `lib/templateFillSession.ts` | Füll-Modus: Werte über mehrere Äußerungen einsammeln (deterministisch) |
+| `lib/templateOptionalSentences.ts` | Optionale Sätze: Schlagwort/Varianten prüfen, erkennen, anhängen (deterministisch) |
 | `lib/wordSimilarity.ts` | Toleranter Wortvergleich für verhörte Beschriftungen (1 Editier-Operation) |
 | `lib/adaptTextGuard.ts` | Absicherung der LLM-Antwort (JSON-Rettung, Vorlagen-Echos entfernen) |
 | `prompts/correct/system-prompt.ts` | Zahlen, Einheiten, Fachbegriffe (Einzelfeld) |

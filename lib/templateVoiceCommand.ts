@@ -62,6 +62,13 @@
 import { remapRichTextRangesByContent, type RichTextFormatRange } from '@/lib/richTextFormatting';
 import { trimHorizontalWhitespace } from '@/lib/textStructure';
 import { isSimilarWord, normalizeWord } from '@/lib/wordSimilarity';
+import {
+  optionalSentenceInfos,
+  type OptionalSentence,
+  type TemplateOptionalInfo,
+} from '@/lib/templateOptionalSentences';
+
+export type { OptionalSentence, TemplateOptionalInfo };
 
 /** Vorlage, wie sie für die Erkennung benötigt wird (Teilmenge von `Template`). */
 export interface VoiceTemplate {
@@ -70,6 +77,12 @@ export interface VoiceTemplate {
   content: string;
   /** Fett/Kursiv/Unterstrichen-Bereiche des Bausteins (relativ zu `content`). */
   formatRanges?: RichTextFormatRange[];
+  /**
+   * Optionale Sätze mit Schlagwörtern (siehe `lib/templateOptionalSentences`).
+   * Wird die Vorlage nur mit Namen aufgerufen, beginnt der Füll-Modus und zeigt
+   * die Schlagwörter als Checkliste; gewählte Sätze werden hinten angehängt.
+   */
+  optionalSentences?: OptionalSentence[];
 }
 
 export interface TemplatePlaceholder {
@@ -173,6 +186,11 @@ export interface TemplateVoiceCommandResult {
   fields: TemplateVoiceFieldInfo[];
   /** Optionsklammern der Vorlage, inkl. Auflösungsstatus (Anzeige). */
   optionGroups: TemplateVoiceOptionGroupInfo[];
+  /**
+   * Optionale Sätze der Vorlage inkl. Auswahlstatus (Anzeige). Leer, wenn die
+   * Vorlage keine definiert.
+   */
+  optionalSentences: TemplateOptionalInfo[];
 }
 
 /**
@@ -1134,6 +1152,9 @@ export function parseTemplateVoiceCommand(
     values,
     fields,
     optionGroups,
+    // Beim reinen Aufruf („Vorlage Anamnese“) ist noch kein Satz gewählt – die
+    // Auswahl passiert im Füll-Modus.
+    optionalSentences: optionalSentenceInfos(match.template.optionalSentences ?? []),
   };
 }
 

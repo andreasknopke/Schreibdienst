@@ -39,6 +39,13 @@ import { isSimilarWord } from '@/lib/wordSimilarity';
 import { remapRichTextRangesByContent } from '@/lib/richTextFormatting';
 import { trimHorizontalWhitespace } from '@/lib/textStructure';
 import {
+  appendOptionalSentenceBlock,
+  buildOptionalSentenceBlock,
+  matchOptionalSentence,
+  optionalSentenceInfos,
+  type OptionalSentence,
+} from '@/lib/templateOptionalSentences';
+import {
   convertTemplateMarkdownBold,
   fillTemplateContent,
   parseTemplateOptionBrackets,
@@ -74,6 +81,16 @@ export interface TemplateFillSession {
   template: VoiceTemplate;
   /** Zugeordnete Werte (Schlüssel wie in `values`: `name`, `name#2`, …). */
   values: Record<string, string>;
+  /**
+   * Optionale Sätze der Vorlage (aus `template.optionalSentences`), in
+   * Listenreihenfolge. Leer, wenn die Vorlage keine definiert.
+   */
+  optionalSentences: OptionalSentence[];
+  /**
+   * Ausgewählte optionale Sätze: Index in `optionalSentences` → eingesetzter
+   * Satz (Standard oder Variante). Fehlt ein Index, ist der Satz nicht gewählt.
+   */
+  selectedOptionals: Record<number, string>;
   /** Kanonische Parser-Sicht auf `values` (Anzeige + Einsetzen). */
   result: TemplateVoiceCommandResult;
   /** Angaben, die nirgends hingepasst haben (für „Nicht eingebaut“). */
@@ -187,12 +204,20 @@ export function recomputeFillResult(
   template: VoiceTemplate,
   values: Record<string, string>,
   trailingProse = '',
+  selectedOptionals: Record<number, string> = {},
 ): TemplateVoiceCommandResult {
+  const optionalItems = template.optionalSentences ?? [];
   const markdown = convertTemplateMarkdownBold(template.content, template.formatRanges ?? []);
   const placeholders = parseTemplatePlaceholders(markdown.text, { duplicates: true });
   // Nur horizontale Ränder trimmen, damit bewusst definierte leere Zeilen am
   // Vorlagenanfang beim Einsetzen erhalten bleiben.
-  const filledContent = trimHorizontalWhitespace(fillTemplateContent(markdown.text, values));
+  const baseContent = trimHorizontalWhitespace(fillTemplateContent(markdown.text, values));
+  // Die gewählten optionalen Sätze werden hinten angehängt. Das verschiebt keine
+  // Format-Bereiche – deshalb bleibt das inhaltsbasierte Remap darunter korrekt.
+  const filledContent = appendOptionalSentenceBlock(
+    baseContent,
+    buildOptionalSentenceBlock(optionalItems, selectedOptionals),
+  );
   const formatRanges = markdown.ranges.length > 0
     ? remapRichTextRangesByContent(markdown.text, filledContent, markdown.ranges)
     : [];
@@ -242,6 +267,7 @@ export function recomputeFillResult(
     values,
     fields,
     optionGroups,
+    optionalSentences: optionalSentenceInfos(optionalItems, selectedOptionals),
   };
 }
 
@@ -340,22 +366,36 @@ export function startFillSession(
   now: number,
 ): TemplateFillSession | null {
   const entries = fieldEntries(template);
-  if (entries.length === 0) return null;
+  const optionalItems = template.optionalSentences ?? [];
+  // Auch eine Vorlage mit **nur** optionalen Sätzen startet den Füll-Modus: Der
+  // Arzt soll die Schlagwörter ansagen können (Checkliste) und mit „fertig“
+  // abschließen. Pflichtfelder sind optional.
+  if (entries.length === 0 && optionalItems.length === 0) return null;
 
   const text = rawValueText.trim();
   const values: Record<string, string> = {};
   let unusedText = '';
   let trailingProse = '';
+  const selectedOptionals: Record<number, string> = {};
 
   if (text) {
-    const resolved = resolveUtteranceValues(template, entries, {}, text);
+    const resolved = entries.length > 0
+      ? resolveUtteranceValues(template, entries, {}, text)
+      : { added: {} as Record<string, string>, unused: '' };
     Object.assign(values, resolved.added);
     unusedText = resolved.unused;
+
+    // Nennt schon die Startäußerung ein Schlagwort („Vorlage Anamnese Trauma“),
+    // ist der Satz sofort ausgewählt.
+    const hit = matchOptionalSentence(optionalItems, text);
+    if (hit) selectedOptionals[hit.index] = hit.sentence;
+
     // Fließtext im selben Atemzug wie der Name („Vorlage Wirbelsäule, und der
     // Patient ist stabil“) gehört hinter den Baustein – sonst ginge er verloren.
     if (
       Object.keys(resolved.added).length === 0 &&
       !resolved.unused &&
+      !hit &&
       !/\d/.test(text) &&
       text.split(/\s+/).filter(Boolean).length >= PROSE_WORD_THRESHOLD
     ) {
@@ -366,7 +406,9 @@ export function startFillSession(
   return {
     template,
     values,
-    result: recomputeFillResult(template, values, trailingProse),
+    optionalSentences: optionalItems,
+    selectedOptionals,
+    result: recomputeFillResult(template, values, trailingProse, selectedOptionals),
     unusedText,
     trailingProse,
     spoken: text,
@@ -394,6 +436,33 @@ export function applyFillUtterance(
   if (ABORT_PATTERN.test(text)) return { kind: 'abort', session };
   if (FINISH_PATTERN.test(text)) return { kind: 'complete', session };
 
+  // Optionale Sätze zuerst prüfen: Ein Schlagwort (oder eine Variante) wählt
+  // seinen Satz aus. Die Sitzung bleibt danach offen – für optionale Sätze gibt
+  // es kein „alles versorgt“, das die Sitzung von selbst beenden würde.
+  const optionalHit = matchOptionalSentence(session.optionalSentences, text);
+  if (optionalHit) {
+    const selectedOptionals = {
+      ...session.selectedOptionals,
+      [optionalHit.index]: optionalHit.sentence,
+    };
+    const result = recomputeFillResult(
+      session.template,
+      session.values,
+      session.trailingProse,
+      selectedOptionals,
+    );
+    return {
+      kind: 'collect',
+      session: {
+        ...session,
+        selectedOptionals,
+        result,
+        spoken: session.spoken ? `${session.spoken} ${text}` : text,
+        lastValueAt: now,
+      },
+    };
+  }
+
   const entries = fieldEntries(session.template);
   const { added, unused } = resolveUtteranceValues(
     session.template,
@@ -404,7 +473,12 @@ export function applyFillUtterance(
 
   if (Object.keys(added).length > 0) {
     const values = { ...session.values, ...added };
-    const result = recomputeFillResult(session.template, values, session.trailingProse);
+    const result = recomputeFillResult(
+      session.template,
+      values,
+      session.trailingProse,
+      session.selectedOptionals,
+    );
     const next: TemplateFillSession = {
       ...session,
       values,
@@ -413,7 +487,9 @@ export function applyFillUtterance(
       spoken: session.spoken ? `${session.spoken} ${text}` : text,
       lastValueAt: now,
     };
-    return isFillComplete(result)
+    // Mit optionalen Sätzen endet die Sitzung nie von selbst: Der Arzt arbeitet
+    // die Checkliste durch und schließt mit „fertig“/Leerlauf/Stopp ab.
+    return session.optionalSentences.length === 0 && isFillComplete(result)
       ? { kind: 'complete', session: next }
       : { kind: 'collect', session: next };
   }

@@ -239,6 +239,114 @@ describe('hasOpenFields', () => {
   });
 });
 
+describe('optionale Sätze (Checkliste)', () => {
+  const anamnese: VoiceTemplate = {
+    id: 20,
+    name: 'Anamnese',
+    content: 'Anamnese:',
+    optionalSentences: [
+      { keyword: 'Trauma', sentence: 'Der Patient berichtet über ein vorausgegangenes Trauma.' },
+      {
+        keyword: 'Belastungsschmerz',
+        sentence: 'Belastungsabhängige Beschwerden werden angegeben.',
+      },
+      {
+        keyword: 'Allergien',
+        sentence: 'Allergien sind bekannt.',
+        variants: [{ match: 'keine Allergien', sentence: 'Allergien werden verneint.' }],
+      },
+    ],
+  };
+
+  const withFields: VoiceTemplate = {
+    id: 21,
+    name: 'Anamnese2',
+    content: 'Anamnese:\nBlutdruck [systolisch]/[diastolisch] mmHg.',
+    optionalSentences: [
+      { keyword: 'Trauma', sentence: 'Der Patient berichtet über ein Trauma.' },
+    ],
+  };
+
+  it('startet ohne Pflichtfelder allein wegen der optionalen Sätze', () => {
+    const session = startFillSession(anamnese, '', T0);
+    expect(session).not.toBeNull();
+    expect(session!.result.filledContent).toBe('Anamnese:');
+    expect(session!.result.optionalSentences.map((o) => o.selected)).toEqual([false, false, false]);
+  });
+
+  it('ist mit optionalen Sätzen nie von selbst fertig', () => {
+    const session = startFillSession(anamnese, '', T0)!;
+    expect(isFillComplete(session.result)).toBe(false);
+    expect(hasOpenFields(session.result)).toBe(false); // kein aktiver-Baustein-Pfad
+  });
+
+  it('nimmt ein Schlagwort aus der Startäußerung sofort auf', () => {
+    const command = parseTemplateVoiceCommand('Vorlage Anamnese Trauma', [anamnese])!;
+    const session = startFillSession(anamnese, command.rawValueText, T0)!;
+    expect(session.result.filledContent).toContain('Der Patient berichtet über ein vorausgegangenes Trauma.');
+    expect(session.trailingProse).toBe('');
+  });
+
+  it('durchläuft das Anamnese-Beispiel und setzt in Listenreihenfolge ein', () => {
+    let session = startFillSession(anamnese, '', T0)!;
+
+    const step1 = step(session, 'Trauma', T0 + 1000);
+    expect(step1.kind).toBe('collect');
+    session = step1.session;
+
+    const step2 = step(session, 'Belastungsschmerz', T0 + 2000);
+    expect(step2.kind).toBe('collect');
+    session = step2.session;
+
+    // Variante: Verneinung ersetzt den Standardsatz.
+    const step3 = step(session, 'Keine Allergien', T0 + 3000);
+    expect(step3.kind).toBe('collect');
+    session = step3.session;
+
+    expect(session.result.filledContent).toBe(
+      'Anamnese:\n\n' +
+        'Der Patient berichtet über ein vorausgegangenes Trauma.\n\n' +
+        'Belastungsabhängige Beschwerden werden angegeben.\n\n' +
+        'Allergien werden verneint.',
+    );
+    expect(session.result.optionalSentences.map((o) => o.selected)).toEqual([true, true, true]);
+    expect(session.result.optionalSentences[2].sentence).toBe('Allergien werden verneint.');
+
+    // Abschluss erst auf Ansage.
+    const done = step(session, 'fertig', T0 + 4000);
+    expect(done.kind).toBe('complete');
+    expect(done.session.result.filledContent).toContain('Allergien werden verneint.');
+  });
+
+  it('ersetzt den Satz, wenn der Arzt seine Auswahl korrigiert', () => {
+    let session = startFillSession(anamnese, '', T0)!;
+    session = step(session, 'Allergien', T0 + 1000).session;
+    expect(session.result.filledContent).toContain('Allergien sind bekannt.');
+
+    session = step(session, 'keine Allergien', T0 + 2000).session;
+    expect(session.result.filledContent).toContain('Allergien werden verneint.');
+    expect(session.result.filledContent).not.toContain('Allergien sind bekannt.');
+  });
+
+  it('setzt bei Feldern + Sätzen erst nach „fertig“ ein', () => {
+    let session = startFillSession(withFields, '', T0)!;
+    session = step(session, '120 zu 80', T0 + 1000).session;
+    // Alle Pflichtfelder versorgt – trotzdem offen, weil Sätze verfügbar sind.
+    const filled = step(session, 'Trauma', T0 + 2000);
+    expect(filled.kind).toBe('collect');
+    expect(filled.session.values).toEqual({ systolisch: '120', diastolisch: '80' });
+    expect(filled.session.result.filledContent).toContain('Blutdruck 120/80 mmHg.');
+    expect(filled.session.result.filledContent).toContain('Der Patient berichtet über ein Trauma.');
+  });
+
+  it('verwechselt ein Schlagwort nicht mit Fließtext (kein Themenwechsel)', () => {
+    const session = startFillSession(anamnese, '', T0)!;
+    const outcome = step(session, 'Trauma', T0 + 1000);
+    expect(outcome.kind).toBe('collect');
+    expect(outcome.session.result.filledContent).toContain('vorausgegangenes Trauma');
+  });
+});
+
 describe('Regression: sofortiges Einsetzen bleibt unverändert', () => {
   it('füllt alle Felder in einer Äußerung vollständig', () => {
     const command = parseTemplateVoiceCommand(

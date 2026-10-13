@@ -169,18 +169,21 @@ export async function POST(request: NextRequest) {
           content TEXT NOT NULL,
           field ENUM('methodik', 'befund', 'beurteilung') DEFAULT 'befund',
           format_ranges TEXT NULL,
+          optional_sentences TEXT NULL,
           created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           UNIQUE KEY unique_user_template (username, name)
         )
       `);
-      try {
-        await pool.execute(`
-          ALTER TABLE templates ADD COLUMN format_ranges TEXT NULL
-        `);
-      } catch (alterError: any) {
-        if (!String(alterError?.message || '').includes('Duplicate column')) {
-          throw alterError;
+      for (const column of ['format_ranges', 'optional_sentences']) {
+        try {
+          await pool.execute(`
+            ALTER TABLE templates ADD COLUMN ${column} TEXT NULL
+          `);
+        } catch (alterError: any) {
+          if (!String(alterError?.message || '').includes('Duplicate column')) {
+            throw alterError;
+          }
         }
       }
       status.templates = true;

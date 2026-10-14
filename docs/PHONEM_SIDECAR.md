@@ -127,11 +127,17 @@ Strikt best-effort, niemals Voraussetzung:
 
 ## Sichtbarkeit / Diagnose
 
-- **Server-Log** (`[Phone-Arbiter] …`): läuft immer und zeigt
+- **Server-Log** (`[Confusable] …`): zeigt bei aktivem Sidecar-Aufruf
   - die **Phone-Kette** (was akustisch gehört wurde),
-  - die **Kölner-Treffer** (`Term[code]`),
-  - die angewendeten Hinweise.
-- **Browser-Konsole**: `data.phoneticPhones` / `data.phoneticHints`.
+  - die angewendeten Ersetzungen.
+- **Standard:** Der Sidecar wird nur gefragt, wenn ein Schlüsselwort aus dem
+  Verwechslungswörterbuch im Text steht (Performance-Gate). Steht keins drin,
+  erscheint keine Phone-Zeile im Log.
+- **Diagnose-Mode `PHONEM_LOG_PHONES=1`:** umgeht das Gate – der Sidecar wird
+  bei jedem Chunk gefragt und die **vollständige Phone-Kette** erscheint immer
+  im Server-Log (`[Confusable] Phone (…): ɡ ɔ n aɪ l …`). Der Aufruf wird dabei
+  **parallel zur Transkription** gestartet (Phone-Kette ist textunabhängig),
+  kostet also praktisch keine zusätzliche Stop-Verzögerung.
 
 ## Sidecar-API (verifiziert)
 

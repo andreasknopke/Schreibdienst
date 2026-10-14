@@ -8,7 +8,7 @@ import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { loadGroupDictionaryForUser } from '@/lib/groupDictionaryDb';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
 import { applyFormattingControlWords } from '@/lib/textFormatting';
-import { fetchPhonemize, phonemSidecarEnabled, phonemMode } from '@/lib/phonemSidecar';
+import { fetchPhonemize, phonemSidecarEnabled, phonemMode, phonemLogPhonesEnabled, type PhonemResult } from '@/lib/phonemSidecar';
 import { getConfusableDictEntries } from '@/lib/confusableDictionaryDb';
 import { correctConfusableWords, hasActiveConfusableWord, type ConfusableEntry } from '@/lib/confusableDictionary';
 import { transcribe } from '@/lib/transcriptionPipeline';
@@ -83,31 +83,63 @@ interface ConfusableOutcome {
   phones?: string[];
 }
 
+/**
+ * Startet den Sidecar-Aufruf (Audio-Normalisierung + Phone-Holung) als
+ * eigenständiges Versprechen. Liefert NIE ein ablehnendes Promise – Fehler
+ * enden wie beim Client üblich bei null. Wird im Diagnose-Mode parallel zur
+ * Transkription gestartet, damit der Sidecar nicht zusätzlich läuft.
+ */
+function startPhonemize(file: Blob): Promise<PhonemResult | null> {
+  return (async () => {
+    const arrayBuffer = await file.arrayBuffer();
+    const raw = Buffer.from(arrayBuffer);
+    const { data, mimeType, normalized } = await normalizeAudioForWhisper(raw, file.type || 'audio/wav');
+    const audio = normalized ? data : raw;
+    const mime = normalized ? mimeType : (file.type || 'audio/wav');
+    return fetchPhonemize(audio, mime);
+  })().catch(() => null);
+}
+
 async function computeConfusableCorrection(
   file: Blob,
   text: string,
   entries: ConfusableEntry[],
+  /** Im Diagnose-Mode parallel zur Transkription gestartet; sonst undefined. */
+  prefetched?: Promise<PhonemResult | null>,
 ): Promise<ConfusableOutcome> {
   if (!phonemSidecarEnabled()) return { debug: 'aus (PHONEM_SIDECAR_URL leer oder Modus off)', ran: false };
   if (phonemMode() === 'off') return { debug: 'Modus off', ran: false };
   if (!text) return { debug: 'kein Transkript-Text', ran: false };
 
   // Performance-Gate: Sidecar nur bei tatsächlich vorhandenem Verwechslungswort.
-  if (!hasActiveConfusableWord(text, entries)) {
+  // Diagnose-Mode (PHONEM_LOG_PHONES=1) umgeht das Gate – dort wurde der
+  // Sidecar-Aufruf bereits parallel zur Transkription gestartet, die Phone-
+  // Kette jedes Chunks ist also ohne Extrazeit im Log sichtbar.
+  const hasKeyWord = hasActiveConfusableWord(text, entries);
+  const diagnose = !!prefetched;
+  if (!hasKeyWord && !diagnose) {
     return { debug: `kein Verwechslungswort im Text (${entries.length} Einträge, Sidecar übersprungen)`, ran: false };
   }
 
   try {
-    // Der Sidecar akzeptiert nur 16-kHz-mono-WAV.
-    const arrayBuffer = await file.arrayBuffer();
-    const raw = Buffer.from(arrayBuffer);
-    const { data, mimeType, normalized } = await normalizeAudioForWhisper(raw, file.type || 'audio/wav');
-    const audio = normalized ? data : raw;
-    const mime = normalized ? mimeType : (file.type || 'audio/wav');
+    let result: PhonemResult | null;
+    let took: number;
+    if (prefetched) {
+      const t0 = Date.now();
+      result = await prefetched;
+      took = Date.now() - t0;
+    } else {
+      // Der Sidecar akzeptiert nur 16-kHz-mono-WAV.
+      const arrayBuffer = await file.arrayBuffer();
+      const raw = Buffer.from(arrayBuffer);
+      const { data, mimeType, normalized } = await normalizeAudioForWhisper(raw, file.type || 'audio/wav');
+      const audio = normalized ? data : raw;
+      const mime = normalized ? mimeType : (file.type || 'audio/wav');
 
-    const t0 = Date.now();
-    const result = await fetchPhonemize(audio, mime);
-    const took = Date.now() - t0;
+      const t0 = Date.now();
+      result = await fetchPhonemize(audio, mime);
+      took = Date.now() - t0;
+    }
     if (!result) {
       return { debug: `Sidecar nicht erreichbar / kein Ergebnis (${took}ms)`, ran: true };
     }
@@ -122,7 +154,7 @@ async function computeConfusableCorrection(
     }
     return {
       correctedText,
-      debug: `${corrections.length} Verwechslung(en) geprüft (phones=${result.phones.length}, ${took}ms)`,
+      debug: `${corrections.length} Verwechslung(en) geprüft (phones=${result.phones.length}, ${took}ms)${diagnose && !hasKeyWord ? ', Diagnose-Mode' : ''}`,
       ran: true,
       phones: result.phones,
     };
@@ -256,6 +288,13 @@ export async function POST(request: NextRequest) {
        speedModeParam === 'auto' ? 'auto' : 'turbo') as 'turbo' | 'precision' | 'auto';
     console.log(`[Config] Speed Mode: ${speedMode} (${speedModeParam ? 'from request' : 'default turbo for online'})`);
 
+    // Diagnose-Mode (PHONEM_LOG_PHONES=1): Sidecar parallel zur Transkription
+    // starten – die Phone-Kette ist textunabhängig, der Aufruf läuft damit
+    // praktisch nebenher (Sidecar-GPU) und kostet keine Stop-Verzögerung.
+    const phonemPrefetch = phonemSidecarEnabled() && phonemLogPhonesEnabled()
+      ? startPhonemize(file)
+      : undefined;
+
     // Transkription über die einheitliche Transkriptions-Pipeline.
     // Kein Provider-Fallback: schlägt der Provider fehl, schlägt die Anfrage fehl.
     console.log(`Using ${provider} as primary provider`);
@@ -316,6 +355,7 @@ export async function POST(request: NextRequest) {
       file,
       result.text || '',
       confusableEntries,
+      phonemPrefetch,
     );
     if (confusableOutcome.correctedText !== undefined) {
       result.text = confusableOutcome.correctedText;

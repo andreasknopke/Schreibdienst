@@ -18,6 +18,9 @@
  *   PHONEM_SIDECAR_URL        z. B. http://192.168.188.185:8002  (leer = aus)
  *   PHONEM_MODE               off | detect | full   (Default: full)
  *   PHONEM_SIDECAR_TIMEOUT_MS Default 2000
+ *   PHONEM_LOG_PHONES         1/true/on = Diagnose: Sidecar bei JEDER Chunk-Zeile
+ *                             fragen und die vollständige Phone-Kette loggen
+ *                             (auch ohne Schlüsselwort aus dem Verwechslungswörterbuch)
  *
  * Siehe tickets/phonem-sidecar/README.md und docs/PHONEM_SIDECAR.md.
  */
@@ -52,6 +55,21 @@ export function phonemMode(): PhonemMode {
 /** Feature aktiv? URL gesetzt UND Modus nicht 'off'. */
 export function phonemSidecarEnabled(): boolean {
   return phonemSidecarUrl().length > 0 && phonemMode() !== 'off';
+}
+
+/**
+ * Diagnose-Mode: den Sidecar bei jedem Chunk fragen und die komplette
+ * Phone-Kette im Server-Log ausgeben – auch dann, wenn gar kein
+ * Schlüsselwort aus dem Verwechslungswörterbuch im Text steht.
+ *
+ * Der Aufruf wird parallel zur Transkription gestartet (die Phone-Kette ist
+ * textunabhängig), kostet also praktisch keine Stop-Verzögerung. Im Normal-
+ * Mode bleibt der Sidecar dagegen an den Wörterbuch-Filter gekoppelt und wird
+ * nur bei Schlüsselwort-Treffer sequentiell nach der Transkription gefragt.
+ */
+export function phonemLogPhonesEnabled(): boolean {
+  const raw = (process.env.PHONEM_LOG_PHONES || '').trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'on' || raw === 'yes';
 }
 
 function sidecarTimeoutMs(): number {

@@ -8,6 +8,7 @@
 import {
   phonemSidecarEnabled,
   phonemMode,
+  phonemLogPhonesEnabled,
   fetchPhonemize,
   fetchPhonemHealth,
 } from '@/lib/phonemSidecar';
@@ -44,6 +45,27 @@ describe('phonemSidecarEnabled / phonemMode', () => {
     setEnv({ PHONEM_SIDECAR_URL: 'http://sidecar:8002', PHONEM_MODE: undefined });
     expect(phonemSidecarEnabled()).toBe(true);
     expect(phonemMode()).toBe('full');
+  });
+});
+
+describe('phonemLogPhonesEnabled', () => {
+  it('ist standardmäßig aus', () => {
+    setEnv({ PHONEM_LOG_PHONES: undefined });
+    expect(phonemLogPhonesEnabled()).toBe(false);
+  });
+
+  it('ist an bei 1/true/on (Groß-/Kleinschreibung egal)', () => {
+    for (const v of ['1', 'true', 'ON', 'Yes', ' true ']) {
+      setEnv({ PHONEM_LOG_PHONES: v });
+      expect(phonemLogPhonesEnabled()).toBe(true);
+    }
+  });
+
+  it('ist aus bei sonstigen Werten', () => {
+    for (const v of ['0', 'false', 'off', '', 'nein']) {
+      setEnv({ PHONEM_LOG_PHONES: v });
+      expect(phonemLogPhonesEnabled()).toBe(false);
+    }
   });
 });
 

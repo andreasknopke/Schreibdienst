@@ -370,6 +370,9 @@ export async function POST(request: NextRequest) {
       // Bei aktivem Phone-Kanal IMMER mitschicken (auch ohne Ersetzung), damit
       // nachvollziehbar ist, ob ein Phonem-Abgleich stattfand.
       phoneticDebug: phonemSidecarEnabled() ? confusableOutcome.debug : undefined,
+      // Die komplette Phone-Kette des Chunks – damit sie (v. a. im
+      // Diagnose-Mode PHONEM_LOG_PHONES) auch in der Browser-Konsole sichtbar ist.
+      phoneticPhones: phonemSidecarEnabled() ? confusableOutcome.phones : undefined,
     });
     
   } catch (err: any) {

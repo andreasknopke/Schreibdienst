@@ -94,7 +94,25 @@ export async function transcribeOnce(
     throw new Error(`Transkription fehlgeschlagen (${res.status})${detail}`);
   }
   const data = await res.json();
+  logPhoneticDebug(data);
   return { text: data.text || '' };
+}
+
+/**
+ * Macht den Phone-Kanal in der Browser-Konsole sichtbar: Status-Debug und die
+ * komplette Phone-Kette des Chunks (v. a. im Diagnose-Mode PHONEM_LOG_PHONES,
+ * damit die Akustik ohne Server-Log nachvollziehbar ist).
+ */
+function logPhoneticDebug(data: {
+  phoneticDebug?: string;
+  phoneticPhones?: unknown;
+}): void {
+  if (typeof data.phoneticDebug === 'string' && data.phoneticDebug) {
+    console.log(`[Confusable] Status: ${data.phoneticDebug}`);
+  }
+  if (Array.isArray(data.phoneticPhones) && data.phoneticPhones.length > 0) {
+    console.log(`[Confusable] Phone (${data.phoneticPhones.length}): ${data.phoneticPhones.join(' ')}`);
+  }
 }
 
 /**
@@ -134,6 +152,7 @@ export async function transcribeUtteranceWithRetry(
         throw new Error(`HTTP ${res.status}`);
       }
       const data = await res.json();
+      logPhoneticDebug(data);
       return { text: data.text || '' };
     } catch (err: unknown) {
       clearTimeout(timeout);

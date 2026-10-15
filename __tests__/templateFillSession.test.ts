@@ -584,21 +584,54 @@ describe('Schnelles Diktat: mehrere Schlagwörter in einer Äußerung', () => {
     expect(outcome.session.result.optionalSentences.every((info) => info.selected)).toBe(true);
   });
 
-  it('nimmt den Rest als Fließtext mit, wenn echtes Diktat dabei ist', () => {
+  it('hängt eine Zusatzangabe an ihren Satz statt ans Ende', () => {
+    // Kern des Wunsches: „Trauma seit 3 Tagen“ → Satz, dann die Angabe dazu.
     const outcome = step(
       startFillSession(anamnese, '', T0)!,
       'Trauma seit 3 Wochen',
       T0 + 1000,
     );
-    expect(outcome.kind).toBe('absorb');
-    // Der Rest hängt hinter dem Block (über `after`), nicht im Block selbst.
-    expect(outcome.session.trailingProse).toBe('seit 3 Wochen');
+    // Die Angabe hängt am Punkt, der Modus bleibt offen (der Arzt kann weiterreden).
+    expect(outcome.kind).toBe('collect');
+    expect(outcome.session.trailingProse).toBe('');
     expect(outcome.session.result.filledContent).toBe(
-      'Anamnese:\n\nDer Patient berichtet über ein Trauma.',
+      'Anamnese:\n\nDer Patient berichtet über ein Trauma. (seit 3 Wochen)',
     );
-    expect(templateVoiceBlockText(outcome.session.result)).toBe(
-      'Anamnese:\n\nDer Patient berichtet über ein Trauma. seit 3 Wochen',
+  });
+
+  it('ordnet jedem Schlagwort seine eigene Angabe zu (das Beispiel des Users)', () => {
+    const outcome = step(
+      startFillSession(anamnese, '', T0)!,
+      'Schlafstörungen seit 3 wochen keine allergien Trauma seit 3 tagen',
+      T0 + 1000,
     );
+    expect(outcome.session.result.filledContent).toBe(
+      'Anamnese:\n\n' +
+        'Es bestehen Schlafstörungen. (seit 3 wochen)\n\n' +
+        'Allergien werden verneint.\n\n' +
+        'Der Patient berichtet über ein Trauma. (seit 3 tagen)',
+    );
+  });
+
+  it('lässt eine Angabe nicht in die Klammer eines anderen Punktes rutschen', () => {
+    const outcome = step(
+      startFillSession(anamnese, '', T0)!,
+      'Trauma seit 3 wochen keine allergien',
+      T0 + 1000,
+    );
+    const infos = outcome.session.result.optionalSentences;
+    expect(infos[2].annotation).toBe('seit 3 wochen');
+    expect(infos[1].annotation).toBeUndefined();
+  });
+
+  it('nimmt Text vor dem ersten Schlagwort weiter als Fließtext mit', () => {
+    const outcome = step(
+      startFillSession(anamnese, '', T0)!,
+      'und der Patient ist stabil Trauma',
+      T0 + 1000,
+    );
+    expect(outcome.kind).toBe('absorb');
+    expect(outcome.session.trailingProse).toBe('und der Patient ist stabil');
   });
 
   it('bevorzugt auch im schnellen Fall die spezifischere Sprechweise', () => {

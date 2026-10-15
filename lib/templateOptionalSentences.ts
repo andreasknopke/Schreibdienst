@@ -115,6 +115,16 @@ export interface OptionalSelection {
   negated: boolean;
   /** Nummer der Variante (1-basiert); fehlt beim Schlagwort selbst. */
   variantNumber?: number;
+  /**
+   * Zusätzliche Angabe, die der Arzt **hinter** diesem Schlagwort gesagt hat
+   * („Trauma **seit 3 Tagen**“). Wortgetreu, ohne die Satzzeichen der Trennung.
+   * Sie wird in Klammern direkt an den Satz gehängt:
+   * `Der Patient berichtet über ein Trauma. (seit 3 Tagen)`.
+   *
+   * Bewusst hier und nicht als eigene Liste: Die Angabe gehört zu **diesem**
+   * Punkt und muss dessen Umsortierung in die Listenreihenfolge mitmachen.
+   */
+  annotation?: string;
 }
 
 /** Ausgewählte Listenpunkte: Index in der Liste → Auswahl. */
@@ -148,6 +158,11 @@ export interface TemplateOptionalInfo {
   variantHints: OptionalVariantHint[];
   /** Bei `state === 'variant'`: die Nummer der getroffenen Variante. */
   variantNumber?: number;
+  /**
+   * Zusätzliche Angabe hinter dem Schlagwort („seit 3 Tagen“), wie sie in
+   * Klammern an den Satz gehängt wird. Nur gesetzt, wenn der Arzt sie gesagt hat.
+   */
+  annotation?: string;
 }
 
 /** Die als Verneinung markierte Variante eines Eintrags (falls vorhanden). */
@@ -224,6 +239,7 @@ export function optionalSentenceInfos(
           matched: selection?.variantNumber === variantIndex + 1,
         })),
       variantNumber: state === 'variant' ? selection?.variantNumber : undefined,
+      annotation: selection?.annotation?.trim() || undefined,
     };
   });
 }
@@ -234,6 +250,21 @@ const PREFIX_MIN_LENGTH = 6;
 /** Bereinigt einen Text: trimmt und zieht Mehrfach-Leerzeichen zusammen. */
 function clean(value: unknown): string {
   return typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+}
+
+/**
+ * Bereinigt einen ausgeschnittenen Textteil: führende und abschließende
+ * Trenn-Satzzeichen fallen weg, innen bleibt alles wortgetreu.
+ *
+ * Beim Zerschneiden einer Äußerung bleiben die Kommas beim Nachbarn hängen
+ * („seit 3 Tagen,“). In Klammern gesetzt sieht das falsch aus – die Wörter
+ * selbst werden dabei nicht angetastet.
+ */
+function stripSeparators(value: string): string {
+  return clean(value)
+    .replace(/^[,;:.\-–—]+/, '')
+    .replace(/[,;:.\-–—]+$/, '')
+    .trim();
 }
 
 /**
@@ -420,6 +451,16 @@ export interface OptionalSentenceSpan extends OptionalSentenceMatch {
   start: number;
   /** Zeichenindex direkt **hinter** dem letzten Wort des Auslösers. */
   end: number;
+  /**
+   * Die zusätzliche Angabe, die der Arzt zwischen **diesem** Auslöser und dem
+   * nächsten gesagt hat („Trauma **seit 3 Tagen**, keine Allergien“ → für
+   * „Trauma“ die Angabe `seit 3 Tagen`). Beim letzten Treffer zählt der Text bis
+   * zum Ende der Äußerung.
+   *
+   * Wortgetreu, aber ohne die Trenn-Satzzeichen (Komma, Semikolon, …), die beim
+   * Zerschneiden mitgenommen werden.
+   */
+  annotation?: string;
 }
 
 /** Ergebnis der Auswertung einer Äußerung gegen die optionalen Sätze. */
@@ -429,10 +470,56 @@ export interface OptionalUtteranceResult {
   /** Die gefundenen Sprechweisen, in der Reihenfolge ihrer Ansage. */
   matches: OptionalSentenceSpan[];
   /**
-   * Was übrig bleibt, nachdem die Auslöser herausgenommen sind — der Fließtext
-   * der Äußerung bzw. ein Befehl wie „fertig“.
+   * Text, der **keinem** Schlagwort zugeordnet werden konnte: der Teil **vor**
+   * dem ersten Treffer sowie ein abgetrennter Befehl am Ende. Der Text zwischen
+   * den Schlagwörtern steht stattdessen als
+   * {@link OptionalSentenceSpan.annotation} am jeweiligen Treffer; ohne Treffer
+   * ist es die ganze Äußerung (Befehl wie „fertig“ oder Fließtext).
    */
   remainder: string;
+}
+
+/** Zusatzregeln des Aufrufers, die die reine Textlogik nicht kennen muss. */
+export interface OptionalUtteranceOptions {
+  /**
+   * Erkennt einen eigenständigen Befehl („fertig“, „abbrechen“). Solcher Text
+   * wird **nicht** als Zusatzangabe an einen Satz gehängt, sondern bleibt im
+   * `remainder`.
+   *
+   * Ohne diese Regel würde „Trauma fertig“ aus dem Befehlswort eine Angabe
+   * machen — der Satz endete dann mit „(fertig)“.
+   */
+  isCommand?: (text: string) => boolean;
+}
+
+/**
+ * Trennt einen am Ende stehenden Befehl von der Zusatzangabe davor.
+ *
+ *     „seit 3 Tagen fertig“  → Angabe „seit 3 Tagen“, Befehl „fertig“
+ *     „fertig“               → keine Angabe,       Befehl „fertig“
+ *     „und ist stabil“       → Angabe „und ist stabil“, kein Befehl
+ *
+ * Gesucht wird die **früheste** Wortgrenze, ab der der Rest ein Befehl ist —
+ * damit bleibt möglichst viel Inhalt in der Angabe.
+ */
+function splitTrailingCommand(
+  text: string,
+  isCommand?: (text: string) => boolean,
+): { annotation: string; command: string } {
+  const trimmed = stripSeparators(text);
+  if (!trimmed) return { annotation: '', command: '' };
+  if (!isCommand) return { annotation: trimmed, command: '' };
+
+  const words = trimmed.split(/\s+/);
+  for (let i = 1; i < words.length; i += 1) {
+    const tail = words.slice(i).join(' ');
+    if (isCommand(tail)) {
+      return { annotation: stripSeparators(words.slice(0, i).join(' ')), command: tail };
+    }
+  }
+  return isCommand(trimmed)
+    ? { annotation: '', command: trimmed }
+    : { annotation: trimmed, command: '' };
 }
 
 /** Ein Wort der Äußerung mit seiner Lage im Originaltext. */
@@ -528,6 +615,7 @@ export function applyOptionalUtterance(
   items: OptionalSentence[],
   selections: OptionalSelectionMap,
   utterance: string,
+  options: OptionalUtteranceOptions = {},
 ): OptionalUtteranceResult {
   const tokens = tokenizeSpoken(utterance);
   if (items.length === 0 || tokens.length === 0) {
@@ -572,6 +660,24 @@ export function applyOptionalUtterance(
   // In Ansage-Reihenfolge bringen (die Suche lief nach Spezifität, nicht nach Ort).
   spans.sort((a, b) => a.start - b.start);
 
+  // Der Text **zwischen** zwei Auslösern gehört zum jeweils vorangehenden:
+  // „Trauma seit 3 Tagen, keine Allergien“ → „seit 3 Tagen“ gehört zu „Trauma“.
+  // Wortgetreu, nur die Trenn-Satzzeichen fallen weg. So steht die Angabe später
+  // an ihrer Stelle im Satz statt gesammelt am Ende.
+  let trailingCommand = '';
+  for (let i = 0; i < spans.length; i += 1) {
+    const from = spans[i].end;
+    const isLast = i + 1 >= spans.length;
+    const to = isLast ? utterance.length : spans[i + 1].start;
+    const { annotation, command } = splitTrailingCommand(
+      utterance.slice(from, to),
+      options.isCommand,
+    );
+    if (annotation) spans[i].annotation = annotation;
+    // Ein Befehl am Ende der Äußerung ist kein Zusatz zum letzten Satz.
+    if (isLast) trailingCommand = command;
+  }
+
   const next: OptionalSelectionMap = { ...selections };
   for (const span of spans) {
     next[span.index] = {
@@ -579,18 +685,14 @@ export function applyOptionalUtterance(
       match: span.match,
       negated: span.negated,
       variantNumber: span.variantNumber,
+      annotation: span.annotation,
     };
   }
 
-  // Den Rest bilden: die belegten Stellen herausschneiden, dann aufräumen.
-  let remainder = utterance;
-  for (const span of [...spans].sort((a, b) => b.start - a.start)) {
-    remainder = `${remainder.slice(0, span.start)} ${remainder.slice(span.end)}`;
-  }
-  remainder = clean(remainder)
-    .replace(/^[,;:.\-–—]+/, '')
-    .replace(/[,;:.\-–—]+$/, '')
-    .trim();
+  // Übrig bleibt nur, was keinem Punkt zuzuordnen ist: der Text **vor** dem
+  // ersten Treffer und ein abgetrennter Befehl am Ende.
+  const beforeFirst = spans.length > 0 ? utterance.slice(0, spans[0].start) : utterance;
+  const remainder = [stripSeparators(beforeFirst), trailingCommand].filter(Boolean).join(' ');
 
   return { selections: next, matches: spans, remainder };
 }
@@ -610,16 +712,28 @@ export function matchAllOptionalSentences(
  * Reihenfolge) — dadurch ist der Befund reproduzierbar. Die Sätze werden durch
  * eine Leerzeile getrennt (eigene Absätze), wie im Anamnese-Beispiel.
  *
+ * Eine zusätzliche Angabe des Arztes („Trauma seit 3 Tagen“) steht **in
+ * Klammern direkt hinter ihrem Satz** — sie gehört zu diesem Punkt und wandert
+ * mit ihm an seine Stelle. Die Klammer ist bewusst sichtbar: Sie macht den
+ * Einschub für den Arzt und für die spätere KI-Integration erkennbar.
+ *
  * Eine reine Verneinungs-Markierung („kein Trauma“ ohne hinterlegten Satz)
- * trägt nichts bei — sie erscheint nur als ✗ in der Checkliste.
+ * trägt nichts bei — sie erscheint nur als ✗ in der Checkliste; eine Angabe
+ * dazu wird dann ebenfalls nicht ausgegeben.
  */
 export function buildOptionalSentenceBlock(
   items: OptionalSentence[],
   selections: OptionalSelectionMap,
 ): string {
   return items
-    .map((_, index) => selections[index]?.sentence.trim())
-    .filter((sentence): sentence is string => Boolean(sentence))
+    .map((_, index) => {
+      const selection = selections[index];
+      const sentence = selection?.sentence.trim();
+      if (!sentence) return '';
+      const annotation = selection?.annotation?.trim();
+      return annotation ? `${sentence} (${annotation})` : sentence;
+    })
+    .filter(Boolean)
     .join('\n\n');
 }
 
@@ -754,6 +868,10 @@ export function selectedClickOptionIndex(
  * Variante) — der Klick muss dafür nur ein zweites Mal erfolgen. Der Weg ist
  * umlaufend, damit man ohne Umweg über einen „Zurücksetzen“-Knopf wieder auf
  * offen kommt.
+ *
+ * Eine vom Arzt **gesagte** Zusatzangabe („seit 3 Tagen“) bleibt beim
+ * Weiterschalten erhalten: Der Klick wechselt die Sprechweise desselben Punkts,
+ * die Angabe gehört aber weiterhin dazu. Nur beim Abwählen fällt sie weg.
  */
 export function cycleOptionalSelection(
   items: OptionalSentence[],
@@ -766,7 +884,11 @@ export function cycleOptionalSelection(
   const options = optionalClickOptions(item);
   const next = { ...selections };
   const following = options[selectedClickOptionIndex(item, selections[index]) + 1];
-  if (following) next[index] = following.selection;
-  else delete next[index];
+  if (following) {
+    const annotation = selections[index]?.annotation;
+    next[index] = annotation ? { ...following.selection, annotation } : following.selection;
+  } else {
+    delete next[index];
+  }
   return next;
 }

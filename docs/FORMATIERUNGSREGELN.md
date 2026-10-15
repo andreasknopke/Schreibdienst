@@ -221,11 +221,25 @@ Regeln:
     Ansage-Reihenfolge gesetzt (spätere Nennung gewinnt).
     Was danach übrig bleibt, entscheidet: ein Abschluss-/Abbruch-Befehl
     („… fertig“) schließt sofort ab · nichts bleibt → der Modus läuft weiter ·
-    echter Text → der Baustein wird eingesetzt und der Rest geht als Fließtext
-    mit. Ein `„Trauma fertig“` ist damit **kein** reiner Abschluss-Befehl mehr,
-    sondern setzt „Trauma“ und schließt ab. Umsetzung: `applyOptionalUtterance`
-    (ein Ergebnis aus Treffern, Auswahl und Rest) in
+    Text **vor** dem ersten Schlagwort → der Baustein wird eingesetzt und der
+    Rest geht als Fließtext mit. Ein `„Trauma fertig“` ist damit **kein** reiner
+    Abschluss-Befehl mehr, sondern setzt „Trauma“ und schließt ab. Umsetzung:
+    `applyOptionalUtterance` (ein Ergebnis aus Treffern, Auswahl und Rest) in
     `lib/templateOptionalSentences.ts`.
+  - **Zusatzangabe hinter einem Schlagwort:** Was der Arzt **hinter** einem
+    Schlagwort sagt, bleibt bei diesem Punkt und wird dort an den Satz gehängt —
+    nicht gesammelt am Ende:
+    `„Trauma seit 3 Tagen, keine Allergien, Schlafstörungen seit 3 Wochen“` →
+    `… Trauma. (seit 3 Tagen)` · `Allergien werden verneint.` ·
+    `Es bestehen Schlafstörungen. (seit 3 Wochen)`.
+    Die Klammer ist Absicht: Sie macht den Einschub erkennbar (für den Arzt beim
+    Nachlesen und für die spätere KI-Integration). Wortlaut und Reihenfolge der
+    Angabe bleiben unverändert; nur die Trenn-Satzzeichen (Komma) fallen weg.
+    Eine Angabe **erhält am Einsetzen gehindert** den Modus nicht — der Arzt
+    kann weiterreden. Ein Befehl am Ende („Trauma **fertig**“) wird davon
+    **nicht** erfasst, er schließt wie gewohnt ab. Umsetzung: `OptionalSelection.annotation`
+    + `applyOptionalUtterance` (`splitTrailingCommand`) in
+    `lib/templateOptionalSentences.ts`, Aufbau in `buildOptionalSentenceBlock`.
   - **Toleranz:** Wie bei Feldnamen (eine Editier-Operation) **plus Wortstamm**
     — „Belastungsschmerzen“ trifft „Belastungsschmerz“, „Trama“ trifft „Trauma“.
   - **Abschluss:** Optionale Sätze lösen **nie** selbst einen Abschluss aus (es

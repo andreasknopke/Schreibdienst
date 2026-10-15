@@ -270,14 +270,58 @@ describe('applyOptionalUtterance / matchAllOptionalSentences', () => {
     expect(matches.map((match) => match.index)).toEqual([2, 1, 0]);
   });
 
-  it('nimmt die gefundenen Stellen aus dem Rest heraus', () => {
-    const result = applyOptionalUtterance(liste, {}, 'Schlafstörungen keine allergien Trauma fertig');
+  it('nimmt einen abgetrennten Befehl aus dem Rest heraus', () => {
+    const result = applyOptionalUtterance(
+      liste,
+      {},
+      'Schlafstörungen keine allergien Trauma fertig',
+      { isCommand: (text) => text === 'fertig' },
+    );
+    expect(result.remainder).toBe('fertig');
+    // „fertig“ darf NICHT als Zusatzangabe am Trauma-Satz landen.
+    expect(result.matches[2].annotation).toBeUndefined();
+  });
+
+  it('trennt die Zusatzangabe vom Befehl davor', () => {
+    const result = applyOptionalUtterance(liste, {}, 'Trauma seit 3 Tagen fertig', {
+      isCommand: (text) => text === 'fertig',
+    });
+    expect(result.matches[0].annotation).toBe('seit 3 Tagen');
     expect(result.remainder).toBe('fertig');
   });
 
-  it('lässt Text stehen, der zu keinem Auslöser gehört', () => {
+  it('hängt Text nach dem Schlagwort an dessen Treffer', () => {
+    // Der Kern: „seit 3 Wochen“ gehört zu „Trauma“, nicht ans Ende.
     const result = applyOptionalUtterance(liste, {}, 'Trauma seit 3 Wochen');
-    expect(result.remainder).toBe('seit 3 Wochen');
+    expect(result.matches[0].annotation).toBe('seit 3 Wochen');
+    expect(result.remainder).toBe('');
+    expect(result.selections[2].annotation).toBe('seit 3 Wochen');
+  });
+
+  it('entfernt die Trenn-Satzzeichen aus der Angabe', () => {
+    const result = applyOptionalUtterance(liste, {}, 'Trauma seit 3 Wochen, keine allergien');
+    expect(result.matches[0].annotation).toBe('seit 3 Wochen');
+    expect(result.matches[1].annotation).toBeUndefined();
+  });
+
+  it('gibt jedem Treffer seine eigene Angabe', () => {
+    const result = applyOptionalUtterance(
+      liste,
+      {},
+      'Schlafstörungen seit 3 wochen keine allergien Trauma seit 3 tagen',
+    );
+    expect(result.matches.map((match) => match.annotation)).toEqual([
+      'seit 3 wochen',
+      undefined,
+      'seit 3 tagen',
+    ]);
+  });
+
+  it('lässt Text vor dem ersten Auslöser im Rest', () => {
+    const result = applyOptionalUtterance(liste, {}, 'und der Patient ist stabil Trauma');
+    expect(result.matches).toHaveLength(1);
+    expect(result.matches[0].annotation).toBeUndefined();
+    expect(result.remainder).toBe('und der Patient ist stabil');
   });
 
   it('verbraucht jedes Wort nur einmal (spezifischster Auslöser zuerst)', () => {

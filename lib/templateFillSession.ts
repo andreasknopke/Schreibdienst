@@ -121,6 +121,17 @@ function isStandaloneCommand(text: string, pattern: RegExp): boolean {
 }
 
 /**
+ * `true`, wenn der Text ein eigenständiger Abschluss- oder Abbruch-Befehl ist.
+ *
+ * Wird der Auswertung der optionalen Sätze übergeben, damit „Trauma fertig“
+ * das Wort „fertig“ **nicht** zu einer Zusatzangabe am Traumasatz macht
+ * („… Trauma. (fertig)“), sondern als Befehl erkannt wird.
+ */
+function isFillCommand(text: string): boolean {
+  return isStandaloneCommand(text, FINISH_PATTERN) || isStandaloneCommand(text, ABORT_PATTERN);
+}
+
+/**
  * Setzt Ergebnis und Anzeige-Sicht einer Sitzung neu zusammen, nachdem sich die
  * Auswahl der optionalen Sätze geändert hat.
  *
@@ -467,7 +478,9 @@ export function startFillSession(
     // **Alle** Schlagwörter der Startäußerung übernehmen: Schnell gesprochen kann
     // sie mehrere enthalten („Vorlage Anamnese Trauma, keine Allergien“). Zuvor
     // wurde nur der spezifischste Treffer gesehen – der Rest verschwand.
-    const applied = applyOptionalUtterance(optionalItems, selectedOptionals, text);
+    const applied = applyOptionalUtterance(optionalItems, selectedOptionals, text, {
+      isCommand: isFillCommand,
+    });
     Object.assign(selectedOptionals, applied.selections);
 
     // Was **nach** den Schlagwörtern übrig bleibt, entscheidet über den Rest:
@@ -543,7 +556,9 @@ export function applyFillUtterance(
 
   // Schlagwörter zuerst: Eine Äußerung kann mehrere enthalten (schnell gesprochen
   // ohne Pausen). Alle Treffer sowie der übrige Text kommen aus einer Quelle.
-  const applied = applyOptionalUtterance(session.optionalSentences, session.selectedOptionals, text);
+  const applied = applyOptionalUtterance(session.optionalSentences, session.selectedOptionals, text, {
+    isCommand: isFillCommand,
+  });
   if (applied.matches.length > 0) {
     const next = (prose?: string): TemplateFillSession => ({
       ...withSelections(session, applied.selections, prose),

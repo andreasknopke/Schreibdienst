@@ -35,8 +35,12 @@ import { cosineSimilarity } from '@/lib/speakerFbank';
 
 /** Wie lange pro Einlernaufnahme aufgenommen wird (ms). */
 const RECORDING_MS = 3000;
+/** Abstand zwischen den Aufnahmen – Vorlauf fuer "jetzt sprechen". */
+const COUNTDOWN_MS = 800;
 /** Anzahl der Aufnahmen, die zu einem Profil gemittelt werden. */
 const REQUIRED_RECORDINGS = 3;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export interface VoiceIsolationSettings {
   enabled: boolean;
@@ -92,7 +96,6 @@ export default function VoiceIsolationPanel({
   const [recordings, setRecordings] = useState<number[][]>([]);
   const [scores, setScores] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Wird die Aufnahme gerade fuer das Einlernen angehalten? Gemerkt, damit sie
@@ -167,19 +170,26 @@ export default function VoiceIsolationPanel({
     return ctx;
   }, [getStream, resumeMicContext]);
 
-  /** Einmal aufnehmen und das Embedding zurueckgeben. */
+  /**
+   * Einmal aufnehmen und die Samples zurueckgeben.
+   *
+   * Baut den Tonfaenger NICHT mehr auf – der laeuft bereits, seit die
+   * Einlernphase angefangen hat. Bei je einem Source-Node pro Aufnahme
+   * haette der Nutzer drei Abzweigketten auf demselben Mikrofon.
+   */
   const captureOnce = useCallback(async (): Promise<{ samples: Float32Array; rate: number }> => {
-    const ctx = await setupCapture();
+    const ctx = ctxRef.current;
+    if (!ctx) throw new Error('Der Tonfaenger wurde unerwartet geschlossen.');
     chunksRef.current = [];
     collectingRef.current = true;
-    await new Promise<void>((resolve) => setTimeout(resolve, RECORDING_MS));
+    await sleep(RECORDING_MS);
     collectingRef.current = false;
     const total = chunksRef.current.reduce((n, c) => n + c.length, 0);
     const merged = new Float32Array(total);
     let off = 0;
     for (const c of chunksRef.current) { merged.set(c, off); off += c.length; }
     return { samples: merged, rate: ctx.sampleRate };
-  }, [setupCapture]);
+  }, []);
 
   /**
    * Abbruch oder Fehlschlag: Einlernphase verlassen und die Aufnahme
@@ -237,18 +247,27 @@ export default function VoiceIsolationPanel({
     [onChange, returnToIdle, getAuthHeader, getDbTokenHeader, onProfileSaved, teardownCapture, onResumeRecording]
   );
 
-  const runRecording = useCallback(
-    async (soFar: number[][]) => {
-      if (abortRef.current) return;
-      setPhase('countdown');
-      setCountdown(3);
-      for (let c = 3; c > 0; c--) {
-        await new Promise((r) => setTimeout(r, 800));
+  /**
+   * Die drei Einlernaufnahmen hintereinander.
+   *
+   * Laesst den Tonfaenger durchlaufen, bis die Phase vorbei ist. Der fruehere
+   * Aufbau brach nach jeder Aufnahme zu `idle` zurueck – der Nutzer haette
+   * also dreimal haette klicken muessen, um auf ein Profil zu kommen, und
+   * nach der ersten Aufnahme einfach nur zusehen koennen.
+   */
+  const runEnrollment = useCallback(async () => {
+    const vectors: number[][] = [];
+    try {
+      for (let attempt = 0; attempt < REQUIRED_RECORDINGS; attempt++) {
         if (abortRef.current) return;
-        setCountdown(c - 1);
-      }
-      setPhase('recording');
-      try {
+        setPhase('countdown');
+        for (let c = 3; c > 0; c--) {
+          setCountdown(c);
+          await sleep(COUNTDOWN_MS);
+          if (abortRef.current) return;
+        }
+        setCountdown(0);
+        setPhase('recording');
         const { samples, rate } = await captureOnce();
         if (abortRef.current) return;
         setPhase('scoring');
@@ -259,49 +278,53 @@ export default function VoiceIsolationPanel({
           returnToIdle();
           return;
         }
-        const next = [...soFar, res.embedding];
-        setRecordings(next);
+        vectors.push(res.embedding);
+        setRecordings(vectors.map((v) => [...v]));
         // Aehnlichkeit zum bisherigen Mittelwert: ab der zweiten Aufnahme
         // sichtbar, damit ein zu leiser Versuch nicht erst spaeter auffaellt.
-        if (soFar.length > 0) {
+        if (vectors.length > 1) {
           const sim = cosineSimilarity(
             new Float32Array(res.embedding),
-            new Float32Array(averageProfile(soFar))
+            new Float32Array(averageProfile(vectors.slice(0, -1)))
           );
           setScores((prev) => [...prev, sim]);
         }
-        if (next.length >= REQUIRED_RECORDINGS) {
-          await finishEnrollment(next);
-        } else {
-          returnToIdle();
-        }
-      } catch (err: any) {
-        setError(err?.message || 'Aufnahme fehlgeschlagen. Bitte Mikrofon-Zugriff erlauben.');
-        returnToIdle();
       }
-    },
-    [captureOnce, returnToIdle, finishEnrollment]
-  );
+      await finishEnrollment(vectors);
+    } catch (err: any) {
+      setError(err?.message || 'Aufnahme fehlgeschlagen. Bitte Mikrofon-Zugriff erlauben.');
+      returnToIdle();
+    }
+  }, [captureOnce, returnToIdle, finishEnrollment]);
 
   const startEnrollment = useCallback(async () => {
-    if (phase !== 'idle' && phase !== 'scoring') return;
+    if (phase !== 'idle') return;
     setError(null);
     setConfirmDelete(false);
     abortRef.current = false;
     // Aufnahme anhalten, damit die Einlernprobe nicht im Dokument landet.
     wasRecordingRef.current = onPauseRecording();
     setPhase('loading-model');
-    const ready = await warmSpeakerModel();
-    if (abortRef.current) return;
-    if (!ready) {
-      setError('Das Stimmmodell konnte nicht geladen werden. Bitte Netzwerk prüfen und erneut starten.');
+    try {
+      const ready = await warmSpeakerModel();
+      if (abortRef.current) return;
+      if (!ready) {
+        setError('Das Stimmmodell konnte nicht geladen werden. Bitte Netzwerk prüfen und erneut starten.');
+        returnToIdle();
+        return;
+      }
+      // Tonfaenger einmalig, vor der ersten Aufnahme. Haelt bis die Phase
+      // vorbei ist – die drei Aufnahmen teilen sich ihn.
+      await setupCapture();
+      if (abortRef.current) return;
+      setRecordings([]);
+      setScores([]);
+      await runEnrollment();
+    } catch (err: any) {
+      setError(err?.message || 'Aufnahme fehlgeschlagen. Bitte Mikrofon-Zugriff erlauben.');
       returnToIdle();
-      return;
     }
-    setRecordings([]);
-    setScores([]);
-    await runRecording([]);
-  }, [phase, onPauseRecording, returnToIdle, runRecording]);
+  }, [phase, onPauseRecording, returnToIdle, setupCapture, runEnrollment]);
 
   const cancel = useCallback(() => {
     abortRef.current = true;
@@ -380,7 +403,7 @@ export default function VoiceIsolationPanel({
           <button
             type="button"
             onClick={startEnrollment}
-            disabled={busy || running}
+            disabled={running}
             className="inline-flex h-7 flex-1 items-center justify-center rounded-md bg-blue-600 px-2 text-[11px] font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
           >
             {profile ? 'Erneut einlernen' : 'Stimme einlernen'}

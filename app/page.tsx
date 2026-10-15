@@ -89,10 +89,10 @@ import {
 } from '@/lib/templateFillSession';
 import {
   buildOptionalSentenceBlock,
+  cycleOptionalSelection,
   matchOptionalSentence,
   optionalSentenceInfos,
   replaceOptionalSentenceBlock,
-  toggleOptionalSelection,
   type OptionalSelectionMap,
   type OptionalSentence,
 } from '@/lib/templateOptionalSentences';
@@ -3680,11 +3680,12 @@ export default function HomePage() {
   }, [getFieldRichTextFormats, getTextForBefundField, setFieldTextWithFormats]);
 
   /**
-   * Klick in der grünen Box: Schlagwort auswählen bzw. wieder abwählen.
+   * Klick in der grünen Box: schaltet durch die Sprechweisen des Punkts —
+   * offen → Schlagwort → Variante 1 → Variante 2 … → offen.
    *
-   * Anders als bei der Sprache gibt es hier keine Variante zur Auswahl – ein
-   * Klick kann nicht ausdrücken, *welche* Sprechweise gemeint ist. Er wählt
-   * deshalb immer den Standardsatz.
+   * Die Reihenfolge ist die Aussage: Ein Klick kann nicht ausdrücken, *welche*
+   * Sprechweise gemeint ist, deshalb kommt man durch Weiterschalten zu allen —
+   * auch zur markierten Verneinung (die eine Variante ist).
    */
   const toggleActiveOptionalSentence = useCallback((index: number) => {
     const template = activeTemplateContextRef.current;
@@ -3692,12 +3693,13 @@ export default function HomePage() {
     const item = items[index];
     if (!template || !item) return;
 
-    const next = toggleOptionalSelection(items, activeOptionalSelectionsRef.current, index);
+    const next = cycleOptionalSelection(items, activeOptionalSelectionsRef.current, index);
     applyActiveOptionalSelections(next);
 
+    const selection = next[index];
     appendAdminConsoleEntry(
       'pipeline',
-      `Optionale Sätze: „${item.keyword}“ ${next[index] ? 'eingesetzt' : 'entfernt'}`,
+      `Optionale Sätze: „${item.keyword}“ ${selection ? `→ ${selection.match}` : 'entfernt'}`,
       formatPipelineDetails({ baustein: template.name, feld: template.field }),
     );
   }, [appendAdminConsoleEntry, applyActiveOptionalSelections, formatPipelineDetails]);
@@ -6754,7 +6756,8 @@ export default function HomePage() {
 
           {/* Optionale Sätze des Bausteins – anklickbar ODER ansagbar. Damit
               funktioniert der Baustein gleich, egal ob er per Klick oder per
-              Sprachbefehl geöffnet wurde. */}
+              Sprachbefehl geöffnet wurde. Ein Klick schaltet weiter (Schlagwort,
+              dann die Varianten – auch die Verneinung) und am Ende auf offen. */}
           {(activeTemplateContext.optionalSentences?.length ?? 0) > 0 && (
             <div className="mt-2 rounded border border-emerald-200 bg-white/60 p-2 dark:border-emerald-800 dark:bg-emerald-950/30">
               <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
@@ -6762,7 +6765,7 @@ export default function HomePage() {
                   Optionale Sätze
                 </span>
                 <span className="text-[10px] text-emerald-600 dark:text-emerald-400">
-                  anklicken = einsetzen/entfernen · oder Schlagwort ansagen
+                  anklicken = weiter zur nächsten Sprechweise · oder Schlagwort ansagen
                 </span>
               </div>
               <OptionalSentenceList

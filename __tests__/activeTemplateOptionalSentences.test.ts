@@ -91,12 +91,14 @@ describe('Optionale Sätze im aktiven Baustein', () => {
     expect(greenBox).toContain('activeOptionalSelectionsRef.current = {}');
   });
 
-  it('wählt per Klick den Standardsatz und nicht die Verneinung', () => {
+  it('schaltet per Klick durch die Sprechweisen (auch die Verneinung)', () => {
     const toggle = source.slice(
       source.indexOf('const toggleActiveOptionalSentence'),
       source.indexOf('const flushVoiceTemplateJobs'),
     );
-    expect(toggle).toContain('toggleOptionalSelection(items, activeOptionalSelectionsRef.current, index)');
+    expect(toggle).toContain('cycleOptionalSelection(items, activeOptionalSelectionsRef.current, index)');
+    // Der Log nennt die erreichte Sprechweise, nicht nur an/aus.
+    expect(toggle).toMatch(/→ \$\{selection\.match\}/);
   });
 });
 

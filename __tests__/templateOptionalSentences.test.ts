@@ -7,15 +7,17 @@
 import {
   appendOptionalSentenceBlock,
   buildOptionalSentenceBlock,
+  cycleOptionalSelection,
   keywordSelection,
   matchOptionalSentence,
+  optionalClickOptions,
   optionalSentenceInfos,
   optionalSentenceTriggers,
   parseOptionalSentences,
   replaceOptionalSentenceBlock,
   sanitizeOptionalSentences,
+  selectedClickOptionIndex,
   serializeOptionalSentences,
-  toggleOptionalSelection,
   triggerHint,
   type OptionalSelection,
   type OptionalSentence,
@@ -421,9 +423,48 @@ describe('replaceOptionalSentenceBlock', () => {
   });
 });
 
-describe('toggleOptionalSelection (Klick in der Liste)', () => {
-  it('wählt beim ersten Klick den Standardsatz des Schlagworts', () => {
-    const next = toggleOptionalSelection(anamnese, {}, 0);
+describe('optionalClickOptions', () => {
+  it('nennt erst das Schlagwort, dann die Varianten in Listenreihenfolge', () => {
+    const options = optionalClickOptions(anamnese[2]);
+    expect(options.map((option) => option.state)).toEqual(['affirmed', 'negated']);
+    expect(options.map((option) => option.match)).toEqual(['Allergien', 'keine Allergien']);
+    // Klammer-Beschriftungen wie in der Anzeige.
+    expect(options.map((option) => option.label)).toEqual(['Allergien', '(keine)']);
+  });
+
+  it('markiert eine Verneinung als `negated` und trägt ihre Variantennummer', () => {
+    const [, negation] = optionalClickOptions(anamnese[2]);
+    expect(negation.selection).toEqual({
+      sentence: 'Allergien werden verneint.',
+      match: 'keine Allergien',
+      negated: true,
+      variantNumber: 1,
+    });
+  });
+
+  it('bietet bei einem Punkt ohne Varianten nur das Schlagwort', () => {
+    expect(optionalClickOptions(anamnese[0])).toHaveLength(1);
+  });
+});
+
+describe('selectedClickOptionIndex', () => {
+  it('findet die gewählte Sprechweise unabhängig von der Schreibweise', () => {
+    expect(selectedClickOptionIndex(anamnese[2], selection('X.', { match: 'keine allergien' }))).toBe(1);
+    expect(selectedClickOptionIndex(anamnese[2], keywordSelection(anamnese[2]))).toBe(0);
+  });
+
+  it('liefert -1 ohne Auswahl', () => {
+    expect(selectedClickOptionIndex(anamnese[2], undefined)).toBe(-1);
+  });
+});
+
+/**
+ * Klick in der Liste: offen → Schlagwort → Varianten … → offen. Damit ist auch
+ * die markierte Verneinung per Klick erreichbar (sie ist eine Variante).
+ */
+describe('cycleOptionalSelection (Klick in der Liste)', () => {
+  it('setzt beim ersten Klick den Standardsatz des Schlagworts', () => {
+    const next = cycleOptionalSelection(anamnese, {}, 0);
     expect(next[0]).toEqual({
       sentence: 'Der Patient berichtet über ein vorausgegangenes Trauma.',
       match: 'Trauma',
@@ -431,27 +472,52 @@ describe('toggleOptionalSelection (Klick in der Liste)', () => {
     });
   });
 
-  it('nimmt die Auswahl beim zweiten Klick wieder weg', () => {
-    const once = toggleOptionalSelection(anamnese, {}, 0);
-    expect(toggleOptionalSelection(anamnese, once, 0)).toEqual({});
+  it('erreicht nach dem Schlagwort die Verneinung', () => {
+    // Index 2 = „Allergien“ mit markierter Verneinung (Variante 1).
+    const keyword = cycleOptionalSelection(anamnese, {}, 2);
+    expect(optionalSentenceInfos(anamnese, keyword)[2].state).toBe('affirmed');
+
+    const negated = cycleOptionalSelection(anamnese, keyword, 2);
+    const info = optionalSentenceInfos(anamnese, negated)[2];
+    expect(info.state).toBe('negated');
+    expect(info.sentence).toBe('Allergien werden verneint.');
+  });
+
+  it('läuft durch mehrere Varianten und danach wieder auf offen', () => {
+    const gemischt: OptionalSentence[] = [
+      {
+        keyword: 'Schmerzen',
+        sentence: 'Es bestehen Schmerzen.',
+        variants: [
+          { match: 'kein Schmerz', sentence: '', negated: true },
+          { match: 'Schmerzen Unterleib', sentence: 'Schmerzen im Unterleib.' },
+        ],
+      },
+    ];
+    let selections = cycleOptionalSelection(gemischt, {}, 0);
+    expect(selections[0].match).toBe('Schmerzen');
+    selections = cycleOptionalSelection(gemischt, selections, 0);
+    expect(selections[0]).toMatchObject({ match: 'kein Schmerz', negated: true, variantNumber: 1 });
+    selections = cycleOptionalSelection(gemischt, selections, 0);
+    expect(selections[0]).toMatchObject({ match: 'Schmerzen Unterleib', variantNumber: 2 });
+    // Zuletzt zurück auf offen.
+    expect(cycleOptionalSelection(gemischt, selections, 0)).toEqual({});
+  });
+
+  it('nimmt einen Punkt ohne Varianten beim zweiten Klick wieder weg', () => {
+    const once = cycleOptionalSelection(anamnese, {}, 0);
+    expect(cycleOptionalSelection(anamnese, once, 0)).toEqual({});
   });
 
   it('lässt die übrigen Punkte unberührt', () => {
-    const next = toggleOptionalSelection(anamnese, { 1: selection('B.') }, 0);
+    const next = cycleOptionalSelection(anamnese, { 1: selection('B.') }, 0);
     expect(Object.keys(next).sort()).toEqual(['0', '1']);
     expect(next[1].sentence).toBe('B.');
   });
 
   it('ist bei einem unbekannten Index wirkungslos', () => {
     const selections = { 0: selection('A.') };
-    expect(toggleOptionalSelection(anamnese, selections, 99)).toBe(selections);
-  });
-
-  it('wählt per Klick nie die Verneinung (das bleibt der Sprache vorbehalten)', () => {
-    // Index 2 = „Allergien“, das eine markierte Verneinung trägt.
-    const infos = optionalSentenceInfos(anamnese, toggleOptionalSelection(anamnese, {}, 2));
-    expect(infos[2].state).toBe('affirmed');
-    expect(infos[2].sentence).toBe('Allergien sind bekannt.');
+    expect(cycleOptionalSelection(anamnese, selections, 99)).toBe(selections);
   });
 });
 

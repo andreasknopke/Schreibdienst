@@ -201,16 +201,19 @@ Regeln:
     die Karte beim Diktieren — so sieht der Autor sein Ergebnis sofort.
   - **Öffnen per Klick oder Sprache:** Beide Wege verhalten sich gleich. Wird
     ein Baustein in der Werkzeugleiste **angeklickt**, zeigt die grüne Box
-    „🧩 Aktiver Baustein“ die Schlagwörter als Checkliste. Ein Klick setzt den
-    Standardsatz ein, ein erneuter Klick nimmt ihn wieder weg. Wird das
-    Schlagwort **gesagt**, wird es genauso deterministisch zugeordnet (inkl.
-    Verneinung und Varianten) — es läuft **nicht** durch die KI-Einarbeitung.
-    Der eingesetzte Block wird dabei **getauscht** (alter Block raus, neuer
-    rein), damit ein abgewählter Satz nicht stehen bleibt. Fundort:
-    `app/page.tsx` (`applyActiveOptionalSelections`, `toggleActiveOptionalSentence`),
-    Anzeige `components/OptionalSentenceList.tsx`.
-  - **Grenze:** Ein Klick kann keine Sprechweise auswählen — er nimmt immer den
-    Standardsatz. Verneinung (✗) und Varianten gibt es nur per Sprache.
+    „🧩 Aktiver Baustein“ die Schlagwörter als Checkliste. Ein Klick auf eine
+    Zeile **schaltet weiter** durch die Sprechweisen des Punkts — offen →
+    Schlagwort → Variante 1 → Variante 2 … → offen. So ist auch die markierte
+    Verneinung per Klick erreichbar (✗); ein Klick muss dafür nicht ausdrücken,
+    welche Sprechweise gemeint ist, **die Reihenfolge ist die Aussage**. Wird
+    eine Sprechweise **gesagt**, wird sie genauso deterministisch zugeordnet
+    (inkl. Verneinung und Varianten) — es läuft **nicht** durch die
+    KI-Einarbeitung. Der eingesetzte Block wird dabei **getauscht** (alter Block
+    raus, neuer rein), damit ein abgewählter Satz nicht stehen bleibt. Fundort:
+    `app/page.tsx` (`applyActiveOptionalSelections`,
+    `toggleActiveOptionalSentence`), Anzeige
+    `components/OptionalSentenceList.tsx`, Reihenfolge der Klick-Zustände
+    `optionalClickOptions` in `lib/templateOptionalSentences.ts`.
   - **Toleranz:** Wie bei Feldnamen (eine Editier-Operation) **plus Wortstamm**
     — „Belastungsschmerzen“ trifft „Belastungsschmerz“, „Trama“ trifft „Trauma“.
   - **Abschluss:** Optionale Sätze lösen **nie** selbst einen Abschluss aus (es

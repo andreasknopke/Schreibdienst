@@ -498,15 +498,75 @@ export function keywordSelection(item: OptionalSentence): OptionalSelection {
   return { sentence: item.sentence, match: item.keyword, negated: false };
 }
 
+/** Ein per Klick erreichbarer Zustand eines Listenpunkts. */
+export interface OptionalClickOption {
+  /** Der Auslöser dieser Sprechweise (wie er gesprochen würde). */
+  match: string;
+  /** Kurze Beschriftung für Hinweise (z. B. `Trauma`, `(kein)`, `(unterleib)`). */
+  label: string;
+  /** Kästchen-Zustand, den diese Sprechweise erzeugt. */
+  state: OptionalSentenceState;
+  /** Die Auswahl, die dieser Klick setzt. */
+  selection: OptionalSelection;
+}
+
 /**
- * Schaltet die Auswahl eines Listenpunkts um (Klick in der Liste):
- * offen → Standardsatz ausgewählt, ausgewählt → wieder offen.
+ * Die per Klick erreichbaren Sprechweisen eines Punkts, in fester Reihenfolge:
+ * erst das Schlagwort, dann die Varianten in Listenreihenfolge — die markierte
+ * Verneinung steht also dort, wo der Autor sie eingetragen hat.
  *
- * Nur der Standardsatz: Die als Verneinung markierte Variante bleibt der
- * Sprache vorbehalten, weil ein Klick nicht ausdrücken kann, *welche* der
- * Sprechweisen gemeint ist.
+ * Ein Klick kann nicht ausdrücken, *welche* Sprechweise gemeint ist. Deshalb
+ * ist die Reihenfolge die Aussage: Weiterschalten führt durch genau diese Liste.
  */
-export function toggleOptionalSelection(
+export function optionalClickOptions(item: OptionalSentence): OptionalClickOption[] {
+  const options: OptionalClickOption[] = [
+    {
+      match: item.keyword,
+      label: item.keyword,
+      state: 'affirmed',
+      selection: keywordSelection(item),
+    },
+  ];
+
+  (item.variants ?? []).forEach((variant, index) => {
+    const hint = triggerHint(variant.match, item.keyword);
+    const negated = variant.negated === true;
+    options.push({
+      match: variant.match,
+      label: hint ? `(${hint})` : variant.match,
+      state: negated ? 'negated' : 'variant',
+      selection: {
+        sentence: variant.sentence,
+        match: variant.match,
+        negated,
+        variantNumber: index + 1,
+      },
+    });
+  });
+
+  return options;
+}
+
+/** Index der gerade gewählten Klick-Option (`-1` = nichts gewählt). */
+export function selectedClickOptionIndex(
+  item: OptionalSentence,
+  selection?: OptionalSelection,
+): number {
+  if (!selection) return -1;
+  const key = normalizeWord(selection.match);
+  return optionalClickOptions(item).findIndex((option) => normalizeWord(option.match) === key);
+}
+
+/**
+ * Schaltet die Auswahl eines Listenpunkts per Klick weiter:
+ * offen → Schlagwort → Variante 1 → Variante 2 … → offen.
+ *
+ * So ist auch die markierte Verneinung per Klick erreichbar (sie ist eine
+ * Variante) — der Klick muss dafür nur ein zweites Mal erfolgen. Der Weg ist
+ * umlaufend, damit man ohne Umweg über einen „Zurücksetzen“-Knopf wieder auf
+ * offen kommt.
+ */
+export function cycleOptionalSelection(
   items: OptionalSentence[],
   selections: OptionalSelectionMap,
   index: number,
@@ -514,8 +574,10 @@ export function toggleOptionalSelection(
   const item = items[index];
   if (!item) return selections;
 
-  const next: OptionalSelectionMap = { ...selections };
-  if (next[index]) delete next[index];
-  else next[index] = keywordSelection(item);
+  const options = optionalClickOptions(item);
+  const next = { ...selections };
+  const following = options[selectedClickOptionIndex(item, selections[index]) + 1];
+  if (following) next[index] = following.selection;
+  else delete next[index];
   return next;
 }

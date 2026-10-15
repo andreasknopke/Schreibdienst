@@ -49,9 +49,9 @@ interface OptionalSentenceListProps {
   /** Text, wenn die Liste leer ist. Ohne Angabe wird dann nichts gerendert. */
   emptyText?: string;
   /**
-   * Macht die Zeilen anklickbar: Klick wählt den Standardsatz des Schlagworts,
-   * erneuter Klick nimmt ihn wieder weg. Ohne diesen Callback ist die Liste
-   * reine Anzeige (so nutzt sie die Baustein-Karte während des Diktats).
+   * Macht die Zeilen anklickbar: Ein Klick schaltet durch die Sprechweisen des
+   * Punkts (Schlagwort, dann die Varianten — auch die Verneinung) und am Ende
+   * wieder auf „offen“. `index` ist die Zeile, nicht die Variante.
    */
   onToggle?: (index: number) => void;
   /** Sperrt die Klicks (z. B. während gespeichert wird). */
@@ -154,7 +154,7 @@ function OptionalRow({
       aria-pressed={item.selected}
       title={
         item.selected
-          ? `${item.keyword} wieder entfernen`
+          ? `Klick: nächste Sprechweise – am Ende wieder abwählen`
           : `${item.keyword} einsetzen${item.sentence ? `: „${item.sentence}“` : ''}`
       }
     >

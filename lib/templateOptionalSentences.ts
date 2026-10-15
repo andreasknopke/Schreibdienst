@@ -414,6 +414,195 @@ export function matchOptionalSentence(
   };
 }
 
+/** Ein Treffer mit seiner Fundstelle im Äußerungstext. */
+export interface OptionalSentenceSpan extends OptionalSentenceMatch {
+  /** Zeichenindex des ersten Wortes des Auslösers im Originaltext. */
+  start: number;
+  /** Zeichenindex direkt **hinter** dem letzten Wort des Auslösers. */
+  end: number;
+}
+
+/** Ergebnis der Auswertung einer Äußerung gegen die optionalen Sätze. */
+export interface OptionalUtteranceResult {
+  /** Die Auswahl nach dieser Äußerung (vorherige Auswahl bleibt erhalten). */
+  selections: OptionalSelectionMap;
+  /** Die gefundenen Sprechweisen, in der Reihenfolge ihrer Ansage. */
+  matches: OptionalSentenceSpan[];
+  /**
+   * Was übrig bleibt, nachdem die Auslöser herausgenommen sind — der Fließtext
+   * der Äußerung bzw. ein Befehl wie „fertig“.
+   */
+  remainder: string;
+}
+
+/** Ein Wort der Äußerung mit seiner Lage im Originaltext. */
+interface SpokenToken {
+  /** Vergleichsform (wie `normalizeWord` sie liefert). */
+  key: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Zerlegt eine Äußerung in Wörter samt Zeichenpositionen. Die Vergleichsform
+ * entspricht genau der, die {@link matchOptionalSentence} bildet
+ * (`split(/\s+/)` + `normalizeWord`), damit beide dieselben Treffer sehen.
+ */
+function tokenizeSpoken(utterance: string): SpokenToken[] {
+  const tokens: SpokenToken[] = [];
+  const pattern = /\S+/gu;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(utterance)) !== null) {
+    const key = normalizeWord(match[0]);
+    if (key) tokens.push({ key, start: match.index, end: match.index + match[0].length });
+  }
+  return tokens;
+}
+
+/**
+ * Sucht die erste Stelle, an der die Wörter eines Auslösers in der Äußerung
+ * vorkommen. Die Wörter müssen in der gesprochenen **Reihenfolge** stehen,
+ * dürfen aber durch andere Wörter getrennt sein („keine, und Allergien“) —
+ * das entspricht dem toleranten Treffer des Einzel-Vergleichs.
+ *
+ * @param consumed Wörter, die ein spezifischerer Auslöser schon belegt hat.
+ */
+function findTriggerSpan(
+  tokens: SpokenToken[],
+  phraseWords: string[],
+  consumed: boolean[],
+): { first: number; last: number } | null {
+  if (phraseWords.length === 0) return null;
+
+  for (let start = 0; start < tokens.length; start += 1) {
+    if (consumed[start] || !wordsMatch(tokens[start].key, phraseWords[0])) continue;
+
+    let cursor = start + 1;
+    let last = start;
+    let complete = true;
+    for (let p = 1; p < phraseWords.length; p += 1) {
+      let found = -1;
+      for (let j = cursor; j < tokens.length; j += 1) {
+        if (consumed[j]) continue;
+        if (wordsMatch(tokens[j].key, phraseWords[p])) {
+          found = j;
+          break;
+        }
+      }
+      if (found < 0) {
+        complete = false;
+        break;
+      }
+      last = found;
+      cursor = found + 1;
+    }
+
+    if (complete) return { first: start, last };
+  }
+
+  return null;
+}
+
+/**
+ * Wertet eine **ganze Äußerung** gegen die optionalen Sätze aus und liefert
+ * *alle* Treffer plus den übrigen Text.
+ *
+ * Warum es das braucht: Eine Äußerung kann mehrere Schlagwörter enthalten, wenn
+ * der Arzt ohne Pausen spricht („Schlafstörungen, keine Allergien, Trauma,
+ * fertig“). {@link matchOptionalSentence} liefert bewusst nur *einen* Treffer —
+ * den spezifischsten. Hier werden alle gesucht, damit eine schnell gesprochene
+ * Ansage nicht nur den ersten Punkt trifft und den Rest verschluckt.
+ *
+ * Regeln:
+ * - **Spezifischster zuerst:** Längere Auslöser („keine Allergien“) belegen ihre
+ *   Wörter vor kürzeren („Allergien“) — wie beim Einzel-Vergleich.
+ * - **Kein Wort zweimal:** Ein belegtes Wort steht keinem weiteren Treffer zur
+ *   Verfügung, sonst würde eine Sprechweise zwei Punkte auslösen.
+ * - **Ansage-Reihenfolge:** Die Auswahl wird in der Reihenfolge des Gesagten
+ *   gesetzt; spätere Nennungen überschreiben frühere (wie bisher).
+ *
+ * Der Rest dient dem Aufrufer dazu, einen Abschluss-Befehl im selben Atemzug zu
+ * erkennen oder ihn als Fließtext zu übernehmen.
+ */
+export function applyOptionalUtterance(
+  items: OptionalSentence[],
+  selections: OptionalSelectionMap,
+  utterance: string,
+): OptionalUtteranceResult {
+  const tokens = tokenizeSpoken(utterance);
+  if (items.length === 0 || tokens.length === 0) {
+    return { selections, matches: [], remainder: clean(utterance) };
+  }
+
+  // Kandidaten: jeder Auslöser jedes Punkts, spezifischste (meiste Wörter) zuerst.
+  const candidates: Array<{ index: number; trigger: Trigger; wordCount: number; order: number }> = [];
+  let order = 0;
+  for (let index = 0; index < items.length; index += 1) {
+    for (const trigger of optionalSentenceTriggers(items[index])) {
+      const wordCount = trigger.match.split(/\s+/).filter(Boolean).length;
+      candidates.push({ index, trigger, wordCount, order: order++ });
+    }
+  }
+  // Bei gleicher Wortzahl entscheidet die Reihenfolge in der Liste (wie bisher).
+  candidates.sort((a, b) => b.wordCount - a.wordCount || a.order - b.order);
+
+  const consumed = new Array<boolean>(tokens.length).fill(false);
+  const spans: OptionalSentenceSpan[] = [];
+
+  for (const candidate of candidates) {
+    const phraseWords = candidate.trigger.match
+      .split(/\s+/)
+      .map(normalizeWord)
+      .filter(Boolean);
+    const span = findTriggerSpan(tokens, phraseWords, consumed);
+    if (!span) continue;
+
+    for (let i = span.first; i <= span.last; i += 1) consumed[i] = true;
+    spans.push({
+      index: candidate.index,
+      sentence: candidate.trigger.sentence,
+      match: candidate.trigger.match,
+      negated: candidate.trigger.negated,
+      variantNumber: candidate.trigger.variantNumber,
+      start: tokens[span.first].start,
+      end: tokens[span.last].end,
+    });
+  }
+
+  // In Ansage-Reihenfolge bringen (die Suche lief nach Spezifität, nicht nach Ort).
+  spans.sort((a, b) => a.start - b.start);
+
+  const next: OptionalSelectionMap = { ...selections };
+  for (const span of spans) {
+    next[span.index] = {
+      sentence: span.sentence,
+      match: span.match,
+      negated: span.negated,
+      variantNumber: span.variantNumber,
+    };
+  }
+
+  // Den Rest bilden: die belegten Stellen herausschneiden, dann aufräumen.
+  let remainder = utterance;
+  for (const span of [...spans].sort((a, b) => b.start - a.start)) {
+    remainder = `${remainder.slice(0, span.start)} ${remainder.slice(span.end)}`;
+  }
+  remainder = clean(remainder)
+    .replace(/^[,;:.\-–—]+/, '')
+    .replace(/[,;:.\-–—]+$/, '')
+    .trim();
+
+  return { selections: next, matches: spans, remainder };
+}
+
+/** Alle Treffer einer Äußerung ohne Auswahl-Kontext (für Anzeige/Tests). */
+export function matchAllOptionalSentences(
+  items: OptionalSentence[],
+  utterance: string,
+): OptionalSentenceSpan[] {
+  return applyOptionalUtterance(items, {}, utterance).matches;
+}
+
 /**
  * Baut den Textblock aus den gewählten Sätzen.
  *

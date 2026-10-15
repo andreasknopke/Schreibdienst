@@ -214,6 +214,18 @@ Regeln:
     `toggleActiveOptionalSentence`), Anzeige
     `components/OptionalSentenceList.tsx`, Reihenfolge der Klick-Zustände
     `optionalClickOptions` in `lib/templateOptionalSentences.ts`.
+  - **Schnelles Diktieren (mehrere Schlagwörter in einer Äußerung):** Der Arzt
+    muss zwischen den Schlagwörtern **nicht** pausieren. Enthält eine Äußerung
+    mehrere Sprechweisen, werden **alle** ausgewertet — spezifischste zuerst
+    („keine Allergien“ vor „Allergien“), jedes Wort nur einmal verwendet, in
+    Ansage-Reihenfolge gesetzt (spätere Nennung gewinnt).
+    Was danach übrig bleibt, entscheidet: ein Abschluss-/Abbruch-Befehl
+    („… fertig“) schließt sofort ab · nichts bleibt → der Modus läuft weiter ·
+    echter Text → der Baustein wird eingesetzt und der Rest geht als Fließtext
+    mit. Ein `„Trauma fertig“` ist damit **kein** reiner Abschluss-Befehl mehr,
+    sondern setzt „Trauma“ und schließt ab. Umsetzung: `applyOptionalUtterance`
+    (ein Ergebnis aus Treffern, Auswahl und Rest) in
+    `lib/templateOptionalSentences.ts`.
   - **Toleranz:** Wie bei Feldnamen (eine Editier-Operation) **plus Wortstamm**
     — „Belastungsschmerzen“ trifft „Belastungsschmerz“, „Trama“ trifft „Trauma“.
   - **Abschluss:** Optionale Sätze lösen **nie** selbst einen Abschluss aus (es
@@ -221,7 +233,9 @@ Regeln:
     einen reinen Abschluss-Befehl (`fertig` …) / einen reinen Abbruch-Befehl /
     Leerlauf (30 s) / Aufnahme-Stopp / Schließen der Karte / **Diktat**. Auch
     wenn alle Pflichtfelder gefüllt sind, bleibt die Sitzung offen, solange
-    Sätze verfügbar sind.
+    Sätze verfügbar sind. Ausnahme: Ein Abschluss-Befehl **im selben Atemzug**
+    wie die Schlagwörter („… Trauma fertig“) schließt sofort ab; das gilt auch
+    schon für die Startäußerung („Vorlage Anamnese Trauma fertig“).
   - Eine erneute Nennung desselben Schlagworts (oder einer Variante)
     **überschreibt** die Wahl — der Arzt kann seine Auswahl korrigieren
     („Trauma“ … „kein Trauma“ wandert von ✓ nach ✗ und zurück).

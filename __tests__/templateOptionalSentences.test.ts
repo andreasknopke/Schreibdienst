@@ -5,10 +5,12 @@
  * Verneinungen, tolerante Erkennung verhörter Wörter und das Anhängen hinten.
  */
 import {
+  applyOptionalUtterance,
   appendOptionalSentenceBlock,
   buildOptionalSentenceBlock,
   cycleOptionalSelection,
   keywordSelection,
+  matchAllOptionalSentences,
   matchOptionalSentence,
   optionalClickOptions,
   optionalSentenceInfos,
@@ -219,6 +221,109 @@ describe('matchOptionalSentence', () => {
     expect(matchOptionalSentence(anamnese, 'der Patient ist stabil')).toBeNull();
     expect(matchOptionalSentence(anamnese, '')).toBeNull();
     expect(matchOptionalSentence([], 'Trauma')).toBeNull();
+  });
+
+  it('stimmt mit der Einzel-Auswertung der Mehrfach-Suche überein', () => {
+    // Zwei Funktionen, eine Regel: Wenn sie auseinanderlaufen, ist hier Alarm.
+    for (const utterance of [
+      'Trauma',
+      'Keine Allergien',
+      'Der Patient hatte ein Trauma',
+      'Belastungsschmerzen',
+    ]) {
+      const single = matchOptionalSentence(anamnese, utterance);
+      const all = matchAllOptionalSentences(anamnese, utterance);
+      expect(all).toHaveLength(1);
+      expect(all[0].index).toBe(single?.index);
+      expect(all[0].match).toBe(single?.match);
+    }
+  });
+});
+
+/**
+ * Schnelles Diktat: mehrere Sprechweisen in einer Äußerung. Die Einzel-Suche
+ * liefert bewusst nur den spezifischsten Treffer und verschluckt den Rest.
+ */
+describe('applyOptionalUtterance / matchAllOptionalSentences', () => {
+  const liste: OptionalSentence[] = [
+    { keyword: 'Schlafstörungen', sentence: 'Es bestehen Schlafstörungen.' },
+    {
+      keyword: 'Allergien',
+      sentence: 'Allergien sind bekannt.',
+      variants: [{ match: 'keine Allergien', sentence: 'Allergien werden verneint.', negated: true }],
+    },
+    { keyword: 'Trauma', sentence: 'Der Patient berichtet über ein Trauma.' },
+  ];
+
+  it('findet alle Sprechweisen einer Äußerung', () => {
+    const matches = matchAllOptionalSentences(liste, 'Schlafstörungen keine allergien Trauma');
+    expect(matches.map((match) => match.index)).toEqual([0, 1, 2]);
+    expect(matches.map((match) => match.match)).toEqual([
+      'Schlafstörungen',
+      'keine Allergien',
+      'Trauma',
+    ]);
+  });
+
+  it('liefert die Treffer in Ansage-Reihenfolge, nicht in Listenreihenfolge', () => {
+    const matches = matchAllOptionalSentences(liste, 'Trauma keine allergien Schlafstörungen');
+    expect(matches.map((match) => match.index)).toEqual([2, 1, 0]);
+  });
+
+  it('nimmt die gefundenen Stellen aus dem Rest heraus', () => {
+    const result = applyOptionalUtterance(liste, {}, 'Schlafstörungen keine allergien Trauma fertig');
+    expect(result.remainder).toBe('fertig');
+  });
+
+  it('lässt Text stehen, der zu keinem Auslöser gehört', () => {
+    const result = applyOptionalUtterance(liste, {}, 'Trauma seit 3 Wochen');
+    expect(result.remainder).toBe('seit 3 Wochen');
+  });
+
+  it('verbraucht jedes Wort nur einmal (spezifischster Auslöser zuerst)', () => {
+    // Die Verneinung belegt beide Wörter, das Schlagwort „Allergien“ bleibt leer.
+    const result = applyOptionalUtterance(liste, {}, 'keine allergien');
+    expect(result.matches).toHaveLength(1);
+    expect(result.matches[0].match).toBe('keine Allergien');
+    expect(result.matches[0].negated).toBe(true);
+    expect(result.remainder).toBe('');
+  });
+
+  it('nimmt die spezifischere Sprechweise, wenn beide daneben stehen', () => {
+    const result = applyOptionalUtterance(liste, {}, 'Allergien keine allergien Trauma');
+    expect(result.matches.map((match) => match.match)).toEqual([
+      'Allergien',
+      'keine Allergien',
+      'Trauma',
+    ]);
+    // Letzte Ansage gewinnt: Der Punkt steht auf „verneint“.
+    expect(result.selections[1]).toMatchObject({ negated: true, variantNumber: 1 });
+  });
+
+  it('erhält eine bereits gesetzte Auswahl', () => {
+    const before = { 2: keywordSelection(liste[2]) };
+    const result = applyOptionalUtterance(liste, before, 'Schlafstörungen');
+    expect(result.selections[2]).toEqual(before[2]);
+    expect(result.selections[0]).toMatchObject({ match: 'Schlafstörungen' });
+  });
+
+  it('liefert Positionen, die auf den Originaltext zeigen', () => {
+    const utterance = 'Trauma seit 3 Wochen';
+    const [match] = matchAllOptionalSentences(liste, utterance);
+    expect(utterance.slice(match.start, match.end)).toBe('Trauma');
+  });
+
+  it('verträgt leere Äußerungen und leere Listen', () => {
+    expect(applyOptionalUtterance(liste, {}, '   ').matches).toEqual([]);
+    expect(applyOptionalUtterance([], {}, 'Trauma').matches).toEqual([]);
+    expect(applyOptionalUtterance([], {}, 'Trauma').remainder).toBe('Trauma');
+  });
+
+  it('verwechselt eine Beugung nicht mit einem anderen Punkt', () => {
+    // „Schlafstörungen“ ist Präfix von „Schlafstörungen“; „Schlafstörung“ soll
+    // denselben Punkt treffen, „Schlafzimmer“ nicht.
+    expect(matchAllOptionalSentences(liste, 'Schlafstörung').map((m) => m.index)).toEqual([0]);
+    expect(matchAllOptionalSentences(liste, 'Schlafzimmer')).toEqual([]);
   });
 });
 

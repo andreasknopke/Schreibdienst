@@ -88,9 +88,9 @@ import {
   type TemplateFillSession,
 } from '@/lib/templateFillSession';
 import {
+  applyOptionalUtterance,
   buildOptionalSentenceBlock,
   cycleOptionalSelection,
-  matchOptionalSentence,
   optionalSentenceInfos,
   replaceOptionalSentenceBlock,
   type OptionalSelectionMap,
@@ -4047,43 +4047,46 @@ export default function HomePage() {
             continue;
           }
 
-          // complete / abort / leave: Baustein mit dem bisherigen Stand einsetzen.
+          // complete / absorb / abort / leave: Baustein mit dem bisherigen Stand einsetzen.
           templateFillSessionRef.current = null;
           const suffix = outcome.kind === 'complete'
             ? 'Füll-Modus abgeschlossen'
-            : outcome.kind === 'abort'
-              ? 'Füll-Modus abgebrochen'
-              : 'Füll-Modus beendet (Themenwechsel)';
+            : outcome.kind === 'absorb'
+              ? 'Füll-Modus beendet (Diktat in derselben Ansage)'
+              : outcome.kind === 'abort'
+                ? 'Füll-Modus abgebrochen'
+                : 'Füll-Modus beendet (Themenwechsel)';
           appendBlock(commitVoiceTemplate(outcome.session.result, seq, suffix, entry.text, combinedCommittedText, outcome.session.selectedOptionals));
           // Nur beim Themenwechsel gehört die Äußerung noch dem normalen Diktat.
+          // Bei `absorb` steckt der Rest bereits im eingesetzten Baustein.
           if (outcome.kind !== 'leave') continue;
         }
       }
 
       // Aktiver Baustein mit optionalen Sätzen (typisch: per Klick geöffnet):
-      // Ein gesagtes Schlagwort oder eine Variante wird **deterministisch**
-      // zugeordnet und der Satz wörtlich eingesetzt – genau wie im Füll-Modus.
+      // Gesagte Schlagwörter oder Varianten werden **deterministisch** zugeordnet
+      // und die Sätze wörtlich eingesetzt – genau wie im Füll-Modus. Auch hier
+      // können mehrere in einer Äußerung stecken (schnell gesprochen).
       // Ohne diesen Zweig liefe die Ansage in die KI-Einarbeitung und der Satz
       // käme als Fließtext oder gar nicht an.
       const optionalContext = activeTemplateContextRef.current;
       const optionalItems = optionalContext?.optionalSentences ?? [];
       if (optionalContext && optionalItems.length > 0) {
-        const optionalHit = matchOptionalSentence(optionalItems, entry.text);
-        if (optionalHit) {
-          applyActiveOptionalSelections({
-            ...activeOptionalSelectionsRef.current,
-            [optionalHit.index]: {
-              sentence: optionalHit.sentence,
-              match: optionalHit.match,
-              negated: optionalHit.negated,
-              variantNumber: optionalHit.variantNumber,
-            },
-          });
-          appendAdminConsoleEntry('pipeline', `VAD #${seq}: Optionaler Satz „${optionalItems[optionalHit.index].keyword}“${optionalHit.negated ? ' (verneint)' : ''}`, formatPipelineDetails({
+        const applied = applyOptionalUtterance(
+          optionalItems,
+          activeOptionalSelectionsRef.current,
+          entry.text,
+        );
+        if (applied.matches.length > 0) {
+          applyActiveOptionalSelections(applied.selections);
+          appendAdminConsoleEntry('pipeline', `VAD #${seq}: Optionale Sätze im aktiven Baustein`, formatPipelineDetails({
             gesagt: entry.text,
-            auslöser: optionalHit.match,
-            eingesetzt: optionalHit.sentence || '(nur Markierung)',
+            auslöser: applied.matches.map((match) => match.match).join(' | '),
+            nichtVerwendet: applied.remainder,
           }));
+          // Übrig gebliebener Text ist hier bewusst nicht eingesetzt (der aktive
+          // Baustein kennt keinen Fließtext-Anhang) – er steht im Log unter
+          // „nichtVerwendet“, damit er nicht unbemerkt verschwindet.
           continue;
         }
       }
@@ -4138,6 +4141,17 @@ export default function HomePage() {
           const template = templatesRef.current.find((t) => t.id === voiceCommand.templateId);
           const session = template ? startFillSession(template, voiceCommand.rawValueText, Date.now()) : null;
           if (session) {
+            // Die Startäußerung enthielt schon alles („Vorlage Anamnese Trauma
+            // fertig“, „Vorlage Anamnese, und der Patient ist stabil“): sofort
+            // einsetzen, statt auf ein weiteres „fertig“ zu warten.
+            if (session.finished) {
+              appendBlock(commitVoiceTemplate(session.result, seq, 'Füll-Modus in einem Atemzug abgeschlossen', entry.text, combinedCommittedText, session.selectedOptionals));
+              appendAdminConsoleEntry('pipeline', `VAD #${seq}: Füll-Modus „${voiceCommand.templateName}“ in der ersten Ansage beendet`, formatPipelineDetails({
+                original: entry.text,
+                werte: JSON.stringify(session.result.values),
+              }));
+              continue;
+            }
             templateFillSessionRef.current = session;
             publishFillRecognition(session);
             // Prosa VOR dem Befehl gehört zum Diktat und wird sofort übernommen;

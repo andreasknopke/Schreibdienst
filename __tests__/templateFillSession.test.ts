@@ -15,7 +15,7 @@ import {
   startFillSession,
   type TemplateFillSession,
 } from '@/lib/templateFillSession';
-import { parseTemplateVoiceCommand, type VoiceTemplate } from '@/lib/templateVoiceCommand';
+import { parseTemplateVoiceCommand, templateVoiceBlockText, type VoiceTemplate } from '@/lib/templateVoiceCommand';
 
 const wirbelsaeule: VoiceTemplate = {
   id: 12,
@@ -517,5 +517,151 @@ describe('Regression: sofortiges Einsetzen bleibt unverändert', () => {
   it('behält Standardwerte, wenn nichts gesagt wird', () => {
     const command = parseTemplateVoiceCommand('Vorlage Puls', [puls])!;
     expect(command.filledContent).toBe('Puls 72/min.');
+  });
+});
+
+/**
+ * Schnelles Diktieren: mehrere Schlagwörter in **einer** Äußerung, ohne zwischen
+ * ihnen zu pausieren.
+ *
+ * Regression: Vorher wurde pro Äußerung nur **ein** Treffer gesehen — der
+ * spezifischste. „Schlafstörungen, keine Allergien, Trauma“ setzte deshalb nur
+ * „Allergien werden verneint.“ ein; die anderen beiden Punkte blieben offen und
+ * „fertig“ verschwand. Nur die Schritt-für-Schritt-Ansage mit Pausen funktionierte.
+ */
+describe('Schnelles Diktat: mehrere Schlagwörter in einer Äußerung', () => {
+  const anamnese: VoiceTemplate = {
+    id: 50,
+    name: 'Anamnese',
+    content: 'Anamnese:',
+    optionalSentences: [
+      { keyword: 'Schlafstörungen', sentence: 'Es bestehen Schlafstörungen.' },
+      {
+        keyword: 'Allergien',
+        sentence: 'Allergien sind bekannt.',
+        variants: [{ match: 'keine Allergien', sentence: 'Allergien werden verneint.', negated: true }],
+      },
+      { keyword: 'Trauma', sentence: 'Der Patient berichtet über ein Trauma.' },
+    ],
+  };
+
+  /** Der Fall des Users: eine Pause nach dem Namen, dann alles in einem Atemzug. */
+  const fastUtterance = 'Schlafstörungen keine allergien Trauma fertig';
+
+  it('erkennt ALLE Schlagwörter einer Äußerung, wenn danach noch „fertig“ kommt', () => {
+    const session = startFillSession(anamnese, '', T0)!;
+    const outcome = step(session, fastUtterance, T0 + 1000);
+
+    expect(outcome.kind).toBe('complete');
+    expect(outcome.session.result.optionalSentences.map((info) => info.state)).toEqual([
+      'affirmed',
+      'negated',
+      'affirmed',
+    ]);
+    // In Listenreihenfolge eingesetzt, nicht in Ansage-Reihenfolge.
+    expect(outcome.session.result.filledContent).toBe(
+      'Anamnese:\n\n' +
+        'Es bestehen Schlafstörungen.\n\n' +
+        'Allergien werden verneint.\n\n' +
+        'Der Patient berichtet über ein Trauma.',
+    );
+  });
+
+  it('lässt „fertig“ im selben Atemzug nicht verloren gehen', () => {
+    const outcome = step(startFillSession(anamnese, '', T0)!, fastUtterance, T0 + 1000);
+    expect(outcome.kind).toBe('complete');
+    // Kein Rest, der als Fließtext im Befund landen würde.
+    expect(outcome.session.trailingProse).toBe('');
+  });
+
+  it('bleibt offen, wenn nur Schlagwörter ohne Abschluss gesagt werden', () => {
+    const outcome = step(
+      startFillSession(anamnese, '', T0)!,
+      'Schlafstörungen keine allergien Trauma',
+      T0 + 1000,
+    );
+    expect(outcome.kind).toBe('collect');
+    expect(outcome.session.result.optionalSentences.every((info) => info.selected)).toBe(true);
+  });
+
+  it('nimmt den Rest als Fließtext mit, wenn echtes Diktat dabei ist', () => {
+    const outcome = step(
+      startFillSession(anamnese, '', T0)!,
+      'Trauma seit 3 Wochen',
+      T0 + 1000,
+    );
+    expect(outcome.kind).toBe('absorb');
+    // Der Rest hängt hinter dem Block (über `after`), nicht im Block selbst.
+    expect(outcome.session.trailingProse).toBe('seit 3 Wochen');
+    expect(outcome.session.result.filledContent).toBe(
+      'Anamnese:\n\nDer Patient berichtet über ein Trauma.',
+    );
+    expect(templateVoiceBlockText(outcome.session.result)).toBe(
+      'Anamnese:\n\nDer Patient berichtet über ein Trauma. seit 3 Wochen',
+    );
+  });
+
+  it('bevorzugt auch im schnellen Fall die spezifischere Sprechweise', () => {
+    const outcome = step(
+      startFillSession(anamnese, '', T0)!,
+      'keine allergien Trauma',
+      T0 + 1000,
+    );
+    const [schlaf, allergien, trauma] = outcome.session.result.optionalSentences;
+    expect(schlaf.state).toBe('open');
+    expect(allergien.state).toBe('negated');
+    expect(trauma.state).toBe('affirmed');
+  });
+
+  it('verliert kein Schlagwort an ein anderes (jedes Wort nur einmal)', () => {
+    // Zweimal dieselbe Sprechweise: einmal „Allergien“, einmal verneint.
+    const outcome = step(
+      startFillSession(anamnese, '', T0)!,
+      'Allergien keine allergien Trauma',
+      T0 + 1000,
+    );
+    // Letzte Ansage gewinnt → verneint.
+    expect(outcome.session.result.optionalSentences[1].state).toBe('negated');
+    expect(outcome.session.result.optionalSentences[2].state).toBe('affirmed');
+  });
+
+  it('versteht auch die Startäußerung mit mehreren Schlagwörtern und „fertig“', () => {
+    // Ohne Pause nach dem Namen: alles in einem Atemzug.
+    const command = parseTemplateVoiceCommand('Vorlage Anamnese Trauma keine allergien fertig', [anamnese])!;
+    const session = startFillSession(anamnese, command.rawValueText, T0)!;
+    expect(session.finished).toBe(true);
+    expect(session.result.optionalSentences[1].state).toBe('negated');
+    expect(session.result.optionalSentences[2].state).toBe('affirmed');
+  });
+
+  it('setzt nicht sofort ein, wenn die Startäußerung nur Schlagwörter nennt', () => {
+    const command = parseTemplateVoiceCommand('Vorlage Anamnese Trauma', [anamnese])!;
+    const session = startFillSession(anamnese, command.rawValueText, T0)!;
+    expect(session.finished).toBe(false);
+    expect(session.result.optionalSentences[2].state).toBe('affirmed');
+  });
+
+  it('behält „Trauma fertig“ als Auswahl statt es als Befehl zu verbrauchen', () => {
+    // Regression: „Trauma fertig“ sind zwei Wörter – vorher galt das als reiner
+    // Abschluss-Befehl und die Auswahl „Trauma“ ging verloren.
+    const outcome = step(startFillSession(anamnese, '', T0)!, 'Trauma fertig', T0 + 1000);
+    expect(outcome.kind).toBe('complete');
+    expect(outcome.session.result.optionalSentences[2].state).toBe('affirmed');
+    expect(outcome.session.result.filledContent).toContain('berichtet über ein Trauma');
+  });
+
+  it('hält an der Schritt-für-Schritt-Ansage unverändert fest', () => {
+    let session = startFillSession(anamnese, '', T0)!;
+    for (const utterance of ['Schlafstörungen', 'keine allergien', 'Trauma']) {
+      const outcome = step(session, utterance, T0 + 1000);
+      expect(outcome.kind).toBe('collect');
+      session = outcome.session;
+    }
+    expect(session.result.optionalSentences.map((info) => info.state)).toEqual([
+      'affirmed',
+      'negated',
+      'affirmed',
+    ]);
+    expect(step(session, 'fertig', T0 + 2000).kind).toBe('complete');
   });
 });

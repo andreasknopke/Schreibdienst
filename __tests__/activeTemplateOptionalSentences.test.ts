@@ -72,12 +72,15 @@ describe('Optionale Sätze im aktiven Baustein', () => {
     expect(voiceBranch).toBeGreaterThan(0);
     expect(normalPath).toBeGreaterThan(0);
     expect(voiceBranch).toBeLessThan(normalPath);
-    expect(source).toMatch(/matchOptionalSentence\(optionalItems, entry\.text\)/);
+    // Mehrere Schlagwörter in einer Äußerung gehören ebenfalls dazu.
+    expect(source).toMatch(/applyOptionalUtterance\(\s*optionalItems,\s*activeOptionalSelectionsRef\.current,\s*entry\.text,/);
+    expect(source).toMatch(/applied\.matches\.length > 0/);
   });
 
-  it('meldet die Zuordnung im Log mit Auslöser und eingesetztem Satz', () => {
-    expect(source).toMatch(/Optionaler Satz „\$\{optionalItems\[optionalHit\.index\]\.keyword\}“/);
-    expect(source).toMatch(/auslöser: optionalHit\.match/);
+  it('meldet die Zuordnung im Log mit Auslöser und übrigem Text', () => {
+    expect(source).toMatch(/auslöser: applied\.matches\.map\(\(match\) => match\.match\)/);
+    // Was nicht verwendet wurde, darf nicht unbemerkt verschwinden.
+    expect(source).toMatch(/nichtVerwendet: applied\.remainder/);
   });
 
   it('zeigt die Schlagwörter anklickbar in der grünen Box', () => {

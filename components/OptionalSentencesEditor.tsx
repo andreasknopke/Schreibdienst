@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { OptionalSentence, OptionalSentenceVariant } from '@/lib/templateOptionalSentences';
 
 /**
@@ -16,6 +16,10 @@ import type { OptionalSentence, OptionalSentenceVariant } from '@/lib/templateOp
  * Die Reihenfolge der Einträge bestimmt später die Reihenfolge der Sätze im
  * Befund. Leere Einträge werden beim Speichern verworfen
  * (`sanitizeOptionalSentences`) – die Eingabe darf also währenddessen leer sein.
+ *
+ * Platzbedarf: Der Bereich hat eine feste Höhenobergrenze und scrollt intern,
+ * damit viele Einträge den Rest des Formulars (Textfeld, Speichern-Knopf) nicht
+ * nach unten schieben. Zusätzlich lässt sich der Bereich ein-/ausklappen.
  */
 interface OptionalSentencesEditorProps {
   value: OptionalSentence[];
@@ -23,6 +27,11 @@ interface OptionalSentencesEditorProps {
   disabled?: boolean;
   /** Beschriftung über der Liste (z. B. um den Kontext der Ansicht zu zeigen). */
   label?: string;
+  /**
+   * Höhenobergrenze der Liste (Tailwind-Klassen). Standardmäßig ca. 20 rem bzw.
+   * 40 % der Fensterhöhe – je nach Platzbedarf der Ansicht anpassbar.
+   */
+  maxHeightClass?: string;
 }
 
 /** Ersetzt einen Eintrag unveränderlich. */
@@ -39,8 +48,11 @@ export default function OptionalSentencesEditor({
   onChange,
   disabled = false,
   label = 'Optionale Sätze (Schlagwörter)',
+  maxHeightClass = 'max-h-[min(20rem,40vh)]',
 }: OptionalSentencesEditorProps) {
+  const bodyId = useId();
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  const [open, setOpen] = useState(true);
 
   const toggleVariants = (index: number) => {
     setExpanded((current) => {
@@ -52,6 +64,8 @@ export default function OptionalSentencesEditor({
   };
 
   const addEntry = () => {
+    // Ein neuer Eintrag darf nicht im eingeklappten Zustand verschwinden.
+    setOpen(true);
     onChange([...value, { keyword: '', sentence: '' }]);
   };
 
@@ -89,12 +103,34 @@ export default function OptionalSentencesEditor({
   };
 
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-900/40">
-      <div className="flex items-center justify-between gap-2">
-        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">{label}</label>
+    <div
+      className={`flex min-h-[3.5rem] min-w-0 flex-col overflow-hidden rounded-lg border border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-900/40 ${maxHeightClass}`}
+    >
+      {/* Kopfzeile bleibt stehen; bei vielen Einträgen scrollt nur die Liste. */}
+      <div className="flex shrink-0 items-center gap-2 px-3 py-2">
         <button
           type="button"
-          className="btn btn-secondary text-xs"
+          onClick={() => setOpen((current) => !current)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          title={open ? 'Bereich einklappen' : 'Bereich ausklappen'}
+        >
+          <span className="w-3 shrink-0 text-xs text-gray-400 dark:text-gray-500">
+            {open ? '▾' : '▸'}
+          </span>
+          <span className="truncate text-sm font-medium text-gray-700 dark:text-gray-300">
+            {label}
+          </span>
+          {value.length > 0 && (
+            <span className="shrink-0 rounded-full bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
+              {value.length}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary shrink-0 text-xs"
           onClick={addEntry}
           disabled={disabled}
         >
@@ -102,118 +138,128 @@ export default function OptionalSentencesEditor({
         </button>
       </div>
 
-      <p className="text-xs text-gray-500 dark:text-gray-400">
-        Ansage-Beispiel: „Vorlage Anamnese“ … „Trauma“ … „Belastungsschmerz“ … „fertig“.
-        Die Sätze werden in dieser Reihenfolge am Ende angehängt.
-      </p>
+      {open && (
+        <div
+          id={bodyId}
+          className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto border-t border-gray-200 p-3 dark:border-gray-700"
+        >
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            Ansage-Beispiel: „Vorlage Anamnese“ … „Trauma“ … „Belastungsschmerz“ … „fertig“.
+            Die Sätze werden in dieser Reihenfolge am Ende angehängt.
+          </p>
 
-      {value.length === 0 && (
-        <p className="text-xs italic text-gray-400 dark:text-gray-500">
-          Noch keine optionalen Sätze – der Baustein wird dann sofort eingesetzt.
-        </p>
-      )}
+          {value.length === 0 && (
+            <p className="text-xs italic text-gray-400 dark:text-gray-500">
+              Noch keine optionalen Sätze – der Baustein wird dann sofort eingesetzt.
+            </p>
+          )}
 
-      {value.map((entry, index) => {
-        const variants = entry.variants ?? [];
-        const isExpanded = expanded.has(index);
-        return (
-          <div
-            key={index}
-            className="flex flex-col gap-2 rounded-md border border-gray-200 bg-white p-2 dark:border-gray-700 dark:bg-gray-800"
-          >
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                className="input flex-1 text-sm"
-                placeholder="Schlagwort, z. B. Trauma"
-                value={entry.keyword}
-                onChange={(event) => onChange(patchEntry(value, index, { keyword: event.target.value }))}
-                disabled={disabled}
-                aria-label={`Schlagwort ${index + 1}`}
-              />
-              <button
-                type="button"
-                className="btn btn-secondary shrink-0 text-xs"
-                onClick={() => toggleVariants(index)}
-                disabled={disabled}
-                aria-expanded={isExpanded}
-                title="Weitere Sprechweisen (z. B. Verneinungen) mit eigenem Satz"
+          {value.map((entry, index) => {
+            const variants = entry.variants ?? [];
+            const isExpanded = expanded.has(index);
+            return (
+              <div
+                key={index}
+                className="flex flex-col gap-2 rounded-md border border-gray-200 bg-white p-2 dark:border-gray-700 dark:bg-gray-800"
               >
-                {isExpanded ? '▾' : '▸'} Varianten{variants.length > 0 ? ` (${variants.length})` : ''}
-              </button>
-              <button
-                type="button"
-                className="shrink-0 rounded border border-gray-300 px-2 py-1 text-xs text-gray-600 hover:bg-gray-100 disabled:opacity-50 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
-                onClick={() => removeEntry(index)}
-                disabled={disabled}
-                title="Eintrag entfernen"
-                aria-label={`Eintrag ${index + 1} entfernen`}
-              >
-                ✕
-              </button>
-            </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="w-4 shrink-0 text-center text-xs font-medium text-gray-400 dark:text-gray-500">
+                    {index + 1}.
+                  </span>
+                  <input
+                    type="text"
+                    className="input min-w-[7rem] flex-1 text-sm"
+                    placeholder="Schlagwort, z. B. Trauma"
+                    value={entry.keyword}
+                    onChange={(event) => onChange(patchEntry(value, index, { keyword: event.target.value }))}
+                    disabled={disabled}
+                    aria-label={`Schlagwort ${index + 1}`}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary shrink-0 text-xs"
+                    onClick={() => toggleVariants(index)}
+                    disabled={disabled}
+                    aria-expanded={isExpanded}
+                    title="Weitere Sprechweisen (z. B. Verneinungen) mit eigenem Satz"
+                  >
+                    {isExpanded ? '▾' : '▸'} Varianten{variants.length > 0 ? ` (${variants.length})` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    className="shrink-0 rounded border border-gray-300 px-2 py-1 text-xs text-gray-600 hover:bg-gray-100 disabled:opacity-50 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
+                    onClick={() => removeEntry(index)}
+                    disabled={disabled}
+                    title="Eintrag entfernen"
+                    aria-label={`Eintrag ${index + 1} entfernen`}
+                  >
+                    ✕
+                  </button>
+                </div>
 
-            <textarea
-              className="textarea w-full min-h-[52px] text-sm"
-              placeholder="Satz, z. B. Der Patient berichtet über ein vorausgegangenes Trauma."
-              value={entry.sentence}
-              onChange={(event) => onChange(patchEntry(value, index, { sentence: event.target.value }))}
-              disabled={disabled}
-              aria-label={`Satz zu ${entry.keyword || `Eintrag ${index + 1}`}`}
-            />
-
-            {isExpanded && (
-              <div className="flex flex-col gap-2 rounded border border-dashed border-gray-300 p-2 dark:border-gray-600">
-                {variants.map((variant, variantIndex) => (
-                  <div key={variantIndex} className="flex flex-col gap-1">
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        className="input flex-1 text-sm"
-                        placeholder="Gesprochen, z. B. keine Allergien"
-                        value={variant.match}
-                        onChange={(event) =>
-                          patchVariant(index, variantIndex, { match: event.target.value })
-                        }
-                        disabled={disabled}
-                        aria-label={`Variante ${variantIndex + 1} – Auslöser`}
-                      />
-                      <button
-                        type="button"
-                        className="shrink-0 rounded border border-gray-300 px-2 py-1 text-xs text-gray-600 hover:bg-gray-100 disabled:opacity-50 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
-                        onClick={() => removeVariant(index, variantIndex)}
-                        disabled={disabled}
-                        title="Variante entfernen"
-                        aria-label={`Variante ${variantIndex + 1} entfernen`}
-                      >
-                        ✕
-                      </button>
-                    </div>
-                    <textarea
-                      className="textarea w-full min-h-[44px] text-sm"
-                      placeholder="Satz, z. B. Allergien werden verneint."
-                      value={variant.sentence}
-                      onChange={(event) =>
-                        patchVariant(index, variantIndex, { sentence: event.target.value })
-                      }
-                      disabled={disabled}
-                      aria-label={`Variante ${variantIndex + 1} – Satz`}
-                    />
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  className="btn btn-secondary self-start text-xs"
-                  onClick={() => addVariant(index)}
+                <textarea
+                  className="textarea w-full min-h-[52px] text-sm"
+                  placeholder="Satz, z. B. Der Patient berichtet über ein vorausgegangenes Trauma."
+                  value={entry.sentence}
+                  onChange={(event) => onChange(patchEntry(value, index, { sentence: event.target.value }))}
                   disabled={disabled}
-                >
-                  + Variante
-                </button>
+                  aria-label={`Satz zu ${entry.keyword || `Eintrag ${index + 1}`}`}
+                />
+
+                {isExpanded && (
+                  <div className="flex flex-col gap-2 rounded border border-dashed border-gray-300 p-2 dark:border-gray-600">
+                    {variants.map((variant, variantIndex) => (
+                      <div key={variantIndex} className="flex flex-col gap-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            className="input min-w-[7rem] flex-1 text-sm"
+                            placeholder="Gesprochen, z. B. keine Allergien"
+                            value={variant.match}
+                            onChange={(event) =>
+                              patchVariant(index, variantIndex, { match: event.target.value })
+                            }
+                            disabled={disabled}
+                            aria-label={`Variante ${variantIndex + 1} – Auslöser`}
+                          />
+                          <button
+                            type="button"
+                            className="shrink-0 rounded border border-gray-300 px-2 py-1 text-xs text-gray-600 hover:bg-gray-100 disabled:opacity-50 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
+                            onClick={() => removeVariant(index, variantIndex)}
+                            disabled={disabled}
+                            title="Variante entfernen"
+                            aria-label={`Variante ${variantIndex + 1} entfernen`}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                        <textarea
+                          className="textarea w-full min-h-[44px] text-sm"
+                          placeholder="Satz, z. B. Allergien werden verneint."
+                          value={variant.sentence}
+                          onChange={(event) =>
+                            patchVariant(index, variantIndex, { sentence: event.target.value })
+                          }
+                          disabled={disabled}
+                          aria-label={`Variante ${variantIndex + 1} – Satz`}
+                        />
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      className="btn btn-secondary self-start text-xs"
+                      onClick={() => addVariant(index)}
+                      disabled={disabled}
+                    >
+                      + Variante
+                    </button>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        );
-      })}
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

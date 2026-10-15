@@ -5735,11 +5735,12 @@ export default function HomePage() {
                 disabled={creatingTemplate}
               />
             </div>
-            <div id="inline-template-dialog-optional-group" className="flex-shrink-0">
+            <div id="inline-template-dialog-optional-group" className="min-h-0">
               <OptionalSentencesEditor
                 value={newTemplateOptionalSentences}
                 onChange={setNewTemplateOptionalSentences}
                 disabled={creatingTemplate}
+                maxHeightClass="max-h-[min(14rem,35vh)]"
               />
             </div>
             <div id="inline-template-dialog-actions" className="flex items-center gap-2 flex-shrink-0">

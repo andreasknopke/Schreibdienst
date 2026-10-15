@@ -1329,11 +1329,11 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
           setContentFormats(formats);
         }}
         placeholder="Textbaustein-Inhalt..."
-        className="w-full px-3 py-2 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 bg-white flex-1 min-h-0 overflow-y-auto"
+        className="w-full px-3 py-2 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 bg-white flex-1 min-h-[160px] overflow-y-auto"
         disabled={adding}
       />
 
-      <div className="flex-shrink-0">
+      <div className="min-h-0">
         <OptionalSentencesEditor
           value={optionalSentences}
           onChange={setOptionalSentences}
@@ -1450,9 +1450,9 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
                       setEditContent(value);
                       setEditContentFormats(formats);
                     }}
-                    className="w-full px-2 py-1 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 bg-white flex-1 min-h-0 overflow-y-auto"
+                    className="w-full px-2 py-1 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 bg-white flex-1 min-h-[160px] overflow-y-auto"
                   />
-                  <div className="flex-shrink-0">
+                  <div className="min-h-0">
                     <OptionalSentencesEditor
                       value={editOptionalSentences}
                       onChange={setEditOptionalSentences}

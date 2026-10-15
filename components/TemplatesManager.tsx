@@ -79,6 +79,13 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
   const [pendingFolderDelete, setPendingFolderDelete] = useState<
     { id: number; name: string; templateCount: number } | null
   >(null);
+  /**
+   * Anlegen eines neuen Ordners (Inline-Eingabe in der Baumzeile).
+   * `parentId === null` = oberste Ebene, sonst Unterordner dieses Ordners.
+   * `null` = gerade kein Anlegen.
+   */
+  const [creatingFolder, setCreatingFolder] = useState<{ parentId: number | null } | null>(null);
+  const [newFolderName, setNewFolderName] = useState('');
   const [folderBusy, setFolderBusy] = useState(false);
   /**
    * Anlegen-Formular in der Verwaltungsansicht ein-/ausblenden.
@@ -220,6 +227,55 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     } catch {
       // Ordner sind optional – die Verwaltung funktioniert auch ohne Baum.
     }
+  };
+
+  /**
+   * Legt einen neuen Ordner an — auf oberster Ebene (`parentId === null`) oder
+   * als Unterordner. Gleiche Route wie in der Werkzeugleiste
+   * (`POST /api/templates/folders`), damit beide Ansichten dasselbe können.
+   *
+   * Nach dem Anlegen wird der Eltern-Ordner aufgeklappt: Ein neuer Unterordner
+   * wäre sonst unsichtbar und der Eindruck entstünde, es sei nichts passiert.
+   */
+  const handleCreateFolder = async (parentId: number | null) => {
+    const name = newFolderName.trim();
+    if (!name) {
+      setCreatingFolder(null);
+      setNewFolderName('');
+      return;
+    }
+    setFolderBusy(true);
+    try {
+      const response = await fetch('/api/templates/folders', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': getAuthHeader(),
+          ...getDbTokenHeader()
+        },
+        body: JSON.stringify({ name, parentId, groupId: null }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        setError(data.error || 'Ordner konnte nicht angelegt werden');
+        return;
+      }
+      setCreatingFolder(null);
+      setNewFolderName('');
+      if (parentId !== null) {
+        setCollapsedFolders((prev) => {
+          const next = new Set(prev);
+          next.delete(parentId);
+          return next;
+        });
+      }
+      await fetchFolders();
+      // Andere Ansichten (Werkzeugleiste) aktualisieren.
+      window.dispatchEvent(new CustomEvent('templates-changed'));
+    } catch {
+      setError('Ordner konnte nicht angelegt werden');
+    }
+    setFolderBusy(false);
   };
 
   /** Ordner umbenennen (Inline-Eingabe in der Baumzeile). */
@@ -888,6 +944,27 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
             <button
               type="button"
               onClick={() => {
+                setCreatingFolder({ parentId: key });
+                setNewFolderName('');
+                // Damit die neue Zeile sichtbar ist.
+                setCollapsedFolders((prev) => {
+                  const next = new Set(prev);
+                  next.delete(key);
+                  return next;
+                });
+              }}
+              className="rounded p-0.5 text-gray-400 hover:text-blue-600"
+              title="Unterordner anlegen"
+              aria-label={`Unterordner in ${name} anlegen`}
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M12 5v14" />
+                <path d="M5 12h14" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 setRenameFolderValue(name);
                 setRenamingFolderId(key);
               }}
@@ -915,6 +992,38 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
       </div>
     );
   };
+
+  /**
+   * Inline-Eingabe für einen neuen Ordner. Steht entweder am Ende des Baums
+   * (oberste Ebene) oder direkt unter dem Eltern-Ordner (`depth` = dessen
+   * Tiefe + 1). Enter legt an, Escape bricht ab, Verlassen übernimmt.
+   */
+  const renderFolderCreateRow = (parentId: number | null, depth: number) => (
+    <div
+      className="flex items-center gap-1.5 py-1"
+      style={{ paddingLeft: `${depth * 16 + 4}px` }}
+    >
+      <span className="w-3.5 shrink-0" aria-hidden="true" />
+      <span className="shrink-0" aria-hidden="true">📁</span>
+      <input
+        type="text"
+        value={newFolderName}
+        onChange={(e) => setNewFolderName(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') void handleCreateFolder(parentId);
+          if (e.key === 'Escape') {
+            setCreatingFolder(null);
+            setNewFolderName('');
+          }
+        }}
+        onBlur={() => void handleCreateFolder(parentId)}
+        className="min-w-0 flex-1 rounded border border-blue-400 bg-white px-1 py-0 text-sm outline-none dark:bg-gray-800"
+        placeholder="Ordnername…"
+        aria-label="Name des neuen Ordners"
+        autoFocus
+      />
+    </div>
+  );
 
   /** Ein Baustein als Blatt des Baums – ziehbar, um ihn in Ordner zu sortieren. */
   const renderTemplateLeaf = (template: Template, depth: number) => (
@@ -1029,6 +1138,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
             {folder.children.map((child) => renderFolderNode(child, depth + 1))}
             {ownComplex.map((ct) => renderComplexLeaf(ct, depth + 1))}
             {own.map((t) => renderTemplateLeaf(t, depth + 1))}
+            {creatingFolder?.parentId === folder.id && renderFolderCreateRow(folder.id, depth + 1)}
           </div>
         )}
       </div>
@@ -1391,25 +1501,45 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
               {SHOW_COMPLEX_TEMPLATES && complexTemplates.length > 0 && ` · Komplexbriefe (${complexTemplates.length})`}
             </h3>
             {editingId === null && !showCreateForm && (
-              <button
-                id="tm-new-template"
-                type="button"
-                onClick={() => {
-                  setShowCreateForm(true);
-                  setError('');
-                  setSuccess('');
-                }}
-                className="ml-auto shrink-0 rounded-lg border border-gray-300 px-2 py-1 text-xs text-gray-600 transition-colors hover:bg-gray-100 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
-                title="Neuen Textbaustein anlegen"
-              >
-                ＋ Neuer Baustein
-              </button>
+              <>
+                <button
+                  id="tm-new-folder"
+                  type="button"
+                  onClick={() => {
+                    setCreatingFolder({ parentId: null });
+                    setNewFolderName('');
+                    setError('');
+                    setSuccess('');
+                  }}
+                  disabled={folderBusy}
+                  className="ml-auto shrink-0 rounded-lg border border-gray-300 px-2 py-1 text-xs text-gray-600 transition-colors hover:bg-gray-100 disabled:opacity-50 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
+                  title="Neuen Ordner auf oberster Ebene anlegen"
+                >
+                  ＋ Neuer Ordner
+                </button>
+                <button
+                  id="tm-new-template"
+                  type="button"
+                  onClick={() => {
+                    setShowCreateForm(true);
+                    setError('');
+                    setSuccess('');
+                  }}
+                  className="shrink-0 rounded-lg border border-gray-300 px-2 py-1 text-xs text-gray-600 transition-colors hover:bg-gray-100 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
+                  title="Neuen Textbaustein anlegen"
+                >
+                  ＋ Neuer Baustein
+                </button>
+              </>
             )}
           </div>
 
         {showCreateForm ? (
           renderCreateForm()
-        ) : templates.length === 0 && complexTemplates.length === 0 ? (
+        ) : templates.length === 0 && complexTemplates.length === 0 && folders.length === 0 && creatingFolder === null ? (
+          /* Wirklich nichts vorhanden: Hinweis statt leerem Baum. Sobald Ordner
+             existieren oder einer angelegt wird, zeigt der Baum sie – sonst
+             wäre ein leerer Ordner unsichtbar und die Eingabe verschwunden. */
           <p className="text-sm text-gray-500 italic">
             Noch keine Textbausteine vorhanden – mit „＋ Neuer Baustein“ anlegen.
           </p>
@@ -1505,6 +1635,9 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
             {/* Klassischer Baum: Ordner (auf-/zuklappbar) mit Bausteinen und
                 Komplexbriefen als Blätter, am Ende die Elemente ohne Ordner. */}
             {folders.map((folder) => renderFolderNode(folder, 0))}
+
+            {/* Neuer Ordner auf oberster Ebene (Inline-Eingabe). */}
+            {creatingFolder?.parentId === null && renderFolderCreateRow(null, 0)}
 
             {(orphanTemplates.length > 0 || orphanComplexTemplates.length > 0) && (
               <div>

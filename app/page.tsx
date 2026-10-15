@@ -3837,7 +3837,19 @@ export default function HomePage() {
     if (pendingAnnotationJobsRef.current.length === 0) return;
     // Im Auto-Einarbeiten- und Multi-Baustein-Modus läuft die Einarbeitung über
     // den Baustein-Pfad – dort darf nicht parallel hineingeschrieben werden.
-    if (autoIntegrateTemplateAudioRef.current || showMultiBausteinModeRef.current) return;
+    // Sichtbar melden, damit im Log erkennbar ist, warum die Klammern bleiben
+    // (sonst sieht es wie ein stiller Fehlschlag aus).
+    if (autoIntegrateTemplateAudioRef.current || showMultiBausteinModeRef.current) {
+      appendAdminConsoleEntry(
+        'pipeline',
+        'Klammer-Einschübe nicht eingearbeitet',
+        formatPipelineDetails({
+          grund: 'Baustein ist aktiv (Auto-Einarbeiten/Multi-Baustein)',
+          einschübe: pendingAnnotationJobsRef.current[0].annotations.join(' | '),
+        }),
+      );
+      return;
+    }
 
     annotationProcessingRef.current = true;
     try {
@@ -4070,6 +4082,11 @@ export default function HomePage() {
   /**
    * Beendet einen laufenden Füll-Modus und setzt den Baustein mit den bisher
    * angesagten Werten ein; offene Felder bleiben sichtbar stehen.
+   *
+   * Der Baustein kann Klammer-Einschübe enthalten („(seit 3 Tagen)“). Sie werden
+   * **hier** zur Einarbeitung angestoßen und nicht beim Aufrufer: Dieser Weg
+   * (Aufnahme-Stopp, Karte geschlossen) läuft **nicht** durch
+   * `drainVadCommitQueue` – ein Anstoß nur dort hätte diesen Pfad verpasst.
    */
   const finalizeTemplateFillSession = useCallback((suffix: string) => {
     const session = templateFillSessionRef.current;
@@ -4093,7 +4110,15 @@ export default function HomePage() {
 
     const targetField: TextInsertionTarget = mode === 'befund' ? activeFieldRef.current : 'transcript';
     replaceTextAtEndOrInsertDelta(targetField, next, getIncrementalTranscript(previous, next));
-  }, [commitVoiceTemplate, mode, replaceTextAtEndOrInsertDelta]);
+
+    // Klammer-Einschlüsse jetzt einarbeiten lassen (asynchron, nach dem Einsetzen).
+    void flushAnnotationIntegration();
+  }, [
+    commitVoiceTemplate,
+    flushAnnotationIntegration,
+    mode,
+    replaceTextAtEndOrInsertDelta,
+  ]);
 
   // Drainiert fertige Ergebnisse in der korrekten Reihenfolge in den committed-State.
   // Garantiert dass Utterances NIE in falscher Reihenfolge erscheinen oder verloren gehen.

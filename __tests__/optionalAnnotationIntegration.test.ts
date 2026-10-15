@@ -102,6 +102,47 @@ describe('Client: zweiter Schritt nach dem Einsetzen', () => {
     expect(page).toContain('void flushAnnotationIntegration();');
   });
 
+  /**
+   * Regression: Die Abarbeitung hing zuerst **nur** im `drainVadCommitQueue`-Pfad.
+   * Der Weg „Aufnahme-Stopp“ (und „Karte geschlossen“) läuft dort aber nicht
+   * durch — die Klammer-Einschübe blieben stehen, das Modell wurde nie gerufen
+   * (leerer Prompt-Log).
+   *
+   * Deshalb muss der Anstoß in **jedem** Weg stehen, der einen Baustein mit
+   * Einschüben einsetzt. Geprüft wird hier der Funktionsteil, nicht nur das
+   * Vorkommen der Zeile irgendwo in der Datei.
+   */
+  it('stößt die Einarbeitung aus dem Weg „Aufnahme-Stopp“ an', () => {
+    const finalize = page.slice(
+      page.indexOf('const finalizeTemplateFillSession = useCallback'),
+      page.indexOf('// Drainiert fertige Ergebnisse'),
+    );
+    expect(finalize).toContain('void flushAnnotationIntegration();');
+    // Der Anstoß steht nach dem Schreiben ins Feld – vorher gäbe es nichts zu finden.
+    expect(finalize.indexOf('replaceTextAtEndOrInsertDelta(targetField, next')).toBeLessThan(
+      finalize.indexOf('void flushAnnotationIntegration();'),
+    );
+    // Und die Funktion steht im Abhängigkeits-Array (sonst greift sie auf einen
+    // veralteten Stand zu).
+    expect(finalize).toMatch(/^\s*flushAnnotationIntegration,$/m);
+  });
+
+  it('stößt die Einarbeitung auch aus dem VAD-Pfad an', () => {
+    const drain = page.slice(
+      page.indexOf('const drainVadCommitQueue = useCallback'),
+      page.indexOf('// VAD Utterance Handler'),
+    );
+    expect(drain).toContain('void flushAnnotationIntegration();');
+  });
+
+  it('deckt beide Enden des Füll-Modus ab', () => {
+    // „Aufnahme-Stopp“ und „Karte geschlossen“ rufen beide finalize…
+    const stopCall = 'finalizeTemplateFillSession(\'Füll-Modus beendet (Aufnahme-Stopp)\')';
+    const closeCall = 'finalizeTemplateFillSession(\'Füll-Modus beendet (geschlossen)\')';
+    expect(page).toContain(stopCall);
+    expect(page).toContain(closeCall);
+  });
+
   it('übergibt die Angaben aus der Auswahl, statt sie aus dem Text zu raten', () => {
     expect(page).toContain('.map((info) => info.annotation)');
     expect(page).toMatch(/annotations: job\.annotations/);

@@ -1,8 +1,15 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { useMicrophone } from '@/lib/MicrophoneContext';
 import { resumeVadAudioContext } from '@/lib/vadAudioContext';
 import { trimTrailingSilence } from '@/lib/trimTrailingSilence';
+import {
+  DEFAULT_SCORE_THRESHOLD,
+  GATE_SAMPLE_RATE,
+  GATE_WINDOW_SECONDS,
+  resampleTo16k,
+  scoreUtterance,
+} from '@/lib/speakerGate';
 
 // ── [REC-DBG] Temporäre Diagnose für Aufnahme-Initialisierung ───────────
 // Prefix [REC-DBG] -> mit grep wieder entfernbar. Zaehlt empfangene
@@ -71,6 +78,30 @@ function estimateWavDurationSeconds(blobSize: number): number {
   return Math.max(0, (blobSize - WAV_HEADER_BYTES) / WAV_BYTES_PER_SECOND);
 }
 
+/**
+ * fuehrt die Frames von vad-web zu einem zusammenhaengenden Float32-Array.
+ *
+ * vad-web liefert pro Frame 1536 Samples bei Kontext-Abtastrate, also meist
+ * 32 ms. Fur's Gate muss das Ergebnis auf 16 kHz gebracht werden, was hier
+ * gleich mit passiert, damit spaeter nichts mehr kopiert wird.
+ */
+function concatFrames(
+  frames: Float32Array[],
+  targetSampleRate: number,
+  sourceSampleRate: number
+): Float32Array {
+  const total = frames.reduce((n, f) => n + f.length, 0);
+  if (total === 0) return new Float32Array(0);
+  const merged = new Float32Array(total);
+  let off = 0;
+  for (const f of frames) {
+    merged.set(f, off);
+    off += f.length;
+  }
+  if (sourceSampleRate === targetSampleRate) return merged;
+  return resampleTo16k(merged, sourceSampleRate);
+}
+
 // Dynamischer Import damit SSR nicht crasht
 let MicVADImport: any = null;
 let utilsImport: any = null;
@@ -97,11 +128,31 @@ export interface UseVadChunkingOptions {
   /** VAD-Erkennungsschwelle (0.30 = empfindlich, 0.75 = unempfindlich). Default: 0.42.
    *  Höhere Werte filtern leise Hintergrundgeräusche und Nebengespräche besser aus. */
   vadThreshold?: number;
+  /**
+   * Speaker-Gate gegen fremde Stimmen im Raum. Optional und standardmaessig
+   * deaktiviert – ist `enabled` nicht true, wird NIE ein Worker angelegt und
+   * NIE ein Modell geladen.
+   */
+  speakerGate?: SpeakerGateOptions;
+}
+
+export interface SpeakerGateOptions {
+  enabled: boolean;
+  /** L2-normiertes Stimmprofil des Nutzers. Leer = Gate wirkungslos. */
+  profile: number[];
+  /** Aehnlichkeitsschwelle. Unterhalb davon gilt eine Passage als fremd. */
+  threshold: number;
 }
 
 export interface UseVadChunkingReturn {
   isListening: boolean;
   isSpeaking: boolean;
+  /**
+   * Zahl der Utterances, die das Speaker-Gate als fremd aussortiert hat.
+   * Ref, kein State: ein Zaehler, der bei jeder Abweisung re-rendert, ist
+   * genau die Performance-Aenderung, die das Feature nicht einfuehren soll.
+   */
+  gateDropped: MutableRefObject<number>;
   /** true, solange das Hintergrund-Warmup (Prewarm: Modell + MicVAD + Stream +
    *  Pre-Roll) noch laeuft. Fuer die zentrierte Startup-Anzeige, die erst
    *  verschwindet, wenn die Aufnahme sofort bereit ist. */
@@ -121,7 +172,7 @@ export interface UseVadChunkingReturn {
 }
 
 export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingReturn {
-  const { onUtterance, onSpeechStart, onAudioLevel, vadThreshold = 0.42 } = options;
+  const { onUtterance, onSpeechStart, onAudioLevel, vadThreshold = 0.42, speakerGate } = options;
   const { getStream: getMicStream, resumeMicContext } = useMicrophone();
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -152,6 +203,101 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
 
   const vadThresholdRef = useRef(vadThreshold);
   vadThresholdRef.current = vadThreshold;
+
+  // ── Speaker-Gate ───────────────────────────────────────────────
+  // Alle drei Groessen liegen in Refs, weil die VAD-Callbacks einmal beim
+  // ersten MicVAD.new geschlossen werden und sonst auf einem eingefrorenen
+  // Stand von vor 20 Minuten entscheiden wuerden.
+  const gateEnabledRef = useRef(!!speakerGate?.enabled);
+  gateEnabledRef.current = !!speakerGate?.enabled;
+  const gateProfileRef = useRef<number[]>(speakerGate?.profile ?? []);
+  const gateThresholdRef = useRef(speakerGate?.threshold ?? DEFAULT_SCORE_THRESHOLD);
+  // Fuer die Dauer einer Utterance: null = noch keine Entscheidung,
+  // true = durchlassen, false = als fremd verworfen.
+  const gateVerdictRef = useRef<boolean | null>(null);
+  // Laeuft die Bewertung gerade, wird sie am Satzende nur noch abgewartet.
+  const gatePromiseRef = useRef<Promise<boolean> | null>(null);
+  const gateFramesRef = useRef<Float32Array[]>([]);
+  const gateEvaluatedRef = useRef(false);
+  // Zahl der Gate-Zurueckweisungen. Fuer die Anzeige im Tooltip, damit ein
+  // Nutzer sieht, dass das Gate ueberhaupt greift.
+  const gateDroppedRef = useRef(0);
+  // Sampling-Rate der gelieferten Frames. Kommt vom AudioContext und ist
+  // ueblicherweise 48 kHz, das Modell braucht aber 16 kHz.
+  const frameSampleRateRef = useRef(48000);
+
+  /**
+   * Startet die Gate-Bewertung ueber die bisher gesammelten Frames.
+   *
+   * Bewusst NICHT auf die Entscheidung warten: die Inferenz laeuft im Worker
+   * und waehrend des Sprechens, damit am Satzende keine Zusatzlatenz haengen
+   * bleibt. Ein Nutzer, der nach jedem Satz 400 ms laenger auf Text wartet,
+   * merkt das bei 20 Saetzen pro Minute deutlich.
+   */
+  const evaluateGate = useCallback((): Promise<boolean> => {
+    if (gateEvaluatedRef.current) return gatePromiseRef.current ?? Promise.resolve(true);
+    gateEvaluatedRef.current = true;
+    const frames = gateFramesRef.current;
+    if (frames.length === 0) {
+      gateVerdictRef.current = true;
+      gatePromiseRef.current = Promise.resolve(true);
+      return gatePromiseRef.current;
+    }
+    const samples = concatFrames(
+      frames,
+      GATE_SAMPLE_RATE,
+      frameSampleRateRef.current
+    );
+    const profile = gateProfileRef.current;
+    if (profile.length === 0) {
+      // Gate ist eingeschaltet, aber es gibt kein Profil. Das ist kein Grund,
+      // das Diktat zu blockieren – durchlassen, statt zu raten.
+      gateVerdictRef.current = true;
+      gatePromiseRef.current = Promise.resolve(true);
+      return gatePromiseRef.current;
+    }
+    const p = scoreUtterance(samples, profile).then((res) => {
+      const pass = res.score >= gateThresholdRef.current;
+      gateVerdictRef.current = pass;
+      if (!pass) {
+        console.log(
+          `[SpeakerGate] Passage verworfen: Aehnlichkeit ${res.score.toFixed(3)} < ${gateThresholdRef.current.toFixed(2)}`
+        );
+      }
+      return pass;
+    });
+    gatePromiseRef.current = p;
+    return p;
+  }, []);
+
+  /**
+   * Setzt die Gate-Bewertung fuer eine neue Utterance auf Null.
+   *
+   * Muss bei jedem Sprachstart, damit nicht die Entscheidung des vorherigen
+   * Satzes auf dem naechsten weiterhaelt.
+   */
+  const resetGateState = useCallback(() => {
+    gateVerdictRef.current = null;
+    gatePromiseRef.current = null;
+    gateEvaluatedRef.current = false;
+    gateFramesRef.current = [];
+  }, []);
+
+  /**
+   * Wartet hoechstens `timeoutMs` auf die Gate-Entscheidung.
+   *
+   * Ein Timeout laesst durch, nie blockiert. Der Grund steht im Dateikopf von
+   * lib/speakerGate.ts: ein verschlucktes echtes Diktat ist teurer als ein
+   * transkribierter Kollege.
+   */
+  const awaitGate = useCallback(async (timeoutMs: number): Promise<boolean> => {
+    const p = gatePromiseRef.current;
+    if (!p) return true;
+    return await Promise.race([
+      p,
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(true), timeoutMs)),
+    ]);
+  }, []);
 
   useEffect(() => {
     if (vadRef.current?.frameProcessor?.setOptions) {
@@ -312,10 +458,30 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
       // von Punkten waehrend eines fluessig gesprochenen langen Satzes.
       redemptionMs: 1200, minSpeechMs: 400, preSpeechPadMs: 900,
 
-      onSpeechStart: () => { if (isPausedRef.current) return; const isCont = pendingContinuationRef.current && (Date.now() - stopFlushAtRef.current <= CONTINUATION_WINDOW_MS); pendingContinuationRef.current = false; activeContinuationRef.current = isCont; if (isCont) console.log('[VAD] Speech start treated as continuation of flushed sentence'); setIsSpeaking(true); isSpeechActiveRef.current = true; speechFramesRef.current = preSpeechFramesRef.current.map(f => new Float32Array(f)); speechStartTimeRef.current = Date.now(); samplesAlreadySentRef.current = 0; onSpeechStart?.(); },
-      onSpeechEnd: (audio: Float32Array) => { if (isPausedRef.current) return; setIsSpeaking(false); isSpeechActiveRef.current = false; speechFramesRef.current = []; preSpeechFramesRef.current = []; speechStartTimeRef.current = 0; const blob = buildUtteranceBlob(audio, utils.encodeWAV); const cont = activeContinuationRef.current; activeContinuationRef.current = false; console.log(`[VAD] Speech end -> utterance ${estimateWavDurationSeconds(blob.size).toFixed(2)}s, ${blob.size} bytes${cont ? ' (continuation)' : ''}`); onUtterance(blob, cont); },
-      onVADMisfire: () => { if (isPausedRef.current) return; setIsSpeaking(false); isSpeechActiveRef.current = false; speechFramesRef.current = []; preSpeechFramesRef.current = []; speechStartTimeRef.current = 0; samplesAlreadySentRef.current = 0; console.warn('[VAD] Misfire - discarded'); },
-      onFrameProcessed: (_probs: any, frame: Float32Array) => { if (isPausedRef.current) return; recDbgFrameCount++; { const now = Date.now(); if (now - recDbgLastFrameLog > 2000) { recDbgLastFrameLog = now; recDbg(`frames laufen, gesamt=${recDbgFrameCount}`); } } const frameCopy = new Float32Array(frame); preSpeechFramesRef.current.push(frameCopy); if (preSpeechFramesRef.current.length > PRE_SPEECH_PAD_FRAMES) { preSpeechFramesRef.current.shift(); } if (isSpeechActiveRef.current && speechStartTimeRef.current > 0) { speechFramesRef.current.push(frameCopy); } let sumSquares = 0; for (let i = 0; i < frame.length; i++) { sumSquares += frame[i] * frame[i]; } const rms = Math.sqrt(sumSquares / frame.length); if (rms > signalPeakRef.current) signalPeakRef.current = rms; if (onAudioLevel) { onAudioLevel(Math.min(100, rms * 320)); } },
+      onSpeechStart: () => { if (isPausedRef.current) return; const isCont = pendingContinuationRef.current && (Date.now() - stopFlushAtRef.current <= CONTINUATION_WINDOW_MS); pendingContinuationRef.current = false; activeContinuationRef.current = isCont; if (isCont) console.log('[VAD] Speech start treated as continuation of flushed sentence'); setIsSpeaking(true); isSpeechActiveRef.current = true; speechFramesRef.current = preSpeechFramesRef.current.map(f => new Float32Array(f)); speechStartTimeRef.current = Date.now(); samplesAlreadySentRef.current = 0; resetGateState(); if (gateEnabledRef.current) gateFramesRef.current = speechFramesRef.current.map(f => new Float32Array(f)); onSpeechStart?.(); },
+      onSpeechEnd: async (audio: Float32Array) => { if (isPausedRef.current) return; setIsSpeaking(false); isSpeechActiveRef.current = false; speechFramesRef.current = []; preSpeechFramesRef.current = []; speechStartTimeRef.current = 0;
+        // Speaker-Gate: die Entscheidung steht langst, sie wird hier nur
+        // abgeholt. Warten wir bis jetzt, ware die Latenz am Satzende – und die
+        // war gerade nicht gewollt.
+        if (gateEnabledRef.current) {
+          // Kurze Saetze unter dem Gate-Fenster werden sonst nie bewertet –
+          // genau der Fall, in dem ein Kollege am leisen Ende eines Raums
+          // durchrutscht. Hier nachziehen, was bis jetzt zusammenkam.
+          if (!gateEvaluatedRef.current) evaluateGate();
+          const pass = await awaitGate(1500);
+          // Kein Abbruch, wenn der Nutzer inzwischen schon weitergesprochen
+          // hat. Die Entscheidung gehoert zu dem Audio, das wir gleich senden,
+          // und das ist unabhaengig davon, was seitdem angefangen hat. Ein
+          // frueheres Abbrechen wirde echten Text schlucken.
+          if (!pass) {
+            gateDroppedRef.current += 1;
+            console.log('[VAD] Utterance vom Speaker-Gate verworfen');
+            return;
+          }
+        }
+        const blob = buildUtteranceBlob(audio, utils.encodeWAV); const cont = activeContinuationRef.current; activeContinuationRef.current = false; console.log(`[VAD] Speech end -> utterance ${estimateWavDurationSeconds(blob.size).toFixed(2)}s, ${blob.size} bytes${cont ? ' (continuation)' : ''}`); onUtterance(blob, cont); },
+      onVADMisfire: () => { if (isPausedRef.current) return; setIsSpeaking(false); isSpeechActiveRef.current = false; speechFramesRef.current = []; preSpeechFramesRef.current = []; speechStartTimeRef.current = 0; samplesAlreadySentRef.current = 0; resetGateState(); console.warn('[VAD] Misfire - discarded'); },
+      onFrameProcessed: (_probs: any, frame: Float32Array) => { if (isPausedRef.current) return; recDbgFrameCount++; { const now = Date.now(); if (now - recDbgLastFrameLog > 2000) { recDbgLastFrameLog = now; recDbg(`frames laufen, gesamt=${recDbgFrameCount}`); } } const frameCopy = new Float32Array(frame); preSpeechFramesRef.current.push(frameCopy); if (preSpeechFramesRef.current.length > PRE_SPEECH_PAD_FRAMES) { preSpeechFramesRef.current.shift(); } if (isSpeechActiveRef.current && speechStartTimeRef.current > 0) { speechFramesRef.current.push(frameCopy); } if (gateEnabledRef.current && isSpeechActiveRef.current && !gateEvaluatedRef.current) { gateFramesRef.current.push(frameCopy); if (gateFramesRef.current.length * frameCopy.length >= Math.round(GATE_WINDOW_SECONDS * frameSampleRateRef.current)) evaluateGate(); } let sumSquares = 0; for (let i = 0; i < frame.length; i++) { sumSquares += frame[i] * frame[i]; } const rms = Math.sqrt(sumSquares / frame.length); if (rms > signalPeakRef.current) signalPeakRef.current = rms; if (onAudioLevel) { onAudioLevel(Math.min(100, rms * 320)); } },
     });
 
     vadRef.current = vad;
@@ -337,6 +503,12 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     // der Pegel bleibt auf 0 und der Pre-Roll laeuft in den Timeout. Innerhalb
     // einer Geste (Record-Klick/F9) weckt resume() ihn zuverlaessig auf.
     await resumeVadAudioContext(vad);
+    // Die Frames kommen mit der Sample-Rate des AudioContexts an (ueblich
+    // 48 kHz), das Modell erwartet 16 kHz. Rate hier abgreifen, statt zu
+    // raten – ein Nutzer mit 44.1-kHz-Interface haette sonst ein Gate, das
+    // systematisch falsch spaekt.
+    { const ctxRate = (vad as any)?._audioContext?.sampleRate;
+      if (typeof ctxRate === 'number' && ctxRate > 0) frameSampleRateRef.current = ctxRate; }
     recDbg('doFirstStart: nach vad.start()+resume', {
       ctxState: (vad as any)?._audioContext?.state ?? 'kein ctx',
       processorType: (vad as any)?._audioProcessorAdapterType ?? '?',
@@ -514,7 +686,12 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     sessionIdRef.current += 1;
 
     // Letzte gesammelte Frames als Utterance senden
-    if (isSpeechActiveRef.current && speechFramesRef.current.length > 0 && utilsRef.current) {
+    // Stop-Flush am Ende eines Diktats. Steht das Gate auf "fremd",
+    // faellt der Nachlauf weg. Noch steht keine Entscheidung an (zu kurzes
+    // Stueck), wird durchgelassen – ein verschluckter Anhang ist teurer als
+    // ein Kollege im Nachsatz.
+    const gateBlocksStopFlush = gateEnabledRef.current && gateVerdictRef.current === false;
+    if (isSpeechActiveRef.current && speechFramesRef.current.length > 0 && utilsRef.current && !gateBlocksStopFlush) {
       const frames = speechFramesRef.current;
       const totalLength = frames.reduce((sum, f) => sum + f.length, 0);
       if (totalLength > 1600) {
@@ -538,6 +715,7 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     setIsListening(false);
     setIsSpeaking(false);
     samplesAlreadySentRef.current = 0;
+    resetGateState();
 
     // Nur pausieren – Stream + MicVAD bleiben am Leben für schnelles Resume
     const currentVad = vadRef.current;
@@ -589,5 +767,5 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
     return () => { destroy(); };
   }, [destroy]);
 
-  return { isListening, isSpeaking, isWarmingUp, start, stop, prewarm, destroy };
+  return { isListening, isSpeaking, isWarmingUp, start, stop, prewarm, destroy, gateDropped: gateDroppedRef };
 }

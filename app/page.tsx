@@ -37,6 +37,8 @@ import BracketHighlight from '@/components/BracketHighlight';
 import TemplateRecognitionCard, { type TemplateRecognition } from '@/components/TemplateRecognitionCard';
 import FolderSelect from '@/components/FolderSelect';
 import MicrophoneSelector from '@/components/MicrophoneSelector';
+import VoiceIsolationPanel from '@/components/VoiceIsolationPanel';
+import { DEFAULT_SCORE_THRESHOLD, disposeSpeakerGate, warmSpeakerModel } from '@/lib/speakerGate';
 import DictionaryManager from '@/components/DictionaryManager';
 import RightToolsPanel from '@/components/RightToolsPanel';
 import ConfigPanel from '@/components/ConfigPanel';
@@ -1078,6 +1080,14 @@ export default function HomePage() {
   
   // Raumgeräusch-Schwelle für VAD (0.30 = empfindlich, 0.75 = nur laute Stimme)
   const [roomNoiseThreshold, setRoomNoiseThreshold] = useState(0.42);
+
+  // Voice-Isolation: optional, standardmaessig AUS. Solange enabled=false,
+  // uebergibt die Seite ein leeres Profil an useVadChunking und es entsteht
+  // weder ein Worker noch ein Netzwerkzugriff auf das Stimmmodell.
+  const [voiceIsolationEnabled, setVoiceIsolationEnabled] = useState(false);
+  const [voiceIsolationThreshold, setVoiceIsolationThreshold] = useState(DEFAULT_SCORE_THRESHOLD);
+  const [voiceprintProfile, setVoiceprintProfile] = useState<number[]>([]);
+  const [voiceprintInfo, setVoiceprintInfo] = useState<{ samplesUsed: number; updatedAt: string } | null>(null);
   
   
   // VAD-basiertes Utterance-Commit: Gelockte Sätze + tentativer (aktuell gesprochener) Text
@@ -1756,6 +1766,97 @@ export default function HomePage() {
       // localStorage nicht verfügbar (z. B. SSR)
     }
   }, []);
+
+  // Voice-Isolation-Einstellungen laden. Der Schalter liegt in localStorage
+  // (pro Geraet, wie der Raumlautstärke-Regler), das Stimmprofil selbst in der
+  // DB – ein Nutzer, der sich an einem anderen Rechner anmeldet, soll nicht
+  // ploetzlich ohne Sperre dastehen.
+  const voiceIsolationLoadedRef = useRef(false);
+  useEffect(() => {
+    if (voiceIsolationLoadedRef.current) return;
+    voiceIsolationLoadedRef.current = true;
+    try {
+      const flag = localStorage.getItem('schreibdienst:voiceIsolation');
+      if (flag === 'true') {
+        setVoiceIsolationEnabled(true);
+        // Wer das Gate eingeschaltet verlassen hat, soll nicht bis zum ersten
+        // Oeffnen des Popovers ohne Profil dastehen und still alles durchlassen.
+        loadVoiceprint();
+      }
+      const th = parseFloat(localStorage.getItem('schreibdienst:voiceIsolationThreshold') || '');
+      if (!isNaN(th) && th >= 0.25 && th <= 0.55) setVoiceIsolationThreshold(th);
+    } catch {
+      // localStorage nicht verfügbar (z. B. SSR)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /**
+   * Stimmprofil abholen.
+   *
+   * Laeuft NICHT beim Seitenaufruf, sondern spaetestens dann, wenn der Nutzer
+   * den Mikrofon-Popover oeffnet. Ein Request, der bei jedem Laden der Seite
+   * geht, waere genau die Performance-Aenderung, die dieses Feature nicht
+   * einfuehren darf – auch wenn es nur ein kleiner GET ist.
+   */
+  const voiceprintCheckedRef = useRef(false);
+  const loadVoiceprint = useCallback(() => {
+    if (!username || voiceprintCheckedRef.current) return;
+    voiceprintCheckedRef.current = true;
+    fetch('/api/voiceprint', {
+      headers: { Authorization: getAuthHeader(), ...getDbTokenHeader() },
+    })
+      .then((r) => (r.ok ? r.json() : { hasProfile: false }))
+      .then((data) => {
+        if (data?.hasProfile) {
+          setVoiceprintProfile(data.embedding || []);
+          setVoiceprintInfo({ samplesUsed: data.samplesUsed, updatedAt: data.updatedAt });
+        }
+      })
+      .catch(() => {
+        voiceprintCheckedRef.current = false;
+      });
+  }, [username, getAuthHeader, getDbTokenHeader]);
+
+  // Modell vorhalten, solange das Gate eingeschaltet ist. Bleibt es aus, wird
+  // der Worker wieder abgebaut – sonst hielt der Nutzer ein Modell im Speicher,
+  // das er gerade abgeschaltet hat.
+  useEffect(() => {
+    if (voiceIsolationEnabled && voiceprintProfile.length > 0) {
+      void warmSpeakerModel();
+    } else {
+      void disposeSpeakerGate();
+    }
+  }, [voiceIsolationEnabled, voiceprintProfile]);
+
+  const handleVoiceIsolationChange = useCallback(
+    (next: Partial<{ enabled: boolean; threshold: number }>) => {
+      if (typeof next.enabled === 'boolean') {
+        setVoiceIsolationEnabled(next.enabled);
+        try { localStorage.setItem('schreibdienst:voiceIsolation', next.enabled ? 'true' : 'false'); } catch {}
+      }
+      if (typeof next.threshold === 'number') {
+        setVoiceIsolationThreshold(next.threshold);
+        try { localStorage.setItem('schreibdienst:voiceIsolationThreshold', String(next.threshold)); } catch {}
+      }
+    },
+    []
+  );
+
+  const deleteVoiceprint = useCallback(async () => {
+    try {
+      const res = await fetch('/api/voiceprint', {
+        method: 'DELETE',
+        headers: { Authorization: getAuthHeader(), ...getDbTokenHeader() },
+      });
+      if (res.ok) {
+        setVoiceprintProfile([]);
+        setVoiceprintInfo(null);
+      }
+    } catch {
+      /* Profil bleibt erhalten, Nutzer kann es erneut versuchen */
+    }
+  }, [getAuthHeader, getDbTokenHeader]);
 
   // Ziel-Fenster-Pattern in localStorage speichern und an Injector senden
   useEffect(() => {
@@ -4261,6 +4362,13 @@ export default function HomePage() {
     onSpeechStart: handleVadSpeechStart,
     onAudioLevel: handleVadAudioLevel,
     vadThreshold: roomNoiseThreshold,
+    // Speaker-Gate. Alles, was hier hineingeht, ist Standard "aus": ohne
+    // Profil und ohne Schalter passiert im VAD-Pfad exakt nichts Neues.
+    speakerGate: {
+      enabled: voiceIsolationEnabled && voiceprintProfile.length > 0,
+      profile: voiceprintProfile,
+      threshold: voiceIsolationThreshold,
+    },
   });
 
   // VAD im Hintergrund vorwärmen, sobald die Seite geladen ist.
@@ -6371,7 +6479,15 @@ export default function HomePage() {
               <div ref={micSettingsRef} className="relative shrink-0">
                 <button
                   type="button"
-                  onClick={() => setShowMicSettings((current) => !current)}
+                  onClick={() => {
+                    // Profil erst holen, wenn der Nutzer die Einstellungen
+                    // sieht. So bleibt der Seitenaufbau fuer alle unberuehrt,
+                    // die das Feature nie anassen. Der Aufruf liegt hier und
+                    // nicht im State-Updater, weil Updater in StrictMode
+                    // mehrfach laufen duerfen.
+                    if (!showMicSettings) loadVoiceprint();
+                    setShowMicSettings((current) => !current);
+                  }}
                   className={`inline-flex ${toolbarControlHeightClass} w-9 shrink-0 items-center justify-center rounded-md border border-gray-200 bg-white text-gray-500 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700`}
                   title="Mikrofon-Einstellungen"
                   aria-label="Mikrofon-Einstellungen"
@@ -6423,6 +6539,26 @@ export default function HomePage() {
                           title={`VAD-Empfindlichkeit: ${roomNoiseThreshold.toFixed(2)}`}
                         />
                       </div>
+                      <VoiceIsolationPanel
+                        settings={{ enabled: voiceIsolationEnabled, threshold: voiceIsolationThreshold }}
+                        onChange={handleVoiceIsolationChange}
+                        profile={voiceprintInfo}
+                        onDeleteProfile={deleteVoiceprint}
+                        onProfileSaved={(embedding, samplesUsed) => {
+                          setVoiceprintProfile(embedding);
+                          setVoiceprintInfo({ samplesUsed, updatedAt: new Date().toISOString() });
+                        }}
+                        onPauseRecording={() => {
+                          // Einlernproben sollen nicht im Dokument landen.
+                          const was = recordingRef.current;
+                          if (was) void stopRecording();
+                          return was;
+                        }}
+                        onResumeRecording={(wasActive) => {
+                          if (wasActive) void startRecording();
+                        }}
+                        droppedCount={vad.gateDropped.current}
+                      />
                   </div>
                 )}
               </div>

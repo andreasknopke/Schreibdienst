@@ -284,6 +284,28 @@ describe('optionalSentenceInfos', () => {
     expect(optionalSentenceInfos(liste)[0].negationHint).toBe('kein');
   });
 
+  it('zeigt die Verneinung nur einmal – nicht zusätzlich als Varianten-Hinweis', () => {
+    // Regression: Sonst stand „(kein) Trauma (kein)“ in der Liste.
+    expect(optionalSentenceInfos(liste)[0].variantHints).toEqual([]);
+  });
+
+  it('behält neben der Verneinung die anderen Varianten (mit ihrer Nummer)', () => {
+    const gemischt: OptionalSentence[] = [
+      {
+        keyword: 'Allergien',
+        sentence: 'Allergien sind bekannt.',
+        variants: [
+          { match: 'keine Allergien', sentence: '', negated: true },
+          { match: 'Allergien Milch', sentence: 'Milchallergie.' },
+        ],
+      },
+    ];
+    const [info] = optionalSentenceInfos(gemischt);
+    expect(info.negationHint).toBe('keine');
+    // Die Verneinung fehlt, die Nummer der anderen Variante bleibt die 2.
+    expect(info.variantHints).toEqual([{ number: 2, hint: 'milch', matched: false }]);
+  });
+
   it('stellt die Varianten-Auslöser ohne Schlagwort dahinter', () => {
     // Vorschau: „Schmerzen (unterleib)“ / „Schmerzen (hüfte)“.
     expect(optionalSentenceInfos(liste)[1].variantHints).toEqual([

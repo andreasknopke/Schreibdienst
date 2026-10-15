@@ -190,9 +190,11 @@ Regeln:
     ✓ = bejaht, ✗ = verneint. Hat ein Punkt eine markierte Verneinung, steht
     deren Auslöser ohne Schlagwort in Klammern **vor** dem Schlagwort
     (`(kein) Trauma`); Varianten-Auslöser stehen ohne Schlagwort in Klammern
-    **dahinter** (`Schmerzen (unterleib)`). Wurde eine Variante angesagt, zeigt
-    das Kästchen ihre **Nummer** statt des Hakens — daran sieht der Arzt, dass
-    genau diese Sprechweise verstanden wurde. Umsetzung:
+    **dahinter** (`Schmerzen (unterleib)`). Die markierte Verneinung wird dabei
+    **nur vorne** gezeigt, nicht zusätzlich hinten. Wurde eine Variante
+    angesagt, zeigt das Kästchen ihre **Nummer** statt des Hakens — daran sieht
+    der Arzt, dass genau diese Sprechweise verstanden wurde (die Nummer bleibt
+    die Position in der Variantenliste). Umsetzung:
     `components/OptionalSentenceList.tsx` (dieselbe Liste für Karte und
     Editor-Vorschau).
   - **Live-Vorschau:** Der Editor zeigt unter den Eingaben dieselbe Liste wie

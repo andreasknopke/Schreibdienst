@@ -138,14 +138,20 @@ export interface TemplateOptionalInfo {
    * **vor** dem Schlagwort: `(kein) Trauma`.
    */
   negationHint?: string;
-  /** Hinweise der Varianten, stehen **hinter** dem Schlagwort. */
+  /**
+   * Hinweise der **übrigen** Varianten, stehen **hinter** dem Schlagwort. Die
+   * markierte Verneinung ist hier bewusst **nicht** enthalten — sie steht schon
+   * als {@link negationHint} davor, sonst stünde sie zweimal in der Zeile
+   * (`(kein) Trauma (kein)`). `number` bleibt trotzdem die Position in
+   * `variants`, damit die Nummer zur Ansage passt.
+   */
   variantHints: OptionalVariantHint[];
   /** Bei `state === 'variant'`: die Nummer der getroffenen Variante. */
   variantNumber?: number;
 }
 
 /** Die als Verneinung markierte Variante eines Eintrags (falls vorhanden). */
-export function negationVariant(item: OptionalSentence): OptionalSentenceVariant | undefined {
+function findNegationVariant(item: OptionalSentence): OptionalSentenceVariant | undefined {
   return (item.variants ?? []).find((variant) => variant.negated === true);
 }
 
@@ -186,6 +192,10 @@ function selectionState(selection: OptionalSelection | undefined): OptionalSente
 /**
  * Baut die Anzeige-Sicht auf die optionalen Sätze: jedes Schlagwort mit
  * Kästchen-Zustand, Verneinungs-Hinweis und Varianten-Hinweisen.
+ *
+ * Die markierte Verneinung wird **einmal** gezeigt (vor dem Schlagwort) und
+ * fällt aus den Varianten-Hinweisen heraus — sie ist eine Aussage über den
+ * Punkt, keine zusätzliche Sprechweise daneben.
  */
 export function optionalSentenceInfos(
   items: OptionalSentence[],
@@ -194,7 +204,8 @@ export function optionalSentenceInfos(
   return items.map((item, index) => {
     const selection = selections[index];
     const sentence = selection?.sentence.trim();
-    const negation = negationVariant(item);
+    const variants = item.variants ?? [];
+    const negation = findNegationVariant(item);
     const state = selectionState(selection);
 
     return {
@@ -203,11 +214,15 @@ export function optionalSentenceInfos(
       sentence: sentence || undefined,
       state,
       negationHint: negation ? triggerHint(negation.match, item.keyword) || undefined : undefined,
-      variantHints: (item.variants ?? []).map((variant, variantIndex) => ({
-        number: variantIndex + 1,
-        hint: triggerHint(variant.match, item.keyword),
-        matched: selection?.variantNumber === variantIndex + 1,
-      })),
+      variantHints: variants
+        .map((variant, variantIndex) => ({ variant, variantIndex }))
+        // Die Verneinung steht schon vorne (`negationHint`) – hier weglassen.
+        .filter(({ variant }) => variant.negated !== true)
+        .map(({ variant, variantIndex }) => ({
+          number: variantIndex + 1,
+          hint: triggerHint(variant.match, item.keyword),
+          matched: selection?.variantNumber === variantIndex + 1,
+        })),
       variantNumber: state === 'variant' ? selection?.variantNumber : undefined,
     };
   });

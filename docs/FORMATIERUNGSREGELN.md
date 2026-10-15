@@ -172,7 +172,8 @@ Regeln:
   angesagte Schlagwort nimmt seinen Satz auf. Gewählte Sätze werden **hinten**
   an den Baustein angehängt (durch Leerzeile getrennt), in Reihenfolge der
   Liste. Fundort: `lib/templateOptionalSentences.ts`, Editor
-  `components/OptionalSentencesEditor.tsx`.
+  `components/OptionalSentencesEditor.tsx`, Anzeige
+  `components/OptionalSentenceList.tsx`.
   - **Ausdrückliche Schlagwörter:** Der Auslöser ist eine Angabe des Autors und
     wird **nicht** aus dem Satz geraten — deshalb deterministisch, ohne LLM.
     Die Karte zeigt genau die Schlagwörter, die im Editor stehen.
@@ -180,6 +181,22 @@ Regeln:
     tragen — typisch für Verneinungen: „Allergien“ → „Allergien sind bekannt.“,
     Variante „keine Allergien“ → „Allergien werden verneint.“ Bei einem Treffer
     gewinnt der **spezifischere** Auslöser (mehr Wörter).
+  - **Verneinung markieren:** Eine Variante lässt sich im Editor mit der
+    Checkbox „Verneinung“ kennzeichnen (Schlüssel `negated`). Nur diese Angabe
+    des Autors bewirkt etwas — es wird nichts aus dem Wortlaut abgeleitet. Der
+    Satz darf dabei **leer** bleiben; dann ist die Verneinung eine reine
+    Markierung (✗ ohne Text im Befund).
+  - **Checklisten-Anzeige:** Jeder Punkt hat ein Kästchen — leer = offen,
+    ✓ = bejaht, ✗ = verneint. Hat ein Punkt eine markierte Verneinung, steht
+    deren Auslöser ohne Schlagwort in Klammern **vor** dem Schlagwort
+    (`(kein) Trauma`); Varianten-Auslöser stehen ohne Schlagwort in Klammern
+    **dahinter** (`Schmerzen (unterleib)`). Wurde eine Variante angesagt, zeigt
+    das Kästchen ihre **Nummer** statt des Hakens — daran sieht der Arzt, dass
+    genau diese Sprechweise verstanden wurde. Umsetzung:
+    `components/OptionalSentenceList.tsx` (dieselbe Liste für Karte und
+    Editor-Vorschau).
+  - **Live-Vorschau:** Der Editor zeigt unter den Eingaben dieselbe Liste wie
+    die Karte beim Diktieren — so sieht der Autor sein Ergebnis sofort.
   - **Toleranz:** Wie bei Feldnamen (eine Editier-Operation) **plus Wortstamm**
     — „Belastungsschmerzen“ trifft „Belastungsschmerz“, „Trama“ trifft „Trauma“.
   - **Abschluss:** Optionale Sätze lösen **nie** selbst einen Abschluss aus (es
@@ -189,7 +206,8 @@ Regeln:
     wenn alle Pflichtfelder gefüllt sind, bleibt die Sitzung offen, solange
     Sätze verfügbar sind.
   - Eine erneute Nennung desselben Schlagworts (oder einer Variante)
-    **überschreibt** die Wahl — der Arzt kann seine Auswahl korrigieren.
+    **überschreibt** die Wahl — der Arzt kann seine Auswahl korrigieren
+    („Trauma“ … „kein Trauma“ wandert von ✓ nach ✗ und zurück).
   - Geteilte (Abteilungs-)Bausteine tragen derzeit **keine** optionalen Sätze.
 - **Optionsklammern werden deterministisch aufgelöst** (nach denselben Regeln wie
   der Options-Modus der Baustein-Anpassung):

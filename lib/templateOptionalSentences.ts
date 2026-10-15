@@ -22,8 +22,18 @@
  * Allergien“ → „Allergien werden verneint.“). Dafür trägt ein Eintrag neben dem
  * Standardsatz beliebig viele **Varianten** mit eigenem Auslösewort.
  *
+ * **Die Verneinung wird markiert, nicht geraten.** Eine Variante kann als
+ * *Verneinung* gekennzeichnet werden (`negated`; im Editor eine Checkbox). Nur
+ * diese Angabe des Autors erzeugt das ✗ in der Checkliste und den Zusatz `(kein)`
+ * vor dem Schlagwort — es wird nichts aus dem Wortlaut abgeleitet. Eine
+ * markierte Verneinung darf **ohne Satz** stehen; dann ist sie eine reine
+ * Markierung („kein Trauma“ → ✗, ohne Text im Befund).
+ *
  * **Anzeige-Schlagwort ≠ Varianten-Auslöser.** In der Checkliste steht nur
- * `keyword`; Varianten sind zusätzliche Sprechweisen desselben Punktes.
+ * `keyword`; Varianten sind zusätzliche Sprechweisen desselben Punktes. Ihr
+ * Auslöser wird ohne das Schlagwort und klein in Klammern gezeigt
+ * („Schmerzen Unterleib“ → `Schmerzen (unterleib)`), weil er das ist, was der
+ * Arzt tatsächlich gesagt hat.
  *
  * Reine Zustands-/Textlogik ohne React, DB oder DOM — dadurch testbar. Die
  * Schlagwort-Erkennung nutzt dieselbe Toleranz wie die Feldnamen-Zuordnung
@@ -36,8 +46,17 @@ import { isSimilarWord, normalizeWord } from '@/lib/wordSimilarity';
 export interface OptionalSentenceVariant {
   /** Gesprochenes Auslösewort (z. B. „keine Allergien“). */
   match: string;
-  /** Satz, der bei dieser Ansage eingesetzt wird. */
+  /**
+   * Satz, der bei dieser Ansage eingesetzt wird. Bei einer markierten
+   * Verneinung darf er leer bleiben — dann wird nur ✗ angezeigt.
+   */
   sentence: string;
+  /**
+   * Verneinung dieses Punktes („kein Trauma“). Wird vom Autor im Editor
+   * gesetzt und **nie** aus dem Wortlaut abgeleitet. Höchstens eine Variante
+   * je Eintrag trägt die Markierung (siehe {@link sanitizeOptionalSentences}).
+   */
+  negated?: boolean;
 }
 
 /** Ein optionaler Satz: Schlagwort (Anzeige + Auslöser) und Wortlaut. */
@@ -54,32 +73,143 @@ export interface OptionalSentence {
 interface Trigger {
   match: string;
   sentence: string;
+  /** `true`, wenn der Auslöser als Verneinung markiert ist. */
+  negated: boolean;
+  /** Nummer der Variante (1-basiert); fehlt beim Schlagwort selbst. */
+  variantNumber?: number;
 }
 
-/** Anzeige-Sicht auf einen optionalen Satz (für die Baustein-Karte). */
+/**
+ * Zustand eines Listenpunkts in der Checkliste.
+ *
+ * - `open`     – noch nichts angesagt (leeres Kästchen)
+ * - `affirmed` – Schlagwort angesagt (✓)
+ * - `negated`  – Verneinung angesagt (✗)
+ * - `variant`  – eine Variante angesagt; im Kästchen steht ihre Nummer
+ */
+export type OptionalSentenceState = 'open' | 'affirmed' | 'negated' | 'variant';
+
+/** Ein Varianten-Hinweis für die Checkliste (`(unterleib)`). */
+export interface OptionalVariantHint {
+  /** Nummer der Variante im Eintrag (1-basiert) – Position in `variants`. */
+  number: number;
+  /** Auslöser ohne das Schlagwort, klein geschrieben (z. B. `unterleib`). */
+  hint: string;
+  /** `true`, wenn genau diese Variante angesagt wurde. */
+  matched: boolean;
+}
+
+/**
+ * Auswahl eines Listenpunkts im Füll-Modus.
+ *
+ * Enthält den Wortlaut *und* die Herkunft des Treffers — ohne die Herkunft
+ * ließe sich nicht entscheiden, ob das Kästchen ✓, ✗ oder eine Variantennummer
+ * zeigt.
+ */
+export interface OptionalSelection {
+  /** Der einzusetzende Satz; leer bei einer reinen Verneinungs-Markierung. */
+  sentence: string;
+  /** Der Auslöser, der gepasst hat. */
+  match: string;
+  /** `true`, wenn eine Verneinung angesagt wurde. */
+  negated: boolean;
+  /** Nummer der Variante (1-basiert); fehlt beim Schlagwort selbst. */
+  variantNumber?: number;
+}
+
+/** Ausgewählte Listenpunkte: Index in der Liste → Auswahl. */
+export type OptionalSelectionMap = Record<number, OptionalSelection>;
+
+/**
+ * Anzeige-Sicht auf einen optionalen Satz. Quelle für Checkliste und
+ * Baustein-Karte — dieselbe Liste, aus der auch der Block gebaut wird.
+ */
 export interface TemplateOptionalInfo {
   /** Schlagwort, wie es in der Checkliste steht. */
   keyword: string;
-  /** `true`, wenn der Satz aufgenommen wurde. */
+  /** `true`, wenn der Punkt aufgenommen wurde (✓, ✗ oder Variante). */
   selected: boolean;
   /** Der aufgenommene Satz (Standard oder Variante), falls ausgewählt. */
   sentence?: string;
+  /** Zustand des Kästchens. */
+  state: OptionalSentenceState;
+  /**
+   * Hinweis der markierten Verneinung ohne Schlagwort (z. B. `kein`), steht
+   * **vor** dem Schlagwort: `(kein) Trauma`.
+   */
+  negationHint?: string;
+  /** Hinweise der Varianten, stehen **hinter** dem Schlagwort. */
+  variantHints: OptionalVariantHint[];
+  /** Bei `state === 'variant'`: die Nummer der getroffenen Variante. */
+  variantNumber?: number;
+}
+
+/** Die als Verneinung markierte Variante eines Eintrags (falls vorhanden). */
+export function negationVariant(item: OptionalSentence): OptionalSentenceVariant | undefined {
+  return (item.variants ?? []).find((variant) => variant.negated === true);
+}
+
+/**
+ * Der Auslöser ohne das Schlagwort, klein geschrieben — der Zusatz, den die
+ * Checkliste in Klammern zeigt:
+ *
+ *     „kein Trauma“          + Schlagwort „Trauma“     → „kein“       → (kein) Trauma
+ *     „Schmerzen Unterleib“  + Schlagwort „Schmerzen“  → „unterleib“  → Schmerzen (unterleib)
+ *
+ * Wörter des Schlagworts werden also aus dem Auslöser entfernt. Bleibt nichts
+ * übrig (der Auslöser *ist* das Schlagwort), fällt der Hinweis weg.
+ */
+export function triggerHint(trigger: string, keyword: string): string {
+  const keywordKeys = keyword.split(/\s+/).map(normalizeWord).filter(Boolean);
+  const words = trigger
+    .split(/\s+/)
+    .map((word) => word.replace(/[^\p{L}\p{N}]/gu, ''))
+    .filter(Boolean);
+
+  const remaining = [...words];
+  for (const key of keywordKeys) {
+    const at = remaining.findIndex((word) => normalizeWord(word) === key);
+    if (at >= 0) remaining.splice(at, 1);
+  }
+
+  return remaining.join(' ').toLowerCase();
+}
+
+/** Leitet den Kästchen-Zustand aus einer Auswahl ab. */
+function selectionState(selection: OptionalSelection | undefined): OptionalSentenceState {
+  if (!selection) return 'open';
+  if (selection.negated) return 'negated';
+  if (selection.variantNumber !== undefined) return 'variant';
+  return 'affirmed';
 }
 
 /**
  * Baut die Anzeige-Sicht auf die optionalen Sätze: jedes Schlagwort mit
- * Auswahlstatus. Quelle für die Baustein-Karte — dieselbe Liste, aus der auch
- * der Block gebaut wird, damit Anzeige und Text nicht auseinanderlaufen.
+ * Kästchen-Zustand, Verneinungs-Hinweis und Varianten-Hinweisen.
  */
 export function optionalSentenceInfos(
   items: OptionalSentence[],
-  selected: Record<number, string> = {},
+  selections: OptionalSelectionMap = {},
 ): TemplateOptionalInfo[] {
   return items.map((item, index) => {
-    const sentence = selected[index]?.trim();
-    return sentence
-      ? { keyword: item.keyword, selected: true, sentence }
-      : { keyword: item.keyword, selected: false };
+    const selection = selections[index];
+    const sentence = selection?.sentence.trim();
+    const negation = negationVariant(item);
+    const state = selectionState(selection);
+
+    return {
+      keyword: item.keyword,
+      selected: state !== 'open',
+      sentence: sentence || undefined,
+      state,
+      negationHint: negation ? triggerHint(negation.match, item.keyword) || undefined : undefined,
+      variantHints: (item.variants ?? []).map((variant, variantIndex) => ({
+        number: variantIndex + 1,
+        hint: triggerHint(variant.match, item.keyword),
+        matched: selection?.variantNumber === variantIndex + 1,
+      })),
+      variantNumber: state === 'variant' ? selection?.variantNumber : undefined,
+    };
   });
 }
 
@@ -99,6 +229,11 @@ function clean(value: unknown): string {
  * Auslösewort oder Satz, Varianten mit demselben Auslösewort wie das Schlagwort
  * sowie doppelte Schlagwörter (das erste gewinnt). So kann weder eine kaputte
  * Anzeige noch eine mehrdeutige Zuordnung entstehen.
+ *
+ * Ausnahme: Eine als **Verneinung markierte** Variante darf ohne Satz stehen —
+ * dann ist sie eine reine Markierung (✗ im Befund-Hinweis, kein Text). Je
+ * Eintrag behält nur die **erste** markierte Variante die Markierung; alle
+ * weiteren werden wie normale Varianten behandelt und brauchen einen Satz.
  */
 export function sanitizeOptionalSentences(raw: unknown): OptionalSentence[] {
   if (!Array.isArray(raw)) return [];
@@ -119,17 +254,23 @@ export function sanitizeOptionalSentences(raw: unknown): OptionalSentence[] {
 
     const variants: OptionalSentenceVariant[] = [];
     const seenMatches = new Set<string>([keywordKey]);
+    let negationSeen = false;
     if (Array.isArray(candidate.variants)) {
       for (const rawVariant of candidate.variants) {
         if (!rawVariant || typeof rawVariant !== 'object') continue;
         const variant = rawVariant as Record<string, unknown>;
         const match = clean(variant.match);
         const variantSentence = clean(variant.sentence);
-        if (!match || !variantSentence) continue;
+        const negated = variant.negated === true && !negationSeen;
+        // Eine markierte Verneinung darf ohne Satz stehen (reine Markierung).
+        if (!match || (!variantSentence && !negated)) continue;
         const matchKey = normalizeWord(match);
         if (!matchKey || seenMatches.has(matchKey)) continue;
         seenMatches.add(matchKey);
-        variants.push({ match, sentence: variantSentence });
+        if (negated) negationSeen = true;
+        variants.push(
+          negated ? { match, sentence: variantSentence, negated: true } : { match, sentence: variantSentence },
+        );
       }
     }
 
@@ -161,10 +302,12 @@ export function serializeOptionalSentences(raw: unknown): string | null {
  */
 export function optionalSentenceTriggers(item: OptionalSentence): Trigger[] {
   return [
-    { match: item.keyword, sentence: item.sentence },
-    ...(item.variants ?? []).map((variant) => ({
+    { match: item.keyword, sentence: item.sentence, negated: false },
+    ...(item.variants ?? []).map((variant, index) => ({
       match: variant.match,
       sentence: variant.sentence,
+      negated: variant.negated === true,
+      variantNumber: index + 1,
     })),
   ];
 }
@@ -200,13 +343,9 @@ function wordsMatch(spokenWord: string, phraseWord: string): boolean {
 }
 
 /** Ein Treffer der Schlagwort-Erkennung. */
-export interface OptionalSentenceMatch {
+export interface OptionalSentenceMatch extends OptionalSelection {
   /** Index des Eintrags in der Liste. */
   index: number;
-  /** Der einzusetzende Satz (Standard oder Variante). */
-  sentence: string;
-  /** Der Auslöser, der gepasst hat. */
-  match: string;
 }
 
 /**
@@ -216,6 +355,9 @@ export interface OptionalSentenceMatch {
  * Allergien“ schlägt also „Allergien“. Bei Gleichstand entscheidet die
  * Reihenfolge in der Liste (Schlagwort vor Variante). Gibt `null` zurück, wenn
  * nichts passt; der Aufrufer behandelt die Äußerung dann wie bisher.
+ *
+ * Der Treffer trägt seine Herkunft mit (`negated`, `variantNumber`), damit die
+ * Checkliste ✓, ✗ oder die Variantennummer zeigen kann.
  */
 export function matchOptionalSentence(
   items: OptionalSentence[],
@@ -235,13 +377,26 @@ export function matchOptionalSentence(
       if (!utteranceMentions(spokenWords, trigger.match)) continue;
       const wordCount = trigger.match.split(/\s+/).filter(Boolean).length;
       if (!best || wordCount > best.wordCount) {
-        best = { index, sentence: trigger.sentence, match: trigger.match, wordCount };
+        best = {
+          index,
+          sentence: trigger.sentence,
+          match: trigger.match,
+          negated: trigger.negated,
+          variantNumber: trigger.variantNumber,
+          wordCount,
+        };
       }
     }
   }
 
   if (!best) return null;
-  return { index: best.index, sentence: best.sentence, match: best.match };
+  return {
+    index: best.index,
+    sentence: best.sentence,
+    match: best.match,
+    negated: best.negated,
+    variantNumber: best.variantNumber,
+  };
 }
 
 /**
@@ -250,13 +405,16 @@ export function matchOptionalSentence(
  * Die Reihenfolge ist die **Listenreihenfolge** der Vorlage (nicht die Ansage-
  * Reihenfolge) — dadurch ist der Befund reproduzierbar. Die Sätze werden durch
  * eine Leerzeile getrennt (eigene Absätze), wie im Anamnese-Beispiel.
+ *
+ * Eine reine Verneinungs-Markierung („kein Trauma“ ohne hinterlegten Satz)
+ * trägt nichts bei — sie erscheint nur als ✗ in der Checkliste.
  */
 export function buildOptionalSentenceBlock(
   items: OptionalSentence[],
-  selected: Record<number, string>,
+  selections: OptionalSelectionMap,
 ): string {
   return items
-    .map((_, index) => selected[index]?.trim())
+    .map((_, index) => selections[index]?.sentence.trim())
     .filter((sentence): sentence is string => Boolean(sentence))
     .join('\n\n');
 }

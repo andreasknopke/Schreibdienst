@@ -1,7 +1,12 @@
 'use client';
 
 import { useId, useState } from 'react';
-import type { OptionalSentence, OptionalSentenceVariant } from '@/lib/templateOptionalSentences';
+import OptionalSentenceList from './OptionalSentenceList';
+import {
+  optionalSentenceInfos,
+  type OptionalSentence,
+  type OptionalSentenceVariant,
+} from '@/lib/templateOptionalSentences';
 
 /**
  * Editor für die optionalen Sätze einer Vorlage (Checklisten-Konzept).
@@ -13,6 +18,11 @@ import type { OptionalSentence, OptionalSentenceVariant } from '@/lib/templateOp
  *     Schlagwort: „Allergien“        Satz: „Allergien sind bekannt.“
  *     Variante:   „keine Allergien“  Satz: „Allergien werden verneint.“
  *
+ * **Verneinung.** Eine Variante kann mit der Checkbox „Verneinung“ markiert
+ * werden („kein Trauma“). Nur diese Markierung lässt die Liste `(kein) Trauma`
+ * zeigen und beim Ansagen ✗ statt ✓ setzen – es wird nichts geraten. Der Satz
+ * darf dabei leer bleiben: dann ist die Verneinung eine reine Markierung.
+ *
  * Die Reihenfolge der Einträge bestimmt später die Reihenfolge der Sätze im
  * Befund. Leere Einträge werden beim Speichern verworfen
  * (`sanitizeOptionalSentences`) – die Eingabe darf also währenddessen leer sein.
@@ -20,6 +30,10 @@ import type { OptionalSentence, OptionalSentenceVariant } from '@/lib/templateOp
  * Platzbedarf: Der Bereich hat eine feste Höhenobergrenze und scrollt intern,
  * damit viele Einträge den Rest des Formulars (Textfeld, Speichern-Knopf) nicht
  * nach unten schieben. Zusätzlich lässt sich der Bereich ein-/ausklappen.
+ *
+ * **Vorschau.** Unten steht dieselbe Liste, die beim Diktieren auf der
+ * Baustein-Karte erscheint (`OptionalSentenceList`) – so sieht der Autor schon
+ * beim Schreiben, was der Arzt später ansagen kann.
  */
 interface OptionalSentencesEditorProps {
   value: OptionalSentence[];
@@ -102,6 +116,25 @@ export default function OptionalSentencesEditor({
     onChange(patchEntry(value, index, variants.length > 0 ? { variants } : { variants: undefined }));
   };
 
+  /**
+   * Setzt die Verneinungs-Markierung einer Variante. Je Eintrag trägt **höchstens
+   * eine** Variante die Markierung: Eine neue nimmt sie den anderen weg. Damit
+   * zeigt der Editor schon vor dem Speichern dasselbe Bild wie der Sanitizer
+   * (der eine zweite Markierung ohnehin verwerfen würde).
+   */
+  const setNegation = (index: number, variantIndex: number, on: boolean) => {
+    const entry = value[index];
+    const variants = (entry.variants ?? []).map((variant, i) => {
+      if (i === variantIndex) return { ...variant, negated: on ? true : undefined };
+      return on ? { ...variant, negated: undefined } : variant;
+    });
+    onChange(patchEntry(value, index, { variants }));
+  };
+
+  // Ohne Auswahl: alle Kästchen offen. Die Vorschau zeigt damit genau das, was
+  // der Arzt beim Ansagen vorfindet – nur noch ohne Häkchen.
+  const preview = optionalSentenceInfos(value);
+
   return (
     <div
       className={`flex min-h-[3.5rem] min-w-0 flex-col overflow-hidden rounded-lg border border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-900/40 ${maxHeightClass}`}
@@ -147,12 +180,6 @@ export default function OptionalSentencesEditor({
             Ansage-Beispiel: „Vorlage Anamnese“ … „Trauma“ … „Belastungsschmerz“ … „fertig“.
             Die Sätze werden in dieser Reihenfolge am Ende angehängt.
           </p>
-
-          {value.length === 0 && (
-            <p className="text-xs italic text-gray-400 dark:text-gray-500">
-              Noch keine optionalen Sätze – der Baustein wird dann sofort eingesetzt.
-            </p>
-          )}
 
           {value.map((entry, index) => {
             const variants = entry.variants ?? [];
@@ -211,6 +238,9 @@ export default function OptionalSentencesEditor({
                     {variants.map((variant, variantIndex) => (
                       <div key={variantIndex} className="flex flex-col gap-1">
                         <div className="flex flex-wrap items-center gap-2">
+                          <span className="w-16 shrink-0 text-[10px] font-medium uppercase tracking-wide text-gray-400 dark:text-gray-500">
+                            Variante {variantIndex + 1}
+                          </span>
                           <input
                             type="text"
                             className="input min-w-[7rem] flex-1 text-sm"
@@ -222,6 +252,21 @@ export default function OptionalSentencesEditor({
                             disabled={disabled}
                             aria-label={`Variante ${variantIndex + 1} – Auslöser`}
                           />
+                          <label
+                            className="flex shrink-0 items-center gap-1 text-xs text-gray-600 dark:text-gray-300"
+                            title="Diese Sprechweise verneint den Punkt – sie zeigt ✗ in der Liste"
+                          >
+                            <input
+                              type="checkbox"
+                              className="h-3.5 w-3.5"
+                              checked={variant.negated === true}
+                              onChange={(event) =>
+                                setNegation(index, variantIndex, event.target.checked)
+                              }
+                              disabled={disabled}
+                            />
+                            Verneinung
+                          </label>
                           <button
                             type="button"
                             className="shrink-0 rounded border border-gray-300 px-2 py-1 text-xs text-gray-600 hover:bg-gray-100 disabled:opacity-50 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
@@ -235,7 +280,11 @@ export default function OptionalSentencesEditor({
                         </div>
                         <textarea
                           className="textarea w-full min-h-[44px] text-sm"
-                          placeholder="Satz, z. B. Allergien werden verneint."
+                          placeholder={
+                            variant.negated
+                              ? 'Satz, z. B. Allergien werden verneint. (leer lassen = nur ✗)'
+                              : 'Satz, z. B. Allergien werden verneint.'
+                          }
                           value={variant.sentence}
                           onChange={(event) =>
                             patchVariant(index, variantIndex, { sentence: event.target.value })
@@ -258,6 +307,21 @@ export default function OptionalSentencesEditor({
               </div>
             );
           })}
+
+          {/* Live-Vorschau: dieselbe Liste wie auf der Baustein-Karte, nur ohne
+              Auswahl – hier steht noch jedes Kästchen offen. */}
+          <div className="rounded-md border border-gray-200 bg-white p-2 dark:border-gray-700 dark:bg-gray-800">
+            <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
+              <span className="text-xs font-medium text-gray-600 dark:text-gray-300">Vorschau</span>
+              <span className="text-[10px] text-gray-400 dark:text-gray-500">
+                beim Diktieren: ✓ bejaht · ✗ verneint · Zahl = getroffene Variante
+              </span>
+            </div>
+            <OptionalSentenceList
+              items={preview}
+              emptyText="Noch keine optionalen Sätze – der Baustein wird dann sofort eingesetzt."
+            />
+          </div>
         </div>
       )}
     </div>

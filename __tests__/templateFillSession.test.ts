@@ -348,6 +348,89 @@ describe('optionale Sätze (Checkliste)', () => {
 });
 
 /**
+ * Verneinung und Varianten in der Checkliste: Das Kästchen zeigt ✓ (bejaht),
+ * ✗ (verneint) oder die Nummer der getroffenen Variante. Maßgeblich ist allein
+ * die Markierung des Autors (`negated`) – nichts wird aus dem Wortlaut geraten.
+ */
+describe('optionale Sätze: Kästchen-Zustand', () => {
+  const trauma: VoiceTemplate = {
+    id: 40,
+    name: 'Anamnese',
+    content: 'Anamnese:',
+    optionalSentences: [
+      {
+        keyword: 'Trauma',
+        sentence: 'Der Patient berichtet über ein Trauma.',
+        variants: [{ match: 'kein Trauma', sentence: '', negated: true }],
+      },
+    ],
+  };
+
+  const schmerzen: VoiceTemplate = {
+    id: 41,
+    name: 'Schmerzen',
+    content: 'Schmerzen:',
+    optionalSentences: [
+      {
+        keyword: 'Schmerzen',
+        sentence: 'Es bestehen Schmerzen.',
+        variants: [
+          { match: 'Schmerzen Unterleib', sentence: 'Schmerzen im Unterleib.' },
+          { match: 'Schmerzen Hüfte', sentence: 'Schmerzen in der Hüfte.' },
+        ],
+      },
+    ],
+  };
+
+  it('setzt einen Haken bei Ansage des Schlagworts und ein Kreuz bei der Verneinung', () => {
+    let session = startFillSession(trauma, '', T0)!;
+    expect(session.result.optionalSentences[0].state).toBe('open');
+
+    session = step(session, 'Trauma', T0 + 1000).session;
+    expect(session.result.optionalSentences[0].state).toBe('affirmed');
+    expect(session.result.optionalSentences[0].negationHint).toBe('kein');
+
+    session = step(session, 'kein Trauma', T0 + 2000).session;
+    expect(session.result.optionalSentences[0].state).toBe('negated');
+    // Die reine Markierung bringt keinen Text in den Befund …
+    expect(session.result.filledContent).toBe('Anamnese:');
+    // … und ersetzt den zuvor aufgenommenen Satz.
+    expect(session.result.filledContent).not.toContain('berichtet über ein Trauma');
+  });
+
+  it('lässt die letzte Ansage gewinnen (✗ → ✓)', () => {
+    let session = startFillSession(trauma, '', T0)!;
+    session = step(session, 'kein Trauma', T0 + 1000).session;
+    expect(session.result.optionalSentences[0].state).toBe('negated');
+
+    session = step(session, 'Trauma', T0 + 2000).session;
+    expect(session.result.optionalSentences[0].state).toBe('affirmed');
+    expect(session.result.filledContent).toContain('Der Patient berichtet über ein Trauma.');
+  });
+
+  it('zeigt die Nummer der getroffenen Variante – der Arzt sieht sich verstanden', () => {
+    let session = startFillSession(schmerzen, '', T0)!;
+    expect(session.result.optionalSentences[0].variantHints.map((hint) => hint.hint)).toEqual([
+      'unterleib',
+      'hüfte',
+    ]);
+
+    session = step(session, 'Schmerzen Unterleib', T0 + 1000).session;
+    const info = session.result.optionalSentences[0];
+    expect(info.state).toBe('variant');
+    expect(info.variantNumber).toBe(1);
+    expect(info.variantHints.map((hint) => hint.matched)).toEqual([true, false]);
+    expect(session.result.filledContent).toContain('Schmerzen im Unterleib.');
+
+    // Andere Sprechweise desselben Punktes → andere Nummer, anderer Satz.
+    session = step(session, 'Schmerzen Hüfte', T0 + 2000).session;
+    expect(session.result.optionalSentences[0].variantNumber).toBe(2);
+    expect(session.result.filledContent).toContain('Schmerzen in der Hüfte.');
+    expect(session.result.filledContent).not.toContain('Schmerzen im Unterleib.');
+  });
+});
+
+/**
  * Abschluss des Füll-Modus: Nach „Vorlage Anamnese“ gibt es drei Wege weiter
  * (Diktat, andere Vorlage, weitere Schlagwörter). Die Einordnung darf nicht aus
  * der *Form* der Äußerung geraten werden.

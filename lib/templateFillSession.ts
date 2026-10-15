@@ -44,6 +44,9 @@ import {
   matchOptionalSentence,
   optionalSentenceInfos,
   type OptionalSentence,
+  type OptionalSelection,
+  type OptionalSelectionMap,
+  type OptionalSentenceMatch,
 } from '@/lib/templateOptionalSentences';
 import {
   convertTemplateMarkdownBold,
@@ -119,6 +122,19 @@ function isStandaloneCommand(text: string, pattern: RegExp): boolean {
   return spokenWords(text).length <= COMMAND_MAX_WORDS;
 }
 
+/**
+ * Reduziert einen Treffer auf die Auswahl (ohne Listenindex) — der Index ist
+ * der Schlüssel der Auswahl-Map, die Herkunft bestimmt das Kästchen (✓/✗/Nummer).
+ */
+function asSelection(hit: OptionalSentenceMatch): OptionalSelection {
+  return {
+    sentence: hit.sentence,
+    match: hit.match,
+    negated: hit.negated,
+    variantNumber: hit.variantNumber,
+  };
+}
+
 export interface TemplateFillSession {
   template: VoiceTemplate;
   /** Zugeordnete Werte (Schlüssel wie in `values`: `name`, `name#2`, …). */
@@ -129,10 +145,12 @@ export interface TemplateFillSession {
    */
   optionalSentences: OptionalSentence[];
   /**
-   * Ausgewählte optionale Sätze: Index in `optionalSentences` → eingesetzter
-   * Satz (Standard oder Variante). Fehlt ein Index, ist der Satz nicht gewählt.
+   * Ausgewählte optionale Sätze: Index in `optionalSentences` → Auswahl. Fehlt
+   * ein Index, ist der Punkt offen. Eine neue Ansage zum selben Punkt
+   * **überschreibt** die Auswahl – der Arzt kann sich so korrigieren („Trauma“
+   * … „kein Trauma“ wandert von ✓ nach ✗).
    */
-  selectedOptionals: Record<number, string>;
+  selectedOptionals: OptionalSelectionMap;
   /** Kanonische Parser-Sicht auf `values` (Anzeige + Einsetzen). */
   result: TemplateVoiceCommandResult;
   /** Angaben, die nirgends hingepasst haben (für „Nicht eingebaut“). */
@@ -246,7 +264,7 @@ export function recomputeFillResult(
   template: VoiceTemplate,
   values: Record<string, string>,
   trailingProse = '',
-  selectedOptionals: Record<number, string> = {},
+  selectedOptionals: OptionalSelectionMap = {},
 ): TemplateVoiceCommandResult {
   const optionalItems = template.optionalSentences ?? [];
   const markdown = convertTemplateMarkdownBold(template.content, template.formatRanges ?? []);
@@ -418,7 +436,7 @@ export function startFillSession(
   const values: Record<string, string> = {};
   let unusedText = '';
   let trailingProse = '';
-  const selectedOptionals: Record<number, string> = {};
+  const selectedOptionals: OptionalSelectionMap = {};
 
   if (text) {
     const resolved = entries.length > 0
@@ -430,7 +448,7 @@ export function startFillSession(
     // Nennt schon die Startäußerung ein Schlagwort („Vorlage Anamnese Trauma“),
     // ist der Satz sofort ausgewählt.
     const hit = matchOptionalSentence(optionalItems, text);
-    if (hit) selectedOptionals[hit.index] = hit.sentence;
+    if (hit) selectedOptionals[hit.index] = asSelection(hit);
 
     // Fließtext im selben Atemzug wie der Name („Vorlage Wirbelsäule, und der
     // Patient ist stabil“) gehört hinter den Baustein – sonst ginge er verloren.
@@ -491,9 +509,11 @@ export function applyFillUtterance(
   // es kein „alles versorgt“, das die Sitzung von selbst beenden würde.
   const optionalHit = matchOptionalSentence(session.optionalSentences, text);
   if (optionalHit) {
-    const selectedOptionals = {
+    // Letzte Ansage gewinnt: Die Auswahl wird ersetzt, nicht ergänzt. So wandert
+    // ein Punkt von ✓ („Trauma“) nach ✗ („kein Trauma“) und zurück.
+    const selectedOptionals: OptionalSelectionMap = {
       ...session.selectedOptionals,
-      [optionalHit.index]: optionalHit.sentence,
+      [optionalHit.index]: asSelection(optionalHit),
     };
     const result = recomputeFillResult(
       session.template,

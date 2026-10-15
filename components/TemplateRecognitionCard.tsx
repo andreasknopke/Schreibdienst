@@ -1,5 +1,6 @@
 'use client';
 
+import OptionalSentenceList, { StatusBox } from './OptionalSentenceList';
 import type {
   TemplateOptionalInfo,
   TemplateVoiceFieldInfo,
@@ -17,8 +18,9 @@ export interface TemplateRecognition {
   fields: TemplateVoiceFieldInfo[];
   optionGroups: TemplateVoiceOptionGroupInfo[];
   /**
-   * Optionale Sätze der Vorlage als Checkliste: Schlagwort + Auswahlstatus.
-   * Leer, wenn die Vorlage keine definiert.
+   * Optionale Sätze der Vorlage als Checkliste: Schlagwort, Kästchen-Zustand
+   * (✓ bejaht / ✗ verneint / Variantennummer) und Hinweise. Leer, wenn die
+   * Vorlage keine definiert.
    */
   optionalSentences?: TemplateOptionalInfo[];
   unused: string;
@@ -36,25 +38,6 @@ export interface TemplateRecognition {
 interface TemplateRecognitionCardProps {
   recognition: TemplateRecognition;
   onClose: () => void;
-}
-
-/**
- * Kästchen für den Füllstand: leer = noch nicht versorgt, abgehakt = versorgt.
- * Ein leeres Kästchen sagt dasselbe wie „offen“, nur ohne Text.
- */
-function StatusCheckbox({ done }: { done: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[11px] font-bold leading-none ${
-        done
-          ? 'border-emerald-500 bg-emerald-500 text-white'
-          : 'border-gray-400 text-transparent dark:border-gray-500'
-      }`}
-    >
-      ✓
-    </span>
-  );
 }
 
 /**
@@ -144,7 +127,7 @@ export default function TemplateRecognitionCard({
               const done = field.filled || field.defaultValue !== undefined;
               return (
                 <li key={`field-${field.key}`} className="flex items-start gap-2">
-                  <StatusCheckbox done={done} />
+                  <StatusBox state={done ? 'affirmed' : 'open'} />
                   <span className="sr-only">{done ? 'ausgefüllt' : 'noch nicht ausgefüllt'}</span>
                   <span className="text-gray-700 dark:text-gray-200">{field.label}</span>
                   {done && (
@@ -162,7 +145,7 @@ export default function TemplateRecognitionCard({
             const group = item.group;
             return (
               <li key={`option-${index}`} className="flex items-start gap-2">
-                <StatusCheckbox done={!group.open} />
+                <StatusBox state={group.open ? 'open' : 'affirmed'} />
                 <span className="sr-only">{group.open ? 'noch nicht ausgefüllt' : 'ausgefüllt'}</span>
                 <span className="text-gray-700 dark:text-gray-200">
                   {group.label && (
@@ -181,27 +164,15 @@ export default function TemplateRecognitionCard({
         </ul>
       )}
 
-      {/* Optionale Sätze: nur die Schlagwörter (wie im Workflow-Beispiel). Der
-          eingesetzte Wortlaut steht darunter in der Baustein-Vorschau. */}
+      {/* Optionale Sätze: nur die Schlagwörter samt Kästchen (wie im
+          Workflow-Beispiel). Der eingesetzte Wortlaut steht darunter in der
+          Baustein-Vorschau. */}
       {optionals.length > 0 && (
         <div className="mt-2">
           <p className="mb-1 text-xs font-medium text-gray-600 dark:text-gray-300">
             Optionale Sätze
           </p>
-          <ul className="space-y-1 text-sm">
-            {optionals.map((item, index) => (
-              <li key={`optional-${index}`} className="flex items-start gap-2">
-                <StatusCheckbox done={item.selected} />
-                <span className="sr-only">{item.selected ? 'aufgenommen' : 'nicht aufgenommen'}</span>
-                <span
-                  className="text-gray-700 dark:text-gray-200"
-                  title={item.selected ? item.sentence : undefined}
-                >
-                  {item.keyword}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <OptionalSentenceList items={optionals} />
         </div>
       )}
 

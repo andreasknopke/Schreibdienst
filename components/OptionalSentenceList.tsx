@@ -48,20 +48,34 @@ interface OptionalSentenceListProps {
   items: TemplateOptionalInfo[];
   /** Text, wenn die Liste leer ist. Ohne Angabe wird dann nichts gerendert. */
   emptyText?: string;
+  /**
+   * Macht die Zeilen anklickbar: Klick wählt den Standardsatz des Schlagworts,
+   * erneuter Klick nimmt ihn wieder weg. Ohne diesen Callback ist die Liste
+   * reine Anzeige (so nutzt sie die Baustein-Karte während des Diktats).
+   */
+  onToggle?: (index: number) => void;
+  /** Sperrt die Klicks (z. B. während gespeichert wird). */
+  disabled?: boolean;
 }
 
 /**
  * Die Checkliste der optionalen Sätze — **eine** Anzeige für beide Orte.
  *
- * Verwendet von der Baustein-Karte (während des Diktats, mit Auswahlzustand) und
- * von der Live-Vorschau im Vorlagen-Editor (ohne Auswahl). Dadurch kann die
- * Vorschau nicht anders aussehen als die Karte: Beide leiten ihre Darstellung
- * aus derselben `TemplateOptionalInfo`-Liste ab.
+ * Verwendet von der Baustein-Karte (während des Diktats, mit Auswahlzustand)
+ * und von der grünen Box „Aktiver Baustein“ (dort anklickbar) sowie als
+ * Live-Vorschau im Vorlagen-Editor. Dadurch kann die Anzeige nicht
+ * auseinanderlaufen: Alle Orte leiten ihre Darstellung aus derselben
+ * `TemplateOptionalInfo`-Liste ab.
  *
  * Aufbau einer Zeile: `(kein) Trauma` bei markierter Verneinung, sonst
  * `Schmerzen (unterleib)` mit den Varianten-Hinweisen hinter dem Schlagwort.
  */
-export default function OptionalSentenceList({ items, emptyText }: OptionalSentenceListProps) {
+export default function OptionalSentenceList({
+  items,
+  emptyText,
+  onToggle,
+  disabled = false,
+}: OptionalSentenceListProps) {
   if (items.length === 0) {
     return emptyText ? (
       <p className="text-xs italic text-gray-400 dark:text-gray-500">{emptyText}</p>
@@ -71,32 +85,80 @@ export default function OptionalSentenceList({ items, emptyText }: OptionalSente
   return (
     <ul className="space-y-1 text-sm">
       {items.map((item, index) => (
-        <li key={`optional-${index}`} className="flex items-start gap-2">
-          <StatusBox state={item.state} number={item.variantNumber} />
-          <span className="sr-only">
-            {item.keyword}: {stateLabel(item.state, item.variantNumber)}
-          </span>
-          <span className="text-gray-700 dark:text-gray-200" title={item.sentence}>
-            {item.negationHint && (
-              <span className="text-gray-500 dark:text-gray-400">({item.negationHint}) </span>
-            )}
-            {item.keyword}
-            {item.variantHints.map((hint) => (
-              <span
-                key={hint.number}
-                className={
-                  hint.matched
-                    ? ' text-blue-700 dark:text-blue-300'
-                    : ' text-gray-500 dark:text-gray-400'
-                }
-              >
-                {' '}
-                ({hint.hint})
-              </span>
-            ))}
-          </span>
+        <li key={`optional-${index}`}>
+          <OptionalRow
+            item={item}
+            disabled={disabled}
+            onToggle={onToggle ? () => onToggle(index) : undefined}
+          />
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * Eine Zeile. Anklickbar wird sie nur mit `onToggle` — dann ist sie ein echter
+ * Knopf (Tastatur, Vorlesen, `aria-pressed`), sonst schlichtes Markup, damit die
+ * Karte während des Diktats keine Knöpfe zeigt, die nichts tun.
+ */
+function OptionalRow({
+  item,
+  disabled,
+  onToggle,
+}: {
+  item: TemplateOptionalInfo;
+  disabled: boolean;
+  onToggle?: () => void;
+}) {
+  const content = (
+    <>
+      <StatusBox state={item.state} number={item.variantNumber} />
+      <span className="sr-only">
+        {item.keyword}: {stateLabel(item.state, item.variantNumber)}
+      </span>
+      <span className="text-gray-700 dark:text-gray-200" title={item.sentence}>
+        {item.negationHint && (
+          <span className="text-gray-500 dark:text-gray-400">({item.negationHint}) </span>
+        )}
+        {item.keyword}
+        {item.variantHints.map((hint) => (
+          <span
+            key={hint.number}
+            className={
+              hint.matched
+                ? ' text-blue-700 dark:text-blue-300'
+                : ' text-gray-500 dark:text-gray-400'
+            }
+          >
+            {' '}
+            ({hint.hint})
+          </span>
+        ))}
+      </span>
+    </>
+  );
+
+  if (!onToggle) {
+    return <div className="flex items-start gap-2">{content}</div>;
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      disabled={disabled}
+      className={`flex w-full items-start gap-2 rounded px-1 py-0.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+        item.selected ? 'hover:bg-white/60' : 'hover:bg-white/40'
+      }`}
+      aria-pressed={item.selected}
+      title={
+        item.selected
+          ? `${item.keyword} wieder entfernen`
+          : `${item.keyword} einsetzen${item.sentence ? `: „${item.sentence}“` : ''}`
+      }
+    >
+      {content}
+    </button>
   );
 }

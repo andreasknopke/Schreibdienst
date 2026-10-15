@@ -26,6 +26,7 @@ import InjectorDownloadDialog from '@/components/InjectorDownloadDialog';
 import RichTextDictationEditor, { getRichTextSelection } from '@/components/RichTextDictationEditor';
 import TemplateRichTextEditor from '@/components/TemplateRichTextEditor';
 import OptionalSentencesEditor from '@/components/OptionalSentencesEditor';
+import OptionalSentenceList from '@/components/OptionalSentenceList';
 import { parseSpeaKINGXml, readFileAsText, SpeaKINGMetadata } from '@/lib/audio';
 import TemplatesManager from '@/components/TemplatesManager';
 import BausteinPalette from '@/components/BausteinPalette';
@@ -58,7 +59,7 @@ import { useVadChunking } from '@/lib/useVadChunking';
 import { checkInjectorAvailability, injectToActiveWindow, registerGlobalHotkeys, reportInjectorRecordingState, configureTargetWindow, setFrontendMode } from '@/lib/injectClient';
 import { replaceAllInText } from '@/lib/replaceText';
 import { useMicrophone } from '@/lib/MicrophoneContext';
-import { normalizeRichTextRanges, remapRichTextRanges, remapRichTextRangesFast, buildRichTextHtml, type RichTextFormatRange } from '@/lib/richTextFormatting';
+import { normalizeRichTextRanges, remapRichTextRanges, remapRichTextRangesByContent, remapRichTextRangesFast, buildRichTextHtml, type RichTextFormatRange } from '@/lib/richTextFormatting';
 import { getDefaultSelection, insertTextAtSelection, isInsertionSelectionStale, type CaretSelection } from '@/lib/textInsertion';
 import {
   initializeBlocksFromText,
@@ -86,7 +87,15 @@ import {
   startFillSession,
   type TemplateFillSession,
 } from '@/lib/templateFillSession';
-import type { OptionalSentence } from '@/lib/templateOptionalSentences';
+import {
+  buildOptionalSentenceBlock,
+  matchOptionalSentence,
+  optionalSentenceInfos,
+  replaceOptionalSentenceBlock,
+  toggleOptionalSelection,
+  type OptionalSelectionMap,
+  type OptionalSentence,
+} from '@/lib/templateOptionalSentences';
 
 const DICTIONARY_CHANGED_EVENT = 'schreibdienst:dictionary-changed';
 
@@ -2074,6 +2083,19 @@ export default function HomePage() {
   const templateFillSessionRef = useRef<TemplateFillSession | null>(null);
   const [pendingTemplateInsertChoice, setPendingTemplateInsertChoice] = useState<PendingTemplateInsertChoice | null>(null);
   const [activeTemplateContext, setActiveTemplateContext] = useState<Template | null>(null);
+  /**
+   * Gewählte optionale Sätze des aktiven Bausteins: Index → Auswahl. Die Quelle
+   * für die Checkliste in der grünen Box „Aktiver Baustein“ und für den
+   * eingesetzten Textblock.
+   *
+   * Bewusst **neben** `activeTemplateContext` und nicht darin: Der Baustein ist
+   * eine Vorlage, die Auswahl ist Sitzungszustand. Beide Pfade, die einen
+   * Baustein aktivieren (Klick und Sprachbefehl), schreiben hier hinein – so
+   * verhalten sich Klick und Sprache danach gleich.
+   */
+  const [activeOptionalSelections, setActiveOptionalSelections] = useState<OptionalSelectionMap>({});
+  const activeOptionalSelectionsRef = useRef(activeOptionalSelections);
+  activeOptionalSelectionsRef.current = activeOptionalSelections;
   // Aktueller Vorlagenstand für den Vorlagen-Sprachbefehl im VAD-Commit (siehe
   // lib/templateVoiceCommand.ts). Als Ref, damit der Commit-Callback nicht bei
   // jeder Vorlagenänderung neu erzeugt werden muss.
@@ -2617,6 +2639,10 @@ export default function HomePage() {
     activeTemplateContextRef.current = updatedTemplate;
     setActiveTemplateContext(updatedTemplate);
     setAutoIntegrateTemplateAudio(true);
+    // Frisch geöffneter Baustein: noch kein optionaler Satz gewählt. Ohne das
+    // Zurücksetzen würde die Auswahl des vorherigen Bausteins weiterleben.
+    activeOptionalSelectionsRef.current = {};
+    setActiveOptionalSelections({});
     setTemplateUnusedText('');
     setPendingTemplateInsertChoice(null);
     setSelectedTemplate(null);
@@ -3606,6 +3632,77 @@ export default function HomePage() {
   }, []);
 
   /**
+   * Übernimmt eine neue Auswahl optionaler Sätze für den **aktiven Baustein** und
+   * zieht den Textblock im Feld nach. Einzige Stelle, die diesen Text anfasst –
+   * Klick in der grünen Box und Sprache laufen beide hier durch.
+   *
+   * Der Block wird **getauscht**, nicht angehängt: der bisher eingesetzte Block
+   * wird gesucht und durch den neuen ersetzt (`replaceOptionalSentenceBlock`).
+   * Sonst bliebe ein abgewählter Satz stehen. Der übrige Text — auch eine
+   * zwischenzeitliche KI-Anpassung — bleibt unangetastet; nur die
+   * Format-Bereiche werden inhaltsbasiert nachgezogen.
+   */
+  const applyActiveOptionalSelections = useCallback((next: OptionalSelectionMap) => {
+    const template = activeTemplateContextRef.current;
+    if (!template) return false;
+    const items = template.optionalSentences ?? [];
+    if (items.length === 0) return false;
+
+    const previous = activeOptionalSelectionsRef.current;
+    const field = template.field;
+    const content = getTextForBefundField(field);
+    const nextContent = replaceOptionalSentenceBlock(
+      content,
+      buildOptionalSentenceBlock(items, previous),
+      buildOptionalSentenceBlock(items, next),
+    );
+    if (nextContent === content) {
+      // Textlich nichts zu tun (z. B. reine Verneinungs-Markierung ohne Satz),
+      // aber die Auswahl muss die Box trotzdem widerspiegeln.
+      activeOptionalSelectionsRef.current = next;
+      setActiveOptionalSelections(next);
+      return true;
+    }
+
+    const formats = remapRichTextRangesByContent(content, nextContent, getFieldRichTextFormats(field));
+    setFieldTextWithFormats(field, nextContent, formats);
+    setPendingCorrection(false);
+
+    activeOptionalSelectionsRef.current = next;
+    setActiveOptionalSelections(next);
+
+    // Den aktiven Baustein mitziehen, damit weitere Runden auf dem neuen Stand
+    // aufbauen (wie bei `applyTemplateChanges`).
+    const updatedContext: Template = { ...template, content: nextContent, formatRanges: formats };
+    activeTemplateContextRef.current = updatedContext;
+    setActiveTemplateContext(updatedContext);
+    return true;
+  }, [getFieldRichTextFormats, getTextForBefundField, setFieldTextWithFormats]);
+
+  /**
+   * Klick in der grünen Box: Schlagwort auswählen bzw. wieder abwählen.
+   *
+   * Anders als bei der Sprache gibt es hier keine Variante zur Auswahl – ein
+   * Klick kann nicht ausdrücken, *welche* Sprechweise gemeint ist. Er wählt
+   * deshalb immer den Standardsatz.
+   */
+  const toggleActiveOptionalSentence = useCallback((index: number) => {
+    const template = activeTemplateContextRef.current;
+    const items = template?.optionalSentences ?? [];
+    const item = items[index];
+    if (!template || !item) return;
+
+    const next = toggleOptionalSelection(items, activeOptionalSelectionsRef.current, index);
+    applyActiveOptionalSelections(next);
+
+    appendAdminConsoleEntry(
+      'pipeline',
+      `Optionale Sätze: „${item.keyword}“ ${next[index] ? 'eingesetzt' : 'entfernt'}`,
+      formatPipelineDetails({ baustein: template.name, feld: template.field }),
+    );
+  }, [appendAdminConsoleEntry, applyActiveOptionalSelections, formatPipelineDetails]);
+
+  /**
    * Arbeitet Vorlagen-Sprachbefehle mit LLM-Integration ab (Vorlagen **ohne**
    * `{…}`-Felder). Läuft nach dem Commit-Durchlauf, damit der synchrone
    * Textaufbau nicht blockiert wird (der Durchlauf ist nicht async).
@@ -3718,6 +3815,10 @@ export default function HomePage() {
    *
    * `existingText` ist der aktuelle Diktattext. Steht der Baustein dort bereits
    * am Ende, wird er **nicht erneut** eingesetzt (siehe Dopplungs-Schutz unten).
+   *
+   * `selections` sind die im Füll-Modus gewählten optionalen Sätze. Wird der
+   * Baustein danach zum aktiven Baustein, übernimmt die grüne Box genau diesen
+   * Stand – so zeigt sie dasselbe, was gerade eingesetzt wurde.
    */
   const commitVoiceTemplate = useCallback((
     command: TemplateVoiceCommandResult,
@@ -3725,6 +3826,7 @@ export default function HomePage() {
     suffix: string,
     original: string,
     existingText = '',
+    selections: OptionalSelectionMap = {},
   ): string => {
     // Baustein + Prosa davor/danach zusammenfügen. `templateVoiceBlockText` setzt
     // keinen Trenner, wenn der Baustein mit einem Umbruch beginnt – so bleiben
@@ -3814,6 +3916,10 @@ export default function HomePage() {
           formatRanges: command.formatRanges,
         });
         setAutoIntegrateTemplateAudio(true);
+        // Die grüne Box startet mit dem Stand, der gerade eingesetzt wurde –
+        // weitere Ansagen können die Auswahl von dort aus ändern.
+        activeOptionalSelectionsRef.current = selections;
+        setActiveOptionalSelections(selections);
       }
     }
 
@@ -3849,6 +3955,7 @@ export default function HomePage() {
       suffix,
       '',
       committedUtterancesRef.current.join(' '),
+      session.selectedOptionals,
     );
     if (!inserted) return;
 
@@ -3919,6 +4026,7 @@ export default function HomePage() {
             idle ? 'Füll-Modus beendet (Leerlauf)' : 'Füll-Modus beendet (neuer Baustein)',
             entry.text,
             combinedCommittedText,
+            fillSession.selectedOptionals,
           ));
         } else {
           const outcome = applyFillUtterance(
@@ -3944,9 +4052,37 @@ export default function HomePage() {
             : outcome.kind === 'abort'
               ? 'Füll-Modus abgebrochen'
               : 'Füll-Modus beendet (Themenwechsel)';
-          appendBlock(commitVoiceTemplate(outcome.session.result, seq, suffix, entry.text, combinedCommittedText));
+          appendBlock(commitVoiceTemplate(outcome.session.result, seq, suffix, entry.text, combinedCommittedText, outcome.session.selectedOptionals));
           // Nur beim Themenwechsel gehört die Äußerung noch dem normalen Diktat.
           if (outcome.kind !== 'leave') continue;
+        }
+      }
+
+      // Aktiver Baustein mit optionalen Sätzen (typisch: per Klick geöffnet):
+      // Ein gesagtes Schlagwort oder eine Variante wird **deterministisch**
+      // zugeordnet und der Satz wörtlich eingesetzt – genau wie im Füll-Modus.
+      // Ohne diesen Zweig liefe die Ansage in die KI-Einarbeitung und der Satz
+      // käme als Fließtext oder gar nicht an.
+      const optionalContext = activeTemplateContextRef.current;
+      const optionalItems = optionalContext?.optionalSentences ?? [];
+      if (optionalContext && optionalItems.length > 0) {
+        const optionalHit = matchOptionalSentence(optionalItems, entry.text);
+        if (optionalHit) {
+          applyActiveOptionalSelections({
+            ...activeOptionalSelectionsRef.current,
+            [optionalHit.index]: {
+              sentence: optionalHit.sentence,
+              match: optionalHit.match,
+              negated: optionalHit.negated,
+              variantNumber: optionalHit.variantNumber,
+            },
+          });
+          appendAdminConsoleEntry('pipeline', `VAD #${seq}: Optionaler Satz „${optionalItems[optionalHit.index].keyword}“${optionalHit.negated ? ' (verneint)' : ''}`, formatPipelineDetails({
+            gesagt: entry.text,
+            auslöser: optionalHit.match,
+            eingesetzt: optionalHit.sentence || '(nur Markierung)',
+          }));
+          continue;
         }
       }
 
@@ -6560,6 +6696,8 @@ export default function HomePage() {
                   setActiveTemplateContext(null);
                   setAutoIntegrateTemplateAudio(false);
                   setTemplateUnusedText('');
+                  activeOptionalSelectionsRef.current = {};
+                  setActiveOptionalSelections({});
                 }}
                 title="Baustein-Kontext beenden"
               >
@@ -6613,6 +6751,30 @@ export default function HomePage() {
               </label>
             </div>
           </div>
+
+          {/* Optionale Sätze des Bausteins – anklickbar ODER ansagbar. Damit
+              funktioniert der Baustein gleich, egal ob er per Klick oder per
+              Sprachbefehl geöffnet wurde. */}
+          {(activeTemplateContext.optionalSentences?.length ?? 0) > 0 && (
+            <div className="mt-2 rounded border border-emerald-200 bg-white/60 p-2 dark:border-emerald-800 dark:bg-emerald-950/30">
+              <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
+                <span className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                  Optionale Sätze
+                </span>
+                <span className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                  anklicken = einsetzen/entfernen · oder Schlagwort ansagen
+                </span>
+              </div>
+              <OptionalSentenceList
+                items={optionalSentenceInfos(
+                  activeTemplateContext.optionalSentences ?? [],
+                  activeOptionalSelections,
+                )}
+                onToggle={toggleActiveOptionalSentence}
+                disabled={correcting}
+              />
+            </div>
+          )}
         </div>
       )}
 

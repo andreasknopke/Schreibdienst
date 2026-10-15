@@ -451,3 +451,71 @@ export function appendOptionalSentenceBlock(content: string, block: string): str
   const separator = base.endsWith('\n\n') ? '' : base.endsWith('\n') ? '\n' : '\n\n';
   return `${base}${separator}${trimmedBlock}`;
 }
+
+/**
+ * Ersetzt einen bereits eingesetzten Block optionaler Sätze durch einen neuen —
+ * die Textoperation hinter dem An- und Abwählen **nach** dem Einsetzen.
+ *
+ * Wird gebraucht, wenn der Arzt den Baustein per Klick geöffnet hat (oder
+ * nachträglich einen Satz umschaltet): Dort wird der Block nicht wie im
+ * Füll-Modus komplett neu aus der Vorlage gebaut, sondern **in den bestehenden
+ * Text hinein** geändert. Dafür wird der alte Block gesucht und gegen den neuen
+ * getauscht — statt Text anzuhängen, was den alten Satz stehen ließe.
+ *
+ * Der Block steht immer **am Ende** des Textes (so wird er ausschließlich
+ * eingesetzt, siehe {@link appendOptionalSentenceBlock}). Deshalb genügt das
+ * letzte Vorkommen, und der Trenner davor wird mit entfernt bzw. neu gesetzt.
+ *
+ * Findet sich der alte Block nicht (z. B. weil der Text inzwischen per KI
+ * umgeschrieben wurde), wird der neue **angehängt** statt geraten — ein falsch
+ * platziertes Löschen wäre schlimmer als ein doppelter Satz.
+ */
+export function replaceOptionalSentenceBlock(
+  content: string,
+  previousBlock: string,
+  nextBlock: string,
+): string {
+  const previous = previousBlock.trim();
+  const next = nextBlock.trim();
+
+  if (!previous) return next ? appendOptionalSentenceBlock(content, next) : content;
+
+  const at = content.lastIndexOf(previous);
+  if (at < 0) return next ? appendOptionalSentenceBlock(content, next) : content;
+
+  const after = content.slice(at + previous.length);
+  // Steht etwas Inhaltliches hinter dem Block, ist die Annahme „Block am Ende“
+  // verletzt. Dann lieber anhängen als fremden Text überschreiben.
+  if (after.trim()) return next ? appendOptionalSentenceBlock(content, next) : content;
+
+  // Alles ab dem Block abschneiden, samt des Trenn-Absatzes davor.
+  const base = content.slice(0, at).replace(/[ \t]+$/, '').replace(/\n+$/, '');
+  return appendOptionalSentenceBlock(base, next);
+}
+
+/** Die Auswahl, die ein **Klick** auf das Schlagwort erzeugt: der Standardsatz. */
+export function keywordSelection(item: OptionalSentence): OptionalSelection {
+  return { sentence: item.sentence, match: item.keyword, negated: false };
+}
+
+/**
+ * Schaltet die Auswahl eines Listenpunkts um (Klick in der Liste):
+ * offen → Standardsatz ausgewählt, ausgewählt → wieder offen.
+ *
+ * Nur der Standardsatz: Die als Verneinung markierte Variante bleibt der
+ * Sprache vorbehalten, weil ein Klick nicht ausdrücken kann, *welche* der
+ * Sprechweisen gemeint ist.
+ */
+export function toggleOptionalSelection(
+  items: OptionalSentence[],
+  selections: OptionalSelectionMap,
+  index: number,
+): OptionalSelectionMap {
+  const item = items[index];
+  if (!item) return selections;
+
+  const next: OptionalSelectionMap = { ...selections };
+  if (next[index]) delete next[index];
+  else next[index] = keywordSelection(item);
+  return next;
+}

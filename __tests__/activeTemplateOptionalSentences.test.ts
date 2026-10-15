@@ -1,0 +1,114 @@
+/**
+ * Verdrahtungstest: Optionale Sätze beim **per Klick** geöffneten Baustein.
+ *
+ * Fehlerbild vorher: Eine Vorlage mit optionalen Sätzen ließ sich nur über den
+ * Sprachbefehl vollständig nutzen. Wer sie in der Werkzeugleiste anklickte, bekam
+ * nur den Grundtext – die Schlagwörter waren weder sichtbar noch wirksam, und
+ * eine Ansage lief in die KI-Einarbeitung statt deterministisch zugeordnet zu
+ * werden.
+ *
+ * `app/page.tsx` ist eine riesige Client-Komponente und lässt sich nicht isoliert
+ * rendern. Wie bei `exportBarPin.test.ts` und `controlBarLayout.test.ts` wird
+ * deshalb der Quelltext auf die entscheidenden Muster geprüft; die Textlogik
+ * selbst ist in `templateOptionalSentences.test.ts` abgedeckt.
+ */
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
+const source = readFileSync(join(__dirname, '../app/page.tsx'), 'utf-8');
+/** Der Baustein-Bereich in der grünen Box. */
+const greenBox = source.slice(
+  source.indexOf('🧩 Aktiver Baustein:'),
+  source.indexOf('pendingTemplateInsertChoice &&'),
+);
+
+describe('Optionale Sätze im aktiven Baustein', () => {
+  it('hält die Auswahl der optionalen Sätze als eigenen Zustand', () => {
+    expect(source).toMatch(
+      /const \[activeOptionalSelections, setActiveOptionalSelections\] = useState<OptionalSelectionMap>\(\{\}\)/,
+    );
+    expect(source).toMatch(/const activeOptionalSelectionsRef = useRef\(activeOptionalSelections\)/);
+  });
+
+  it('setzt die Auswahl beim Öffnen eines Bausteins per Klick zurück', () => {
+    // Sonst lebte die Auswahl des vorherigen Bausteins weiter.
+    const insert = source.slice(
+      source.indexOf('const insertTemplateIntoField'),
+      source.indexOf('const handleTemplateSelection'),
+    );
+    expect(insert).toContain('activeOptionalSelectionsRef.current = {}');
+    expect(insert).toContain('setActiveOptionalSelections({})');
+  });
+
+  it('beginnt beim nächsten Baustein mit dem Stand, der eingesetzt wurde', () => {
+    // Der Füll-Modus kennt die Auswahl; die grüne Box muss sie übernehmen.
+    expect(source).toMatch(/session\.selectedOptionals,/);
+    expect(source).toMatch(/outcome\.session\.selectedOptionals/);
+    expect(source).toMatch(/activeOptionalSelectionsRef\.current = selections/);
+  });
+
+  it('hat genau eine Stelle, die den Block-Text tauscht', () => {
+    const calls = source.match(/replaceOptionalSentenceBlock\(/g) ?? [];
+    expect(calls).toHaveLength(1);
+    expect(source).toContain('const applyActiveOptionalSelections = useCallback(');
+  });
+
+  it('tauscht den Block statt ihn anzuhängen (sonst bleibt der alte Satz stehen)', () => {
+    const apply = source.slice(
+      source.indexOf('const applyActiveOptionalSelections'),
+      source.indexOf('const toggleActiveOptionalSentence'),
+    );
+    expect(apply).toContain('buildOptionalSentenceBlock(items, previous)');
+    expect(apply).toContain('buildOptionalSentenceBlock(items, next)');
+    // Formate inhaltsbasiert nachziehen.
+    expect(apply).toContain('remapRichTextRangesByContent');
+  });
+  it('ordnet eine Ansage auch ohne Füll-Modus deterministisch zu', () => {
+    // Der Zweig muss vor dem normalen Diktat/Einarbeiten liegen. Als Anker dient
+    // der Kommentar des Vorlagen-Sprachbefehls (der Aufruf selbst kommt schon im
+    // Füll-Modus-Block vor und wäre kein eindeutiger Anker).
+    const voiceBranch = source.indexOf('const optionalContext = activeTemplateContextRef.current');
+    const normalPath = source.indexOf('// Vorlagen-Sprachbefehl („Vorlage Blutdruck');
+    expect(voiceBranch).toBeGreaterThan(0);
+    expect(normalPath).toBeGreaterThan(0);
+    expect(voiceBranch).toBeLessThan(normalPath);
+    expect(source).toMatch(/matchOptionalSentence\(optionalItems, entry\.text\)/);
+  });
+
+  it('meldet die Zuordnung im Log mit Auslöser und eingesetztem Satz', () => {
+    expect(source).toMatch(/Optionaler Satz „\$\{optionalItems\[optionalHit\.index\]\.keyword\}“/);
+    expect(source).toMatch(/auslöser: optionalHit\.match/);
+  });
+
+  it('zeigt die Schlagwörter anklickbar in der grünen Box', () => {
+    expect(greenBox).not.toBe('');
+    expect(greenBox).toContain('<OptionalSentenceList');
+    expect(greenBox).toMatch(/optionalSentenceInfos\(/);
+    expect(greenBox).toContain('onToggle={toggleActiveOptionalSentence}');
+  });
+
+  it('räumt die Auswahl beim Beenden des Bausteins auf', () => {
+    expect(greenBox).toContain('activeOptionalSelectionsRef.current = {}');
+  });
+
+  it('wählt per Klick den Standardsatz und nicht die Verneinung', () => {
+    const toggle = source.slice(
+      source.indexOf('const toggleActiveOptionalSentence'),
+      source.indexOf('const flushVoiceTemplateJobs'),
+    );
+    expect(toggle).toContain('toggleOptionalSelection(items, activeOptionalSelectionsRef.current, index)');
+  });
+});
+
+describe('OptionalSentenceList: Klick nur wo gewollt', () => {
+  const list = readFileSync(join(__dirname, '../components/OptionalSentenceList.tsx'), 'utf-8');
+
+  it('ist ohne onToggle reine Anzeige (für die Baustein-Karte)', () => {
+    expect(list).toMatch(/if \(!onToggle\) \{/);
+  });
+
+  it('ist mit onToggle ein echter Knopf mit aria-pressed', () => {
+    expect(list).toContain('aria-pressed={item.selected}');
+    expect(list).toMatch(/onClick=\{onToggle\}/);
+  });
+});

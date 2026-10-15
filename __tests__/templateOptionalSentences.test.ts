@@ -7,12 +7,15 @@
 import {
   appendOptionalSentenceBlock,
   buildOptionalSentenceBlock,
+  keywordSelection,
   matchOptionalSentence,
   optionalSentenceInfos,
   optionalSentenceTriggers,
   parseOptionalSentences,
+  replaceOptionalSentenceBlock,
   sanitizeOptionalSentences,
   serializeOptionalSentences,
+  toggleOptionalSelection,
   triggerHint,
   type OptionalSelection,
   type OptionalSentence,
@@ -364,3 +367,101 @@ describe('appendOptionalSentenceBlock', () => {
     expect(appendOptionalSentenceBlock('  ', 'Satz.')).toBe('Satz.');
   });
 });
+
+/**
+ * Die Textoperation hinter dem An-/Abwählen **nach** dem Einsetzen (Klick-Pfad).
+ * Ohne sie würde jeder weitere Satz angehängt und der abgewählte stehen bleiben.
+ */
+describe('replaceOptionalSentenceBlock', () => {
+  const trauma = 'Der Patient berichtet über ein Trauma.';
+  const allergien = 'Allergien werden verneint.';
+
+  it('hängt an, wenn noch kein Block im Text steht', () => {
+    expect(replaceOptionalSentenceBlock('Anamnese:', '', trauma)).toBe(`Anamnese:\n\n${trauma}`);
+  });
+
+  it('schneidet den Block samt Trenner ab, wenn nichts mehr gewählt ist', () => {
+    expect(replaceOptionalSentenceBlock(`Anamnese:\n\n${trauma}`, trauma, '')).toBe('Anamnese:');
+  });
+
+  it('tauscht einen einzelnen Satz gegen mehrere aus', () => {
+    const next = `${trauma}\n\n${allergien}`;
+    expect(replaceOptionalSentenceBlock(`Anamnese:\n\n${trauma}`, trauma, next)).toBe(
+      `Anamnese:\n\n${trauma}\n\n${allergien}`,
+    );
+  });
+
+  it('entfernt beim Abwählen nur den abgewählten Satz', () => {
+    const before = `Anamnese:\n\n${trauma}\n\n${allergien}`;
+    // Reihenfolge bleibt die Listenreihenfolge: erst Trauma, dann Allergien.
+    expect(replaceOptionalSentenceBlock(before, `${trauma}\n\n${allergien}`, trauma)).toBe(
+      `Anamnese:\n\n${trauma}`,
+    );
+    expect(replaceOptionalSentenceBlock(before, `${trauma}\n\n${allergien}`, allergien)).toBe(
+      `Anamnese:\n\n${allergien}`,
+    );
+  });
+
+  it('lässt den Text in Ruhe, wenn nichts gewählt war und nichts gewählt wird', () => {
+    expect(replaceOptionalSentenceBlock('Anamnese:', '', '')).toBe('Anamnese:');
+  });
+
+  it('hängt an, wenn der alte Block nicht mehr auffindbar ist (KI-Umschreibung)', () => {
+    // Lieber ein doppelter Satz als ein falsch platziertes Löschen.
+    expect(replaceOptionalSentenceBlock('Anamnese: umgeschrieben.', trauma, allergien)).toBe(
+      `Anamnese: umgeschrieben.\n\n${allergien}`,
+    );
+  });
+
+  it('rührt Text hinter dem Block nicht an, sondern hängt an', () => {
+    const content = `${trauma} und noch ein Satz danach.`;
+    expect(replaceOptionalSentenceBlock(content, trauma, allergien)).toBe(
+      `${content}\n\n${allergien}`,
+    );
+  });
+});
+
+describe('toggleOptionalSelection (Klick in der Liste)', () => {
+  it('wählt beim ersten Klick den Standardsatz des Schlagworts', () => {
+    const next = toggleOptionalSelection(anamnese, {}, 0);
+    expect(next[0]).toEqual({
+      sentence: 'Der Patient berichtet über ein vorausgegangenes Trauma.',
+      match: 'Trauma',
+      negated: false,
+    });
+  });
+
+  it('nimmt die Auswahl beim zweiten Klick wieder weg', () => {
+    const once = toggleOptionalSelection(anamnese, {}, 0);
+    expect(toggleOptionalSelection(anamnese, once, 0)).toEqual({});
+  });
+
+  it('lässt die übrigen Punkte unberührt', () => {
+    const next = toggleOptionalSelection(anamnese, { 1: selection('B.') }, 0);
+    expect(Object.keys(next).sort()).toEqual(['0', '1']);
+    expect(next[1].sentence).toBe('B.');
+  });
+
+  it('ist bei einem unbekannten Index wirkungslos', () => {
+    const selections = { 0: selection('A.') };
+    expect(toggleOptionalSelection(anamnese, selections, 99)).toBe(selections);
+  });
+
+  it('wählt per Klick nie die Verneinung (das bleibt der Sprache vorbehalten)', () => {
+    // Index 2 = „Allergien“, das eine markierte Verneinung trägt.
+    const infos = optionalSentenceInfos(anamnese, toggleOptionalSelection(anamnese, {}, 2));
+    expect(infos[2].state).toBe('affirmed');
+    expect(infos[2].sentence).toBe('Allergien sind bekannt.');
+  });
+});
+
+describe('keywordSelection', () => {
+  it('liefert den Standardsatz mit dem Schlagwort als Auslöser', () => {
+    expect(keywordSelection(anamnese[1])).toEqual({
+      sentence: 'Belastungsabhängige Beschwerden werden angegeben.',
+      match: 'Belastungsschmerz',
+      negated: false,
+    });
+  });
+});
+

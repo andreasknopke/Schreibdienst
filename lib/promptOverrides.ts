@@ -27,6 +27,7 @@ import { CONTRADICTION_OPTIONEN } from '@/prompts/templates/contradiction-option
 import { DOCUMENT_CONTRADICTION_ANALYZE } from '@/prompts/document-contradiction/analyze';
 import { DOCUMENT_CONTRADICTION_CHECK } from '@/prompts/document-contradiction/check';
 import { TEMPLATE_NIEMALS } from '@/prompts/templates/template-niemals';
+import { OPTIONAL_ANNOTATIONS_PROMPT } from '@/prompts/templates/optional-annotations';
 import { DICTATION_PROCESSOR_PROMPT } from '@/prompts/worker/dictation-processor-prompt';
 import { DICTATION_PROCESSOR_CHUNK_PROMPT } from '@/prompts/worker/dictation-processor-chunk-prompt';
 
@@ -136,6 +137,13 @@ const PROMPT_TEMPLATES: PromptTemplateMeta[] = [
     group: 'Textbausteine',
     file: 'prompts/templates/template-niemals.ts',
     defaultContent: TEMPLATE_NIEMALS,
+  },
+  {
+    id: 'templates/optional-annotations',
+    label: 'Klammer-Einschübe einarbeiten (optionale Sätze)',
+    group: 'Textbausteine',
+    file: 'prompts/templates/optional-annotations.ts',
+    defaultContent: OPTIONAL_ANNOTATIONS_PROMPT,
   },
   {
     id: 'worker/dictation-processor-prompt',

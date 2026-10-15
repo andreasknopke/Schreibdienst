@@ -2123,6 +2123,21 @@ export default function HomePage() {
   const lastVoiceTemplateInsertRef = useRef<{ id: number; block: string } | null>(null);
   const voiceTemplateProcessingRef = useRef(false);
   /**
+   * Klammer-Einschübe („(seit 3 Tagen)“), die nach dem Einsetzen noch per LLM in
+   * ihren Satz eingearbeitet werden sollen. Wie bei den Vorlagen-Aufträgen
+   * gesammelt und **nach** dem Commit abgearbeitet – der Commit-Durchlauf ist
+   * synchron, ein Netzaufruf darin würde den Textaufbau blockieren.
+   *
+   * Bleibt der Aufruf erfolglos, bleibt der Einschub sichtbar in Klammern stehen
+   * (so vorgesehen) – es wird nie etwas verschlimmbessert.
+   */
+  const pendingAnnotationJobsRef = useRef<Array<{
+    field: TextInsertionTarget;
+    block: string;
+    annotations: string[];
+  }>>([]);
+  const annotationProcessingRef = useRef(false);
+  /**
    * Der Vorlagen-Sprachbefehl fügt einen **kompletten Baustein** ein, keinen
    * gesprochenen Satz. Deshalb darf er nicht durch die Diktat-Nachbearbeitung
    * laufen (die Zeilenumbrüche normalisiert) – und die Formate des Bausteins
@@ -3807,6 +3822,100 @@ export default function HomePage() {
   ]);
 
   /**
+   * Arbeitet die Klammer-Einschübe der optionalen Sätze nachträglich ein
+   * („Der Patient berichtet über ein Trauma. (seit 3 Tagen)“ → „… seit 3 Tagen
+   * über ein Trauma.“). Läuft wie die Vorlagen-Aufträge asynchron **nach** dem
+   * Commit; der Textaufbau darf dadurch nie blockieren.
+   *
+   * Der eingesetzte Block ist der Suchanker. Antwortet die Route mit
+   * `changed: false` (Modell nicht erreichbar, Ergebnis auffällig), bleibt der
+   * Einschub sichtbar in Klammern stehen — genau das vorgesehene Verhalten. Nur
+   * bei einem geprüften Ergebnis wird der Text ersetzt.
+   */
+  const flushAnnotationIntegration = useCallback(async () => {
+    if (annotationProcessingRef.current) return;
+    if (pendingAnnotationJobsRef.current.length === 0) return;
+    // Im Auto-Einarbeiten- und Multi-Baustein-Modus läuft die Einarbeitung über
+    // den Baustein-Pfad – dort darf nicht parallel hineingeschrieben werden.
+    if (autoIntegrateTemplateAudioRef.current || showMultiBausteinModeRef.current) return;
+
+    annotationProcessingRef.current = true;
+    try {
+      while (pendingAnnotationJobsRef.current.length > 0) {
+        const job = pendingAnnotationJobsRef.current.shift()!;
+        try {
+          const res = await fetch('/api/templates/integrate-annotations', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': getAuthHeader(),
+              ...getDbTokenHeader(),
+            },
+            body: JSON.stringify({
+              text: job.block,
+              annotations: job.annotations,
+              field: job.field,
+              username,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          const adapted: string = typeof data?.text === 'string' ? data.text : '';
+
+          if (!res.ok || !data?.changed || !adapted) {
+            // Kein Fehler für den Arzt: Die Einschübe stehen sichtbar in
+            // Klammern, der Befund ist vollständig.
+            appendAdminConsoleEntry(
+              'pipeline',
+              'Klammer-Einschübe nicht eingearbeitet',
+              formatPipelineDetails({
+                grund: data?.reason || (res.ok ? 'unverändert' : `HTTP ${res.status}`),
+                einschübe: job.annotations.join(' | '),
+              }),
+            );
+            continue;
+          }
+
+          const stateKey = getRichTextStateKey(job.field);
+          const currentFieldText = textValueRefs.current[stateKey];
+          const block = findInsertedTemplateBlock(currentFieldText, job.block);
+          if (!block) {
+            console.warn('[Annotations] Baustein nicht im Feld gefunden – Einschübe bleiben in Klammern.');
+            continue;
+          }
+
+          const nextText =
+            currentFieldText.slice(0, block.start) + adapted + currentFieldText.slice(block.end);
+          const nextFormats = remapRichTextRangesByContent(
+            currentFieldText,
+            nextText,
+            getFieldRichTextFormats(job.field),
+          );
+          setFieldTextWithFormats(job.field, nextText, nextFormats);
+          appendAdminConsoleEntry(
+            'pipeline',
+            'Klammer-Einschübe eingearbeitet',
+            formatPipelineDetails({ einschübe: job.annotations.join(' | ') }),
+          );
+        } catch (err: any) {
+          // Auch ein Netzfehler darf den Befund nicht anfassen.
+          console.warn('[Annotations] Einarbeitung fehlgeschlagen:', err?.message || err);
+        }
+      }
+    } finally {
+      annotationProcessingRef.current = false;
+    }
+  }, [
+    appendAdminConsoleEntry,
+    formatPipelineDetails,
+    getAuthHeader,
+    getDbTokenHeader,
+    getFieldRichTextFormats,
+    getRichTextStateKey,
+    setFieldTextWithFormats,
+    username,
+  ]);
+
+  /**
    * Setzt einen erkannten Vorlagen-Befehl in den Diktatfluss um: bereitet den
    * Block (samt Formaten) für `combineTextForField` vor, meldet nicht
    * zuordenbare Angaben, aktualisiert die Werte-Karte und protokolliert.
@@ -3875,6 +3984,22 @@ export default function HomePage() {
         values: command.valueText,
         field: mode === 'befund' ? activeFieldRef.current : 'transcript',
         ranges: command.formatRanges,
+      });
+    }
+
+    // Klammer-Einschübe („(seit 3 Tagen)“) gehören zu ihrem Satz und werden
+    // nachträglich per LLM eingearbeitet. Sie stehen exakt so im eingesetzten
+    // Block, deshalb ist der Block der Suchanker für die Textersetzung.
+    // Nur im Plain-Pfad: Im Baustein-/Multi-Block-Modus schreibt der jeweilige
+    // Baustein-Pfad in dasselbe Feld – ein zweiter Schreiber wäre gefährlich.
+    const annotations = (command.optionalSentences ?? [])
+      .map((info) => info.annotation)
+      .filter((annotation): annotation is string => Boolean(annotation));
+    if (annotations.length > 0 && usePlainField) {
+      pendingAnnotationJobsRef.current.push({
+        field: mode === 'befund' ? activeFieldRef.current : 'transcript',
+        block: inserted,
+        annotations,
       });
     }
 
@@ -4162,6 +4287,8 @@ export default function HomePage() {
               offen: voiceCommand.fields.filter((f) => !f.filled).map((f) => f.label).join(', '),
             }));
             continue;
+        // Klammer-Einschübe optionaler Sätze in ihren Satz einarbeiten.
+        void flushAnnotationIntegration();
           }
         }
 
@@ -4313,7 +4440,7 @@ export default function HomePage() {
         }
       }
     }
-  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, commitVoiceTemplate, publishFillRecognition]);
+  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, flushAnnotationIntegration, commitVoiceTemplate, publishFillRecognition]);
 
   // VAD Utterance Handler: Reiht Utterance reihenfolgetreu ein, retried bei Fehlern.
   // GARANTIE: Eine Utterance geht NIE verloren – bei permanentem Fehler wird ein

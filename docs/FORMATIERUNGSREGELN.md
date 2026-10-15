@@ -235,11 +235,33 @@ Regeln:
     Die Klammer ist Absicht: Sie macht den Einschub erkennbar (für den Arzt beim
     Nachlesen und für die spätere KI-Integration). Wortlaut und Reihenfolge der
     Angabe bleiben unverändert; nur die Trenn-Satzzeichen (Komma) fallen weg.
-    Eine Angabe **erhält am Einsetzen gehindert** den Modus nicht — der Arzt
-    kann weiterreden. Ein Befehl am Ende („Trauma **fertig**“) wird davon
-    **nicht** erfasst, er schließt wie gewohnt ab. Umsetzung: `OptionalSelection.annotation`
+    Eine Angabe **beendet** den Füll-Modus nicht — der Arzt kann weiterreden.
+    Ein Befehl am Ende („Trauma **fertig**“) wird davon **nicht** erfasst, er
+    schließt wie gewohnt ab. Umsetzung: `OptionalSelection.annotation`
     + `applyOptionalUtterance` (`splitTrailingCommand`) in
     `lib/templateOptionalSentences.ts`, Aufbau in `buildOptionalSentenceBlock`.
+  - **Nachträgliche Einarbeitung der Einschübe (KI):** Nach dem Einsetzen läuft
+    ein zweiter, **asynchroner** Schritt: Ein Modell arbeitet die Klammer-Einschübe
+    grammatisch in ihre Sätze ein (`„Patient ist allergisch. (auf Penicillin)“` →
+    `„Patient ist auf Penicillin allergisch.“`). Geht es nicht sauber, bleibt die
+    Klammer stehen oder wird zu einem eigenen Satz — der Text ist wichtiger als
+    die Form. Modell: dieselbe Auswahl wie „Frag die lokale KI…“
+    (`customActionLlmProvider` in den System-Einstellungen → „Aktionen (KI)“).
+    Prompt: `prompts/templates/optional-annotations.ts`, admin-editierbar unter
+    „Textbausteine“. Route: `POST /api/templates/integrate-annotations`.
+    - **Im Zweifel nichts ändern:** Die Route antwortet immer mit HTTP 200 und
+      dem **unveränderten** Text (`changed: false`), wenn das Modell nicht
+      erreichbar ist, am Token-Limit abbrach oder das Ergebnis auffällig ist.
+      Geprüft wird in `lib/optionalAnnotationGuard.ts`: fehlt eine Angabe, fehlt
+      ein ganzer Satz oder ist das Ergebnis stark verkürzt, wird es verworfen.
+      Der Einschub steht dann sichtbar in Klammern — das ist die vorgesehene
+      Rückfallform, **kein** Fehler für den Arzt.
+    - Nur die **übergebenen** Klammern werden angefasst: Die Vorlage darf selbst
+      echte Klammern enthalten (Eingabefelder wie `(Schober)`), die dürfen nicht
+      verändert werden. Deshalb werden die Einschübe aus der Auswahl gelesen
+      (`selectedAnnotations`) und nicht aus dem Text geraten.
+    - Läuft nur im Plain-Pfad (nicht im Baustein-/Multi-Block-Modus), damit nicht
+      zwei Stellen in dasselbe Feld schreiben.
   - **Toleranz:** Wie bei Feldnamen (eine Editier-Operation) **plus Wortstamm**
     — „Belastungsschmerzen“ trifft „Belastungsschmerz“, „Trama“ trifft „Trauma“.
   - **Abschluss:** Optionale Sätze lösen **nie** selbst einen Abschluss aus (es

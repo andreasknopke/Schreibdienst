@@ -18,6 +18,7 @@ import {
   parseOptionalSentences,
   replaceOptionalSentenceBlock,
   sanitizeOptionalSentences,
+  selectedAnnotations,
   selectedClickOptionIndex,
   serializeOptionalSentences,
   triggerHint,
@@ -677,6 +678,38 @@ describe('keywordSelection', () => {
       match: 'Belastungsschmerz',
       negated: false,
     });
+  });
+});
+
+/**
+ * Die Klammer-Einschübe werden der nachträglichen LLM-Einarbeitung **übergeben**,
+ * statt aus dem Text geraten zu werden: Die Vorlage darf selbst echte Klammern
+ * enthalten (Eingabefelder wie `(Schober)`), die nicht angefasst werden dürfen.
+ */
+describe('selectedAnnotations', () => {
+  it('liefert die Angaben in Listenreihenfolge', () => {
+    const selections = {
+      2: selection('Allergien werden verneint.', { annotation: 'seit 3 Wochen' }),
+      0: selection('Trauma.', { annotation: 'seit 3 Tagen' }),
+    };
+    expect(selectedAnnotations(anamnese, selections)).toEqual(['seit 3 Tagen', 'seit 3 Wochen']);
+  });
+
+  it('liefert eine leere Liste, wenn niemand eine Angabe gemacht hat', () => {
+    expect(selectedAnnotations(anamnese, {})).toEqual([]);
+    expect(selectedAnnotations(anamnese, { 0: selection('Trauma.') })).toEqual([]);
+  });
+
+  it('nennt eine Angabe nur einmal, auch wenn sie zweimal vorkommt', () => {
+    const selections = {
+      0: selection('A.', { annotation: 'seit 3 Tagen' }),
+      1: selection('B.', { annotation: 'seit 3 tagen' }),
+    };
+    expect(selectedAnnotations(anamnese, selections)).toEqual(['seit 3 Tagen']);
+  });
+
+  it('ignoriert leere Angaben', () => {
+    expect(selectedAnnotations(anamnese, { 0: selection('A.', { annotation: '   ' }) })).toEqual([]);
   });
 });
 

@@ -801,6 +801,35 @@ export function keywordSelection(item: OptionalSentence): OptionalSelection {
   return { sentence: item.sentence, match: item.keyword, negated: false };
 }
 
+/**
+ * Alle Zusatzangaben der gewählten Punkte, in Listenreihenfolge — also genau die
+ * Klammer-Einschübe, die im eingesetzten Block stehen.
+ *
+ * Wird gebraucht, damit die nachträgliche Einarbeitung **weiß**, welche Klammern
+ * ihre sind. Die Vorlage selbst darf echte Klammern enthalten (Eingabefelder wie
+ * `(Schober)`); die dürfen nicht angefasst werden. Deshalb werden die Einschübe
+ * nicht aus dem Text geraten, sondern aus der Auswahl gelesen.
+ *
+ * Doppelte Angaben erscheinen nur einmal — dasselbe Wort zweimal einzuarbeiten
+ * wäre sinnlos.
+ */
+export function selectedAnnotations(
+  items: OptionalSentence[],
+  selections: OptionalSelectionMap,
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  items.forEach((_, index) => {
+    const annotation = clean(selections[index]?.annotation);
+    if (!annotation) return;
+    const key = annotation.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(annotation);
+  });
+  return result;
+}
+
 /** Ein per Klick erreichbarer Zustand eines Listenpunkts. */
 export interface OptionalClickOption {
   /** Der Auslöser dieser Sprechweise (wie er gesprochen würde). */

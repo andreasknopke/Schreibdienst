@@ -1779,9 +1779,6 @@ export default function HomePage() {
       const flag = localStorage.getItem('schreibdienst:voiceIsolation');
       if (flag === 'true') {
         setVoiceIsolationEnabled(true);
-        // Wer das Gate eingeschaltet verlassen hat, soll nicht bis zum ersten
-        // Oeffnen des Popovers ohne Profil dastehen und still alles durchlassen.
-        loadVoiceprint();
       }
       const th = parseFloat(localStorage.getItem('schreibdienst:voiceIsolationThreshold') || '');
       if (!isNaN(th) && th >= 0.25 && th <= 0.55) setVoiceIsolationThreshold(th);
@@ -1791,13 +1788,27 @@ export default function HomePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Wer das Gate eingeschaltet verlassen hat, soll nicht bis zum ersten
+  // Oeffnen des Popovers ohne Profil dastehen und still alles durchlassen.
+  // Haelt an, bis `username` bekannt ist – beim ersten Render steht es noch
+  // nicht bereit, und ein Aufruf zu frueh waere ein Nichtstun, das sich nie
+  // wiederholt.
+  const voiceIsolationNeedsProfileRef = useRef(false);
+  useEffect(() => {
+    try {
+      voiceIsolationNeedsProfileRef.current =
+        localStorage.getItem('schreibdienst:voiceIsolation') === 'true';
+    } catch {
+      return;
+    }
+  }, []);
+
   /**
    * Stimmprofil abholen.
    *
-   * Laeuft NICHT beim Seitenaufruf, sondern spaetestens dann, wenn der Nutzer
-   * den Mikrofon-Popover oeffnet. Ein Request, der bei jedem Laden der Seite
-   * geht, waere genau die Performance-Aenderung, die dieses Feature nicht
-   * einfuehren darf – auch wenn es nur ein kleiner GET ist.
+   * Laeuft nur, wenn der Nutzer das Gate eingeschaltet hinterlassen hat oder
+   * die Einstellungen oeffnet. Ein Request bei jedem Seitenaufruf waere genau
+   * die Performance-Aenderung, die dieses Feature nicht einfuehren darf.
    */
   const voiceprintCheckedRef = useRef(false);
   const loadVoiceprint = useCallback(() => {
@@ -1806,7 +1817,12 @@ export default function HomePage() {
     fetch('/api/voiceprint', {
       headers: { Authorization: getAuthHeader(), ...getDbTokenHeader() },
     })
-      .then((r) => (r.ok ? r.json() : { hasProfile: false }))
+      .then((r) => {
+        // Ein Fehler beim Lesen ist kein "kein Profil". Der Schalter bleibt
+        // dann stehen, wie er war, und der naechste Versuch darf erneut fragen.
+        if (!r.ok) throw new Error(`voiceprint GET ${r.status}`);
+        return r.json();
+      })
       .then((data) => {
         if (data?.hasProfile) {
           setVoiceprintProfile(data.embedding || []);
@@ -1817,6 +1833,13 @@ export default function HomePage() {
         voiceprintCheckedRef.current = false;
       });
   }, [username, getAuthHeader, getDbTokenHeader]);
+
+  useEffect(() => {
+    if (username && voiceIsolationNeedsProfileRef.current) {
+      voiceIsolationNeedsProfileRef.current = false;
+      loadVoiceprint();
+    }
+  }, [username, loadVoiceprint]);
 
   // Modell vorhalten, solange das Gate eingeschaltet ist. Bleibt es aus, wird
   // der Worker wieder abgebaut – sonst hielt der Nutzer ein Modell im Speicher,

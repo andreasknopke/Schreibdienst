@@ -159,15 +159,19 @@ describe('voiceprint-Persistenz', () => {
     expect(await getVoiceprintForUser(requestWith(null), 'a')).toBeUndefined();
   });
 
-  it('laesst JSON-Fehler wie "kein Profil" wirken, statt zu werfen', async () => {
+  it('wirft bei unlesbarem Eintrag, statt ihn fuer "kein Profil" auszugeben', async () => {
     const pool = fakePool({ 'user_voiceprint:a': '{kein json' });
     mockGetPool.mockResolvedValue(pool);
-    expect(await getVoiceprintForUser(requestWith(null), 'a')).toBeUndefined();
+    await expect(getVoiceprintForUser(requestWith(null), 'a')).rejects.toThrow();
   });
 
-  it('laesst einen DB-Fehler beim Lesen nicht auf die Route losbrechen', async () => {
+  it('laesst einen DB-Fehler beim Lesen als Fehler stehen', async () => {
+    // "Profil nicht abfragbar" und "noch kein Profil" sind zwei Antworten.
+    // Die fruehere Fassung fing alles ab und lieferte undefined – die Seite
+    // schickte den Nutzer daraufhin zurueck in die Einlernphase, obwohl sein
+    // Profil in der Datenbank stand.
     mockGetPool.mockRejectedValue(new Error('DB down'));
-    expect(await getVoiceprintForUser(requestWith(null), 'a')).toBeUndefined();
+    await expect(getVoiceprintForUser(requestWith(null), 'a')).rejects.toThrow('DB down');
   });
 });
 

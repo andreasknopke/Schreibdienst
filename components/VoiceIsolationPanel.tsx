@@ -355,15 +355,23 @@ export default function VoiceIsolationPanel({
         </span>
         <button
           type="button"
-          onClick={() => onChange({ enabled: !settings.enabled })}
-          disabled={!profile}
-          className={`inline-flex h-6 items-center rounded px-2 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+          // Ohne Profil bringt "An" nichts – das Gate laesst dann alles durch,
+          // der Schalter waere eine Attrappe. Stattdessen faengt hier direkt
+          // die Einlernphase an, damit "An" nicht erst umstaendlich erklaert
+          // werden muss, bevor es etwas tut.
+          onClick={() => {
+            if (!settings.enabled && !profile) {
+              void startEnrollment();
+              return;
+            }
+            onChange({ enabled: !settings.enabled });
+          }}
+          className={`inline-flex h-6 items-center rounded px-2 text-[10px] font-medium transition-colors ${
             settings.enabled
               ? 'bg-green-600 text-white'
               : 'bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'
           }`}
           aria-pressed={settings.enabled}
-          title={profile ? undefined : 'Zuerst einlernen, dann einschalten'}
         >
           {settings.enabled ? 'An' : 'Aus'}
         </button>

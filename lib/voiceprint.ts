@@ -31,35 +31,33 @@ export interface VoiceprintRecord {
 }
 
 /**
- * Liest das Stimmprofil. Liefert undefined, wenn keins angelegt ist.
+ * Liest das Stimmprofil. Liefert undefined, wenn nachweislich keins angelegt ist.
  *
- * Bewusst NICHT werfen: die API-Route soll ohne Profil mit leerem Ergebnis
- * antworten koennen, statt einen 500er zu bauen, und das Gate muss ohne Profil
- * durchlassen.
+ * Ein Fehler beim Lesen wirft bewusst: "kein Profil" und "Profil nicht
+ * abfragbar" sind zwei verschiedene Antworten, und die durften bisher nicht
+ * verwechselt werden. Ein weicher Fehler fing die fruehere Fassung dieser
+ * Funktion ab und lieferte undefined – die Seite hielt den Nutzer daraufhin
+ * fuer unanlernt und schickte ihn zurueck in die Einlernphase, obwohl sein
+ * Profil langst in der Datenbank stand.
  */
 export async function getVoiceprintForUser(
   request: NextRequest,
   username: string
 ): Promise<VoiceprintRecord | undefined> {
-  try {
-    const db = await getPoolForRequest(request);
-    const [rows] = await db.execute<any[]>(
-      'SELECT config_value FROM config WHERE config_key = ?',
-      [voiceprintKey(username)]
-    );
-    const value = (rows as any[])?.[0]?.config_value;
-    if (!value) return undefined;
-    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
-    if (parsed && Array.isArray(parsed.embedding) && parsed.embedding.length === VOICEPRINT_DIM) {
-      return parsed as VoiceprintRecord;
-    }
-    // Kappler oder halbvoller Eintrag (z.B. frueher Abbruch): wie "kein Profil".
-    console.warn(`[Voiceprint] ungueltige Struktur fuer ${username}, ignoriere Eintrag`);
-    return undefined;
-  } catch (e: any) {
-    console.warn(`[Voiceprint] Laden fehlgeschlagen fuer ${username}:`, e?.message);
-    return undefined;
+  const db = await getPoolForRequest(request);
+  const [rows] = await db.execute<any[]>(
+    'SELECT config_value FROM config WHERE config_key = ?',
+    [voiceprintKey(username)]
+  );
+  const value = (rows as any[])?.[0]?.config_value;
+  if (!value) return undefined;
+  const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+  if (parsed && Array.isArray(parsed.embedding) && parsed.embedding.length === VOICEPRINT_DIM) {
+    return parsed as VoiceprintRecord;
   }
+  // Kappler oder halbvoller Eintrag (z.B. frueher Abbruch): wie "kein Profil".
+  console.warn(`[Voiceprint] ungueltige Struktur fuer ${username}, ignoriere Eintrag`);
+  return undefined;
 }
 
 /**

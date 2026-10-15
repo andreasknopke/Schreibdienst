@@ -225,6 +225,30 @@ describe('Einlernphase', () => {
     expect(props.onResumeRecording).toHaveBeenCalled();
   });
 
+  it('schaltet ohne Profil nicht "an", sondern lernt die Stimme an', async () => {
+    // Ein Schalter, der "An" heisst und doch alles durchlaesst, ist schlimmer
+    // als keiner. Der Klick auf "Aus" muss die Einlernphase holen.
+    const props = setupPanel({ profile: null });
+    const toggle = findButton(/^Aus$/);
+    expect(toggle).toBeTruthy();
+    await act(async () => {
+      toggle!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(props.onChange).not.toHaveBeenCalled();
+    await runPhase();
+    expect(mockEmbedForEnrollment).toHaveBeenCalledTimes(3);
+  });
+
+  it('schaltet mit Profil ungehindert ein und aus', async () => {
+    const props = setupPanel({ profile: { samplesUsed: 3, updatedAt: '2026-01-01T00:00:00Z' } });
+    const toggle = findButton(/^Aus$/);
+    await act(async () => {
+      toggle!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(props.onChange).toHaveBeenCalledWith({ enabled: true });
+    expect(mockEmbedForEnrollment).not.toHaveBeenCalled();
+  });
+
   it('baut den Tonfaenger beim Abbruch ab', async () => {
     setupPanel();
     await clickEnroll();

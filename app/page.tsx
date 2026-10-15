@@ -1976,11 +1976,17 @@ export default function HomePage() {
   ) => {
     const stateKey = getRichTextStateKey(field);
 
-    if (incomingDelta && incomingDelta.trim()) {
+    // Ein Baustein mit Klammer-Einschüben wartet auf die KI-Einarbeitung: Seine
+    // Injektion wird zurückgehalten (siehe `deferredInjectBlocksRef`) und erst
+    // mit der fertigen Fassung gesendet. Im Feld erscheint er trotzdem sofort.
+    // Getrimmt vergleichen: Das Delta trägt den Trenner von `appendVoiceBlock`.
+    const injectDeferred = deferredInjectBlocksRef.current.has(incomingDelta.trim());
+
+    if (incomingDelta && incomingDelta.trim() && !injectDeferred) {
       queueLiveInject(incomingDelta);
     }
 
-    appendAdminConsoleEntry('pipeline', `replaceTextAtEndOrInsertDelta (${field})`, formatPipelineDetails({ fullText: fullText.slice(0, 300), delta: incomingDelta, liveInject: liveInjectEnabledRef.current }));
+    appendAdminConsoleEntry('pipeline', `replaceTextAtEndOrInsertDelta (${field})`, formatPipelineDetails({ fullText: fullText.slice(0, 300), delta: incomingDelta, liveInject: liveInjectEnabledRef.current, injektionZurueckgehalten: injectDeferred }));
 
     if (liveInjectEnabledRef.current) {
       // Textfeld im Browser zeigt den vollständigen Text, nicht nur den letzten Chunk.
@@ -2137,6 +2143,27 @@ export default function HomePage() {
     annotations: string[];
   }>>([]);
   const annotationProcessingRef = useRef(false);
+  /**
+   * Blöcke, deren **Live-Injektion** (Direkt-Diktat) noch zurückgehalten wird.
+   *
+   * Grund: Enthält ein Baustein Klammer-Einschübe, steht er zuerst in der
+   * Klammer-Fassung im Feld und wird gleich darauf durch die eingearbeitete
+   * Fassung ersetzt. Im Programm ist das ein kurzes Aufflackern — im
+   * Direkt-Diktat wäre es **endgültig**: Der Injektor kann Text nur anhängen,
+   * nicht zurücknehmen (`inject-text`, kein Backspace). Die Ziel-App bekäme die
+   * Klammer-Fassung und die korrigierte nie.
+   *
+   * Deshalb wird die Injektion für solche Blöcke unterdrückt und erst nach der
+   * Einarbeitung **einmal** gesendet — die fertige Fassung, oder die
+   * Klammer-Fassung, falls das Modell nicht konnte. Es darf nie Text verloren
+   * gehen, deshalb wird in **jedem** Ausgang injiziert.
+   *
+   * Enthält **getrimmte** Blocktexte: Beim Einsetzen hängt `appendVoiceBlock`
+   * einen Trenner an, das Delta aus `getIncrementalTranscript` beginnt deshalb
+   * mit einem Leerzeichen. Der Vergleich muss das ausgleichen, sonst greift die
+   * Zurückhaltung nie.
+   */
+  const deferredInjectBlocksRef = useRef<Set<string>>(new Set());
   /**
    * Der Vorlagen-Sprachbefehl fügt einen **kompletten Baustein** ein, keinen
    * gesprochenen Satz. Deshalb darf er nicht durch die Diktat-Nachbearbeitung
@@ -3822,10 +3849,28 @@ export default function HomePage() {
   ]);
 
   /**
+   * Sendet die zurückgehaltene Live-Injektion eines Bausteins nachträglich.
+   *
+   * Wird in **jedem** Ausgang der Einarbeitung gerufen — mit der eingearbeiteten
+   * Fassung, sonst mit der Klammer-Fassung. Dadurch bekommt die Ziel-App genau
+   * eine Fassung, und es geht nie Text verloren.
+   */
+  const releaseDeferredInject = useCallback((block: string, text?: string) => {
+    if (!deferredInjectBlocksRef.current.delete(block.trim())) return;
+    queueLiveInject(text ?? block);
+  }, [queueLiveInject]);
+
+  /**
    * Arbeitet die Klammer-Einschübe der optionalen Sätze nachträglich ein
    * („Der Patient berichtet über ein Trauma. (seit 3 Tagen)“ → „… seit 3 Tagen
    * über ein Trauma.“). Läuft wie die Vorlagen-Aufträge asynchron **nach** dem
    * Commit; der Textaufbau darf dadurch nie blockieren.
+   *
+   * Der Live-Injektion (Direkt-Diktat) wird dabei **zurückgehalten**: Sie wird
+   * erst hier gesendet — mit der eingearbeiteten Fassung oder, falls das nicht
+   * ging, mit der Klammer-Fassung. Der Injektor kann Text nur anhängen, ein
+   * nachträgliches Korrigieren ist unmöglich; ohne das Zurückhalten stünde in
+   * der Ziel-App die Klammer-Fassung endgültig.
    *
    * Der eingesetzte Block ist der Suchanker. Antwortet die Route mit
    * `changed: false` (Modell nicht erreichbar, Ergebnis auffällig), bleibt der
@@ -3848,6 +3893,9 @@ export default function HomePage() {
           einschübe: pendingAnnotationJobsRef.current[0].annotations.join(' | '),
         }),
       );
+      // Die zurückgehaltene Injektion muss trotzdem raus – sonst fehlte der
+      // Baustein in der Ziel-App komplett.
+      for (const job of pendingAnnotationJobsRef.current) releaseDeferredInject(job.block);
       return;
     }
 
@@ -3875,7 +3923,9 @@ export default function HomePage() {
 
           if (!res.ok || !data?.changed || !adapted) {
             // Kein Fehler für den Arzt: Die Einschübe stehen sichtbar in
-            // Klammern, der Befund ist vollständig.
+            // Klammern, der Befund ist vollständig. Die zurückgehaltene
+            // Injektion geht jetzt mit der Klammer-Fassung raus.
+            releaseDeferredInject(job.block);
             appendAdminConsoleEntry(
               'pipeline',
               'Klammer-Einschübe nicht eingearbeitet',
@@ -3892,6 +3942,8 @@ export default function HomePage() {
           const block = findInsertedTemplateBlock(currentFieldText, job.block);
           if (!block) {
             console.warn('[Annotations] Baustein nicht im Feld gefunden – Einschübe bleiben in Klammern.');
+            // Die Injektion darf trotzdem nicht ausbleiben.
+            releaseDeferredInject(job.block);
             continue;
           }
 
@@ -3903,6 +3955,8 @@ export default function HomePage() {
             getFieldRichTextFormats(job.field),
           );
           setFieldTextWithFormats(job.field, nextText, nextFormats);
+          // Die Ziel-App bekommt **einmal** die eingearbeitete Fassung.
+          releaseDeferredInject(job.block, adapted);
           appendAdminConsoleEntry(
             'pipeline',
             'Klammer-Einschübe eingearbeitet',
@@ -3911,6 +3965,8 @@ export default function HomePage() {
         } catch (err: any) {
           // Auch ein Netzfehler darf den Befund nicht anfassen.
           console.warn('[Annotations] Einarbeitung fehlgeschlagen:', err?.message || err);
+          // Und die Ziel-App bekommt die Klammer-Fassung statt gar nichts.
+          releaseDeferredInject(job.block);
         }
       }
     } finally {
@@ -3923,6 +3979,7 @@ export default function HomePage() {
     getDbTokenHeader,
     getFieldRichTextFormats,
     getRichTextStateKey,
+    releaseDeferredInject,
     setFieldTextWithFormats,
     username,
   ]);
@@ -4013,6 +4070,9 @@ export default function HomePage() {
         block: inserted,
         annotations,
       });
+      // Live-Injektion zurückhalten: Der Injektor kann Text nur anhängen, die
+      // Klammer-Fassung ließe sich in der Ziel-App nicht mehr korrigieren.
+      deferredInjectBlocksRef.current.add(inserted.trim());
     }
 
     // Nicht zuordenbare Wertangaben werden NICHT angehängt, sondern im Feld

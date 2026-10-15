@@ -262,6 +262,15 @@ Regeln:
       (`selectedAnnotations`) und nicht aus dem Text geraten.
     - Läuft nur im Plain-Pfad (nicht im Baustein-/Multi-Block-Modus), damit nicht
       zwei Stellen in dasselbe Feld schreiben.
+    - **Direkt-Diktat:** Die Übertragung an die Ziel-App wird für solche Blöcke
+      **zurückgehalten** und erst nach der Einarbeitung **einmal** gesendet — mit
+      der eingearbeiteten Fassung, sonst mit der Klammer-Fassung. Grund: Der
+      Injektor kann Text nur anhängen; würde die Klammer-Fassung zuerst gesendet,
+      stünde sie in der Ziel-App endgültig. Im Programm selbst bleibt der kurze
+      Wechsel sichtbar (die Klammer-Fassung wird sofort angezeigt und gleich
+      ersetzt) — das ist gewollt, damit die Anzeige nicht auf das Modell wartet.
+      Wird die Einarbeitung übersprungen (aktiver Baustein), geht die
+      Klammer-Fassung sofort raus; es geht nie Text verloren.
   - **Toleranz:** Wie bei Feldnamen (eine Editier-Operation) **plus Wortstamm**
     — „Belastungsschmerzen“ trifft „Belastungsschmerz“, „Trama“ trifft „Trauma“.
   - **Abschluss:** Optionale Sätze lösen **nie** selbst einen Abschluss aus (es

@@ -173,3 +173,70 @@ describe('Client: zweiter Schritt nach dem Einsetzen', () => {
     expect(flush).not.toContain('setError');
   });
 });
+/**
+ * Direkt-Diktat: Die Ziel-App darf **eine** Fassung bekommen, nicht beide.
+ *
+ * Der Injektor kann Text nur anhängen (`inject-text`, kein Zurücknehmen). Wird
+ * die Klammer-Fassung zuerst injiziert, steht sie in der Ziel-App endgültig —
+ * die eingearbeitete käme dahinter. Im Programm ist das Aufflackern harmlos, im
+ * Direkt-Diktat nicht.
+ */
+describe('Zurückgehaltene Live-Injektion (Direkt-Diktat)', () => {
+  const replace = page.slice(
+    page.indexOf('const replaceTextAtEndOrInsertDelta = useCallback'),
+    page.indexOf('const showPersistentCaret'),
+  );
+  const flush = page.slice(
+    page.indexOf('const flushAnnotationIntegration = useCallback'),
+    page.indexOf('const commitVoiceTemplate'),
+  );
+  const commit = page.slice(
+    page.indexOf('const commitVoiceTemplate = useCallback'),
+    page.indexOf('Werte-Karte während des Füll-Modus'),
+  );
+
+  it('hält die Injektion für Blöcke mit Einschüben zurück', () => {
+    expect(page).toMatch(/const deferredInjectBlocksRef = useRef<Set<string>>\(new Set\(\)\)/);
+    expect(commit).toContain('deferredInjectBlocksRef.current.add(inserted.trim())');
+  });
+
+  it('vergleicht getrimmt (das Delta trägt den Trenner von appendVoiceBlock)', () => {
+    // Ohne das Trimmen greift die Zurückhaltung nie: getIncrementalTranscript
+    // liefert ein Delta mit führendem Leerzeichen, das nie dem Block entspricht.
+    expect(replace).toContain('deferredInjectBlocksRef.current.has(incomingDelta.trim())');
+    expect(page).toMatch(/deferredInjectBlocksRef\.current\.delete\(block\.trim\(\)\)/);
+  });
+
+  it('injiziert nichts, wenn die Injektion zurückgehalten wird', () => {
+    expect(replace).toMatch(/if \(incomingDelta && incomingDelta\.trim\(\) && !injectDeferred\) \{/);
+    // Und macht es im Log sichtbar.
+    expect(replace).toContain('injektionZurueckgehalten: injectDeferred');
+  });
+
+  it('sendet die eingearbeitete Fassung genau einmal', () => {
+    expect(flush).toContain('releaseDeferredInject(job.block, adapted)');
+    // Nach dem Schreiben ins Feld, nicht davor.
+    expect(flush.indexOf('releaseDeferredInject(job.block, adapted)')).toBeGreaterThan(
+      flush.indexOf('setFieldTextWithFormats(job.field, nextText, nextFormats)'),
+    );
+  });
+
+  /**
+   * Es darf nie Text verloren gehen. Jeder Ausgang muss die Injektion freigeben —
+   * sonst fehlte der Baustein in der Ziel-App komplett.
+   */
+  it('gibt die Injektion in jedem Ausgang frei', () => {
+    const releases = flush.match(/releaseDeferredInject\(/g) ?? [];
+    // übersprungen (aktiver Baustein, in Schleife) · unverändert · Block nicht
+    // gefunden · Erfolg · Fehler
+    expect(releases.length).toBeGreaterThanOrEqual(5);
+    expect(flush).toMatch(
+      /for \(const job of pendingAnnotationJobsRef\.current\) releaseDeferredInject\(job\.block\)/,
+    );
+  });
+
+  it('nutzt den vorhandenen Injektor, statt einen neuen Weg zu bauen', () => {
+    expect(page).toMatch(/const releaseDeferredInject = useCallback\(\(block: string, text\?: string\) => \{/);
+    expect(page).toMatch(/queueLiveInject\(text \?\? block\)/);
+  });
+});

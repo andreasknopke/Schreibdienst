@@ -2075,6 +2075,15 @@ export default function HomePage() {
   const [creatingTemplate, setCreatingTemplate] = useState(false);
   const [templateUnusedText, setTemplateUnusedText] = useState('');
   /**
+   * Zähler laufender KI-Nachbearbeitungen (Werte-Einbau, Klammer-Einschübe).
+   *
+   * Die Bausteine werden sofort ins Feld gesetzt, die KI arbeitet danach noch
+   * am Text. Ohne sichtbaren Hinweis wirkt das wie ein Fehler oder wie ein
+   * „verschlucktes“ Diktat. Als **Zähler** statt Boolean, weil beide Auftrags-
+   * arten gleichzeitig laufen können (Flush und Nachbearbeitung).
+   */
+  const [llmPostProcessing, setLlmPostProcessing] = useState(0);
+  /**
    * Anzeige-Daten des zuletzt erkannten Vorlagen-Sprachbefehls: welche Felder
    * und Optionen der Baustein erwartet hat und was davon gefüllt wurde.
    * Reine Anzeige – der Diktattext wird davon nicht berührt.
@@ -3759,6 +3768,7 @@ export default function HomePage() {
     if (autoIntegrateTemplateAudioRef.current || showMultiBausteinModeRef.current) return;
 
     voiceTemplateProcessingRef.current = true;
+    setLlmPostProcessing((count) => count + 1);
     try {
       while (pendingVoiceTemplateJobsRef.current.length > 0) {
         const job = pendingVoiceTemplateJobsRef.current.shift()!;
@@ -3835,6 +3845,7 @@ export default function HomePage() {
       }
     } finally {
       voiceTemplateProcessingRef.current = false;
+      setLlmPostProcessing((count) => Math.max(0, count - 1));
     }
   }, [
     appendAdminConsoleEntry,
@@ -3900,6 +3911,7 @@ export default function HomePage() {
     }
 
     annotationProcessingRef.current = true;
+    setLlmPostProcessing((count) => count + 1);
     try {
       while (pendingAnnotationJobsRef.current.length > 0) {
         const job = pendingAnnotationJobsRef.current.shift()!;
@@ -3971,6 +3983,7 @@ export default function HomePage() {
       }
     } finally {
       annotationProcessingRef.current = false;
+      setLlmPostProcessing((count) => Math.max(0, count - 1));
     }
   }, [
     appendAdminConsoleEntry,
@@ -7137,6 +7150,15 @@ export default function HomePage() {
             {/* Rechtsbündig, feste Reihenfolge: Wortzahl, optionale
                 Feld-Aktionen, Formatierung, Undo/Redo/Löschen. */}
             <div className="flex items-center gap-2">
+              {llmPostProcessing > 0 && (
+                <span
+                  className="inline-flex shrink-0 items-center gap-1 text-xs text-blue-600 dark:text-blue-400"
+                  title="Die KI arbeitet noch am Text – das Ergebnis ersetzt den Text gleich"
+                >
+                  <Spinner size={12} />
+                  <span>KI arbeitet…</span>
+                </span>
+              )}
               <span className="text-xs text-gray-400" title="Wörter">
                 {activeFieldWordCount > 0 ? activeFieldWordCount : ''}
               </span>
@@ -7498,6 +7520,15 @@ export default function HomePage() {
               <div className="flex items-center gap-2">
                 {showDiffView && preCorrectionState && (
                   <DiffStats originalText={preCorrectionState.transcript} correctedText={transcript} />
+                )}
+                {llmPostProcessing > 0 && (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-1 text-xs text-blue-600 dark:text-blue-400"
+                    title="Die KI arbeitet noch am Text – das Ergebnis ersetzt den Text gleich"
+                  >
+                    <Spinner size={12} />
+                    <span>KI arbeitet…</span>
+                  </span>
                 )}
                 <span className="text-xs text-gray-400" title="Wörter">
                   {briefWordCount > 0 ? briefWordCount : ''}

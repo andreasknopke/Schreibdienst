@@ -262,6 +262,12 @@ Regeln:
       (`selectedAnnotations`) und nicht aus dem Text geraten.
     - Läuft nur im Plain-Pfad (nicht im Baustein-/Multi-Block-Modus), damit nicht
       zwei Stellen in dasselbe Feld schreiben.
+    - **Sichtbarer Arbeitshinweis:** Während der Nachbearbeitung zeigt die
+      Diktat-Kopfzeile „⟳ KI arbeitet…“. Der Baustein steht in dieser Zeit schon
+      im Feld und wird danach ersetzt — ohne den Hinweis wirkt die kurze Pause
+      wie ein Fehler. Der Hinweis deckt auch den Werte-Einbau ab
+      (`llmPostProcessing`-Zähler, damit beide Auftragsarten gleichzeitig laufen
+      können).
     - **Direkt-Diktat:** Die Übertragung an die Ziel-App wird für solche Blöcke
       **zurückgehalten** und erst nach der Einarbeitung **einmal** gesendet — mit
       der eingearbeiteten Fassung, sonst mit der Klammer-Fassung. Grund: Der

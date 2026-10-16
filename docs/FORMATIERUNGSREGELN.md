@@ -259,14 +259,22 @@ Regeln:
     `„Trauma seit 3 Tagen, keine Allergien, Schlafstörungen seit 3 Wochen“` →
     `… Trauma. (seit 3 Tagen)` · `Allergien werden verneint.` ·
     `Es bestehen Schlafstörungen. (seit 3 Wochen)`.
+    **Vorangestellte Angaben** ebenso: Steht zwischen zwei Schlagwörtern ein
+    Komma, gehört der Text **davor** zum vorangehenden Satz und der Text
+    **dahinter** zum folgenden — `„kein Trauma, gutes Erscheinungsbild“` ergibt
+    `Der Patient hat kein Trauma.` **und** `Der Patient hat ein
+    Erscheinungsbild. (gutes)`. Ohne Komma ist es nicht entscheidbar; dann bleibt
+    der Text beim vorangehenden Satz. Text **vor** dem ersten Schlagwort wird nie
+    zur Angabe (sonst würde Fließtext wie „und der Patient ist stabil“ zur
+    Klammer).
     Die Klammer ist Absicht: Sie macht den Einschub erkennbar (für den Arzt beim
     Nachlesen und für die spätere KI-Integration). Wortlaut und Reihenfolge der
     Angabe bleiben unverändert; nur die Trenn-Satzzeichen (Komma) fallen weg.
     Eine Angabe **beendet** den Füll-Modus nicht — der Arzt kann weiterreden.
     Ein Befehl am Ende („Trauma **fertig**“) wird davon **nicht** erfasst, er
     schließt wie gewohnt ab. Umsetzung: `OptionalSelection.annotation`
-    + `applyOptionalUtterance` (`splitTrailingCommand`) in
-    `lib/templateOptionalSentences.ts`, Aufbau in `buildOptionalSentenceBlock`.
+    + `applyOptionalUtterance` (`splitTrailingCommand`, `splitAtLastSeparator`) in
+    `lib/templateOptionalSentences.ts`, Aufbau in `buildOptionalSentenceBlocks`.
   - **Nachträgliche Einarbeitung der Einschübe (KI):** Nach dem Einsetzen läuft
     ein zweiter, **asynchroner** Schritt: Ein Modell arbeitet die Klammer-Einschübe
     grammatisch in ihre Sätze ein (`„Patient ist allergisch. (auf Penicillin)“` →

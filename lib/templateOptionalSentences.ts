@@ -752,6 +752,32 @@ function findTriggerSpan(
  * Der Rest dient dem Aufrufer dazu, einen Abschluss-Befehl im selben Atemzug zu
  * erkennen oder ihn als Fließtext zu übernehmen.
  */
+/**
+ * Zerlegt den Text **zwischen** zwei Auslösern am **letzten** Trenn-Satzzeichen.
+ *
+ * Warum das nötig ist. Bisher ging dieser Text komplett an den **vorangehenden**
+ * Auslöser. Das stimmt für nachgestellte Angaben („Trauma **seit 3 Tagen**“),
+ * aber nicht für vorangestellte: Bei „kein Trauma, **gutes** Erscheinungsbild“
+ * gehört „gutes“ zum **Erscheinungsbild** — die Angabe steht davor.
+ *
+ * Das Signal ist die Stellung des Kommas:
+ *
+ *     „Trauma seit 3 Tagen, keine Allergien“  → „seit 3 Tagen“  → Trauma
+ *     „kein Trauma, gutes Erscheinungsbild“   → „gutes“         → Erscheinungsbild
+ *     „Trauma seit 3 Tagen, gutes Bild“       → beides, je nach Seite
+ *
+ * Ohne Komma ist es nicht entscheidbar („Trauma gutes Bild“); dann bleibt der
+ * Text beim vorangehenden Auslöser — das ist das langjährige Verhalten.
+ */
+function splitAtLastSeparator(text: string): { before: string; after: string } {
+  const at = Math.max(text.lastIndexOf(','), text.lastIndexOf(';'));
+  if (at < 0) return { before: stripSeparators(text), after: '' };
+  return {
+    before: stripSeparators(text.slice(0, at)),
+    after: stripSeparators(text.slice(at + 1)),
+  };
+}
+
 export function applyOptionalUtterance(
   items: OptionalSentence[],
   selections: OptionalSelectionMap,
@@ -813,22 +839,45 @@ export function applyOptionalUtterance(
   // In Ansage-Reihenfolge bringen (die Suche lief nach Spezifität, nicht nach Ort).
   spans.sort((a, b) => a.start - b.start);
 
-  // Der Text **zwischen** zwei Auslösern gehört zum jeweils vorangehenden:
-  // „Trauma seit 3 Tagen, keine Allergien“ → „seit 3 Tagen“ gehört zu „Trauma“.
-  // Wortgetreu, nur die Trenn-Satzzeichen fallen weg. So steht die Angabe später
-  // an ihrer Stelle im Satz statt gesammelt am Ende.
+  // Der Text **zwischen** zwei Auslösern wird am letzten Komma geteilt: Was
+  // davor steht, gehört zum vorangehenden Satz (nachgestellte Angabe, „seit
+  // 3 Tagen“); was dahinter steht, gehört zum **nächsten** (vorangestellte
+  // Angabe, „gutes“ in „kein Trauma, gutes Erscheinungsbild“).
+  const leading: Record<number, string> = {};
   let trailingCommand = '';
   for (let i = 0; i < spans.length; i += 1) {
     const from = spans[i].end;
     const isLast = i + 1 >= spans.length;
-    const to = isLast ? utterance.length : spans[i + 1].start;
-    const { annotation, command } = splitTrailingCommand(
-      utterance.slice(from, to),
-      options.isCommand,
+
+    if (isLast) {
+      // Beim letzten Treffer gibt es keinen, dem eine vorangestellte Angabe
+      // gehören könnte — alles bis zum Ende bleibt bei ihm („Trauma, seit 3 Tagen“).
+      const { annotation, command } = splitTrailingCommand(
+        utterance.slice(from),
+        options.isCommand,
+      );
+      if (annotation) spans[i].annotation = annotation;
+      trailingCommand = command;
+      continue;
+    }
+
+    // Das Trenn-Satzzeichen direkt hinter dem Auslöser gehört zur Grenze, nicht
+    // mehr zum Auslöser: Der Zerleger trennt nur an Leerraum, deshalb klebt ein
+    // Komma am vorigen Wort („trauma,“) und läge sonst außerhalb des Fensters.
+    const preceding = from > 0 && /[,;]/.test(utterance[from - 1]) ? utterance[from - 1] : '';
+    const { before, after } = splitAtLastSeparator(
+      preceding + utterance.slice(from, spans[i + 1].start),
     );
-    if (annotation) spans[i].annotation = annotation;
-    // Ein Befehl am Ende der Äußerung ist kein Zusatz zum letzten Satz.
-    if (isLast) trailingCommand = command;
+    if (before) spans[i].annotation = before;
+    if (after) leading[i + 1] = after;
+  }
+
+  // Vorangestellte Angaben mit den nachgestellten desselben Satzes zusammenführen
+  // — in der Reihenfolge des Gesagten („gutes“ stand vor „seit 2 Jahren“).
+  for (const [key, value] of Object.entries(leading)) {
+    const index = Number(key);
+    const existing = spans[index].annotation;
+    spans[index].annotation = existing ? `${value} ${existing}` : value;
   }
 
   const next: OptionalSelectionMap = { ...selections };

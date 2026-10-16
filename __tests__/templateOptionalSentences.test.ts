@@ -339,6 +339,69 @@ describe('applyOptionalUtterance / matchAllOptionalSentences', () => {
     expect(result.remainder).toBe('und der Patient ist stabil');
   });
 
+  /**
+   * Vorangestellte Angaben („**gutes** Erscheinungsbild“).
+   *
+   * Fehlerbild: Der Text zwischen zwei Auslösern ging komplett an den
+   * **vorangehenden**. Bei „kein Trauma, gutes Erscheinungsbild“ klebte „gutes“
+   * damit am Trauma-Satz — der Bild-Satz bekam gar nichts.
+   *
+   * Signal ist das Komma: Was davor steht, gehört zum vorangehenden Satz („Trauma
+   * seit 3 Tagen“), was dahinter steht, zum **nächsten** („gutes“).
+   */
+  describe('vorangestellte Angabe', () => {
+    const brief: OptionalSentence[] = [
+      {
+        keyword: 'Trauma',
+        sentence: 'Der Patient hat ein Trauma.',
+        variants: [
+          { match: 'kein Trauma', sentence: 'Der Patient hat kein Trauma.', negated: true },
+        ],
+      },
+      { keyword: 'Erscheinungsbild', sentence: 'Der Patient hat ein Erscheinungsbild.' },
+    ];
+
+    it('hängt sie an den Satz, zu dem sie gehört (der Fall aus der Praxis)', () => {
+      const result = applyOptionalUtterance(brief, {}, 'kein trauma, gutes erscheinungsbild');
+      expect(result.matches.map((match) => match.annotation)).toEqual([undefined, 'gutes']);
+      expect(result.selections[1].annotation).toBe('gutes');
+    });
+
+    it('trennt nachgestellte und vorangestellte Angabe korrekt', () => {
+      const result = applyOptionalUtterance(
+        brief,
+        {},
+        'trauma seit 3 tagen, gutes erscheinungsbild',
+      );
+      expect(result.matches.map((match) => match.annotation)).toEqual(['seit 3 tagen', 'gutes']);
+    });
+
+    it('führt beide Angaben eines Satzes in der Reihenfolge des Gesagten zusammen', () => {
+      const result = applyOptionalUtterance(
+        brief,
+        {},
+        'trauma, gutes erscheinungsbild, seit 2 jahren',
+      );
+      expect(result.matches[0].annotation).toBeUndefined();
+      expect(result.matches[1].annotation).toBe('gutes seit 2 jahren');
+    });
+
+    it('behält die nachgestellte Angabe ohne Komma (bisheriges Verhalten)', () => {
+      // Ohne Trennzeichen ist nicht entscheidbar, wem der Text gehört. Es bleibt
+      // beim vorangehenden Satz — das ist das langjährige Verhalten.
+      const result = applyOptionalUtterance(brief, {}, 'kein trauma gutes erscheinungsbild');
+      expect(result.matches.map((match) => match.annotation)).toEqual(['gutes', undefined]);
+    });
+
+    it('behält eine Angabe vor dem ersten Auslöser im Rest', () => {
+      // Bewusst nicht als vorangestellte Angabe gewertet: Sonst würde „und der
+      // Patient ist stabil“ vor einem Schlagwort zur Klammer-Angabe.
+      const result = applyOptionalUtterance(brief, {}, 'gutes erscheinungsbild, kein trauma');
+      expect(result.matches[0].annotation).toBeUndefined();
+      expect(result.remainder).toBe('gutes');
+    });
+  });
+
   it('verbraucht jedes Wort nur einmal (spezifischster Auslöser zuerst)', () => {
     // Die Verneinung belegt beide Wörter, das Schlagwort „Allergien“ bleibt leer.
     const result = applyOptionalUtterance(liste, {}, 'keine allergien');

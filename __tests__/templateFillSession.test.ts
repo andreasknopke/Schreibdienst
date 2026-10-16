@@ -603,6 +603,53 @@ describe('Briefvorlage: Sätze landen in ihrem Abschnitt', () => {
     const session = startFillSession(brief, '', T0)!;
     expect(session.result.filledContent).toBe(brief.content);
   });
+
+  /**
+   * Vorangestellte Zusatzangabe im Abschnitts-Einsetzen (Fehlerbild aus der Praxis):
+   *
+   *     „kein trauma, gutes erscheinungsbild“
+   *
+   * „gutes“ klebte am Trauma-Satz im **Befund**, statt beim Bild-Satz in der
+   * **Anamnese** zu landen. Hier wird geprüft, dass beides zusammenpasst: die
+   * richtige Angabe am richtigen Satz **und** im richtigen Abschnitt.
+   */
+  it('setzt eine vorangestellte Angabe am richtigen Satz im richtigen Abschnitt', () => {
+    const praxis: VoiceTemplate = {
+      id: 61,
+      name: 'Untersuchung',
+      content: ['Anamnese:', 'Der Patient ist wach.', '', 'Befund:', 'Kein Befund.'].join('\n'),
+      optionalSentences: [
+        {
+          keyword: 'Erscheinungsbild',
+          sentence: 'Der Patient hat ein Erscheinungsbild.',
+          section: 'Anamnese',
+        },
+        {
+          keyword: 'Trauma',
+          sentence: 'Der Patient hat ein Trauma.',
+          variants: [
+            { match: 'kein Trauma', sentence: 'Der Patient hat kein Trauma.', negated: true },
+          ],
+          section: 'Befund',
+        },
+      ],
+    };
+
+    const session = step(
+      startFillSession(praxis, '', T0)!,
+      'kein trauma, gutes erscheinungsbild',
+      T0 + 1000,
+    ).session;
+
+    const filled = session.result.filledContent;
+    // Der Bild-Satz steht in der Anamnese und trägt die Angabe.
+    expect(filled).toContain(
+      'Anamnese:\nDer Patient ist wach.\n\nDer Patient hat ein Erscheinungsbild. (gutes)',
+    );
+    // Der Trauma-Satz steht im Befund und trägt sie **nicht**.
+    expect(filled).toContain('\n\nBefund:\nKein Befund.\n\nDer Patient hat kein Trauma.');
+    expect(filled).not.toContain('kein Trauma. (gutes)');
+  });
 });
 
 /**

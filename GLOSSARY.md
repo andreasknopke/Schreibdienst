@@ -37,7 +37,7 @@ Eine als solche gekennzeichnete Variante („kein Trauma“). Sie setzt ein ✗ 
 _Avoid_: Negation, Gegenteil
 
 **Zusatzangabe**:
-Was der Arzt **hinter** einem Schlagwort sagt und das zum selben Satz gehört („Trauma **seit 3 Tagen**“). Sie wird an ihren Satz gehängt, nicht gesammelt ans Ende gestellt.
+Was der Arzt **neben** einem Schlagwort sagt und das zum selben Satz gehört — nachgestellt („Trauma **seit 3 Tagen**“) oder vorangestellt („**gutes** Erscheinungsbild“, durch Komma abgetrennt). Sie wird an ihren Satz gehängt, nicht gesammelt ans Ende gestellt.
 _Avoid_: Einschub, Ergänzung, Annotation
 
 **Füll-Modus**:

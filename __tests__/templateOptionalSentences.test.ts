@@ -9,6 +9,7 @@ import {
   appendOptionalSentenceBlock,
   buildOptionalSentenceBlock,
   cycleOptionalSelection,
+  groupOptionalSentences,
   keywordSelection,
   matchAllOptionalSentences,
   matchOptionalSentence,
@@ -800,6 +801,114 @@ describe('selectedAnnotations', () => {
 
   it('ignoriert leere Angaben', () => {
     expect(selectedAnnotations(anamnese, { 0: selection('A.', { annotation: '   ' }) })).toEqual([]);
+  });
+});
+
+/**
+ * Der **Abschnitt** eines Satzes (`docs/adr/0001`): ein Name, der als Marker im
+ * Vorlagentext steht. Damit weiß das Einsetzen (S4), wohin der Satz gehört.
+ */
+describe('section am Satz', () => {
+  const mitAbschnitt: OptionalSentence[] = [
+    { keyword: 'Trauma', sentence: 'Trauma berichtet.', section: 'Anamnese' },
+    { keyword: 'Allergien', sentence: 'Allergien bekannt.', section: 'Anamnese' },
+    { keyword: 'Labor', sentence: 'Labor unauffällig.', section: 'Testergebnisse' },
+    { keyword: 'Röntgen', sentence: 'Röntgen unauffällig.' },
+  ];
+
+  it('überlebt den Sanitizer unverändert', () => {
+    expect(sanitizeOptionalSentences(mitAbschnitt)).toEqual(mitAbschnitt);
+  });
+
+  it('überlebt einen JSON-Round-Trip', () => {
+    const json = serializeOptionalSentences(mitAbschnitt)!;
+    expect(parseOptionalSentences(json)).toEqual(mitAbschnitt);
+  });
+
+  it('wird getrimmt und bei leerem Wert weggelassen', () => {
+    const [only] = sanitizeOptionalSentences([
+      { keyword: 'Trauma', sentence: 'Satz.', section: '  Anamnese  ' },
+      { keyword: 'Allergien', sentence: 'Satz.', section: '   ' },
+    ]);
+    expect(only.section).toBe('Anamnese');
+    const [, zweiter] = sanitizeOptionalSentences([
+      { keyword: 'Trauma', sentence: 'Satz.', section: 'Anamnese' },
+      { keyword: 'Allergien', sentence: 'Satz.', section: '   ' },
+    ]);
+    expect(zweiter.section).toBeUndefined();
+  });
+
+  it('nimmt einen unbekannten Abschnittsnamen hin', () => {
+    // Ob der Abschnitt im Text existiert, weiß nur der Aufrufer (er hat den Text).
+    const [only] = sanitizeOptionalSentences([
+      { keyword: 'Trauma', sentence: 'Satz.', section: 'Gibt es nicht' },
+    ]);
+    expect(only.section).toBe('Gibt es nicht');
+  });
+
+  it('kommt ohne Abschnitt aus (Rückwärtskompatibilität)', () => {
+    const [only] = sanitizeOptionalSentences([{ keyword: 'Trauma', sentence: 'Satz.' }]);
+    expect(only.section).toBeUndefined();
+  });
+
+  it('wird in der Anzeige-Sicht mitgeführt', () => {
+    const infos = optionalSentenceInfos(mitAbschnitt);
+    expect(infos.map((info) => info.section)).toEqual([
+      'Anamnese',
+      'Anamnese',
+      'Testergebnisse',
+      undefined,
+    ]);
+  });
+});
+
+describe('groupOptionalSentences', () => {
+  const items: OptionalSentence[] = [
+    { keyword: 'Trauma', sentence: 'A.', section: 'Anamnese' },
+    { keyword: 'Allergien', sentence: 'B.', section: 'Befund' },
+    { keyword: 'Labor', sentence: 'C.', section: 'Anamnese' },
+    { keyword: 'Röntgen', sentence: 'D.' },
+  ];
+
+  it('gruppiert nach Abschnitt, in Reihenfolge des ersten Vorkommens', () => {
+    expect(groupOptionalSentences(items)).toEqual([
+      { section: 'Anamnese', indexes: [0, 2] },
+      { section: 'Befund', indexes: [1] },
+      { section: null, indexes: [3] },
+    ]);
+  });
+
+  it('stellt Sätze ohne Abschnitt immer ans Ende', () => {
+    const ohneZuerst: OptionalSentence[] = [
+      { keyword: 'Röntgen', sentence: 'D.' },
+      { keyword: 'Trauma', sentence: 'A.', section: 'Anamnese' },
+    ];
+    expect(groupOptionalSentences(ohneZuerst).map((g) => g.section)).toEqual(['Anamnese', null]);
+  });
+
+  it('hält die Reihenfolge innerhalb eines Abschnitts (= Einsetz-Reihenfolge)', () => {
+    const [anamnese] = groupOptionalSentences(items);
+    expect(anamnese.indexes).toEqual([0, 2]);
+  });
+
+  it('liefert eine leere Liste ohne Sätze', () => {
+    expect(groupOptionalSentences([])).toEqual([]);
+  });
+
+  it('liefert nur die Gruppe ohne Abschnitt, wenn nichts zugeordnet ist', () => {
+    expect(groupOptionalSentences([{ keyword: 'A', sentence: 'B.' }])).toEqual([
+      { section: null, indexes: [0] },
+    ]);
+  });
+
+  it('behandelt gleiche Abschnitte mit unterschiedlicher Schreibweise getrennt', () => {
+    // Bewusst so: Der Name ist der Schlüssel, und die Oberfläche meldet
+    // Abweichungen (S6) statt sie hier stillschweigend zu vereinheitlichen.
+    const gemischt: OptionalSentence[] = [
+      { keyword: 'A', sentence: 'A.', section: 'Anamnese' },
+      { keyword: 'B', sentence: 'B.', section: 'anamnese' },
+    ];
+    expect(groupOptionalSentences(gemischt).map((g) => g.section)).toEqual(['Anamnese', 'anamnese']);
   });
 });
 

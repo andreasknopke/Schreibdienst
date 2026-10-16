@@ -67,6 +67,19 @@ export interface OptionalSentence {
   sentence: string;
   /** Weitere Auslöser (z. B. Verneinungen) mit eigenem Satz. */
   variants?: OptionalSentenceVariant[];
+  /**
+   * **Abschnitt** der Briefvorlage, in den dieser Satz gehört („Anamnese“).
+   *
+   * Der Name, nicht eine ID: Er steht als Marker im Vorlagentext und ist damit
+   * die einzige Quelle der Gliederung (siehe `docs/adr/0001-abschnitte-als-marker.md`).
+   * Er überlebt das Umsortieren des Textes; beim Umbenennen eines Markers müssen
+   * die Sätze mitgezogen werden.
+   *
+   * Fehlt er (oder findet sich kein passender Marker), kommt der Satz ans Ende
+   * der Vorlage — es wird **kein** Abschnitt erfunden
+   * (`docs/adr/0003-saetze-ans-abschnittsende.md`).
+   */
+  section?: string;
 }
 
 /** Ein Auslöser mit dem Satz, der bei ihm eingesetzt wird. */
@@ -218,6 +231,12 @@ export interface TemplateOptionalInfo {
   /** Bei `state === 'variant'`: die Nummer der getroffenen Variante. */
   variantNumber?: number;
   /**
+   * Abschnitt, zu dem der Satz gehört („Anamnese“); fehlt ohne Abschnitt. Die
+   * Checkliste zeigt ihn nur, wenn er sich von den Nachbarn unterscheidet —
+   * sonst stünde er in jeder Zeile.
+   */
+  section?: string;
+  /**
    * Zusätzliche Angabe hinter dem Schlagwort („seit 3 Tagen“), wie sie in
    * Klammern an den Satz gehängt wird. Nur gesetzt, wenn der Arzt sie gesagt hat.
    */
@@ -298,9 +317,65 @@ export function optionalSentenceInfos(
           matched: selection?.variantNumber === variantIndex + 1,
         })),
       variantNumber: state === 'variant' ? selection?.variantNumber : undefined,
+      section: clean(item.section) || undefined,
       annotation: selection?.annotation?.trim() || undefined,
     };
   });
+}
+
+/**
+ * Ein Abschnitt mit den Sätzen, die ihm zugeordnet sind.
+ *
+ * Quelle für die Oberfläche (Satz-Liste und Checkliste gruppieren danach). Die
+ * Reihenfolge der Sätze bleibt die der Liste — sie bestimmt die Reihenfolge im
+ * Befund, auch innerhalb eines Abschnitts.
+ */
+export interface OptionalSentenceGroup {
+  /**
+   * Name des Abschnitts, oder `null` für Sätze **ohne** Abschnitt. Die kommen
+   * ans Ende der Vorlage (siehe `docs/adr/0003-saetze-ans-abschnittsende.md`).
+   */
+  section: string | null;
+  /** Indizes der zugehörigen Sätze in der ursprünglichen Liste. */
+  indexes: number[];
+}
+
+/**
+ * Gruppiert die Sätze nach ihrem Abschnitt — in der Reihenfolge des ersten
+ * Vorkommens, damit die Anzeige stabil bleibt und der Vorlagenreihenfolge folgt.
+ *
+ * Sätze **ohne** Abschnitt landen in einer eigenen Gruppe mit `section: null`.
+ * Sie stehen am Ende, weil sie auch beim Einsetzen ans Vorlagenende gehen.
+ *
+ * Bewusst **ohne** die Marker aus dem Text: Diese Funktion kennt den Vorlagentext
+ * nicht. Ob ein genannter Abschnitt im Text überhaupt existiert, weiß nur der
+ * Aufrufer — er hat den Text (`lib/templateSections.ts`).
+ */
+export function groupOptionalSentences(items: OptionalSentence[]): OptionalSentenceGroup[] {
+  const groups: OptionalSentenceGroup[] = [];
+  const bySection = new Map<string, OptionalSentenceGroup>();
+
+  items.forEach((item, index) => {
+    const name = clean(item.section);
+    if (!name) return;
+
+    let group = bySection.get(name);
+    if (!group) {
+      group = { section: name, indexes: [] };
+      bySection.set(name, group);
+      groups.push(group);
+    }
+    group.indexes.push(index);
+  });
+
+  const withoutSection = items
+    .map((item, index) => (clean(item.section) ? -1 : index))
+    .filter((index) => index >= 0);
+  if (withoutSection.length > 0) {
+    groups.push({ section: null, indexes: withoutSection });
+  }
+
+  return groups;
 }
 
 /** Ab so vielen Zeichen gilt ein Wortstamm-Präfix als Treffer (Plural/Beugung). */
@@ -357,6 +432,13 @@ export function sanitizeOptionalSentences(raw: unknown): OptionalSentence[] {
     if (!keywordKey || seenKeywords.has(keywordKey)) continue;
     seenKeywords.add(keywordKey);
 
+    // Abschnitt: bereinigen, aber **nicht** prüfen, ob es ihn im Text gibt — das
+    // weiß nur der Aufrufer (er hat den Vorlagentext). Ab hier wird der Wert
+    // unverändert durchgereicht; eine Position im Text hält bewusst **nichts**
+    // fest (ADR 0001), denn eine gespeicherte Position würde bei jeder
+    // Textänderung falsch.
+    const section = clean(candidate.section);
+
     const variants: OptionalSentenceVariant[] = [];
     const seenMatches = new Set<string>([keywordKey]);
     let negationSeen = false;
@@ -379,7 +461,11 @@ export function sanitizeOptionalSentences(raw: unknown): OptionalSentence[] {
       }
     }
 
-    result.push(variants.length > 0 ? { keyword, sentence, variants } : { keyword, sentence });
+    result.push(
+      variants.length > 0
+        ? { keyword, sentence, section: section || undefined, variants }
+        : { keyword, sentence, section: section || undefined },
+    );
   }
 
   return result;

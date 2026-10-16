@@ -46,6 +46,21 @@ interface OptionalSentencesEditorProps {
    * 40 % der Fensterhöhe – je nach Platzbedarf der Ansicht anpassbar.
    */
   maxHeightClass?: string;
+  /**
+   * Sagt, ob der Vorlagentext schon einen Marker mit diesem Namen enthält.
+   * Damit meldet der Editor einen Abschnitt, den es im Text nicht (mehr) gibt –
+   * statt den Satz stillschweigend ans Ende zu setzen (ADR 0003).
+   */
+  sectionExists?: (name: string) => boolean;
+  /**
+   * Namen der Abschnitte in der Reihenfolge des Vorlagentexts. Füllt das
+   * Auswahlfeld und die Vorschlagsliste (`datalist`).
+   *
+   * Als Funktion, nicht als Array: Der Abschnittsname steht in der **Zeile**,
+   * die dieses Feld enthält. Die Suche über den ganzen Dialog könnte bei
+   * mehreren Dialogen oder in anderen Reitern die falsche Zeile finden.
+   */
+  getSectionOptions?: () => string[];
 }
 
 /** Ersetzt einen Eintrag unveränderlich. */
@@ -63,10 +78,23 @@ export default function OptionalSentencesEditor({
   disabled = false,
   label = 'Optionale Sätze (Schlagwörter)',
   maxHeightClass = 'max-h-[min(20rem,40vh)]',
+  sectionExists,
+  getSectionOptions,
 }: OptionalSentencesEditorProps) {
   const bodyId = useId();
+  const sectionListId = useId();
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [open, setOpen] = useState(true);
+  /**
+   * Die Abschnitte des Vorlagentexts, einmal beim Öffnen gelesen.
+   *
+   * Bewusst **nicht** bei jeder Textänderung neu gelesen: Solange der Autor
+   * tippt, ist eine Zeile mal ein Marker und mal nicht („Anamnes“ → „Anamnese:“),
+   * und das Auswahlfeld würde unter der Hand flackern. Ein Klick auf „Aktualisieren“
+   * liest neu — das passiert genau dann, wenn der Autor selbst einen Marker
+   * hinzugefügt hat.
+   */
+  const [sectionList, setSectionList] = useState<string[]>(() => getSectionOptions?.() ?? []);
 
   const toggleVariants = (index: number) => {
     setExpanded((current) => {
@@ -161,6 +189,16 @@ export default function OptionalSentencesEditor({
             </span>
           )}
         </button>
+        {getSectionOptions && (
+          <button
+            type="button"
+            className="btn btn-secondary shrink-0 text-xs"
+            onClick={() => setSectionList(getSectionOptions())}
+            title="Abschnitte aus dem Vorlagentext neu einlesen (nachdem du einen Marker hinzugefügt hast)"
+          >
+            ↻ Abschnitte
+          </button>
+        )}
         <button
           type="button"
           className="btn btn-secondary shrink-0 text-xs"
@@ -233,6 +271,36 @@ export default function OptionalSentencesEditor({
                   disabled={disabled}
                   aria-label={`Satz zu ${entry.keyword || `Eintrag ${index + 1}`}`}
                 />
+
+                {/* Abschnitt nur anbieten, wenn der Aufrufer die Marker kennt —
+                    sonst wäre jede Zeile um ein nutzloses Feld länger. */}
+                {getSectionOptions && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="shrink-0 text-[10px] font-medium uppercase tracking-wide text-gray-400 dark:text-gray-500">
+                      Abschnitt
+                    </span>
+                    <input
+                      type="text"
+                      list={sectionListId}
+                      className="input min-w-[8rem] flex-1 text-sm"
+                      placeholder="ohne Abschnitt → ans Ende der Vorlage"
+                      value={entry.section ?? ''}
+                      onChange={(event) =>
+                        onChange(patchEntry(value, index, { section: event.target.value || undefined }))
+                      }
+                      disabled={disabled}
+                      aria-label={`Abschnitt für ${entry.keyword || `Eintrag ${index + 1}`}`}
+                    />
+                    {entry.section && sectionExists && !sectionExists(entry.section) && (
+                      <span
+                        className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+                        title="Im Vorlagentext gibt es keine Zeile mit diesem Namen. Der Satz kommt ans Ende der Vorlage."
+                      >
+                        Abschnitt fehlt
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {isExpanded && (
                   <div className="flex flex-col gap-2 rounded border border-dashed border-gray-300 p-2 dark:border-gray-600">
@@ -309,6 +377,14 @@ export default function OptionalSentencesEditor({
             );
           })}
 
+          {/* Vorschläge für die Abschnittsfelder – einmal gerendert, alle Zeilen
+              teilen sie über `list={sectionListId}`. */}
+          <datalist id={sectionListId}>
+            {sectionList.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+
           {/* Live-Vorschau: dieselbe Liste wie auf der Baustein-Karte, nur ohne
               Auswahl – hier steht noch jedes Kästchen offen. */}
           <div className="rounded-md border border-gray-200 bg-white p-2 dark:border-gray-700 dark:bg-gray-800">
@@ -320,6 +396,7 @@ export default function OptionalSentencesEditor({
             </div>
             <OptionalSentenceList
               items={preview}
+              showSections={Boolean(getSectionOptions)}
               emptyText="Noch keine optionalen Sätze – der Baustein wird dann sofort eingesetzt."
             />
           </div>

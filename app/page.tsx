@@ -27,6 +27,7 @@ import RichTextDictationEditor, { getRichTextSelection } from '@/components/Rich
 import TemplateRichTextEditor from '@/components/TemplateRichTextEditor';
 import OptionalSentencesEditor from '@/components/OptionalSentencesEditor';
 import OptionalSentenceList from '@/components/OptionalSentenceList';
+import { parseSectionMarkers } from '@/lib/templateSections';
 import { parseSpeaKINGXml, readFileAsText, SpeaKINGMetadata } from '@/lib/audio';
 import TemplatesManager from '@/components/TemplatesManager';
 import BausteinPalette from '@/components/BausteinPalette';
@@ -6168,6 +6169,12 @@ export default function HomePage() {
                 onChange={setNewTemplateOptionalSentences}
                 disabled={creatingTemplate}
                 maxHeightClass="max-h-[min(14rem,35vh)]"
+                getSectionOptions={() =>
+                  parseSectionMarkers(newTemplateContent).map((section) => section.name)
+                }
+                sectionExists={(name) =>
+                  parseSectionMarkers(newTemplateContent).some((section) => section.name === name)
+                }
               />
             </div>
             <div id="inline-template-dialog-actions" className="flex items-center gap-2 flex-shrink-0">

@@ -80,6 +80,65 @@ interface Trigger {
 }
 
 /**
+ * Rang eines Auslösers für die Trefferwahl — kleiner ist spezifischer.
+ *
+ * Reihenfolge der Kriterien:
+ * 1. **Wortzahl** absteigend: „keine Allergien“ schlägt „Allergien“.
+ * 2. **Trefferqualität** absteigend: ein *exakter* Treffer schlägt einen über
+ *    Wortstamm/Verhörer. Das ist das entscheidende Kriterium.
+ * 3. **Zeichenlänge** absteigend (bei gleicher Qualität).
+ * 4. **Listenposition** aufsteigend (bei echtem Gleichstand).
+ *
+ * Punkt 2 schließt eine Mehrdeutigkeit durch **Beugung**: „Schmerz“ ist Präfix
+ * von „schmerzen“, also passen beide Auslöser auf die Ansage „Schmerzen“ — und
+ * umgekehrt. Eine Regel „der längere gewinnt“ wäre falsch: Bei der Ansage
+ * „Schmerz“ gewänne dann „Schmerzen“, obwohl genau „Schmerz“ gesagt wurde.
+ * Entscheidend ist, wer **exakt** passt — deshalb die Qualität.
+ */
+function triggerRank(
+  trigger: Trigger,
+  order: number,
+  quality: number,
+): [number, number, number, number] {
+  const wordCount = trigger.match.split(/\s+/).filter(Boolean).length;
+  return [-wordCount, -quality, -trigger.match.length, order];
+}
+
+/** Vergleicht zwei Ränge; negativ = `a` ist spezifischer. */
+function compareTriggerRank(
+  a: [number, number, number, number],
+  b: [number, number, number, number],
+): number {
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3];
+}
+
+/**
+ * Wie gut passen die Wörter eines Auslösers auf die gesprochenen Wörter?
+ * `0` = kein Treffer, `1` = über Wortstamm/Verhörer, `2` = exakt.
+ *
+ * Bei mehreren Wörtern zählt das **schlechteste** — ein Auslöser gilt nur dann
+ * als exakt getroffen, wenn alle seine Wörter exakt vorkommen.
+ */
+function phraseMatchQuality(spokenWords: string[], words: string[]): number {
+  if (words.length === 0 || spokenWords.length === 0) return 0;
+
+  let worst = 2;
+  for (const word of words) {
+    let best = 0;
+    for (const spoken of spokenWords) {
+      if (spoken === word) {
+        best = 2;
+        break;
+      }
+      if (best === 0 && wordsMatch(spoken, word)) best = 1;
+    }
+    if (best === 0) return 0;
+    if (best < worst) worst = best;
+  }
+  return worst;
+}
+
+/**
  * Zustand eines Listenpunkts in der Checkliste.
  *
  * - `open`     – noch nichts angesagt (leeres Kästchen)
@@ -358,19 +417,6 @@ export function optionalSentenceTriggers(item: OptionalSentence): Trigger[] {
   ];
 }
 
-/** `true`, wenn eine gesprochene Wortfolge den Auslöser nennt (tolerant). */
-function utteranceMentions(spokenWords: string[], phrase: string): boolean {
-  const phraseWords = phrase
-    .split(/\s+/)
-    .map(normalizeWord)
-    .filter(Boolean);
-  if (phraseWords.length === 0 || spokenWords.length === 0) return false;
-
-  return phraseWords.every((phraseWord) =>
-    spokenWords.some((spokenWord) => wordsMatch(spokenWord, phraseWord)),
-  );
-}
-
 /**
  * Vergleicht zwei normalisierte Wörter.
  *
@@ -416,20 +462,28 @@ export function matchOptionalSentence(
     .filter(Boolean);
   if (spokenWords.length === 0) return null;
 
-  let best: (OptionalSentenceMatch & { wordCount: number }) | null = null;
+  let best: (OptionalSentenceMatch & { rank: [number, number, number, number] }) | null = null;
+  // Zählt nur **passende** Auslöser: Bei echtem Gleichstand zählt die
+  // Listenreihenfolge, und die bleibt so auch ohne Treffer-Prüfung stabil.
+  let order = 0;
 
   for (let index = 0; index < items.length; index += 1) {
     for (const trigger of optionalSentenceTriggers(items[index])) {
-      if (!utteranceMentions(spokenWords, trigger.match)) continue;
-      const wordCount = trigger.match.split(/\s+/).filter(Boolean).length;
-      if (!best || wordCount > best.wordCount) {
+      const words = trigger.match
+        .split(/\s+/)
+        .map(normalizeWord)
+        .filter(Boolean);
+      const quality = phraseMatchQuality(spokenWords, words);
+      if (quality === 0) continue;
+      const rank = triggerRank(trigger, order++, quality);
+      if (!best || compareTriggerRank(rank, best.rank) < 0) {
         best = {
           index,
           sentence: trigger.sentence,
           match: trigger.match,
           negated: trigger.negated,
           variantNumber: trigger.variantNumber,
-          wordCount,
+          rank,
         };
       }
     }
@@ -622,17 +676,29 @@ export function applyOptionalUtterance(
     return { selections, matches: [], remainder: clean(utterance) };
   }
 
-  // Kandidaten: jeder Auslöser jedes Punkts, spezifischste (meiste Wörter) zuerst.
-  const candidates: Array<{ index: number; trigger: Trigger; wordCount: number; order: number }> = [];
+  // Kandidaten: jeder Auslöser jedes Punkts, der überhaupt passt — spezifischste
+  // zuerst. Die Qualität wird **gegen diese Äußerung** bestimmt und ist damit
+  // Teil der Rangfolge (exakt vor Wortstamm).
+  const candidates: Array<{
+    index: number;
+    trigger: Trigger;
+    rank: [number, number, number, number];
+  }> = [];
+  const spokenKeys = tokens.map((token) => token.key);
   let order = 0;
   for (let index = 0; index < items.length; index += 1) {
     for (const trigger of optionalSentenceTriggers(items[index])) {
-      const wordCount = trigger.match.split(/\s+/).filter(Boolean).length;
-      candidates.push({ index, trigger, wordCount, order: order++ });
+      const words = trigger.match
+        .split(/\s+/)
+        .map(normalizeWord)
+        .filter(Boolean);
+      const quality = phraseMatchQuality(spokenKeys, words);
+      if (quality === 0) continue;
+      candidates.push({ index, trigger, rank: triggerRank(trigger, order++, quality) });
     }
   }
-  // Bei gleicher Wortzahl entscheidet die Reihenfolge in der Liste (wie bisher).
-  candidates.sort((a, b) => b.wordCount - a.wordCount || a.order - b.order);
+  // Wortzahl, Trefferqualität, Länge, dann Listenreihenfolge (siehe `triggerRank`).
+  candidates.sort((a, b) => compareTriggerRank(a.rank, b.rank));
 
   const consumed = new Array<boolean>(tokens.length).fill(false);
   const spans: OptionalSentenceSpan[] = [];

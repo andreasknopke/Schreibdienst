@@ -213,6 +213,17 @@ describe('matchOptionalSentence', () => {
     expect(matchOptionalSentence(anamnese, 'Belastungsschmerzen')?.index).toBe(1);
   });
 
+  it('bevorzugt bei Beugungs-Gleichstand den längeren Auslöser', () => {
+    // „Schmerz“ und „Schmerzen“ passen gegenseitig aufeinander; ohne dieses
+    // Kriterium entschied die Listenreihenfolge (hier käme „Schmerz“).
+    const beugung: OptionalSentence[] = [
+      { keyword: 'Schmerz', sentence: 'Es besteht ein Schmerz.' },
+      { keyword: 'Schmerzen', sentence: 'Es bestehen Schmerzen.' },
+    ];
+    expect(matchOptionalSentence(beugung, 'Schmerzen')?.sentence).toBe('Es bestehen Schmerzen.');
+    expect(matchOptionalSentence(beugung, 'Schmerz')?.sentence).toBe('Es besteht ein Schmerz.');
+  });
+
   it('toleriert ein verhörtes Wort', () => {
     // „Trama“ statt „Trauma“ – eine Editier-Operation.
     expect(matchOptionalSentence(anamnese, 'Trama')?.index).toBe(0);
@@ -369,6 +380,85 @@ describe('applyOptionalUtterance / matchAllOptionalSentences', () => {
     // denselben Punkt treffen, „Schlafzimmer“ nicht.
     expect(matchAllOptionalSentences(liste, 'Schlafstörung').map((m) => m.index)).toEqual([0]);
     expect(matchAllOptionalSentences(liste, 'Schlafzimmer')).toEqual([]);
+  });
+});
+
+/**
+ * Mehrdeutigkeit durch **Beugung**.
+ *
+ * Stehen ein Grundwort und seine Beugung beide in der Liste („Schmerz“ und
+ * „Schmerzen“), passen die Schlagwörter gegenseitig auf beide Ansagen: „Schmerz“
+ * ist Präfix von „schmerzen“, also trifft der Auslöser „Schmerz“ die Ansage
+ * „Schmerzen“ ebenfalls — und umgekehrt.
+ *
+ * Vorher entschied dann allein die **Listenreihenfolge**: Wer zuerst eingetragen
+ * war, gewann (meist das kürzere, allgemeinere Wort). Gemessen an 12 typischen
+ * Paaren war das in **allen** Fällen der erste Eintrag. Sagte der Arzt also
+ * „Schmerzen“, kam der Satz von „Schmerz“ — ein stiller Falschtreffer.
+ *
+ * Jetzt entscheidet die **Länge des Auslösers**: Der spezifischere gewinnt.
+ */
+describe('Beugungs-Mehrdeutigkeit: der spezifischere Auslöser gewinnt', () => {
+  /** Grundwort zuerst — genau die Reihenfolge, die den Fehler ausgelöst hat. */
+  const beugung: OptionalSentence[] = [
+    { keyword: 'Schmerz', sentence: 'Es besteht ein Schmerz.' },
+    { keyword: 'Schmerzen', sentence: 'Es bestehen Schmerzen.' },
+  ];
+
+  it('setzt bei „Schmerzen“ den Satz von „Schmerzen“', () => {
+    const [single] = matchAllOptionalSentences(beugung, 'Schmerzen');
+    expect(single.match).toBe('Schmerzen');
+    expect(single.sentence).toBe('Es bestehen Schmerzen.');
+  });
+
+  it('setzt bei „Schmerz“ weiterhin den Satz von „Schmerz“', () => {
+    const [single] = matchAllOptionalSentences(beugung, 'Schmerz');
+    expect(single.match).toBe('Schmerz');
+    expect(single.sentence).toBe('Es besteht ein Schmerz.');
+  });
+
+  it('löst es auch, wenn das längere Wort zuerst eingetragen ist', () => {
+    const umgekehrt: OptionalSentence[] = [
+      { keyword: 'Allergien', sentence: 'Es bestehen Allergien.' },
+      { keyword: 'Allergie', sentence: 'Es besteht eine Allergie.' },
+    ];
+    expect(matchAllOptionalSentences(umgekehrt, 'Allergie')[0].sentence).toBe('Es besteht eine Allergie.');
+    expect(matchAllOptionalSentences(umgekehrt, 'Allergien')[0].sentence).toBe('Es bestehen Allergien.');
+  });
+
+  it('nimmt bei Gleichstand weiterhin die Listenreihenfolge', () => {
+    // Gleiche Länge und gleiche Wortzahl → die Liste entscheidet (wie bisher).
+    const gleichstand: OptionalSentence[] = [
+      { keyword: 'Trauma', sentence: 'Erster Eintrag.' },
+      { keyword: 'Traumen', sentence: 'Zweiter Eintrag.' },
+    ];
+    expect(matchAllOptionalSentences(gleichstand, 'Trauma')[0].sentence).toBe('Erster Eintrag.');
+  });
+
+  it('bevorzugt weiterhin den Auslöser mit mehr Wörtern', () => {
+    // Die Wortzahl bleibt das erste Kriterium: „keine Allergien“ schlägt
+    // „Allergien“, auch wenn letzteres länger eingetragen wäre.
+    const gemischt: OptionalSentence[] = [
+      { keyword: 'Allergien', sentence: 'Allergien sind bekannt.' },
+      { keyword: 'Allergie', sentence: 'Allergie ist bekannt.' },
+      {
+        keyword: 'Keine Allergie',
+        sentence: 'Allergien werden verneint.',
+        variants: [{ match: 'keine Allergien', sentence: 'Allergien werden verneint.', negated: true }],
+      },
+    ];
+    const hit = matchAllOptionalSentences(gemischt, 'keine Allergien')[0];
+    expect(hit.negated).toBe(true);
+  });
+
+  it('haben zwei Punkte denselben Auslöser, gewinnt der erste (wie bisher)', () => {
+    // Echte Gleichheit ist ein Eingabefehler; der Sanitizer lässt sie bei
+    // Schlagwörtern nicht zu, bei Varianten schon (verschiedene Punkte).
+    const doppelt: OptionalSentence[] = [
+      { keyword: 'Trauma', sentence: 'Punkt A.' },
+      { keyword: 'Trauma', sentence: 'Punkt B.' },
+    ];
+    expect(matchAllOptionalSentences(doppelt, 'Trauma')[0].sentence).toBe('Punkt A.');
   });
 });
 

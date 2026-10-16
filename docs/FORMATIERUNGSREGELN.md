@@ -260,6 +260,20 @@ Regeln:
       echte Klammern enthalten (Eingabefelder wie `(Schober)`), die dürfen nicht
       verändert werden. Deshalb werden die Einschübe aus der Auswahl gelesen
       (`selectedAnnotations`) und nicht aus dem Text geraten.
+    - **Drei Arten von Klammern** unterscheidet der Prompt: (a) die übergebenen
+      Einschübe — die werden eingearbeitet, (b) **Eingabefelder in eckigen
+      Klammern** (`[Wert]`, `[systolisch]`) — die werden **ersetzt**, wenn der
+      Einschub die Werte enthält, in der Reihenfolge des Auftretens, (c) alles
+      andere (Beschriftungen wie `DAS 28(CRP)`, Auswahlklammern
+      `[links/rechts]`) — bleibt zeichengenau stehen.
+      Ohne (b) blieben bei Scores-Vorlagen die Felder stehen und die Werte
+      hingen als Klammer dahinter: `Bei Aufnahme [Wert], vor Entlassung [Wert].
+      (15/25)` statt `Bei Aufnahme 15, vor Entlassung 25.`
+    - Die Sicherung (`lib/optionalAnnotationGuard.ts`) zählt Wörter in
+      **Eingabefeldern** nicht als Inhaltsverlust — sie sind zum Ersetzen da.
+      Ebenso vergleicht sie Angaben **an Satzzeichen getrennt**: `15/25` muss
+      als `15` und `25` gefunden werden, sonst verwirft sie jedes korrekte
+      Ergebnis. Zahlen einer Angabe müssen immer im Ergebnis stehen.
     - Läuft nur im Plain-Pfad (nicht im Baustein-/Multi-Block-Modus), damit nicht
       zwei Stellen in dasselbe Feld schreiben.
     - **Sichtbarer Arbeitshinweis:** Während der Nachbearbeitung zeigt die
@@ -284,6 +298,15 @@ Regeln:
       nie Text verloren (`writeDeferredBlock`).
   - **Toleranz:** Wie bei Feldnamen (eine Editier-Operation) **plus Wortstamm**
     — „Belastungsschmerzen“ trifft „Belastungsschmerz“, „Trama“ trifft „Trauma“.
+  - **Bei mehreren möglichen Auslösern gewinnt der spezifischste** — in dieser
+    Reihenfolge: **Wortzahl** („keine Allergien“ vor „Allergien“), dann
+    **Trefferqualität** (exakt vor Wortstamm/Verhörer), dann **Länge**, dann die
+    Listenreihenfolge. Die Qualität ist entscheidend, wenn ein Grundwort und
+    seine Beugung beide eingetragen sind: Bei der Ansage „Schmerzen“ passen
+    „Schmerz“ *und* „Schmerzen“ (Wortstamm), gesetzt wird aber der **exakt**
+    passende Satz. Ohne dieses Kriterium entschied allein die Listenreihenfolge —
+    dann gewann der zuerst eingetragene, meist kürzere und allgemeinere Eintrag
+    (stiller Falschtreffer).
   - **Abschluss:** Optionale Sätze lösen **nie** selbst einen Abschluss aus (es
     gibt kein „alles versorgt“). Eine Vorlage mit optionalen Sätzen endet über
     einen reinen Abschluss-Befehl (`fertig` …) / einen reinen Abbruch-Befehl /

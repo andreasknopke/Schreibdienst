@@ -40,8 +40,8 @@ import { remapRichTextRangesByContent } from '@/lib/richTextFormatting';
 import { trimHorizontalWhitespace } from '@/lib/textStructure';
 import {
   applyOptionalUtterance,
-  appendOptionalSentenceBlock,
-  buildOptionalSentenceBlock,
+  buildOptionalSentenceBlocks,
+  insertOptionalSentenceBlocks,
   optionalSentenceInfos,
   type OptionalSentence,
   type OptionalSelectionMap,
@@ -301,11 +301,12 @@ export function recomputeFillResult(
   // Nur horizontale Ränder trimmen, damit bewusst definierte leere Zeilen am
   // Vorlagenanfang beim Einsetzen erhalten bleiben.
   const baseContent = trimHorizontalWhitespace(fillTemplateContent(markdown.text, values));
-  // Die gewählten optionalen Sätze werden hinten angehängt. Das verschiebt keine
-  // Format-Bereiche – deshalb bleibt das inhaltsbasierte Remap darunter korrekt.
-  const filledContent = appendOptionalSentenceBlock(
+  // Die gewählten optionalen Sätze kommen ans Ende **ihres Abschnitts** (ohne
+  // Abschnitt ans Vorlagenende). Das verschiebt Format-Bereiche hinter der
+  // Einfügestelle – deshalb wird darunter inhaltsbasiert neu zugeordnet.
+  const filledContent = insertOptionalSentenceBlocks(
     baseContent,
-    buildOptionalSentenceBlock(optionalItems, selectedOptionals),
+    buildOptionalSentenceBlocks(optionalItems, selectedOptionals),
   );
   const formatRanges = markdown.ranges.length > 0
     ? remapRichTextRangesByContent(markdown.text, filledContent, markdown.ranges)

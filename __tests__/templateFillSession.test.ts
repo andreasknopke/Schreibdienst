@@ -521,6 +521,91 @@ describe('Regression: sofortiges Einsetzen bleibt unverändert', () => {
 });
 
 /**
+ * **Briefvorlage:** Die gewählten Sätze landen am Ende **ihres Abschnitts**
+ * (ADR 0003) — nicht alle am Ende des Briefs.
+ *
+ * Das ist der Hauptweg: Der Füll-Modus baut den Text über
+ * `recomputeFillResult` → `insertOptionalSentenceBlocks`. Genau hier muss die
+ * Gliederung ankommen; die Regel selbst ist in
+ * `templateOptionalSentences.test.ts` abgedeckt.
+ */
+describe('Briefvorlage: Sätze landen in ihrem Abschnitt', () => {
+  const brief: VoiceTemplate = {
+    id: 60,
+    name: 'Entlassungsbrief',
+    content: [
+      'Anamnese:',
+      'Der Patient ist wach.',
+      '',
+      'Befund:',
+      'Unauffällig.',
+      '',
+      'Testergebnisse:',
+      'Labor steht aus.',
+    ].join('\n'),
+    optionalSentences: [
+      { keyword: 'Trauma', sentence: 'Trauma berichtet.', section: 'Anamnese' },
+      { keyword: 'Labor', sentence: 'Labor unauffällig.', section: 'Testergebnisse' },
+      { keyword: 'Röntgen', sentence: 'Röntgen unauffällig.' },
+      { keyword: 'Allergien', sentence: 'Allergien bekannt.', section: 'Anamnese' },
+      { keyword: 'Unbekannt', sentence: 'Unbekannter Abschnitt.', section: 'Gibt es nicht' },
+    ],
+  };
+
+  it('setzt jeden Satz an das Ende seines Abschnitts', () => {
+    let session = startFillSession(brief, '', T0)!;
+    session = step(session, 'Trauma', T0 + 1000).session;
+    session = step(session, 'Labor', T0 + 2000).session;
+
+    expect(session.result.filledContent).toBe(
+      [
+        'Anamnese:',
+        'Der Patient ist wach.',
+        '',
+        'Trauma berichtet.',
+        '',
+        'Befund:',
+        'Unauffällig.',
+        '',
+        'Testergebnisse:',
+        'Labor steht aus.',
+        '',
+        'Labor unauffällig.',
+      ].join('\n'),
+    );
+  });
+
+  it('fasst mehrere Sätze desselben Abschnitts zusammen', () => {
+    let session = startFillSession(brief, '', T0)!;
+    session = step(session, 'Trauma', T0 + 1000).session;
+    session = step(session, 'Allergien', T0 + 2000).session;
+
+    // Beide gehören in die Anamnese und stehen dort in Listenreihenfolge.
+    const filled = session.result.filledContent;
+    expect(filled).toContain('Der Patient ist wach.\n\nTrauma berichtet.\n\nAllergien bekannt.');
+    // Der Befund-Abschnitt bleibt unberührt dazwischen.
+    expect(filled).toContain('\n\nBefund:\nUnauffällig.\n\n');
+  });
+
+  it('hängt einen Satz ohne Abschnitt ans Vorlagenende', () => {
+    const session = step(startFillSession(brief, '', T0)!, 'Röntgen', T0 + 1000).session;
+    expect(session.result.filledContent.endsWith('Labor steht aus.\n\nRöntgen unauffällig.')).toBe(true);
+  });
+
+  it('hängt an, wenn der Abschnitt im Text fehlt (kein Abschnitt erfunden)', () => {
+    const session = step(startFillSession(brief, '', T0)!, 'Unbekannt', T0 + 1000).session;
+    expect(session.result.filledContent.endsWith('Labor steht aus.\n\nUnbekannter Abschnitt.')).toBe(
+      true,
+    );
+  });
+
+  it('lässt den Brief unverändert, solange nichts gewählt ist', () => {
+    const session = startFillSession(brief, '', T0)!;
+    expect(session.result.filledContent).toBe(brief.content);
+  });
+});
+
+/**
  * Schnelles Diktieren: mehrere Schlagwörter in **einer** Äußerung, ohne zwischen
  * ihnen zu pausieren.
  *

@@ -77,7 +77,7 @@ import { templatesListUrl, SHOW_COMPLEX_TEMPLATES } from '@/lib/templateScope';
 import {
   parseTemplateVoiceCommand,
   templateVoiceBlockText,
-  isTemplateBlockAtTail,
+  isTemplateBlockPresent,
   type TemplateVoiceCommandResult,
 } from '@/lib/templateVoiceCommand';
 import {
@@ -90,10 +90,10 @@ import {
 } from '@/lib/templateFillSession';
 import {
   applyOptionalUtterance,
-  buildOptionalSentenceBlock,
+  buildOptionalSentenceBlocks,
   cycleOptionalSelection,
   optionalSentenceInfos,
-  replaceOptionalSentenceBlock,
+  replaceOptionalSentenceBlocks,
   type OptionalSelectionMap,
   type OptionalSentence,
 } from '@/lib/templateOptionalSentences';
@@ -3684,14 +3684,15 @@ export default function HomePage() {
 
   /**
    * Übernimmt eine neue Auswahl optionaler Sätze für den **aktiven Baustein** und
-   * zieht den Textblock im Feld nach. Einzige Stelle, die diesen Text anfasst –
+   * zieht die Textblöcke im Feld nach. Einzige Stelle, die diesen Text anfasst –
    * Klick in der grünen Box und Sprache laufen beide hier durch.
    *
-   * Der Block wird **getauscht**, nicht angehängt: der bisher eingesetzte Block
-   * wird gesucht und durch den neuen ersetzt (`replaceOptionalSentenceBlock`).
-   * Sonst bliebe ein abgewählter Satz stehen. Der übrige Text — auch eine
-   * zwischenzeitliche KI-Anpassung — bleibt unangetastet; nur die
-   * Format-Bereiche werden inhaltsbasiert nachgezogen.
+   * Die Blöcke werden **getauscht**, nicht angehängt: die bisher eingesetzten
+   * werden an ihren Abschnitten gesucht und entfernt, danach die neuen gesetzt
+   * (`replaceOptionalSentenceBlocks`). Sonst bliebe ein abgewählter Satz stehen
+   * und ein neuer würde ans Ende geschrieben statt in seinen Abschnitt. Der
+   * übrige Text — auch eine zwischenzeitliche KI-Anpassung — bleibt unangetastet;
+   * nur die Format-Bereiche werden inhaltsbasiert nachgezogen.
    */
   const applyActiveOptionalSelections = useCallback((next: OptionalSelectionMap) => {
     const template = activeTemplateContextRef.current;
@@ -3702,10 +3703,10 @@ export default function HomePage() {
     const previous = activeOptionalSelectionsRef.current;
     const field = template.field;
     const content = getTextForBefundField(field);
-    const nextContent = replaceOptionalSentenceBlock(
+    const nextContent = replaceOptionalSentenceBlocks(
       content,
-      buildOptionalSentenceBlock(items, previous),
-      buildOptionalSentenceBlock(items, next),
+      buildOptionalSentenceBlocks(items, previous),
+      buildOptionalSentenceBlocks(items, next),
     );
     if (nextContent === content) {
       // Textlich nichts zu tun (z. B. reine Verneinungs-Markierung ohne Satz),
@@ -4060,13 +4061,16 @@ export default function HomePage() {
 
     // Dopplungs-Schutz: Nennt der Arzt denselben Baustein erneut, nachdem er
     // bereits eingesetzt wurde (z. B. um eine offene Optionsklammer
-    // nachzutragen), steht der Block schon am Ende. Dann NICHT erneut einsetzen –
+    // nachzutragen), steht der Block schon im Text. Dann NICHT erneut einsetzen –
     // sonst stünde die ganze Vorlage zweimal im Feld. Der Aufrufer behandelt die
     // neuen Werte stattdessen über den Weg des aktiven Bausteins.
-    if (isTemplateBlockAtTail(existingText, inserted)) {
+    //
+    // „Auffindbar“ statt „am Ende“: Bei einer Briefvorlage stehen die Sätze an
+    // ihren Abschnitten, also mitten im Text (ADR 0003).
+    if (isTemplateBlockPresent(existingText, inserted)) {
       appendAdminConsoleEntry(
         'pipeline',
-        `${seq === undefined ? '' : `VAD #${seq}: `}Vorlage „${command.templateName}“ steht bereits am Ende – nicht erneut eingesetzt`,
+        `${seq === undefined ? '' : `VAD #${seq}: `}Vorlage „${command.templateName}“ steht bereits im Text – nicht erneut eingesetzt`,
         formatPipelineDetails({ original, erneut: getVadLogPreview(inserted) }),
       );
       return '';
@@ -4378,16 +4382,17 @@ export default function HomePage() {
           continue;
         }
 
-        // Derselbe Baustein wurde gerade eben schon eingesetzt und steht noch am
-        // Ende des Textes (typisch: der Arzt nennt die Vorlage nach dem Füllen
-        // erneut, um noch eine offene Optionsklammer zu ergänzen). Dann weder
-        // einen neuen Füll-Modus starten noch erneut einsetzen – das würde die
-        // ganze Vorlage ein zweites Mal in das Feld schreiben.
+        // Derselbe Baustein wurde gerade eben schon eingesetzt und steht noch im
+        // Text (typisch: der Arzt nennt die Vorlage nach dem Füllen erneut, um
+        // noch eine offene Optionsklammer zu ergänzen). Dann weder einen neuen
+        // Füll-Modus starten noch erneut einsetzen – das würde die ganze Vorlage
+        // ein zweites Mal in das Feld schreiben. Bei einer Briefvorlage stehen die
+        // Sätze mitten im Text, deshalb „auffindbar“ statt „am Ende“ (ADR 0003).
         const lastInsert = lastVoiceTemplateInsertRef.current;
         if (
           lastInsert
           && lastInsert.id === voiceCommand.templateId
-          && isTemplateBlockAtTail(combinedCommittedText, lastInsert.block)
+          && isTemplateBlockPresent(combinedCommittedText, lastInsert.block)
         ) {
           appendAdminConsoleEntry(
             'pipeline',

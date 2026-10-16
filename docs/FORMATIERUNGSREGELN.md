@@ -83,7 +83,7 @@ ein. Fundort: `lib/templateVoiceCommand.ts`, verdrahtet im VAD-Commit
 | `Vorlage Blutdruck systolisch 120 diastolisch 80` | benannte Zuordnung zu `[systolisch]` / `[diastolisch]` |
 | `Vorlage Puls` | Standardwert `[puls=72]` → `Puls 72/min.` |
 | `Vorlage Wirbelsäule` … *Pause* … `Schober 5` `Ott 10` | **Füll-Modus**: Karte zeigt die offenen Felder, Baustein kommt erst am Ende |
-| `Vorlage Anamnese` … *Pause* … `Trauma` … `Keine Allergien` … `fertig` | **Optionale Sätze**: Karte zeigt die Schlagwörter als Checkliste, gewählte Sätze kommen am Ende dazu |
+| `Vorlage Anamnese` … *Pause* … `Trauma` … `Keine Allergien` … `fertig` | **Optionale Sätze**: Karte zeigt die Schlagwörter als Checkliste, gewählte Sätze kommen ans Ende **ihres Abschnitts** |
 | `Briefvorlage Standardbefund 120 zu 80` | **Briefvorlage** (Vorlage mit Abschnitten) — identisch zu `Vorlage …` |
 | `Vorlage Standardbefund 120 zu 80` | Vorlage **ohne** Felder → Werte per LLM einbauen |
 
@@ -206,6 +206,26 @@ Regeln:
     Editor-Vorschau).
   - **Live-Vorschau:** Der Editor zeigt unter den Eingaben dieselbe Liste wie
     die Karte beim Diktieren — so sieht der Autor sein Ergebnis sofort.
+  - **Abschnitte (Briefvorlage):** Eine Vorlage kann **Abschnitte** tragen — eine
+    Zeile, die nur aus dem Namen und einem Doppelpunkt besteht (`Anamnese:`,
+    `Befund:`). `Diagnose: Gonarthrose` ist **kein** Abschnitt (dahinter steht
+    Inhalt). Der Abschnitt steht als **Name** am Satz (nicht als ID oder Position),
+    damit er das Umsortieren des Textes überlebt. Beim Einsetzen kommen die Sätze
+    ans Ende **ihres** Abschnitts (in Listenreihenfolge, durch Leerzeile getrennt);
+    ohne Abschnitt am Satz — oder wenn der Marker im Text fehlt — ans
+    Vorlagenende. Es wird **kein** Abschnitt erfunden. Fundort:
+    `lib/templateSections.ts` (Marker lesen), `buildOptionalSentenceBlocks` /
+    `insertOptionalSentenceBlocks` in `lib/templateOptionalSentences.ts`;
+    Begriffe im `GLOSSARY.md`, Entscheidungen in `docs/adr/0001`–`0003`.
+    - **Dopplungs-Schutz „auffindbar“ statt „am Ende“:** Bei einer Briefvorlage
+      stehen die Sätze mitten im Text. Der Schutz fragt deshalb, ob der Block
+      **irgendwo** steht (`isTemplateBlockPresent`) — sonst setzte eine erneute
+      Nennung die ganze Vorlage ein zweites Mal ein. Ebenso sucht das An-/Abwählen
+      die Blöcke an ihren Abschnitten (`replaceOptionalSentenceBlocks`), statt am
+      Textende zu tauschen.
+    - **Grenze:** Führender Leerraum macht eine Zeile zum Nicht-Marker (dieselbe
+      Regel wie beim PDF-/Word-Export). Beim Einlesen von PDFs kann Einrückung
+      vorkommen — dann muss diese Grenze bewusst geöffnet werden.
   - **Öffnen per Klick oder Sprache:** Beide Wege verhalten sich gleich. Wird
     ein Baustein in der Werkzeugleiste **angeklickt**, zeigt die grüne Box
     „🧩 Aktiver Baustein“ die Schlagwörter als Checkliste. Ein Klick auf eine

@@ -80,7 +80,8 @@ export interface VoiceTemplate {
   /**
    * Optionale Sätze mit Schlagwörtern (siehe `lib/templateOptionalSentences`).
    * Wird die Vorlage nur mit Namen aufgerufen, beginnt der Füll-Modus und zeigt
-   * die Schlagwörter als Checkliste; gewählte Sätze werden hinten angehängt.
+   * die Schlagwörter als Checkliste; gewählte Sätze kommen ans Ende ihres
+   * Abschnitts (ohne Abschnitt ans Vorlagenende).
    */
   optionalSentences?: OptionalSentence[];
 }
@@ -1187,14 +1188,22 @@ export function templateVoiceBlockText(command: TemplateVoiceCommandResult): str
 }
 
 /**
- * `true`, wenn genau dieser Bausteinblock bereits am **Ende** von `existing`
- * steht.
+ * `true`, wenn genau dieser Bausteinblock **irgendwo** in `existing` steht.
  *
- * Dient als Dopplungs-Schutz: Nennt der Arzt denselben Baustein erneut, nachdem
- * er schon eingesetzt wurde (z. B. um eine offene Optionsklammer nachzutragen),
+ * Der Dopplungs-Schutz: Nennt der Arzt denselben Baustein erneut, nachdem er
+ * schon eingesetzt wurde (z. B. um eine offene Optionsklammer nachzutragen),
  * darf die ganze Vorlage nicht ein zweites Mal im Text landen.
+ *
+ * „Auffindbar“ statt „am Ende“: Bei einer **Briefvorlage** stehen die gewählten
+ * Sätze an ihren Abschnitten, also mitten im Text — ein „am Ende“-Vergleich
+ * träfe dort nie zu (siehe `docs/adr/0003-saetze-ans-abschnittsende.md`). Die
+ * frühere Regel `isTemplateBlockAtTail` ist darin enthalten und entfallen.
+ *
+ * Gesucht wird der Block als Ganzes. Findet ihn das nicht (etwa weil der Text
+ * inzwischen normalisiert wurde), greift in `app/page.tsx`
+ * `findInsertedTemplateBlock` mit wortweisem Vergleich.
  */
-export function isTemplateBlockAtTail(existing: string, block: string): boolean {
+export function isTemplateBlockPresent(existing: string, block: string): boolean {
   if (!existing || !block.trim()) return false;
-  return existing.replace(/\s+$/, '').endsWith(block.trim());
+  return existing.includes(block.trim());
 }

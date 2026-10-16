@@ -8,7 +8,7 @@ import {
   splitTemplateValues,
   parseTemplateVoiceCommand,
   templateVoiceBlockText,
-  isTemplateBlockAtTail,
+  isTemplateBlockPresent,
   type VoiceTemplate,
 } from '@/lib/templateVoiceCommand';
 
@@ -415,7 +415,7 @@ describe('parseTemplateVoiceCommand', () => {
   });
 });
 
-describe('templateVoiceBlockText / isTemplateBlockAtTail', () => {
+describe('templateVoiceBlockText / isTemplateBlockPresent', () => {
   it('fügt Prosa, Baustein und Prosa ohne überflüssige Trenner zusammen', () => {
     const result = parseTemplateVoiceCommand(
       'Vor dem Befund, Vorlage Puls 88, danach noch etwas',
@@ -424,19 +424,28 @@ describe('templateVoiceBlockText / isTemplateBlockAtTail', () => {
     expect(templateVoiceBlockText(result)).toBe('Vor dem Befund, Puls 88/min. danach noch etwas');
   });
 
-  it('erkennt denselben Block am Ende (auch mit Rand-Leerraum)', () => {
+  /**
+   * Die Regel des Dopplungs-Schutzes ist „auffindbar“, nicht „am Ende“.
+   *
+   * Grund (ADR 0003): Bei einer Briefvorlage stehen die gewählten Sätze an ihren
+   * Abschnitten, also **mitten** im Text. Ein „am Ende“-Vergleich träfe dort nie
+   * zu, und die erneute Nennung würde die ganze Vorlage ein zweites Mal einsetzen.
+   */
+  it('erkennt denselben Block an beliebiger Stelle (auch mit Rand-Leerraum)', () => {
     const block = 'Schober: 5 cm\nOtt: 10 cm';
-    expect(isTemplateBlockAtTail(`Befund.\n${block}`, block)).toBe(true);
-    expect(isTemplateBlockAtTail(`Befund.\n${block}  \n`, ` ${block} `)).toBe(true);
-    expect(isTemplateBlockAtTail(`Befund.\n${block}\nNachtrag.`, block)).toBe(false);
-    expect(isTemplateBlockAtTail('', block)).toBe(false);
-    expect(isTemplateBlockAtTail('Befund.', '')).toBe(false);
+    expect(isTemplateBlockPresent(`Befund.\n${block}`, block)).toBe(true);
+    expect(isTemplateBlockPresent(`Befund.\n${block}  \n`, ` ${block} `)).toBe(true);
+    // Der entscheidende Fall: Text **hinter** dem Block (Abschnitts-Einsetzen).
+    expect(isTemplateBlockPresent(`Befund.\n${block}\nNachtrag.`, block)).toBe(true);
+    expect(isTemplateBlockPresent('', block)).toBe(false);
+    expect(isTemplateBlockPresent('Befund.', '')).toBe(false);
+    expect(isTemplateBlockPresent('Befund.', block)).toBe(false);
   });
 
   it('verhindert, dass eine erneut genannte Vorlage die Werte doppelt einsetzt', () => {
     // Regression: Nach dem Füll-Modus blieb nur die Optionsklammer offen. Der
     // Arzt nannte die Vorlage erneut – die ganze Vorlage landete ein zweites Mal
-    // im Feld. Der Block stand bereits am Ende und darf nicht erneut angehängt
+    // im Feld. Der Block steht bereits im Text und darf nicht erneut angehängt
     // werden.
     const wirbelsaeule: VoiceTemplate = {
       id: 12,
@@ -446,6 +455,6 @@ describe('templateVoiceBlockText / isTemplateBlockAtTail', () => {
     const repeat = parseTemplateVoiceCommand('Vorlage Wirbelsäule Schober 5 Ott 10', [wirbelsaeule])!;
     const block = templateVoiceBlockText(repeat);
     const existing = `Befund.\n${block}`;
-    expect(isTemplateBlockAtTail(existing, templateVoiceBlockText(repeat))).toBe(true);
+    expect(isTemplateBlockPresent(existing, templateVoiceBlockText(repeat))).toBe(true);
   });
 });

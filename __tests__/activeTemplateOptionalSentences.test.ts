@@ -47,19 +47,20 @@ describe('Optionale Sätze im aktiven Baustein', () => {
     expect(source).toMatch(/activeOptionalSelectionsRef\.current = selections/);
   });
 
-  it('hat genau eine Stelle, die den Block-Text tauscht', () => {
-    const calls = source.match(/replaceOptionalSentenceBlock\(/g) ?? [];
+  it('hat genau eine Stelle, die die Blöcke tauscht', () => {
+    const calls = source.match(/replaceOptionalSentenceBlocks\(/g) ?? [];
     expect(calls).toHaveLength(1);
     expect(source).toContain('const applyActiveOptionalSelections = useCallback(');
   });
 
-  it('tauscht den Block statt ihn anzuhängen (sonst bleibt der alte Satz stehen)', () => {
+  it('tauscht die Blöcke statt sie anzuhängen (sonst bleibt der alte Satz stehen)', () => {
     const apply = source.slice(
       source.indexOf('const applyActiveOptionalSelections'),
       source.indexOf('const toggleActiveOptionalSentence'),
     );
-    expect(apply).toContain('buildOptionalSentenceBlock(items, previous)');
-    expect(apply).toContain('buildOptionalSentenceBlock(items, next)');
+    // Plural: ein Block je Abschnitt (ADR 0003) - sonst landete alles am Briefende.
+    expect(apply).toContain('buildOptionalSentenceBlocks(items, previous)');
+    expect(apply).toContain('buildOptionalSentenceBlocks(items, next)');
     // Formate inhaltsbasiert nachziehen.
     expect(apply).toContain('remapRichTextRangesByContent');
   });

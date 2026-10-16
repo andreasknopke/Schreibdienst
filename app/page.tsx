@@ -3890,6 +3890,12 @@ export default function HomePage() {
     field: TextInsertionTarget;
     block: string;
   }, text: string) => {
+    // **Idempotenz:** Nur schreiben, solange der Block als zurückgehalten gilt.
+    // Wird er vorher schon geschrieben (etwa weil er vor einem neuen Baustein
+    // sofort gesetzt wurde, siehe `flushDeferredBlocksNow`), darf der noch
+    // laufende KI-Aufruf ihn **nicht** ein zweites Mal einsetzen.
+    if (!deferredBlocksRef.current.has(job.block.trim())) return;
+
     const stateKey = getRichTextStateKey(job.field);
     const currentFieldText = textValueRefs.current[stateKey];
     const located = findInsertedTemplateBlock(currentFieldText, job.block);
@@ -3922,6 +3928,35 @@ export default function HomePage() {
     replaceTextAtEndOrInsertDelta,
     setFieldTextWithFormats,
   ]);
+
+  /**
+   * Setzt alle noch **zurückgehaltenen** Bausteine sofort ins Feld (in der
+   * Klammer-Fassung) und räumt die Warteschlange.
+   *
+   * Wozu das nötig ist. Beim Zurückhalten läuft der **Textlauf**
+   * (`committedUtterancesRef`) schon mit, das **Feld** aber nicht — beide sind
+   * kurzzeitig uneins. Wird in dieser Lücke ein neuer Baustein eingesetzt, baut
+   * der Commit seinen Text aus dem Textlauf; passt der nicht mehr als Fortsetzung
+   * des Feldinhalts, greift der **Vollersetzungs**-Zweig und schreibt den
+   * Textlauf ins Feld. Enthält der Textlauf den alten Block, erscheint er
+   * zusammen mit dem neuen; enthält das Feld mehr, geht es verloren.
+   *
+   * Deshalb: **vor jedem neuen Einsetzen** den Rückstand aufholen. Die
+   * KI-Einarbeitung ist dann für diesen Baustein verloren (die Klammer bleibt
+   * sichtbar stehen) — das ist der harmlose Ausgang, verglichen mit doppeltem
+   * oder verschwundenem Text.
+   */
+  const flushDeferredBlocksNow = useCallback((reason: string) => {
+    const pending = pendingAnnotationJobsRef.current;
+    if (pending.length === 0) return;
+    pendingAnnotationJobsRef.current = [];
+    for (const job of pending) writeDeferredBlock(job, job.block);
+    appendAdminConsoleEntry(
+      'pipeline',
+      'Zurückgehaltene Bausteine sofort gesetzt',
+      formatPipelineDetails({ grund: reason, anzahl: pending.length }),
+    );
+  }, [appendAdminConsoleEntry, formatPipelineDetails, writeDeferredBlock]);
 
   /**
    * Arbeitet die Klammer-Einschübe der optionalen Sätze nachträglich ein
@@ -3958,9 +3993,7 @@ export default function HomePage() {
       );
       // Der zurückgehaltene Block muss trotzdem ins Feld — sonst fehlte er
       // sowohl in der Anzeige als auch in der Ziel-App.
-      const skipped = pendingAnnotationJobsRef.current;
-      pendingAnnotationJobsRef.current = [];
-      for (const job of skipped) writeDeferredBlock(job, job.block);
+      flushDeferredBlocksNow('Baustein ist aktiv (Auto-Einarbeiten/Multi-Baustein)');
       return;
     }
 
@@ -4058,6 +4091,12 @@ export default function HomePage() {
     // keinen Trenner, wenn der Baustein mit einem Umbruch beginnt – so bleiben
     // bewusst definierte leere Zeilen am Vorlagenanfang erhalten.
     const inserted = templateVoiceBlockText(command);
+
+    // Rückstand aufholen, **bevor** der neue Baustein gebaut wird: Ein noch
+    // zurückgehaltener Baustein darf nicht im Textlauf stehen, während er im Feld
+    // fehlt — sonst schreibt der nächste Commit beide Fassungen (oder verliert
+    // Text). Siehe `flushDeferredBlocksNow`.
+    flushDeferredBlocksNow('neuer Baustein wird eingesetzt');
 
     // Dopplungs-Schutz: Nennt der Arzt denselben Baustein erneut, nachdem er
     // bereits eingesetzt wurde (z. B. um eine offene Optionsklammer
@@ -4172,7 +4211,7 @@ export default function HomePage() {
     }
 
     return inserted;
-  }, [appendAdminConsoleEntry, formatPipelineDetails, getVadLogPreview, mode]);
+  }, [appendAdminConsoleEntry, flushDeferredBlocksNow, formatPipelineDetails, getVadLogPreview, mode]);
 
   /** Werte-Karte während des Füll-Modus aktualisieren (ohne Textänderung). */
   const publishFillRecognition = useCallback((session: TemplateFillSession) => {
@@ -4906,6 +4945,14 @@ export default function HomePage() {
     setShowDiffView(false); // Reset diff view
     // VAD-State zurücksetzen
     setCommittedUtterances([]);
+    // Offene Klammer-Einschübe verwerfen. Das Feld ist gerade geleert worden –
+    // ein noch laufender KI-Auftrag würde den alten Baustein sonst nachträglich
+    // in das leere Feld schreiben. Das Leeren von `deferredBlocksRef` wirkt dabei
+    // als Sperre: `writeDeferredBlock` schreibt nur, solange der Block dort steht.
+    // Bewusst **vor** dem Zurücksetzen des Textlaufs: erst die Quelle abstellen,
+    // dann das Ziel leeren.
+    pendingAnnotationJobsRef.current = [];
+    deferredBlocksRef.current.clear();
     committedUtterancesRef.current = [];
     setTentativeText('');
     vadPromptContextRef.current = '';
@@ -5271,6 +5318,13 @@ export default function HomePage() {
       // sammelt ausschließlich den gesprochenen Text.
       const autoIntegrateActive = autoIntegrateTemplateAudio && !!activeTemplateContext;
       const existingVADText = autoIntegrateActive ? '' : startingFieldText.trim();
+      // Ein noch zurückgehaltener Baustein gehört in dieses Feld. Erst aufholen,
+      // dann den Textlauf daraus ableiten – sonst stünden Feld und Textlauf von
+      // der ersten Äußerung an uneins (der Baustein fehlte im Textlauf, tauchte
+      // später aber über einen Vollersetzungs-Zweig wieder auf).
+      if (!autoIntegrateActive) {
+        flushDeferredBlocksNow('neue Aufnahme gestartet');
+      }
       committedUtterancesRef.current = existingVADText ? [existingVADText] : [];
       setCommittedUtterances(existingVADText ? [existingVADText] : []);
       setTentativeText('');

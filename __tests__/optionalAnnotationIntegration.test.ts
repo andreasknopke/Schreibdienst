@@ -296,10 +296,11 @@ describe('Zurückgehaltener Baustein (Anzeige und Direkt-Diktat)', () => {
     // Alle Ausgänge laufen über denselben Helfer — der schreibt ins Feld **und**
     // gibt die Injektion frei. Ein vergessener Ausgang hiesse: Baustein fehlt.
     const calls = flush.match(/writeDeferredBlock\(/g) ?? [];
-    expect(calls.length).toBeGreaterThanOrEqual(4);
+    expect(calls.length).toBeGreaterThanOrEqual(2);
     expect(write).toContain('releaseDeferredInject(job.block, text)');
-    // Auch der übersprungene Fall (aktiver Baustein) schreibt den Block.
-    expect(flush).toMatch(/for \(const job of skipped\) writeDeferredBlock\(job, job\.block\)/);
+    // Auch der übersprungene Fall (aktiver Baustein) setzt den Block — über den
+    // gemeinsamen Helfer, damit es dafür nur eine Stelle gibt.
+    expect(flush).toContain("flushDeferredBlocksNow('Baustein ist aktiv");
   });
 
   it('nutzt den vorhandenen Injektor, statt einen neuen Weg zu bauen', () => {

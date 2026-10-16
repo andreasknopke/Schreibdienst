@@ -1,6 +1,7 @@
 "use client";
 import { Document, Packer, Paragraph, HeadingLevel, TextRun } from 'docx';
 import { buildRichTextSegments, type RichTextFormatRange } from '@/lib/richTextFormatting';
+import { isSectionMarkerLine } from '@/lib/templateSections';
 
 export function normalizeGermanText(input: string): string {
   let t = input.trim();
@@ -47,6 +48,10 @@ export function formatAsBefund(text: string): string {
 
 function ensureSections(text: string, order: string[]): string {
   const lines = text.split('\n');
+  // Bewusst **nicht** `isSectionMarkerLine` (lib/templateSections.ts): Jene Regel
+  // fragt „ist diese Zeile genau `Name:`?“. Hier wird nur geprüft, ob der Text
+  // überhaupt schon eine Gliederung hat — deshalb eingerückt erlaubt und Inhalt
+  // hinter dem Doppelpunkt egal. Andere Frage, andere Regel.
   const hasAnyHeader = lines.some((l) => /^\s*([A-ZÄÖÜ][\wÄÖÜäöüß ]{2,}):/.test(l));
   if (hasAnyHeader) return text; // already structured
 
@@ -95,13 +100,13 @@ export async function exportDocx(text: string, mode: 'arztbrief' | 'befund', for
   for (const line of lines) {
     const lineStart = offset;
     const lineEnd = offset + line.length;
-    const headingMatch = line.match(/^([A-ZÄÖÜ][\wÄÖÜäöüß ]{2,}):\s*$/);
+    const headingMatch = isSectionMarkerLine(line);
 
     if (headingMatch) {
       paragraphs.push(new Paragraph({
         heading: HeadingLevel.HEADING_2,
         spacing: { before: 240, after: 120 },
-        children: [new TextRun(headingMatch[1])],
+        children: [new TextRun(headingMatch)],
       }));
     } else {
       paragraphs.push(new Paragraph({

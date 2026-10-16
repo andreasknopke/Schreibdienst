@@ -34,7 +34,7 @@ describe('Pre-Prompt für die Einarbeitung', () => {
     // Vorlage möglichst unverändert lassen …
     expect(prompt).toMatch(/so weit wie möglich unverändert lassen/);
     // … Einschub in den Satz einarbeiten …
-    expect(prompt).toMatch(/grammatisch sauber in seinen Satz ein/);
+    expect(prompt).toMatch(/Arbeite jeden Klammer-Einschub in seinen Satz ein/);
     // … sonst in Klammern lassen oder als eigenen Satz anhängen.
     expect(prompt).toMatch(/Klammer unverändert stehen lassen/);
     expect(prompt).toMatch(/eigenständigen Satz anhängen/);
@@ -45,10 +45,42 @@ describe('Pre-Prompt für die Einarbeitung', () => {
     expect(prompt).toContain('Patient ist auf Penicillin allergisch.');
   });
 
+  /**
+   * Regression: Der Prompt verbot dem Modell pauschal, „andere Klammern“ anzufassen
+   * (Schutz für Beschriftungen wie `(CRP)`). Damit blieben aber auch die
+   * **Eingabefelder der Vorlage** unangetastet — bei Scores-Vorlagen stehen die
+   * Werte dort in eckigen Klammern:
+   *
+   *     DAS 28(CRP): Bei Aufnahme [Wert], vor Entlassung [Wert]. (15/25)
+   *
+   * Folge: Das Modell ließ `[Wert]` stehen und die Angabe blieb in Klammern.
+   */
+  it('erlaubt und verlangt das Füllen der eckigen Eingabefelder', () => {
+    expect(prompt).toMatch(/EINGABEFELDER IN ECKIGEN KLAMMERN/);
+    expect(prompt).toMatch(/Sie sind Platzhalter und werden ERSETZT/);
+    expect(prompt).toMatch(/in der Reihenfolge des Auftretens/);
+    // Mit dem konkreten Beispiel des Users.
+    expect(prompt).toContain('DAS 28(CRP): Bei Aufnahme [Wert], vor Entlassung [Wert]. (15/25)');
+    expect(prompt).toContain('DAS 28(CRP): Bei Aufnahme 15, vor Entlassung 25.');
+    expect(prompt).toContain('Bei Aufnahme 30, vor Entlassung 60.');
+  });
+
+  it('schützt Beschriftungen und Auswahlklammern weiterhin', () => {
+    // Der Schutz bleibt — nur eben für die richtigen Dinge.
+    expect(prompt).toMatch(/ALLES ANDERE BLEIBT ZEICHENGENAU STEHEN/);
+    expect(prompt).toContain('DAS 28(CRP)');
+    expect(prompt).toContain('[links/rechts]');
+    expect(prompt).toContain('[[morgens/abends]]');
+  });
+
+  it('verbietet, Werte inhaltlich zu verändern', () => {
+    expect(prompt).toMatch(/Ändere niemals eine Zahl, einen Wert oder eine Einheit inhaltlich/);
+  });
+
   it('warnt davor, andere Klammern der Vorlage anzufassen', () => {
     // Die Vorlage darf echte Klammern haben (Eingabefelder wie "(Schober)").
-    expect(prompt).toMatch(/Andere Klammern im Text/);
-    expect(prompt).toMatch(/\(Schober\)/);
+    expect(prompt).toMatch(/Andere Klammern im Text|ALLES ANDERE BLEIBT ZEICHENGENAU STEHEN/);
+    expect(prompt).toMatch(/\(CRP\)/);
   });
 
   it('nutzt dasselbe Ausgabeformat wie die Baustein-Anpassung', () => {

@@ -150,3 +150,77 @@ describe('verifyIntegratedAnnotations', () => {
     expect(check.reason).toContain('auf Penicillin');
   });
 });
+
+/**
+ * Eingabefelder der Vorlage (`[Wert]`) dürfen **nicht** als Inhaltsverlust zählen.
+ *
+ * Fehlerbild: Eine Scores-Vorlage hat pro Zeile zwei Felder:
+ *
+ *     DAS 28(CRP): Bei Aufnahme [Wert], vor Entlassung [Wert]. (15/25)
+ *
+ * Arbeitet das Modell die Angabe korrekt ein, verschwinden die Felder:
+ *
+ *     DAS 28(CRP): Bei Aufnahme 15, vor Entlassung 25.
+ *
+ * Der Prüfer sah darin „Wörter verloren“ und **verwarf das richtige Ergebnis** —
+ * die Klammer-Fassung blieb stehen. Bei mehr als zwei Feldern schlug das immer
+ * zu, weil `maxMissingWords` zwei ist.
+ */
+describe('Eingabefelder [Wert] zählen nicht als Verlust', () => {
+  const scores = [
+    '**Krankheitsaktivitäts-Scores:**',
+    '',
+    'DAS 28(CRP): Bei Aufnahme [Wert], vor Entlassung [Wert]. (15/25)',
+    '',
+    'HANNOVER-Index: Bei Aufnahme [Wert] %, vor Entlassung [Wert] %. (25/50)',
+    '',
+    'Schmerzintensität gemessen an VAS: Bei Aufnahme [Wert], vor Entlassung [Wert]. (30/60)',
+  ].join('\n');
+
+  const eingearbeitet = [
+    '**Krankheitsaktivitäts-Scores:**',
+    '',
+    'DAS 28(CRP): Bei Aufnahme 15, vor Entlassung 25.',
+    '',
+    'HANNOVER-Index: Bei Aufnahme 25 %, vor Entlassung 50 %.',
+    '',
+    'Schmerzintensität gemessen an VAS: Bei Aufnahme 30, vor Entlassung 60.',
+  ].join('\n');
+
+  it('akzeptiert das korrekte Einsetzen in die Felder', () => {
+    const check = verifyIntegratedAnnotations(scores, eingearbeitet, ['15/25', '25/50', '30/60']);
+    expect(check.ok).toBe(true);
+  });
+
+  it('akzeptiert es auch bei vielen Feldern', () => {
+    // Sechs Felder: Genau hier schlug die Wortverlust-Regel zu.
+    const felder = (scores.match(/\[Wert\]/g) ?? []).length;
+    expect(felder).toBe(6);
+    expect(verifyIntegratedAnnotations(scores, eingearbeitet, ['15/25']).ok).toBe(true);
+  });
+
+  it('erkennt weiterhin einen echten Satzverlust', () => {
+    // Ohne die Scores-Zeile wäre der Befund unvollständig — das muss auffallen.
+    const unvollstaendig = [
+      '**Krankheitsaktivitäts-Scores:**',
+      '',
+      'DAS 28(CRP): Bei Aufnahme 15, vor Entlassung 25.',
+    ].join('\n');
+    const check = verifyIntegratedAnnotations(scores, unvollstaendig, ['15/25']);
+    expect(check.ok).toBe(false);
+    expect(check.reason).toMatch(/verlor/);
+  });
+
+  it('erlaubt weiterhin, die Felder stehen zu lassen', () => {
+    // Die Rückfallform laut Vorgabe: nichts eingebaut, Klammer bleibt.
+    expect(verifyIntegratedAnnotations(scores, scores, ['15/25']).ok).toBe(true);
+  });
+
+  it('behandelt Optionsklammern nicht als Felder', () => {
+    // `[links/rechts]` ist eine Auswahl, kein Eingabefeld. Die Begriffe der
+    // Optionsklammern gehören zum Inhalt und dürfen nicht verschwinden.
+    const original = 'Schwellung [links/rechts]. (15/25)';
+    const check = verifyIntegratedAnnotations(original, 'Schwellung 15/25.', ['15/25']);
+    expect(check.ok).toBe(false);
+  });
+});

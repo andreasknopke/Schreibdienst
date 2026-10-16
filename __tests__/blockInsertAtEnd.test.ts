@@ -1,0 +1,142 @@
+/**
+ * Ein Baustein (Vorlage) wird **immer** ans Textende gehängt, und danach steht
+ * der Cursor am Ende.
+ *
+ * Fehlerbild aus der Praxis: „Die zweite diktierte Vorlage wurde am Anfang des
+ * Textes eingefügt.“
+ *
+ * Warum das passieren konnte: Der Textlauf (`committedUtterancesRef`) hängt einen
+ * Baustein mit `appendVoiceBlock` **hinten** an — die Anzeige im Feld fügte ihn
+ * dagegen an der **gespeicherten Cursorposition** ein. Nach einem externen
+ * Schreibvorgang fällt die DOM-Selection im Browser auf 0 zusammen; wird diese 0
+ * gespeichert, setzt der nächste Baustein am Textanfang ein.
+ *
+ * Deshalb: Blöcke gehen über `appendBlockAtEnd` (Cursor wird bewusst übergangen),
+ * und jeder Block-Schreibvorgang setzt den Caret anschließend ans Ende.
+ */
+import { appendBlockAtEnd, getDefaultSelection, insertTextAtSelection } from '../lib/textInsertion';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
+describe('appendBlockAtEnd (Verhalten, nicht Quelltext)', () => {
+  it('hängt den Block ans Ende, auch wenn der Cursor mitten im Text steht', () => {
+    const existing = 'Befund Teil eins. Befund Teil zwei.';
+    // Ein übergebener Cursor wird bei dieser Funktion gar nicht erst beachtet.
+    const result = appendBlockAtEnd(existing, 'Vorlage: Röntgen Thorax.');
+    expect(result.text).toBe('Befund Teil eins. Befund Teil zwei. Vorlage: Röntgen Thorax.');
+    expect(result.text.startsWith(existing)).toBe(true);
+    expect(result.text.endsWith('Vorlage: Röntgen Thorax.')).toBe(true);
+  });
+
+  it('setzt den Cursor ans Textende', () => {
+    const result = appendBlockAtEnd('Anfang.', 'Vorlage.');
+    expect(result.selection.start).toBe(result.text.length);
+    expect(result.selection.end).toBe(result.text.length);
+    expect(result.selection.direction).toBe('none');
+  });
+
+  it('entspricht dem Anhängen an eine End-Selection (gleiche Trennregeln)', () => {
+    const cases: Array<[string, string]> = [
+      ['', 'Block'],
+      ['Text ohne Leerzeichen', 'Block'],
+      ['Text mit Leerzeichen ', 'Block'],
+      ['Text mit Umbruch\n', 'Block'],
+      ['Text', '\nBlock mit führendem Umbruch'],
+      ['Text', '  Block mit führenden Leerzeichen'],
+    ];
+    for (const [existing, block] of cases) {
+      const viaHelper = appendBlockAtEnd(existing, block);
+      const viaSelection = insertTextAtSelection(existing, block, getDefaultSelection(existing));
+      expect(viaHelper.text).toBe(viaSelection.text);
+      expect(viaHelper.selection).toEqual(viaSelection.selection);
+    }
+  });
+
+  it('bewahrt die Zeilenumbrüche des Blocks', () => {
+    const result = appendBlockAtEnd('Befund.', 'Abschnitt A:\nSatz eins.\n\nAbschnitt B:');
+    expect(result.text).toBe('Befund. Abschnitt A:\nSatz eins.\n\nAbschnitt B:');
+  });
+
+  it('lässt den leeren Block den Text unverändert', () => {
+    const result = appendBlockAtEnd('Befund.', '');
+    expect(result.text).toBe('Befund.');
+  });
+
+  it('hängt zwei Blöcke nacheinander in der gegebenen Reihenfolge an', () => {
+    const first = appendBlockAtEnd('Basis.', 'Erster Block.');
+    const second = appendBlockAtEnd(first.text, 'Zweiter Block.');
+    expect(second.text).toBe('Basis. Erster Block. Zweiter Block.');
+  });
+});
+
+describe('Die Baustein-Regel ist in den Einfüge-Pfad verdrahtet', () => {
+  const page = readFileSync(join(__dirname, '../app/page.tsx'), 'utf-8');
+  const combine = page.slice(
+    page.indexOf('const combineTextForField = useCallback('),
+    page.indexOf('useEffect(() => {\n    liveInjectEnabledRef.current = liveInjectEnabled;'),
+  );
+  const writeFormats = page.slice(
+    page.indexOf('const setFieldTextWithFormats = useCallback('),
+    page.indexOf('const getFieldTextValue = useCallback('),
+  );
+  const replace = page.slice(
+    page.indexOf('const replaceTextAtEndOrInsertDelta = useCallback('),
+    page.indexOf('const showPersistentCaret = '),
+  );
+
+  it('setzt jeden erkannten Baustein über appendBlockAtEnd ein', () => {
+    expect(combine).not.toBe('');
+    expect(combine).toContain('appendBlockAtEnd(existing, parsedFormatting.text)');
+    // Nur für Bausteine – Diktat bleibt an der Cursorposition.
+    expect(combine).toMatch(/const blockAtEnd = isTemplateInsert;/);
+    expect(combine).toMatch(/blockAtEnd\s*\n?\s*\?\s*appendBlockAtEnd\(/);
+  });
+
+  it('nimmt den Cursor für Diktat weiterhin an der gespeicherten Position', () => {
+    // Die Regel darf den normalen Diktat-Pfad nicht mit umstellen.
+    expect(combine).toContain('insertTextAtSelection(existing, parsedFormatting.text, selection)');
+  });
+
+  it('setzt den Cursor nach jedem Block-Schreibvorgang ans Textende', () => {
+    expect(writeFormats).not.toBe('');
+    expect(writeFormats).toContain(
+      "setStoredSelection(field, getDefaultSelection(nextText), 'setFieldTextWithFormats:Ende', nextText.length)",
+    );
+  });
+
+  it('setzt ihn auch beim Vollschreiben im Direkt-Diktat', () => {
+    // Dieser Zweig ersetzt den ganzen Feldinhalt; der Browser setzt den Caret
+    // dabei auf 0, wenn wir ihn nicht selbst ans Ende stellen.
+    expect(replace).toContain(
+      "setStoredSelection(field, getDefaultSelection(fullText), 'replaceTextAtEndOrInsertDelta:liveInject', fullText.length)",
+    );
+  });
+
+  it('meldet im Protokoll, wenn ein Baustein den Cursor überstimmt', () => {
+    // Sonst sieht man im Log nur einen Einfügepunkt, der nicht benutzt wurde.
+    expect(combine).toContain('Einfügepunkt für Baustein auf Textende korrigiert');
+  });
+});
+
+describe('Der Editor lässt keine 0-Selection zurück', () => {
+  const editor = readFileSync(join(__dirname, '../components/RichTextDictationEditor.tsx'), 'utf-8');
+  const sync = editor.slice(
+    editor.indexOf('function ExternalStateSyncPlugin('),
+    editor.indexOf('function EnterKeyPlugin()'),
+  );
+
+  it('stellt die Selection auch wieder her, wenn sie (noch) dem Editor gehört', () => {
+    // Nach einem Rewrite kollabiert die DOM-Selection auf 0. Ist der Editor
+    // editierbar und nicht fokussiert, wurde bisher NICHT restauriert — die
+    // 0-Selection blieb stehen und wurde beim nächsten Klick als Einfügepunkt
+    // übernommen. Genau so landete ein zweiter Baustein am Textanfang.
+    expect(sync).toContain('const selectionInsideEditor = Boolean(');
+    expect(sync).toContain('rootElement.contains(currentSelection.getRangeAt(0).startContainer)');
+    expect(sync).toContain('if (stillHasFocus || !editor.isEditable() || selectionInsideEditor) {');
+  });
+
+  it('fasst die Selection eines anderen Feldes nicht an', () => {
+    // `contains` ist nur wahr, wenn die Selection im eigenen Baum liegt.
+    expect(sync).toMatch(/rootElement\.contains\(/);
+  });
+});

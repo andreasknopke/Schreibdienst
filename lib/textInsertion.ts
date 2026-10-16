@@ -37,6 +37,23 @@ export function getDefaultSelection(text: string): CaretSelection {
 }
 
 /**
+ * Hängt einen **fertigen Block** (Vorlage, Baustein) ans Textende an und setzt
+ * den Caret dorthin — unabhängig davon, wo der Cursor gerade steht.
+ *
+ * Eigene Funktion, obwohl sie dasselbe tut wie
+ * `insertTextAtSelection(existing, block, getDefaultSelection(existing))`:
+ * Der Name sagt die Absicht, und die Absicht ist eine Invariante. Blöcke werden
+ * im gesamten Diktatfluss hinten angehängt (der Textlauf kennt nur „anhängen“).
+ * Wird beim Einsetzen der Cursor beachtet, laufen Feld und Textlauf auseinander,
+ * sobald der Cursor nicht am Ende steht — und er steht häufig nicht dort: Nach
+ * einem externen Schreibvorgang fällt die DOM-Selection im Browser auf 0
+ * zusammen. Der nächste Block landete dann **vor** dem ersten.
+ */
+export function appendBlockAtEnd(existing: string, block: string): TextInsertionResult {
+  return insertTextAtSelection(existing, block, getDefaultSelection(existing));
+}
+
+/**
  * Stale-Check: Prüft, ob eine gespeicherte Einfügeposition noch zum
  * aktuellen Text passt.
  *

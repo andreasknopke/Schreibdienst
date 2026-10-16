@@ -286,7 +286,20 @@ function ExternalStateSyncPlugin({
         // sonst auf Position 0. Diese 0-Selection wuerde danach von Selection-
         // Handlern (Focus/MouseUp) als Einfuegepunkt uebernommen, sodass neue
         // Diktat-Saetze am ANFANG statt am Ende erscheinen (falsche Reihenfolge).
-        if (stillHasFocus || !editor.isEditable()) {
+        //
+        // Dritter Fall: Der Editor ist editierbar und gerade nicht fokussiert,
+        // die (veraltete) Selection liegt aber NOCH in seinem Baum. Auch dann
+        // restaurieren — sonst bleibt die 0-Selection stehen und wird beim
+        // naechsten Klick als Einfuegepunkt uebernommen. Die Selection eines
+        // anderen Feldes wird dabei nicht angefasst (dort ist `contains` false),
+        // und `restoreSelection` wechselt nur die Selection, nicht den Fokus.
+        const currentSelection = window.getSelection();
+        const selectionInsideEditor = Boolean(
+          currentSelection
+          && currentSelection.rangeCount > 0
+          && rootElement.contains(currentSelection.getRangeAt(0).startContainer),
+        );
+        if (stillHasFocus || !editor.isEditable() || selectionInsideEditor) {
           restoreSelection(rootElement, selectionRef.current ?? {
             start: value.length,
             end: value.length,

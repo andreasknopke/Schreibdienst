@@ -61,7 +61,7 @@ import { checkInjectorAvailability, injectToActiveWindow, registerGlobalHotkeys,
 import { replaceAllInText } from '@/lib/replaceText';
 import { useMicrophone } from '@/lib/MicrophoneContext';
 import { normalizeRichTextRanges, remapRichTextRanges, remapRichTextRangesByContent, remapRichTextRangesFast, buildRichTextHtml, type RichTextFormatRange } from '@/lib/richTextFormatting';
-import { getDefaultSelection, insertTextAtSelection, isInsertionSelectionStale, type CaretSelection } from '@/lib/textInsertion';
+import { appendBlockAtEnd, getDefaultSelection, insertTextAtSelection, isInsertionSelectionStale, type CaretSelection } from '@/lib/textInsertion';
 import {
   initializeBlocksFromText,
   createBausteinBlock,
@@ -1560,6 +1560,16 @@ export default function HomePage() {
     }
   }, []);
 
+  /**
+   * Schreibt einen **fertigen** Feldinhalt samt Formaten; der Caret steht danach
+   * am **Ende** des Textes.
+   *
+   * Alle Aufrufer schreiben hier Bausteine oder deren nachgearbeitete Fassung —
+   * also Text, der hinten angehängt wird. Bliebe der gespeicherte Caret dabei auf
+   * einer alten (oder durch den Browser auf 0 zusammengefallenen) Position
+   * stehen, würde der **nächste** Baustein dort eingesetzt: Der zweite Baustein
+   * stünde dann vor dem ersten.
+   */
   const setFieldTextWithFormats = useCallback((field: TextInsertionTarget, nextText: string, nextFormats: RichTextFormatRange[]) => {
     const stateKey = getRichTextStateKey(field);
     markRichTextHandledForNextTextChange(stateKey);
@@ -1568,7 +1578,10 @@ export default function HomePage() {
       [stateKey]: normalizeRichTextRanges(cloneRichTextRanges(nextFormats), nextText.length),
     }));
     setFieldText(field, nextText);
-  }, [cloneRichTextRanges, getRichTextStateKey, markRichTextHandledForNextTextChange, setFieldText]);
+    // Caret ans Ende – und die Länge mitführen, sonst hielte der Stale-Check die
+    // Position für veraltet und setzte sie beim nächsten Mal erneut aufs Ende.
+    setStoredSelection(field, getDefaultSelection(nextText), 'setFieldTextWithFormats:Ende', nextText.length);
+  }, [cloneRichTextRanges, getRichTextStateKey, markRichTextHandledForNextTextChange, setFieldText, setStoredSelection]);
 
   const getFieldTextValue = useCallback((field: TextInsertionTarget): string => {
     switch (field) {
@@ -1693,7 +1706,23 @@ export default function HomePage() {
       selection = getDefaultSelection(existing);
     }
     appendAdminConsoleEntry('selection', `Cursor ${field}: Einfügepunkt (combineTextForField)`, formatCaretSelection(selection));
-    const rawResult = insertTextAtSelection(existing, parsedFormatting.text, selection);
+    // Bausteine (Vorlagen) hängen IMMER am Textende — genau wie der Textlauf
+    // (`appendVoiceBlock`). Sie sind fertige Textblöcke, kein Diktat, und der
+    // Textlauf kennt nur „hinten anfügen“. Wird hier der Cursor beachtet, laufen
+    // Feld und Textlauf auseinander, sobald er nicht am Ende steht; der nächste
+    // Commit nimmt dann den Vollersetzungs-Zweig und die Bausteine stehen in
+    // falscher Reihenfolge (zweiter vor dem ersten).
+    const blockAtEnd = isTemplateInsert;
+    if (blockAtEnd && (selection.start !== existing.length || selection.end !== existing.length)) {
+      appendAdminConsoleEntry(
+        'selection',
+        `Cursor ${field}: Einfügepunkt für Baustein auf Textende korrigiert`,
+        `von ${formatCaretSelection(selection)} nach @${existing.length} (Baustein wird angehängt)`,
+      );
+    }
+    const rawResult = blockAtEnd
+      ? appendBlockAtEnd(existing, parsedFormatting.text)
+      : insertTextAtSelection(existing, parsedFormatting.text, selection);
     // Sicherstellen, dass nach Doppelpunkten vor Ziffern kein Leerzeichen steht (Uhrzeit-Korrektur)
     const resultText = rawResult.text.replace(/(\d{1,2}):\s+(\d{2})/g, '$1:$2');
     const result = {
@@ -1995,6 +2024,9 @@ export default function HomePage() {
       // Ohne Formate – im Ziel-App-Modus rendert die Ziel-App, nicht diese Ansicht.
       pendingTemplateInsertsRef.current = [];
       setFieldText(field, fullText);
+      // Vollschreiben ersetzt den ganzen Feldinhalt; der Caret gehört ans Ende,
+      // sonst setzt der nächste Baustein an einer beliebigen alten Position ein.
+      setStoredSelection(field, getDefaultSelection(fullText), 'replaceTextAtEndOrInsertDelta:liveInject', fullText.length);
       return;
     }
 
@@ -2683,8 +2715,10 @@ export default function HomePage() {
       nextFormats = cloneRichTextRanges(template.formatRanges ?? []);
     }
 
+    // `setFieldTextWithFormats` setzt den Caret bereits ans Textende – beim
+    // frisch geöffneten Baustein ist das genau die Stelle, an der weiterdiktiert
+    // wird.
     setFieldTextWithFormats(template.field, nextText, nextFormats);
-    setStoredSelection(template.field, getDefaultSelection(nextText), 'templateInsert', nextText.length);
     setPendingCorrection(false);
     const updatedTemplate: Template = { ...template, content: nextText, formatRanges: nextFormats };
     activeTemplateContextRef.current = updatedTemplate;
@@ -2698,7 +2732,7 @@ export default function HomePage() {
     setPendingTemplateInsertChoice(null);
     setSelectedTemplate(null);
     setTemplateMode(false);
-  }, [cloneRichTextRanges, createBausteinBlock, createFreitextBlock, getFieldRichTextFormats, getTextForBefundField, setEditorBlocksByField, setActiveBlockId, setShowMultiBausteinMode, setFieldTextWithFormats, setStoredSelection]);
+  }, [cloneRichTextRanges, createBausteinBlock, createFreitextBlock, getFieldRichTextFormats, getTextForBefundField, setEditorBlocksByField, setActiveBlockId, setShowMultiBausteinMode, setFieldTextWithFormats]);
 
   const handleTemplateSelection = useCallback((template: Template | null) => {
     if (!template) {

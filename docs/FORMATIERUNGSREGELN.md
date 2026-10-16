@@ -268,15 +268,20 @@ Regeln:
       wie ein Fehler. Der Hinweis deckt auch den Werte-Einbau ab
       (`llmPostProcessing`-Zähler, damit beide Auftragsarten gleichzeitig laufen
       können).
-    - **Direkt-Diktat:** Die Übertragung an die Ziel-App wird für solche Blöcke
-      **zurückgehalten** und erst nach der Einarbeitung **einmal** gesendet — mit
-      der eingearbeiteten Fassung, sonst mit der Klammer-Fassung. Grund: Der
+    - **Anzeige wartet auf die Einarbeitung:** Ein Baustein mit Klammer-Einschüben
+      erscheint **erst nach** der Einarbeitung im Feld — sonst blitzte die
+      Klammer-Fassung kurz auf und würde eine Sekunde später ersetzt, was wie ein
+      Fehler wirkt. Der **Textlauf** ist währenddessen schon fortgeschrieben
+      (nachfolgendes Diktat kann also nicht vor den Baustein geraten); nur die
+      Darstellung wartet. Solange läuft der Hinweis „⟳ KI arbeitet…“.
+    - **Direkt-Diktat:** Aus demselben Grund wird auch die Übertragung an die
+      Ziel-App zurückgehalten und erst nach der Einarbeitung **einmal** gesendet —
+      mit der eingearbeiteten Fassung, sonst mit der Klammer-Fassung. Der
       Injektor kann Text nur anhängen; würde die Klammer-Fassung zuerst gesendet,
-      stünde sie in der Ziel-App endgültig. Im Programm selbst bleibt der kurze
-      Wechsel sichtbar (die Klammer-Fassung wird sofort angezeigt und gleich
-      ersetzt) — das ist gewollt, damit die Anzeige nicht auf das Modell wartet.
-      Wird die Einarbeitung übersprungen (aktiver Baustein), geht die
-      Klammer-Fassung sofort raus; es geht nie Text verloren.
+      stünde sie in der Ziel-App endgültig. Wird die Einarbeitung übersprungen
+      (aktiver Baustein), geht die Klammer-Fassung sofort raus. Der Baustein
+      wird in **jedem** Ausgang genau einmal geschrieben und gesendet — es geht
+      nie Text verloren (`writeDeferredBlock`).
   - **Toleranz:** Wie bei Feldnamen (eine Editier-Operation) **plus Wortstamm**
     — „Belastungsschmerzen“ trifft „Belastungsschmerz“, „Trama“ trifft „Trauma“.
   - **Abschluss:** Optionale Sätze lösen **nie** selbst einen Abschluss aus (es

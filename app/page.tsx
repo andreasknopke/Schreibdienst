@@ -1976,11 +1976,11 @@ export default function HomePage() {
   ) => {
     const stateKey = getRichTextStateKey(field);
 
-    // Ein Baustein mit Klammer-Einschüben wartet auf die KI-Einarbeitung: Seine
-    // Injektion wird zurückgehalten (siehe `deferredInjectBlocksRef`) und erst
-    // mit der fertigen Fassung gesendet. Im Feld erscheint er trotzdem sofort.
-    // Getrimmt vergleichen: Das Delta trägt den Trenner von `appendVoiceBlock`.
-    const injectDeferred = deferredInjectBlocksRef.current.has(incomingDelta.trim());
+    // Ein Baustein mit Klammer-Einschüben wartet auf die KI-Einarbeitung: Weder
+    // Anzeige noch Injektion passieren jetzt (siehe `deferredBlocksRef`), beides
+    // kommt erst mit der fertigen Fassung. Getrimmt vergleichen: Das Delta trägt
+    // den Trenner von `appendVoiceBlock`.
+    const injectDeferred = deferredBlocksRef.current.has(incomingDelta.trim());
 
     if (incomingDelta && incomingDelta.trim() && !injectDeferred) {
       queueLiveInject(incomingDelta);
@@ -2153,26 +2153,25 @@ export default function HomePage() {
   }>>([]);
   const annotationProcessingRef = useRef(false);
   /**
-   * Blöcke, deren **Live-Injektion** (Direkt-Diktat) noch zurückgehalten wird.
+   * Blöcke mit Klammer-Einschüben, die **zurückgehalten** werden.
    *
-   * Grund: Enthält ein Baustein Klammer-Einschübe, steht er zuerst in der
-   * Klammer-Fassung im Feld und wird gleich darauf durch die eingearbeitete
-   * Fassung ersetzt. Im Programm ist das ein kurzes Aufflackern — im
-   * Direkt-Diktat wäre es **endgültig**: Der Injektor kann Text nur anhängen,
-   * nicht zurücknehmen (`inject-text`, kein Backspace). Die Ziel-App bekäme die
-   * Klammer-Fassung und die korrigierte nie.
+   * Zwei Dinge warten damit auf die KI:
+   * 1. Die **Anzeige im Feld** — sonst blitzt kurz die Klammer-Fassung auf und
+   *    wird eine Sekunde später ersetzt.
+   * 2. Die **Live-Injektion** (Direkt-Diktat) — der Injektor kann Text nur
+   *    anhängen (`inject-text`, kein Zurücknehmen), eine Korrektur wäre unmöglich.
    *
-   * Deshalb wird die Injektion für solche Blöcke unterdrückt und erst nach der
-   * Einarbeitung **einmal** gesendet — die fertige Fassung, oder die
-   * Klammer-Fassung, falls das Modell nicht konnte. Es darf nie Text verloren
-   * gehen, deshalb wird in **jedem** Ausgang injiziert.
+   * Erst nach der Einarbeitung wird der Block einmal geschrieben und einmal
+   * gesendet — die fertige Fassung, oder die Klammer-Fassung, falls das Modell
+   * nicht konnte. Es darf nie Text verloren gehen, deshalb geschieht beides in
+   * **jedem** Ausgang.
    *
    * Enthält **getrimmte** Blocktexte: Beim Einsetzen hängt `appendVoiceBlock`
    * einen Trenner an, das Delta aus `getIncrementalTranscript` beginnt deshalb
    * mit einem Leerzeichen. Der Vergleich muss das ausgleichen, sonst greift die
    * Zurückhaltung nie.
    */
-  const deferredInjectBlocksRef = useRef<Set<string>>(new Set());
+  const deferredBlocksRef = useRef<Set<string>>(new Set());
   /**
    * Der Vorlagen-Sprachbefehl fügt einen **kompletten Baustein** ein, keinen
    * gesprochenen Satz. Deshalb darf er nicht durch die Diktat-Nachbearbeitung
@@ -3867,9 +3866,60 @@ export default function HomePage() {
    * eine Fassung, und es geht nie Text verloren.
    */
   const releaseDeferredInject = useCallback((block: string, text?: string) => {
-    if (!deferredInjectBlocksRef.current.delete(block.trim())) return;
+    if (!deferredBlocksRef.current.delete(block.trim())) return;
     queueLiveInject(text ?? block);
   }, [queueLiveInject]);
+
+  /**
+   * Bringt einen zurückgehaltenen Baustein ins Feld und sendet ihn **einmal** an
+   * die Ziel-App — mit der fertigen Fassung, sonst mit der Klammer-Fassung.
+   *
+   * Zwei Fälle:
+   * - **Schon im Feld** (Baustein war nicht zurückgehalten): die alte Fassung
+   *   wird an ihrer Stelle ersetzt, der übrige Text bleibt unangetastet.
+   * - **Noch nicht im Feld** (Anzeige war zurückgehalten): der Baustein wird
+   *   jetzt angehängt — über `replaceTextAtEndOrInsertDelta`, damit die Formate
+   *   des Bausteins (`pendingTemplateInsertsRef`) mitkommen.
+   *
+   * Wird in **jedem** Ausgang gerufen. Ohne diesen Aufruf fehlte der Baustein
+   * ganz — im Feld **und** in der Ziel-App.
+   */
+  const writeDeferredBlock = useCallback((job: {
+    field: TextInsertionTarget;
+    block: string;
+  }, text: string) => {
+    const stateKey = getRichTextStateKey(job.field);
+    const currentFieldText = textValueRefs.current[stateKey];
+    const located = findInsertedTemplateBlock(currentFieldText, job.block);
+
+    if (located) {
+      const nextText = currentFieldText.slice(0, located.start) + text + currentFieldText.slice(located.end);
+      setFieldTextWithFormats(
+        job.field,
+        nextText,
+        remapRichTextRangesByContent(currentFieldText, nextText, getFieldRichTextFormats(job.field)),
+      );
+    } else {
+      // Formate des Bausteins (fett/kursiv) werden über `pendingTemplateInsertsRef`
+      // angewandt — dort steht noch der **Klammer-Text** als Suchanker. Nach der
+      // Einarbeitung passt er nicht mehr, deshalb hier auf die fertige Fassung
+      // umschreiben; sonst ginge die Formatierung verloren.
+      const pending = pendingTemplateInsertsRef.current;
+      const entry = pending.findIndex((item) => job.block.includes(item.text));
+      if (entry >= 0) pending[entry] = { ...pending[entry], text };
+
+      const nextText = appendVoiceBlock(currentFieldText, text);
+      replaceTextAtEndOrInsertDelta(job.field, nextText, getIncrementalTranscript(currentFieldText, nextText));
+    }
+
+    releaseDeferredInject(job.block, text);
+  }, [
+    getFieldRichTextFormats,
+    getRichTextStateKey,
+    releaseDeferredInject,
+    replaceTextAtEndOrInsertDelta,
+    setFieldTextWithFormats,
+  ]);
 
   /**
    * Arbeitet die Klammer-Einschübe der optionalen Sätze nachträglich ein
@@ -3904,9 +3954,11 @@ export default function HomePage() {
           einschübe: pendingAnnotationJobsRef.current[0].annotations.join(' | '),
         }),
       );
-      // Die zurückgehaltene Injektion muss trotzdem raus – sonst fehlte der
-      // Baustein in der Ziel-App komplett.
-      for (const job of pendingAnnotationJobsRef.current) releaseDeferredInject(job.block);
+      // Der zurückgehaltene Block muss trotzdem ins Feld — sonst fehlte er
+      // sowohl in der Anzeige als auch in der Ziel-App.
+      const skipped = pendingAnnotationJobsRef.current;
+      pendingAnnotationJobsRef.current = [];
+      for (const job of skipped) writeDeferredBlock(job, job.block);
       return;
     }
 
@@ -3935,9 +3987,7 @@ export default function HomePage() {
 
           if (!res.ok || !data?.changed || !adapted) {
             // Kein Fehler für den Arzt: Die Einschübe stehen sichtbar in
-            // Klammern, der Befund ist vollständig. Die zurückgehaltene
-            // Injektion geht jetzt mit der Klammer-Fassung raus.
-            releaseDeferredInject(job.block);
+            // Klammern, der Befund ist vollständig.
             appendAdminConsoleEntry(
               'pipeline',
               'Klammer-Einschübe nicht eingearbeitet',
@@ -3946,29 +3996,13 @@ export default function HomePage() {
                 einschübe: job.annotations.join(' | '),
               }),
             );
+            // Klammer-Fassung schreiben und einmal senden.
+            writeDeferredBlock(job, job.block);
             continue;
           }
 
-          const stateKey = getRichTextStateKey(job.field);
-          const currentFieldText = textValueRefs.current[stateKey];
-          const block = findInsertedTemplateBlock(currentFieldText, job.block);
-          if (!block) {
-            console.warn('[Annotations] Baustein nicht im Feld gefunden – Einschübe bleiben in Klammern.');
-            // Die Injektion darf trotzdem nicht ausbleiben.
-            releaseDeferredInject(job.block);
-            continue;
-          }
-
-          const nextText =
-            currentFieldText.slice(0, block.start) + adapted + currentFieldText.slice(block.end);
-          const nextFormats = remapRichTextRangesByContent(
-            currentFieldText,
-            nextText,
-            getFieldRichTextFormats(job.field),
-          );
-          setFieldTextWithFormats(job.field, nextText, nextFormats);
-          // Die Ziel-App bekommt **einmal** die eingearbeitete Fassung.
-          releaseDeferredInject(job.block, adapted);
+          // Fertige Fassung schreiben und einmal senden.
+          writeDeferredBlock(job, adapted);
           appendAdminConsoleEntry(
             'pipeline',
             'Klammer-Einschübe eingearbeitet',
@@ -3977,8 +4011,8 @@ export default function HomePage() {
         } catch (err: any) {
           // Auch ein Netzfehler darf den Befund nicht anfassen.
           console.warn('[Annotations] Einarbeitung fehlgeschlagen:', err?.message || err);
-          // Und die Ziel-App bekommt die Klammer-Fassung statt gar nichts.
-          releaseDeferredInject(job.block);
+          // Der Baustein muss trotzdem ins Feld und an die Ziel-App.
+          writeDeferredBlock(job, job.block);
         }
       }
     } finally {
@@ -3990,11 +4024,8 @@ export default function HomePage() {
     formatPipelineDetails,
     getAuthHeader,
     getDbTokenHeader,
-    getFieldRichTextFormats,
-    getRichTextStateKey,
-    releaseDeferredInject,
-    setFieldTextWithFormats,
     username,
+    writeDeferredBlock,
   ]);
 
   /**
@@ -4085,7 +4116,7 @@ export default function HomePage() {
       });
       // Live-Injektion zurückhalten: Der Injektor kann Text nur anhängen, die
       // Klammer-Fassung ließe sich in der Ziel-App nicht mehr korrigieren.
-      deferredInjectBlocksRef.current.add(inserted.trim());
+      deferredBlocksRef.current.add(inserted.trim());
     }
 
     // Nicht zuordenbare Wertangaben werden NICHT angehängt, sondern im Feld
@@ -4160,6 +4191,11 @@ export default function HomePage() {
    * **hier** zur Einarbeitung angestoßen und nicht beim Aufrufer: Dieser Weg
    * (Aufnahme-Stopp, Karte geschlossen) läuft **nicht** durch
    * `drainVadCommitQueue` – ein Anstoß nur dort hätte diesen Pfad verpasst.
+   *
+   * Enthält der Baustein Einschübe, wird die **Anzeige zurückgehalten**: Er
+   * erscheint erst nach der Einarbeitung im Feld (eine Fassung, kein
+   * Aufflackern). Der Textlauf wird trotzdem sofort fortgeschrieben, damit
+   * nachfolgendes Diktat nicht vor den Baustein gerät.
    */
   const finalizeTemplateFillSession = useCallback((suffix: string) => {
     const session = templateFillSessionRef.current;
@@ -4181,10 +4217,14 @@ export default function HomePage() {
     committedUtterancesRef.current = next.trim() ? [next] : [];
     setCommittedUtterances(committedUtterancesRef.current);
 
-    const targetField: TextInsertionTarget = mode === 'befund' ? activeFieldRef.current : 'transcript';
-    replaceTextAtEndOrInsertDelta(targetField, next, getIncrementalTranscript(previous, next));
+    // Zurückgehalten: `flushAnnotationIntegration` schreibt den Baustein gleich
+    // in seiner fertigen Fassung ins Feld (und sendet ihn an die Ziel-App).
+    if (!deferredBlocksRef.current.has(inserted.trim())) {
+      const targetField: TextInsertionTarget = mode === 'befund' ? activeFieldRef.current : 'transcript';
+      replaceTextAtEndOrInsertDelta(targetField, next, getIncrementalTranscript(previous, next));
+    }
 
-    // Klammer-Einschlüsse jetzt einarbeiten lassen (asynchron, nach dem Einsetzen).
+    // Klammer-Einschlüsse jetzt einarbeiten lassen (asynchron, vor der Anzeige).
     void flushAnnotationIntegration();
   }, [
     commitVoiceTemplate,
@@ -4491,7 +4531,17 @@ export default function HomePage() {
         const fullText = committed[0] || '';
         const incomingDelta = getIncrementalTranscript(previousCommittedText, fullText);
         appendAdminConsoleEntry('pipeline', `VAD → Feld (${targetField})`, formatPipelineDetails({ delta: incomingDelta, fullTextLänge: fullText.length, previousLength: previousCommittedText.length }));
-        replaceTextAtEndOrInsertDelta(targetField, fullText, incomingDelta);
+
+        // Zurückgehaltener Baustein (Klammer-Einschlübe): Die Anzeige wartet auf
+        // die Einarbeitung — sonst blitzt die Klammer-Fassung kurz auf und wird
+        // gleich ersetzt. `flushAnnotationIntegration` schreibt ihn gleich fertig
+        // ins Feld. Der Textlauf ist oben schon fortgeschrieben.
+        const deferredPending = [...deferredBlocksRef.current].some((block) => fullText.includes(block));
+        if (!deferredPending) {
+          replaceTextAtEndOrInsertDelta(targetField, fullText, incomingDelta);
+        } else {
+          appendAdminConsoleEntry('pipeline', `VAD → Feld (${targetField}) zurückgehalten`, formatPipelineDetails({ grund: 'Klammer-Einschlübe werden noch eingearbeitet' }));
+        }
 
         // Vorlagen-Sprachbefehle ohne Felder: Werte jetzt per LLM einarbeiten.
         void flushVoiceTemplateJobs();

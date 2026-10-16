@@ -174,17 +174,24 @@ describe('Client: zweiter Schritt nach dem Einsetzen', () => {
   });
 });
 /**
- * Direkt-Diktat: Die Ziel-App darf **eine** Fassung bekommen, nicht beide.
+ * Anzeige und Direkt-Diktat warten auf die Einarbeitung.
  *
- * Der Injektor kann Text nur anhängen (`inject-text`, kein Zurücknehmen). Wird
- * die Klammer-Fassung zuerst injiziert, steht sie in der Ziel-App endgültig —
- * die eingearbeitete käme dahinter. Im Programm ist das Aufflackern harmlos, im
- * Direkt-Diktat nicht.
+ * Vorher landete die Klammer-Fassung sofort im Feld **und** in der Ziel-App und
+ * wurde eine Sekunde später ersetzt. Im Feld war das ein sichtbares Aufflackern;
+ * in der Ziel-App endgültig, weil der Injektor Text nur anhängen kann
+ * (`inject-text`, kein Zurücknehmen).
+ *
+ * Jetzt wird der Block **zurückgehalten** und genau einmal geschrieben/gesendet —
+ * die eingearbeitete Fassung, sonst die Klammer-Fassung.
  */
-describe('Zurückgehaltene Live-Injektion (Direkt-Diktat)', () => {
+describe('Zurückgehaltener Baustein (Anzeige und Direkt-Diktat)', () => {
   const replace = page.slice(
     page.indexOf('const replaceTextAtEndOrInsertDelta = useCallback'),
     page.indexOf('const showPersistentCaret'),
+  );
+  const write = page.slice(
+    page.indexOf('const writeDeferredBlock = useCallback'),
+    page.indexOf('const flushAnnotationIntegration = useCallback'),
   );
   const flush = page.slice(
     page.indexOf('const flushAnnotationIntegration = useCallback'),
@@ -194,45 +201,73 @@ describe('Zurückgehaltene Live-Injektion (Direkt-Diktat)', () => {
     page.indexOf('const commitVoiceTemplate = useCallback'),
     page.indexOf('Werte-Karte während des Füll-Modus'),
   );
+  const finalize = page.slice(
+    page.indexOf('const finalizeTemplateFillSession = useCallback'),
+    page.indexOf('// Drainiert fertige Ergebnisse'),
+  );
+  const drain = page.slice(
+    page.indexOf('const drainVadCommitQueue = useCallback'),
+    page.indexOf('// VAD Utterance Handler'),
+  );
 
-  it('hält die Injektion für Blöcke mit Einschüben zurück', () => {
-    expect(page).toMatch(/const deferredInjectBlocksRef = useRef<Set<string>>\(new Set\(\)\)/);
-    expect(commit).toContain('deferredInjectBlocksRef.current.add(inserted.trim())');
+  it('führt die Zurückhaltung unter einem sprechenden Namen', () => {
+    // Sie betrifft Anzeige **und** Injektion, nicht nur die Injektion.
+    expect(page).toMatch(/const deferredBlocksRef = useRef<Set<string>>\(new Set\(\)\)/);
+    expect(commit).toContain('deferredBlocksRef.current.add(inserted.trim())');
   });
 
   it('vergleicht getrimmt (das Delta trägt den Trenner von appendVoiceBlock)', () => {
     // Ohne das Trimmen greift die Zurückhaltung nie: getIncrementalTranscript
     // liefert ein Delta mit führendem Leerzeichen, das nie dem Block entspricht.
-    expect(replace).toContain('deferredInjectBlocksRef.current.has(incomingDelta.trim())');
-    expect(page).toMatch(/deferredInjectBlocksRef\.current\.delete\(block\.trim\(\)\)/);
+    expect(replace).toContain('deferredBlocksRef.current.has(incomingDelta.trim())');
+    expect(page).toMatch(/deferredBlocksRef\.current\.delete\(block\.trim\(\)\)/);
   });
 
-  it('injiziert nichts, wenn die Injektion zurückgehalten wird', () => {
+  it('injiziert nichts, wenn der Block zurückgehalten wird', () => {
     expect(replace).toMatch(/if \(incomingDelta && incomingDelta\.trim\(\) && !injectDeferred\) \{/);
     // Und macht es im Log sichtbar.
     expect(replace).toContain('injektionZurueckgehalten: injectDeferred');
   });
 
-  it('sendet die eingearbeitete Fassung genau einmal', () => {
-    expect(flush).toContain('releaseDeferredInject(job.block, adapted)');
-    // Nach dem Schreiben ins Feld, nicht davor.
-    expect(flush.indexOf('releaseDeferredInject(job.block, adapted)')).toBeGreaterThan(
-      flush.indexOf('setFieldTextWithFormats(job.field, nextText, nextFormats)'),
+  it('hält die Anzeige beim Aufnahme-Stopp zurück', () => {
+    expect(finalize).toMatch(
+      /if \(!deferredBlocksRef\.current\.has\(inserted\.trim\(\)\)\) \{/,
     );
+    // Der Textlauf wird trotzdem fortgeschrieben (sonst geriete nachfolgendes
+    // Diktat vor den Baustein).
+    expect(finalize).toContain('committedUtterancesRef.current = next.trim() ? [next] : [];');
   });
 
-  /**
-   * Es darf nie Text verloren gehen. Jeder Ausgang muss die Injektion freigeben —
-   * sonst fehlte der Baustein in der Ziel-App komplett.
-   */
-  it('gibt die Injektion in jedem Ausgang frei', () => {
-    const releases = flush.match(/releaseDeferredInject\(/g) ?? [];
-    // übersprungen (aktiver Baustein, in Schleife) · unverändert · Block nicht
-    // gefunden · Erfolg · Fehler
-    expect(releases.length).toBeGreaterThanOrEqual(5);
-    expect(flush).toMatch(
-      /for \(const job of pendingAnnotationJobsRef\.current\) releaseDeferredInject\(job\.block\)/,
+  it('hält die Anzeige auch im VAD-Pfad zurück ("fertig")', () => {
+    expect(drain).toMatch(
+      /const deferredPending = \[\.\.\.deferredBlocksRef\.current\]\.some\(\(block\) => fullText\.includes\(block\)\)/,
     );
+    expect(drain).toMatch(/if \(!deferredPending\) \{\s*replaceTextAtEndOrInsertDelta\(targetField, fullText, incomingDelta\);/);
+  });
+
+  it('schreibt den Block ersatzweise an seiner Stelle, sonst angehängt', () => {
+    // Zwei Fälle: schon im Feld (ersetzen) · zurückgehalten (anhängen).
+    expect(write).toContain('findInsertedTemplateBlock(currentFieldText, job.block)');
+    expect(write).toContain('currentFieldText.slice(0, located.start) + text + currentFieldText.slice(located.end)');
+    expect(write).toContain('appendVoiceBlock(currentFieldText, text)');
+  });
+
+  it('schreibt den Block beim Anhängen über den Formate-Pfad', () => {
+    // Sonst gingen Fett/Kursiv des Bausteins verloren.
+    expect(write).toContain('replaceTextAtEndOrInsertDelta(job.field, nextText, getIncrementalTranscript(currentFieldText, nextText))');
+    // Der Suchanker der Formate muss auf die fertige Fassung umgeschrieben werden.
+    expect(write).toMatch(/const entry = pending\.findIndex\(\(item\) => job\.block\.includes\(item\.text\)\)/);
+    expect(write).toContain('pending[entry] = { ...pending[entry], text };');
+  });
+
+  it('schreibt und sendet genau einmal, in jedem Ausgang', () => {
+    // Alle Ausgänge laufen über denselben Helfer — der schreibt ins Feld **und**
+    // gibt die Injektion frei. Ein vergessener Ausgang hiesse: Baustein fehlt.
+    const calls = flush.match(/writeDeferredBlock\(/g) ?? [];
+    expect(calls.length).toBeGreaterThanOrEqual(4);
+    expect(write).toContain('releaseDeferredInject(job.block, text)');
+    // Auch der übersprungene Fall (aktiver Baustein) schreibt den Block.
+    expect(flush).toMatch(/for \(const job of skipped\) writeDeferredBlock\(job, job\.block\)/);
   });
 
   it('nutzt den vorhandenen Injektor, statt einen neuen Weg zu bauen', () => {

@@ -304,8 +304,20 @@ function collectFieldSpans(content: string): FieldSpan[] {
   return nonOverlapping;
 }
 
-/** Triggerwörter, die einen Vorlagen-Aufruf einleiten. */
-const TRIGGER_SOURCE = '\\b(?:vorlage|textbaustein|baustein)\\b';
+/**
+ * Triggerwörter, die einen Baustein-Aufruf einleiten.
+ *
+ * „Briefvorlage“ ist das Aufrufwort für eine Vorlage mit **Abschnitten**
+ * (`GLOSSARY.md`); im Erkennungsmuster ein Alias. Die Unterscheidung hat hier
+ * bewusst keine Wirkung: Ein Aufruf soll nicht davon abhängen, ob der Autor die
+ * Abschnitte schon gepflegt hat.
+ *
+ * Die Reihenfolge in der Alternation ist **egal** (gegengeprüft): In
+ * „Briefvorlage“ liegt vor „vorlage“ keine Wortgrenze, das kürzere Muster kann
+ * dort also nicht greifen — und der Ausdruck probiert an jeder Position alle
+ * Alternativen durch.
+ */
+const TRIGGER_SOURCE = '\\b(?:briefvorlage|vorlage|textbaustein|baustein)\\b';
 
 /** Wörter, die zwei Werte trennen ("120 zu 80", "10 bis 20"). */
 const CONNECTOR_WORD_SOURCE = '\\b(?:zu|und|bis|durch|auf|plus|sowie|gegen)\\b';

@@ -385,6 +385,30 @@ describe('parseTemplateVoiceCommand', () => {
     expect(result!.filledContent).toBe('Puls 88/min.');
   });
 
+  /**
+   * „Briefvorlage“ ist das Aufrufwort für eine Vorlage mit **Abschnitten**.
+   * Technisch ein Alias — es gelten dieselben Regeln wie bei „Vorlage“.
+   */
+  it('behandelt "Briefvorlage" als Trigger', () => {
+    const result = parseTemplateVoiceCommand('Briefvorlage Puls 88', templates);
+    expect(result!.templateId).toBe(2);
+    expect(result!.filledContent).toBe('Puls 88/min.');
+  });
+
+  it('erkennt "Briefvorlage" ohne Werte (reiner Aufruf)', () => {
+    const result = parseTemplateVoiceCommand('Briefvorlage Blutdruck', templates);
+    expect(result!.templateId).toBe(1);
+    expect(result!.rawValueText).toBe('');
+  });
+
+  it('ist bei "briefvorlage" tolerant gegenüber der Schreibweise', () => {
+    expect(parseTemplateVoiceCommand('briefvorlage blutdruck 120 zu 80', templates)!.templateId).toBe(1);
+  });
+
+  it('reagiert NICHT auf "Briefvorlage" ohne bekannten Namen', () => {
+    expect(parseTemplateVoiceCommand('Briefvorlage unbekannt', templates)).toBeNull();
+  });
+
   it('gibt null bei leerer Eingabe oder ohne Vorlagen', () => {
     expect(parseTemplateVoiceCommand('', templates)).toBeNull();
     expect(parseTemplateVoiceCommand('Vorlage Blutdruck 120 zu 80', [])).toBeNull();

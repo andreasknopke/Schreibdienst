@@ -84,7 +84,14 @@ ein. Fundort: `lib/templateVoiceCommand.ts`, verdrahtet im VAD-Commit
 | `Vorlage Puls` | Standardwert `[puls=72]` → `Puls 72/min.` |
 | `Vorlage Wirbelsäule` … *Pause* … `Schober 5` `Ott 10` | **Füll-Modus**: Karte zeigt die offenen Felder, Baustein kommt erst am Ende |
 | `Vorlage Anamnese` … *Pause* … `Trauma` … `Keine Allergien` … `fertig` | **Optionale Sätze**: Karte zeigt die Schlagwörter als Checkliste, gewählte Sätze kommen am Ende dazu |
+| `Briefvorlage Standardbefund 120 zu 80` | **Briefvorlage** (Vorlage mit Abschnitten) — identisch zu `Vorlage …` |
 | `Vorlage Standardbefund 120 zu 80` | Vorlage **ohne** Felder → Werte per LLM einbauen |
+
+**Aufrufwort:** `Vorlage`, `Briefvorlage`, `Textbaustein` und `Baustein` sind gleichwertig — ein
+Aufruf hängt nicht davon ab, ob Abschnitte gepflegt sind. „Briefvorlage“ ist der eigene Name für
+die Vorlage mit **Abschnitten** (`GLOSSARY.md`), im Erkennungsmuster aber ein Alias (identische
+Regeln, gleiche Fehlauslöse-Sicherheit). Die Reihenfolge der Wörter im Muster spielt keine Rolle:
+In „Briefvorlage“ liegt vor „vorlage“ keine Wortgrenze, das kürzere Muster kann dort nicht greifen.
 
 **Klammersystem (EIN System, vier Bedeutungen):**
 

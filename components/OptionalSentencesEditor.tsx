@@ -178,7 +178,8 @@ export default function OptionalSentencesEditor({
         >
           <p className="text-xs text-gray-500 dark:text-gray-400">
             Ansage-Beispiel: „Vorlage Anamnese“ … „Trauma“ … „Belastungsschmerz“ … „fertig“.
-            Die Sätze werden in dieser Reihenfolge am Ende angehängt.
+            Eine <strong>Briefvorlage</strong> ruft man mit „Briefvorlage …“ auf — beide Wörter
+            funktionieren. Die Sätze werden in dieser Reihenfolge am Ende angehängt.
           </p>
 
           {value.map((entry, index) => {

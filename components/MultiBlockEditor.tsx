@@ -224,8 +224,12 @@ export default function MultiBlockEditor({
               </div>
             </div>
 
-            {/* Blockinhalt: aktiv = Editor, inaktiv = Lesetext (ein Dokument). */}
-            <div className="relative min-w-0 flex-1 pl-2">
+            {/* Blockinhalt: aktiv = Editor, inaktiv = Lesetext (ein Dokument).
+                Ein Klick auf den Lesetext aktiviert den Block – wie die Leiste links. */}
+            <div
+              className="relative min-w-0 flex-1 pl-2"
+              onClick={() => { if (!isActive) onBlockActivate(block.id); }}
+            >
               {isActive ? (
                 <>
                   <RichTextDictationEditor

@@ -7524,10 +7524,6 @@ export default function HomePage() {
                     caretPosition={caretOverlays.methodik}
 
                     placeholder="Methodik..."
-                    contradictionMode={templateContradictionMode}
-                    onContradictionModeChange={setTemplateContradictionMode}
-                    checkContradictions={checkContradictions}
-                    onCheckContradictionsChange={setCheckContradictions}
                     onBlockActivate={(blockId) => setActiveBlockId(blockId)}
                     onDeleteBlock={(blockId) => handleDeleteBlock('methodik', blockId)}
                     onReorderBlocks={(blockIds) => handleReorderBlocks('methodik', blockIds)}
@@ -7608,10 +7604,6 @@ export default function HomePage() {
                     caretPosition={caretOverlays.befund}
 
                     placeholder="Befund..."
-                    contradictionMode={templateContradictionMode}
-                    onContradictionModeChange={setTemplateContradictionMode}
-                    checkContradictions={checkContradictions}
-                    onCheckContradictionsChange={setCheckContradictions}
                     onBlockActivate={(blockId) => setActiveBlockId(blockId)}
                     onDeleteBlock={(blockId) => handleDeleteBlock('befund', blockId)}
                     onReorderBlocks={(blockIds) => handleReorderBlocks('befund', blockIds)}
@@ -7706,10 +7698,6 @@ export default function HomePage() {
                     caretPosition={caretOverlays.beurteilung}
 
                     placeholder="Zusammenfassung..."
-                    contradictionMode={templateContradictionMode}
-                    onContradictionModeChange={setTemplateContradictionMode}
-                    checkContradictions={checkContradictions}
-                    onCheckContradictionsChange={setCheckContradictions}
                     onBlockActivate={(blockId) => setActiveBlockId(blockId)}
                     onDeleteBlock={(blockId) => handleDeleteBlock('beurteilung', blockId)}
                     onReorderBlocks={(blockIds) => handleReorderBlocks('beurteilung', blockIds)}
@@ -7870,10 +7858,6 @@ export default function HomePage() {
                   caretPosition={caretOverlays.transcript}
 
                   placeholder="Text erscheint hier..."
-                  contradictionMode={templateContradictionMode}
-                  onContradictionModeChange={setTemplateContradictionMode}
-                  checkContradictions={checkContradictions}
-                  onCheckContradictionsChange={setCheckContradictions}
                   onBlockActivate={(blockId) => setActiveBlockId(blockId)}
                   onDeleteBlock={(blockId) => handleDeleteBlock('befund', blockId)}
                   onReorderBlocks={(blockIds) => handleReorderBlocks('befund', blockIds)}

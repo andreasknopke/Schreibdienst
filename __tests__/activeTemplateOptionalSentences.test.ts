@@ -38,8 +38,9 @@ describe('Optionale Sätze im aktiven Baustein', () => {
       source.indexOf('const openBaustein = useCallback'),
       source.indexOf('const insertTemplateIntoField'),
     );
-    expect(open).toContain('activeOptionalSelectionsRef.current = selections ?? {}');
-    expect(open).toContain('setActiveOptionalSelections(selections ?? {})');
+    expect(open).toContain('const nextSelections = selections ?? {}');
+    expect(open).toContain('activeOptionalSelectionsRef.current = nextSelections');
+    expect(open).toContain('setActiveOptionalSelections(nextSelections)');
     const insert = source.slice(
       source.indexOf('const insertTemplateIntoField'),
       source.indexOf('const handleTemplateSelection'),
@@ -51,7 +52,14 @@ describe('Optionale Sätze im aktiven Baustein', () => {
     // Der Füll-Modus kennt die Auswahl; die grüne Box muss sie übernehmen.
     expect(source).toMatch(/session\.selectedOptionals,/);
     expect(source).toMatch(/outcome\.session\.selectedOptionals/);
-    expect(source).toMatch(/activeOptionalSelectionsRef\.current = selections/);
+    // Der Sprach-Pfad reicht die Auswahl als `selections` an `openBaustein`
+    // weiter, der sie als `nextSelections` in den Zustand übernimmt.
+    expect(source).toMatch(/openBaustein\(\{[\s\S]*?selections,/);
+    const open = source.slice(
+      source.indexOf('const openBaustein = useCallback'),
+      source.indexOf('const insertTemplateIntoField'),
+    );
+    expect(open).toContain('activeOptionalSelectionsRef.current = nextSelections');
   });
 
   it('hat genau eine Stelle, die die Blöcke tauscht', () => {

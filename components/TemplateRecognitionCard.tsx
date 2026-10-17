@@ -12,6 +12,17 @@ export type { TemplateRecognition };
 interface TemplateRecognitionCardProps {
   recognition: TemplateRecognition;
   onClose: () => void;
+  /**
+   * Macht die Liste der optionalen Sätze anklickbar (gleiche Sprechweisen-Logik
+   * wie in der zentralen Vorschau). Ohne Angabe bleibt sie reine Anzeige – so
+   * verhält sich die Karte im Füll-Modus weiterhin read-only.
+   */
+  onToggleOptionalSentence?: (index: number) => void;
+  /**
+   * Wechselt die Vorschau zurück in die zentrale Ansicht (Pfeil-Symbol). Wird
+   * nur bei der „gesetzten“ Seiten-Vorschau angezeigt, nicht im Füll-Modus.
+   */
+  onShowCenter?: () => void;
 }
 
 /**
@@ -26,6 +37,8 @@ interface TemplateRecognitionCardProps {
 export default function TemplateRecognitionCard({
   recognition,
   onClose,
+  onToggleOptionalSentence,
+  onShowCenter,
 }: TemplateRecognitionCardProps) {
   const { name, fields, optionGroups, optionalSentences, unused, needsIntegration, content, fillMode } = recognition;
   // Ein Standardwert versorgt das Feld auch ohne Ansage – es gilt nicht als offen.
@@ -62,19 +75,35 @@ export default function TemplateRecognitionCard({
           {fillMode ? '📝 Werte ansagen: ' : '📋 Baustein erkannt: '}
           {name}
         </label>
-        <button
-          type="button"
-          onClick={onClose}
-          className={`shrink-0 text-xs ${
-            fillMode
-              ? 'text-blue-700 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-100'
-              : 'text-emerald-700 hover:text-emerald-900 dark:text-emerald-300 dark:hover:text-emerald-100'
-          }`}
-          title={fillMode ? 'Werte-Ansage beenden und Baustein einsetzen' : 'Hinweis schließen'}
-          aria-label={fillMode ? 'Werte-Ansage beenden und Baustein einsetzen' : 'Hinweis schließen'}
-        >
-          ✕
-        </button>
+        <div className="flex items-center gap-1.5">
+          {onShowCenter && (
+            <button
+              type="button"
+              onClick={onShowCenter}
+              className="shrink-0 inline-flex h-6 w-6 items-center justify-center rounded text-emerald-700 hover:bg-emerald-100 hover:text-emerald-900 dark:text-emerald-300 dark:hover:bg-emerald-800/40 dark:hover:text-emerald-100"
+              title="Zentral im Editor anzeigen"
+              aria-label="Zentral im Editor anzeigen"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="19" y1="12" x2="5" y2="12" />
+                <polyline points="12 19 5 12 12 5" />
+              </svg>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className={`shrink-0 text-xs ${
+              fillMode
+                ? 'text-blue-700 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-100'
+                : 'text-emerald-700 hover:text-emerald-900 dark:text-emerald-300 dark:hover:text-emerald-100'
+            }`}
+            title={fillMode ? 'Werte-Ansage beenden und Baustein einsetzen' : 'Hinweis schließen'}
+            aria-label={fillMode ? 'Werte-Ansage beenden und Baustein einsetzen' : 'Hinweis schließen'}
+          >
+            ✕
+          </button>
+        </div>
       </div>
 
       {fillMode && (
@@ -146,7 +175,7 @@ export default function TemplateRecognitionCard({
           <p className="mb-1 text-xs font-medium text-gray-600 dark:text-gray-300">
             Optionale Sätze
           </p>
-          <OptionalSentenceList items={optionals} />
+          <OptionalSentenceList items={optionals} onToggle={onToggleOptionalSentence} />
         </div>
       )}
 

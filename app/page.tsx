@@ -2699,12 +2699,13 @@ export default function HomePage() {
   }) => {
     const { template, content, formatRanges, recognition, selections } = input;
 
+    const nextSelections = selections ?? {};
     const updatedTemplate: Template = { ...template, content, formatRanges };
     activeTemplateContextRef.current = updatedTemplate;
     setActiveTemplateContext(updatedTemplate);
     setAutoIntegrateTemplateAudio(true);
-    activeOptionalSelectionsRef.current = selections ?? {};
-    setActiveOptionalSelections(selections ?? {});
+    activeOptionalSelectionsRef.current = nextSelections;
+    setActiveOptionalSelections(nextSelections);
 
     // Klick-spezifische Restzustände aufräumen; im Sprach-Pfad sind sie ohnehin leer.
     setPendingTemplateInsertChoice(null);
@@ -2714,11 +2715,17 @@ export default function HomePage() {
     const location = getBausteinLocation();
     setBausteinLocationState(location);
     if (location === 'side') {
-      setTemplateRecognition(recognition ?? buildTemplateRecognition(template, content));
+      // Seiten-Karte aus demselben Auswahl-Stand aufbauen, den auch die zentrale
+      // Vorschau zeigt – sonst gingen getroffene Checkbox-Wahlen beim Wechsel
+      // verloren.
+      setTemplateRecognition({
+        ...(recognition ?? buildTemplateRecognition(template, content)),
+        optionalSentences: optionalSentenceInfos(template.optionalSentences ?? [], nextSelections),
+      });
     } else {
       setTemplateRecognition(null);
     }
-  }, []);
+  }, [optionalSentenceInfos]);
 
   const insertTemplateIntoField = useCallback((template: Template, insertMode: 'append' | 'replace') => {
     const existingText = getTextForBefundField(template.field);
@@ -3834,13 +3841,26 @@ export default function HomePage() {
     const next = cycleOptionalSelection(items, activeOptionalSelectionsRef.current, index);
     applyActiveOptionalSelections(next);
 
+    // Auch die Seiten-Karte (falls sichtbar) auf den neuen Auswahl-Stand und
+    // Vorschau-Text nachziehen, damit Klick dort dasselbe tut wie in der Box.
+    setTemplateRecognition((current) => {
+      if (!current || current.fillMode) return current;
+      const updated = activeTemplateContextRef.current;
+      if (!updated) return current;
+      return {
+        ...current,
+        content: updated.content,
+        optionalSentences: optionalSentenceInfos(updated.optionalSentences ?? [], next),
+      };
+    });
+
     const selection = next[index];
     appendAdminConsoleEntry(
       'pipeline',
       `Optionale Sätze: „${item.keyword}“ ${selection ? `→ ${selection.match}` : 'entfernt'}`,
       formatPipelineDetails({ baustein: template.name, feld: template.field }),
     );
-  }, [appendAdminConsoleEntry, applyActiveOptionalSelections, formatPipelineDetails]);
+  }, [appendAdminConsoleEntry, applyActiveOptionalSelections, formatPipelineDetails, optionalSentenceInfos]);
 
   /**
    * Arbeitet Vorlagen-Sprachbefehle mit LLM-Integration ab (Vorlagen **ohne**
@@ -6955,6 +6975,12 @@ export default function HomePage() {
               <div className="flex flex-col items-center gap-1">
                 {RecordButton}
               </div>
+              {recording && (
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-medium text-green-600 dark:text-green-400">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-green-500" aria-hidden="true" />
+                  Aufnahme läuft
+                </span>
+              )}
               <MicLevelMeter level={audioLevel} active={recording} compact={isCompactWidth} />
               {/* Schiebt das Zahnrad an den rechten Rand der Leiste. */}
               <div className="min-w-0 flex-1" />
@@ -7107,7 +7133,7 @@ export default function HomePage() {
         </div>
       )}
 
-      {activeTemplateContext && !recording && bausteinLocation === 'center' && (
+      {activeTemplateContext && bausteinLocation === 'center' && (
         <div className="text-sm bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 px-3 py-2 rounded-lg">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2">
@@ -7126,20 +7152,31 @@ export default function HomePage() {
                 {autoIntegrateTemplateAudio ? '✓ Audio automatisch in Baustein einarbeiten' : '☐ Audio automatisch in Baustein einarbeiten'}
               </button>
               <button
-                className="btn btn-outline text-sm py-1.5 px-3"
+                className="inline-flex h-7 w-7 items-center justify-center rounded border border-emerald-300 bg-white text-emerald-700 transition-colors hover:bg-emerald-100 hover:text-emerald-900 dark:border-emerald-700 dark:bg-gray-900 dark:text-emerald-300 dark:hover:bg-emerald-800/40"
                 onClick={() => {
                   changeBausteinLocation('side');
-                  // Seiten-Karte aus dem aktiven Stand aufbauen, sonst bliebe sie leer.
+                  // Seiten-Karte aus dem aktiven Stand aufbauen – mit der aktuellen
+                  // Checkbox-Auswahl, damit sie beim Wechsel erhalten bleibt.
                   if (activeTemplateContext) {
-                    setTemplateRecognition(buildTemplateRecognition(activeTemplateContext, activeTemplateContext.content));
+                    setTemplateRecognition({
+                      ...buildTemplateRecognition(activeTemplateContext, activeTemplateContext.content),
+                      optionalSentences: optionalSentenceInfos(
+                        activeTemplateContext.optionalSentences ?? [],
+                        activeOptionalSelectionsRef.current,
+                      ),
+                    });
                   }
                 }}
-                title="Vorschau in der Seitenleiste anzeigen (bleibt gespeichert)"
+                title="Seitlich anzeigen (bleibt gespeichert)"
+                aria-label="Seitlich anzeigen"
               >
-                📍 Seitlich anzeigen
+                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                  <polyline points="12 5 19 12 12 19" />
+                </svg>
               </button>
               <button
-                className="btn btn-outline text-sm py-1.5 px-3"
+                className="inline-flex h-7 w-7 items-center justify-center rounded border border-emerald-300 bg-white text-emerald-700 transition-colors hover:bg-emerald-100 hover:text-emerald-900 dark:border-emerald-700 dark:bg-gray-900 dark:text-emerald-300 dark:hover:bg-emerald-800/40"
                 onClick={() => {
                   setActiveTemplateContext(null);
                   setAutoIntegrateTemplateAudio(false);
@@ -7148,6 +7185,7 @@ export default function HomePage() {
                   setActiveOptionalSelections({});
                 }}
                 title="Baustein-Kontext beenden"
+                aria-label="Baustein-Kontext beenden"
               >
                 ✕
               </button>
@@ -7290,26 +7328,6 @@ export default function HomePage() {
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[70] pointer-events-none">
           <div className="rounded-lg bg-green-600 px-4 py-2 text-sm text-white shadow-xl whitespace-nowrap">
             {toastMessage}
-          </div>
-        </div>
-      )}
-
-      {/* Processing Status — Aufnahme-Live-Indikator (inline) */}
-      {recording && (
-        <div className="bg-green-50 dark:bg-green-900/30 border-green-200 dark:border-green-800 border rounded-lg px-4 py-3 flex items-center gap-3">
-          <Spinner size={18} className="text-green-600 dark:text-green-400" />
-          <div className="flex-1">
-            <span className="text-sm font-medium text-green-700 dark:text-green-300">
-              {processingStatus}
-            </span>
-            <p className="text-xs mt-0.5 text-green-600 dark:text-green-400">
-              Sprechen Sie in das Mikrofon.
-            </p>
-          </div>
-          <div className="flex gap-1">
-            <span className="w-2 h-2 bg-green-500 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
-            <span className="w-2 h-2 bg-green-500 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
-            <span className="w-2 h-2 bg-green-500 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
           </div>
         </div>
       )}
@@ -8061,7 +8079,7 @@ export default function HomePage() {
           {/* Der Füll-Modus (Werte ansagen) zeigt die Karte immer seitlich; die
               „gesetzte“ Baustein-Vorschau folgt dagegen der persistierten Position. */}
           {templateRecognition && (templateRecognition.fillMode || bausteinLocation === 'side') && (
-            <div id={TEMPLATE_RECOGNITION_PANEL_SECTION_ID} className="space-y-2">
+            <div id={TEMPLATE_RECOGNITION_PANEL_SECTION_ID}>
               <TemplateRecognitionCard
                 recognition={templateRecognition}
                 onClose={() => {
@@ -8072,20 +8090,18 @@ export default function HomePage() {
                   }
                   setTemplateRecognition(null);
                 }}
+                onToggleOptionalSentence={
+                  templateRecognition.fillMode ? undefined : toggleActiveOptionalSentence
+                }
+                onShowCenter={
+                  templateRecognition.fillMode
+                    ? undefined
+                    : () => {
+                        changeBausteinLocation('center');
+                        setTemplateRecognition(null);
+                      }
+                }
               />
-              {!templateRecognition.fillMode && (
-                <button
-                  type="button"
-                  className="btn btn-outline w-full text-xs py-1.5"
-                  onClick={() => {
-                    changeBausteinLocation('center');
-                    setTemplateRecognition(null);
-                  }}
-                  title="Vorschau zentral im Editor anzeigen (bleibt gespeichert)"
-                >
-                  📍 Zentral anzeigen
-                </button>
-              )}
             </div>
           )}
           <div id={KI_PANEL_SECTION_ID} className="card">

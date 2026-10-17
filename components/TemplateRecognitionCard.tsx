@@ -2,38 +2,12 @@
 
 import OptionalSentenceList, { StatusBox } from './OptionalSentenceList';
 import type {
-  TemplateOptionalInfo,
+  TemplateRecognition,
   TemplateVoiceFieldInfo,
   TemplateVoiceOptionGroupInfo,
 } from '@/lib/templateVoiceCommand';
 
-/**
- * Anzeige-Daten des zuletzt erkannten Vorlagen-Sprachbefehls.
- *
- * Bewusst nur die Anzeige-relevanten Teile von `TemplateVoiceCommandResult` –
- * die Karte soll den Diktattext nicht anfassen können.
- */
-export interface TemplateRecognition {
-  name: string;
-  fields: TemplateVoiceFieldInfo[];
-  optionGroups: TemplateVoiceOptionGroupInfo[];
-  /**
-   * Optionale Sätze der Vorlage als Checkliste: Schlagwort, Kästchen-Zustand
-   * (✓ bejaht / ✗ verneint / Variantennummer) und Hinweise. Leer, wenn die
-   * Vorlage keine definiert.
-   */
-  optionalSentences?: TemplateOptionalInfo[];
-  unused: string;
-  needsIntegration: boolean;
-  /**
-   * Der Baustein mit den eingesetzten Werten. Noch offene Felder stehen darin
-   * sichtbar als `[Name]` / `(Name)` – dadurch sieht der Arzt, was er noch
-   * ansagen muss.
-   */
-  content: string;
-  /** `true`, solange der Füll-Modus läuft (Werte werden noch eingesammelt). */
-  fillMode?: boolean;
-}
+export type { TemplateRecognition };
 
 interface TemplateRecognitionCardProps {
   recognition: TemplateRecognition;

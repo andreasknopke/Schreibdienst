@@ -195,6 +195,77 @@ export interface TemplateVoiceCommandResult {
 }
 
 /**
+ * Anzeige-Daten eines geöffneten Bausteins: welche Felder und Optionsklammern
+ * erwartet wurden und was davon gefüllt ist, plus optionale Sätze und der
+ * Vorschau-Text. Bewusst nur die Anzeige-relevanten Teile – die Vorschau soll
+ * den Diktattext nicht anfassen können.
+ *
+ * Ursprünglich in `components/TemplateRecognitionCard.tsx` definiert und dorthin
+ * exportiert; hier liegt er, damit auch `buildTemplateRecognition` (lib) ihn
+ * liefern kann, ohne eine Komponente zu importieren.
+ */
+export interface TemplateRecognition {
+  name: string;
+  fields: TemplateVoiceFieldInfo[];
+  optionGroups: TemplateVoiceOptionGroupInfo[];
+  /** Optionale Sätze als Checkliste (leer, wenn die Vorlage keine definiert). */
+  optionalSentences?: TemplateOptionalInfo[];
+  unused: string;
+  needsIntegration: boolean;
+  /** Der Baustein mit den eingesetzten Werten; offene Felder stehen sichtbar als `[Name]`. */
+  content: string;
+  /** `true`, solange der Füll-Modus läuft (Werte werden noch eingesammelt). */
+  fillMode?: boolean;
+}
+
+/**
+ * Baut die Anzeige-Sicht eines Bausteins **ohne angesagte Werte** – alle Felder
+ * und Optionsklammern offen, Standardwerte sichtbar. Das ist der Klick-Pfad:
+ * Ein Baustein aus der Palette hat noch keine Werte, zeigt in der Vorschau aber
+ * dieselbe Feld-/Options-Checkliste wie ein per Sprachbefehl erkannter.
+ *
+ * Der Sprach-Pfad erzeugt seine (gefüllte) Sicht weiterhin direkt in
+ * `parseTemplateVoiceCommand`, weil dort Werte und Optionsauflösung einfließen.
+ */
+export function buildTemplateRecognition(
+  template: Pick<VoiceTemplate, 'name' | 'content' | 'formatRanges' | 'optionalSentences'>,
+  content: string = template.content,
+): TemplateRecognition {
+  const markdown = convertTemplateMarkdownBold(template.content, template.formatRanges ?? []);
+
+  const occurrences = parseTemplatePlaceholders(markdown.text, { duplicates: true });
+  const fields: TemplateVoiceFieldInfo[] = occurrences.map((occurrence) => ({
+    key: placeholderValueKey(occurrence),
+    label: occurrence.occurrence > 1
+      ? `${occurrence.rawName} (${occurrence.occurrence}. Vorkommen)`
+      : occurrence.rawName,
+    filled: false,
+    value: undefined,
+    defaultValue: occurrence.defaultValue?.trim() ? occurrence.defaultValue.trim() : undefined,
+    position: occurrence.start,
+  }));
+
+  const optionGroups: TemplateVoiceOptionGroupInfo[] = parseTemplateOptionBrackets(markdown.text)
+    .map((bracket) => ({
+      options: bracket.options.map((option) => option.raw),
+      multiple: bracket.multiple,
+      open: true,
+      label: bracket.label,
+      position: bracket.start,
+    }));
+
+  return {
+    name: template.name,
+    fields,
+    optionGroups,
+    optionalSentences: optionalSentenceInfos(template.optionalSentences ?? []),
+    unused: '',
+    needsIntegration: false,
+    content,
+  };
+}
+
+/**
  * Inhalt eines Eingabefelds in eckigen Klammern: `[name]`, `[name=Standard]`.
  *
  * Ausgeschlossen sind:

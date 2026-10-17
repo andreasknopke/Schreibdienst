@@ -31,13 +31,20 @@ describe('Optionale Sätze im aktiven Baustein', () => {
   });
 
   it('setzt die Auswahl beim Öffnen eines Bausteins per Klick zurück', () => {
-    // Sonst lebte die Auswahl des vorherigen Bausteins weiter.
+    // Sonst lebte die Auswahl des vorherigen Bausteins weiter. Der gemeinsame
+    // `openBaustein` setzt die Auswahl auf `selections ?? {}`; der Klick-Pfad
+    // übergibt keine `selections`, also beginnt die Auswahl leer.
+    const open = source.slice(
+      source.indexOf('const openBaustein = useCallback'),
+      source.indexOf('const insertTemplateIntoField'),
+    );
+    expect(open).toContain('activeOptionalSelectionsRef.current = selections ?? {}');
+    expect(open).toContain('setActiveOptionalSelections(selections ?? {})');
     const insert = source.slice(
       source.indexOf('const insertTemplateIntoField'),
       source.indexOf('const handleTemplateSelection'),
     );
-    expect(insert).toContain('activeOptionalSelectionsRef.current = {}');
-    expect(insert).toContain('setActiveOptionalSelections({})');
+    expect(insert).toContain('openBaustein({ template, content: nextText, formatRanges: nextFormats })');
   });
 
   it('beginnt beim nächsten Baustein mit dem Stand, der eingesetzt wurde', () => {

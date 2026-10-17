@@ -2727,6 +2727,47 @@ export default function HomePage() {
     }
   }, [optionalSentenceInfos]);
 
+  /**
+   * Öffnet einen Baustein als **neuen EditorBlock** im Multi-Baustein-Modus –
+   * unabhängig davon, ob er per Klick oder per Sprachbefehl kam. Ein einziger
+   * Ort für: Block anlegen, aktivieren, Modus einschalten, Feld-State synchron
+   * halten und die Vorschau (`openBaustein`) öffnen.
+   *
+   * `content`/`formatRanges` sind beim Klick der Roh-Vorlagentext, beim
+   * Sprachbefehl die bereits gefüllte Fassung.
+   */
+  const openBausteinAsBlock = useCallback((input: {
+    template: Template;
+    content: string;
+    formatRanges: RichTextFormatRange[];
+    recognition?: TemplateRecognition;
+    selections?: OptionalSelectionMap;
+  }) => {
+    const { template, content, formatRanges, recognition, selections } = input;
+    const field = template.field;
+
+    const newBlock = createBausteinBlock(
+      field,
+      template.id,
+      template.name,
+      content,
+      formatRanges,
+    );
+    setEditorBlocksByField((prev) => ({
+      ...prev,
+      [field]: [...prev[field], newBlock],
+    }));
+    setActiveBlockId(newBlock.id);
+    setShowMultiBausteinMode(true);
+    // Feld-State auf den neuen aktiven Block zeigen lassen, damit
+    // `getTextForBefundField` (Ersetzen-/Anhängen-Logik) konsistent bleibt und
+    // der Caret ans Ende des frisch geöffneten Bausteins wandert.
+    setFieldTextWithFormats(field, content, formatRanges);
+    setPendingCorrection(false);
+    setTemplateUnusedText('');
+    openBaustein({ template, content, formatRanges, recognition, selections });
+  }, [createBausteinBlock, setEditorBlocksByField, setActiveBlockId, setShowMultiBausteinMode, setFieldTextWithFormats, openBaustein]);
+
   const insertTemplateIntoField = useCallback((template: Template, insertMode: 'append' | 'replace') => {
     const existingText = getTextForBefundField(template.field);
     let nextText = template.content;
@@ -2801,6 +2842,22 @@ export default function HomePage() {
       return;
     }
 
+    // Multi-Baustein-Modus: Ein Baustein wird als neuer Block angehängt und
+    // aktiv – kein Merge-Dialog. Der flache Feld-State (`transcript` etc.)
+    // trägt dort nur den aktiven Block und wäre für Ersetzen/Anhängen die
+    // falsche Grundlage.
+    if (showMultiBausteinModeRef.current) {
+      setPendingTemplateInsertChoice(null);
+      setSelectedTemplate(null);
+      setTemplateMode(false);
+      openBausteinAsBlock({
+        template,
+        content: template.content,
+        formatRanges: template.formatRanges ?? [],
+      });
+      return;
+    }
+
     const existingText = getTextForBefundField(template.field);
     if (existingText.trim()) {
       setPendingTemplateInsertChoice({ template });
@@ -2810,7 +2867,7 @@ export default function HomePage() {
     }
 
     insertTemplateIntoField(template, 'replace');
-  }, [getTextForBefundField, insertTemplateIntoField]);
+  }, [getTextForBefundField, insertTemplateIntoField, openBausteinAsBlock]);
 
   const integrateExistingTextIntoTemplate = useCallback(async (template: Template) => {
     const existingText = getTextForBefundField(template.field).trim();
@@ -2830,20 +2887,12 @@ export default function HomePage() {
    * Nur genutzt, wenn showMultiBausteinMode aktiv ist.
    */
   const addBausteinAsNewBlock = useCallback((template: Template) => {
-    const field = template.field;
-    const newBlock = createBausteinBlock(
-      field,
-      template.id,
-      template.name,
-      template.content,
-      template.formatRanges ?? [],
-    );
-    setEditorBlocksByField((prev) => ({
-      ...prev,
-      [field]: [...prev[field], newBlock],
-    }));
-    setActiveBlockId(newBlock.id);
-  }, []);
+    openBausteinAsBlock({
+      template,
+      content: template.content,
+      formatRanges: template.formatRanges ?? [],
+    });
+  }, [openBausteinAsBlock]);
 
   /**
    * Öffnet den Multi-Baustein-Modus und filtert die Baustein-Palette
@@ -4284,32 +4333,50 @@ export default function HomePage() {
     }));
 
     // EIN Ort für Vorschau und Aktivierung – unabhängig davon, ob der Baustein
-    // per Klick oder per Sprachbefehl kam (`openBaustein`). Der Baustein wird
-    // damit zum „aktiven Baustein“: Weitere Diktat-Runden tragen fehlende
-    // Stellen nach oder ändern die optionalen Sätze. Die Vorschau beginnt mit
-    // genau dem Stand, der gerade eingesetzt wurde.
+    // per Klick oder per Sprachbefehl kam. Der Baustein wird damit zum
+    // „aktiven Baustein“: Weitere Diktat-Runden tragen fehlende Stellen nach
+    // oder ändern die optionalen Sätze. Die Vorschau beginnt mit genau dem
+    // Stand, der gerade eingesetzt wurde.
     const template = templatesRef.current.find((candidate) => candidate.id === command.templateId);
     if (template) {
+      const recognition: TemplateRecognition = {
+        name: command.templateName,
+        fields: command.fields,
+        optionGroups: command.optionGroups,
+        optionalSentences: command.optionalSentences,
+        unused: command.unused,
+        needsIntegration: command.needsIntegration,
+        content: command.filledContent,
+        fillMode: false,
+      };
+
+      const isMultiBlock = showMultiBausteinModeRef.current && activeBlockIdRef.current;
+      if (isMultiBlock) {
+        // Im Multi-Baustein-Modus wird der Baustein als neuer Block angehängt
+        // (nicht in den flachen Textstrom gemischt). Der Aufrufer darf ihn dann
+        // NICHT zusätzlich als Diktat in den aktiven Block einfließen lassen –
+        // deshalb ist der Rückgabewert leer.
+        openBausteinAsBlock({
+          template,
+          content: command.filledContent,
+          formatRanges: command.formatRanges,
+          recognition,
+          selections,
+        });
+        return '';
+      }
+
       openBaustein({
         template,
         content: command.filledContent,
         formatRanges: command.formatRanges,
-        recognition: {
-          name: command.templateName,
-          fields: command.fields,
-          optionGroups: command.optionGroups,
-          optionalSentences: command.optionalSentences,
-          unused: command.unused,
-          needsIntegration: command.needsIntegration,
-          content: command.filledContent,
-          fillMode: false,
-        },
+        recognition,
         selections,
       });
     }
 
     return inserted;
-  }, [appendAdminConsoleEntry, flushDeferredBlocksNow, formatPipelineDetails, getVadLogPreview, mode, openBaustein]);
+  }, [appendAdminConsoleEntry, flushDeferredBlocksNow, formatPipelineDetails, getVadLogPreview, mode, openBaustein, openBausteinAsBlock]);
 
   /** Werte-Karte während des Füll-Modus aktualisieren (ohne Textänderung). */
   const publishFillRecognition = useCallback((session: TemplateFillSession) => {

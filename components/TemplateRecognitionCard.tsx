@@ -45,6 +45,38 @@ export default function TemplateRecognitionCard({
   const openFields = fields.filter((field) => !field.filled && !field.defaultValue);
   const optionals = optionalSentences ?? [];
 
+  /**
+   * Felder mit demselben Namen („Bei Aufnahme [Wert], vor Entlassung [Wert]“)
+   * zu **einer** Zeile zusammenfassen. Vorher stand jedes Vorkommen einzeln in
+   * der Liste („Wert“, „Wert (2. Vorkommen)“ … „Wert (10. Vorkommen)“) und
+   * verdrängte alles andere. Der Füllstatus bleibt sichtbar: eine Zeile gilt als
+   * erledigt, wenn **alle** Vorkommen versorgt sind; sonst zeigt sie „x von N“.
+   */
+  const groupedFields = (() => {
+    const groups = new Map<string, TemplateVoiceFieldInfo[]>();
+    for (const field of fields) {
+      const baseKey = field.key.replace(/#\d+$/, '');
+      const bucket = groups.get(baseKey);
+      if (bucket) bucket.push(field);
+      else groups.set(baseKey, [field]);
+    }
+    return Array.from(groups.values()).map((group) => {
+      const first = group[0];
+      const done = group.every((field) => field.filled || field.defaultValue !== undefined);
+      return {
+        ...first,
+        // Vorkommens-Zusatz („(2. Vorkommen)“) fällt in der Sammelzeile weg.
+        label: first.label.replace(/\s*\(\d+\.\s*Vorkommen\)$/, ''),
+        count: group.length,
+        filledCount: group.filter((field) => field.filled).length,
+        filled: done,
+        value: group.every((field) => field.filled)
+          ? group.map((field) => field.value).filter(Boolean).join(' / ')
+          : first.value,
+      };
+    });
+  })();
+
   // Felder und Optionsklammern in der Reihenfolge der Vorlage anzeigen – nicht
   // erst alle Felder, dann alle Optionen. Dafür tragen beide Anzeige-Typen eine
   // `position` aus dem Vorlageninhalt.
@@ -52,7 +84,7 @@ export default function TemplateRecognitionCard({
     | { kind: 'field'; position: number; field: TemplateVoiceFieldInfo }
     | { kind: 'option'; position: number; group: TemplateVoiceOptionGroupInfo };
   const items: RecognitionItem[] = [
-    ...fields.map((field): RecognitionItem => ({ kind: 'field', position: field.position, field })),
+    ...groupedFields.map((field): RecognitionItem => ({ kind: 'field', position: field.position, field })),
     ...optionGroups.map((group): RecognitionItem => ({ kind: 'option', position: group.position, group })),
   ].sort((a, b) => a.position - b.position);
 
@@ -126,21 +158,36 @@ export default function TemplateRecognitionCard({
         <ul className="space-y-1 text-sm">
           {items.map((item, index) => {
             if (item.kind === 'field') {
-              const field = item.field;
+              const field = item.field as TemplateVoiceFieldInfo & { count?: number; filledCount?: number };
+              const count = field.count ?? 1;
+              const filledCount = field.filledCount ?? (field.filled ? 1 : 0);
               const done = field.filled || field.defaultValue !== undefined;
               return (
                 <li key={`field-${field.key}`} className="flex items-start gap-2">
                   <StatusBox state={done ? 'affirmed' : 'open'} />
                   <span className="sr-only">{done ? 'ausgefüllt' : 'noch nicht ausgefüllt'}</span>
-                  <span className="text-gray-700 dark:text-gray-200">{field.label}</span>
-                  {done && (
+                  <span className="text-gray-700 dark:text-gray-200">
+                    {field.label}
+                    {count > 1 && (
+                      <span className="ml-1 text-xs text-gray-500 dark:text-gray-400">
+                        ({count}×)
+                      </span>
+                    )}
+                  </span>
+                  {done ? (
                     <span
                       className="ml-auto text-right font-medium text-emerald-800 dark:text-emerald-200"
                       title={!field.filled && field.defaultValue ? 'Standardwert' : undefined}
                     >
                       {field.filled ? field.value : `${field.defaultValue} (Standard)`}
                     </span>
-                  )}
+                  ) : count > 1 && filledCount > 0 ? (
+                    // Teilweise versorgt: zeigt, wie viele der Vorkommen schon
+                    // einen Wert haben – sonst wirkt die Zeile unangetastet.
+                    <span className="ml-auto text-right text-xs text-gray-500 dark:text-gray-400">
+                      {filledCount} von {count} ausgefüllt
+                    </span>
+                  ) : null}
                 </li>
               );
             }

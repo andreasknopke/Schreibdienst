@@ -171,6 +171,18 @@ Regeln:
     vollständig sind) laufen weiterhin sofort ein.
   - Im Füll-Modus wird während der Ansage **kein** Text an die Ziel-App
     übertragen (Live-Injektion pausiert), und es läuft **kein** LLM.
+  - **Klammer-Einschübe werden auch nach „fertig“ eingearbeitet:** Endet der
+    Füll-Modus per Befehl (nicht per Aufnahme-Stopp), wird der Baustein ins
+    Feld geschrieben und die KI-Einarbeitung aus dem **Commit-Pfad** angestoßen
+    (`drainVadCommitQueue`). Fehlt dieser Anstoß, bleibt der zurückgehaltene
+    Baustein ganz aus dem Feld (Fehler 19.10.2026). Zusätzlich hat
+    `finalizeTemplateFillSession` ein Sicherheitsnetz: Ist keine Sitzung mehr
+    offen, werden trotzdem offene Einarbeitungs-Aufträge abgearbeitet.
+  - **Anzeige mehrfacher Felder:** Mehrfach vorkommende Feldnamen (`[Wert]` in
+    jeder Zeile) werden in der Karte zu **einer** Zeile zusammengefasst
+    (`Wert (10×)`). Erledigt ist die Zeile erst, wenn alle Vorkommen versorgt
+    sind; vorher steht rechts „x von N ausgefüllt“. Ohne die Bündelung
+    verdrängten zehn gleichnamige Zeilen die übrige Checkliste.
   - Vorlagen mit Feldern *und* Optionsklammern sind hier nicht vorgesehen;
     nicht genannte Optionsklammern bleiben sichtbar stehen.
 - **Optionale Sätze (Checkliste):** Eine Vorlage kann zusätzlich *optionale

@@ -149,11 +149,11 @@ describe('Client: zweiter Schritt nach dem Einsetzen', () => {
       page.indexOf('const finalizeTemplateFillSession = useCallback'),
       page.indexOf('// Drainiert fertige Ergebnisse'),
     );
-    expect(finalize).toContain('void flushAnnotationIntegration();');
-    // Der Anstoß steht nach dem Schreiben ins Feld – vorher gäbe es nichts zu finden.
-    expect(finalize.indexOf('replaceTextAtEndOrInsertDelta(targetField, next')).toBeLessThan(
-      finalize.indexOf('void flushAnnotationIntegration();'),
-    );
+    // Der letzte Anstoß steht nach dem Schreiben ins Feld – vorher gäbe es nichts
+    // zu finden. (Der erste gehört zum Sicherheitsnetz ohne offene Sitzung.)
+    const lastCall = finalize.lastIndexOf('void flushAnnotationIntegration();');
+    expect(lastCall).toBeGreaterThan(0);
+    expect(finalize.indexOf('replaceTextAtEndOrInsertDelta(targetField, next')).toBeLessThan(lastCall);
     // Und die Funktion steht im Abhängigkeits-Array (sonst greift sie auf einen
     // veralteten Stand zu).
     expect(finalize).toMatch(/^\s*flushAnnotationIntegration,$/m);
@@ -165,6 +165,29 @@ describe('Client: zweiter Schritt nach dem Einsetzen', () => {
       page.indexOf('// VAD Utterance Handler'),
     );
     expect(drain).toContain('void flushAnnotationIntegration();');
+    // **Regression 19.10.2026:** Der Anstoß stand nur als toter Code hinter einem
+    // `continue;` im Füll-Modus-Zweig. Er muss im Commit-Zweig laufen — nach dem
+    // Werte-Einbau und nur dort, wo das Feld geschrieben wird.
+    const commitFlush = drain.lastIndexOf('void flushAnnotationIntegration();');
+    expect(commitFlush).toBeGreaterThan(drain.indexOf('void flushVoiceTemplateJobs();'));
+    expect(drain.indexOf('const deferredPending =')).toBeLessThan(commitFlush);
+    // Nicht hinter einem `continue;` (dann würde er nie erreicht).
+    const beforeCall = drain.slice(Math.max(0, commitFlush - 120), commitFlush);
+    expect(beforeCall).not.toContain('continue;');
+  });
+
+  it('stößt die Einarbeitung auch beim Aufnahme-Stopp ohne offene Sitzung an', () => {
+    // Endet der Füll-Modus per „fertig“, ist die Sitzung schon beendet und
+    // `finalizeTemplateFillSession` kehrt früh zurück. Ein zurückgehaltener
+    // Baustein muss trotzdem geschrieben werden.
+    const finalize = page.slice(
+      page.indexOf('const finalizeTemplateFillSession = useCallback'),
+      page.indexOf('// Drainiert fertige Ergebnisse'),
+    );
+    const earlyReturn = finalize.indexOf('if (!session) {');
+    expect(earlyReturn).toBeGreaterThan(0);
+    const earlyBlock = finalize.slice(earlyReturn, earlyReturn + 320);
+    expect(earlyBlock).toContain('void flushAnnotationIntegration();');
   });
 
   it('deckt beide Enden des Füll-Modus ab', () => {

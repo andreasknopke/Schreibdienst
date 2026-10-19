@@ -4531,7 +4531,13 @@ export default function HomePage() {
    */
   const finalizeTemplateFillSession = useCallback((suffix: string) => {
     const session = templateFillSessionRef.current;
-    if (!session) return;
+    if (!session) {
+      // Kein Füll-Modus mehr aktiv – es kann aber noch ein **zurückgehaltener**
+      // Baustein in der Warteschlange stehen (der Füll-Modus endete per „fertig“).
+      // Ohne diesen Anstoß bliebe er ganz aus dem Feld.
+      void flushAnnotationIntegration();
+      return;
+    }
     templateFillSessionRef.current = null;
 
     const inserted = commitVoiceTemplate(
@@ -4760,8 +4766,6 @@ export default function HomePage() {
               offen: voiceCommand.fields.filter((f) => !f.filled).map((f) => f.label).join(', '),
             }));
             continue;
-        // Klammer-Einschübe optionaler Sätze in ihren Satz einarbeiten.
-        void flushAnnotationIntegration();
           }
         }
 
@@ -4880,6 +4884,11 @@ export default function HomePage() {
 
         // Vorlagen-Sprachbefehle ohne Felder: Werte jetzt per LLM einarbeiten.
         void flushVoiceTemplateJobs();
+        // Zurückgehaltener Baustein? Dann jetzt die Klammer-Einschübe einarbeiten
+        // (und den Block ins Feld schreiben). Ohne diesen Anstoß blieb er hängen,
+        // wenn der Füll-Modus per „fertig“ endete – `finalizeTemplateFillSession`
+        // läuft dann nicht mehr, weil die Sitzung bereits beendet ist.
+        void flushAnnotationIntegration();
       }
     }
 

@@ -2858,61 +2858,94 @@ export default function HomePage() {
   }, []);
 
   /**
-   * Öffnet im **Mehr-Baustein-Modus** direkt hinter dem aktiven Block einen
-   * neuen, leeren Freitext-Block und macht ihn aktiv.
+   * Öffnet direkt hinter dem aktiven Block einen neuen, leeren Freitext-Block
+   * und macht ihn aktiv.
    *
    * Wozu das nötig ist. Nach „fertig“ bleibt der Baustein-Block aktiv; weiteres
    * Diktat würde über `processBlockDictation` **per LLM in die Vorlage**
    * eingearbeitet — der Arzt will nach dem Abschluss aber normalen Freitext
    * ergänzen. Mit dem leeren Block landet der Text dort, wo er hingehört.
    *
-   * Außerhalb des Mehr-Baustein-Modus passiert nichts: Dort hängt der normale
-   * Diktat-Pfad den Text ohnehin hinten an das Feld.
+   * **Läuft verzögert** (`setTimeout 0`): Der Aufruf passiert mitten im
+   * Commit-Durchlauf, der Text des gerade abgeschlossenen Bausteins steht erst
+   * danach im Feld. So wird der vorhandene Text korrekt zum Freitext-Block
+   * (siehe unten) und nicht doppelt geschrieben.
+   *
+   * **Ohne laufenden Mehr-Baustein-Modus** (erste Vorlage in ein leeres Feld →
+   * reiner Textstrom) wird der Modus hier eingeschaltet: Der vorhandene
+   * Feldtext wird als Freitext-Block übernommen, dahinter entsteht der leere
+   * Block. Ohne das bekäme der Arzt nach dem ersten „fertig“ gar keinen Block.
    */
   const openEmptyFreetextBlock = useCallback((field?: BefundField) => {
-    if (!showMultiBausteinModeRef.current) return;
     const targetField = field ?? activeFieldRef.current;
-    const blocks = editorBlocksByFieldRef.current[targetField] ?? [];
-    const activeIndex = blocks.findIndex((block) => block.id === activeBlockIdRef.current);
-    // Ist der aktive Block schon ein leerer Freitext-Block, ist alles erledigt.
-    // (Der Helfer kann mehrfach laufen: `commitVoiceTemplate` beim Abschluss und
-    // `finishBaustein` danach.)
-    const activeBlock = blocks[activeIndex];
-    if (activeBlock && activeBlock.type === 'freitext' && !activeBlock.currentText.trim()) {
-      return;
-    }
-    // Steht am Ende schon ein leerer Freitext-Block, wird er nur aktiviert –
-    // sonst entstünden bei mehrfachem „fertig“ lauter leere Blöcke.
-    const existingEmpty = blocks[activeIndex >= 0 ? activeIndex + 1 : blocks.length - 1];
-    const emptyFreitext = existingEmpty
-      && existingEmpty.type === 'freitext'
-      && !existingEmpty.currentText.trim()
-      ? existingEmpty
-      : null;
+    window.setTimeout(() => {
+      const blocks = editorBlocksByFieldRef.current[targetField] ?? [];
+      const activeIndex = blocks.findIndex((block) => block.id === activeBlockIdRef.current);
+      // Ist der aktive Block schon ein leerer Freitext-Block, ist alles erledigt.
+      // (Der Helfer kann mehrfach laufen: `commitVoiceTemplate` beim Abschluss
+      // und `finishBaustein` danach.)
+      const activeBlock = blocks[activeIndex];
+      if (activeBlock && activeBlock.type === 'freitext' && !activeBlock.currentText.trim()) {
+        return;
+      }
 
-    if (emptyFreitext) {
-      activeBlockIdRef.current = emptyFreitext.id;
-      setActiveBlockId(emptyFreitext.id);
+      if (!showMultiBausteinModeRef.current) {
+        // Reiner Textstrom → in den Block-Modus wechseln. Der vorhandene Text
+        // bleibt als eigener Freitext-Block erhalten.
+        const existingText = textValueRefs.current[fieldToStateKey(targetField)];
+        if (!existingText.trim()) return;
+        const existingBlock = createFreitextBlock(
+          targetField,
+          existingText,
+          getFieldRichTextFormats(targetField),
+        );
+        const emptyBlock = createFreitextBlock(targetField, '');
+        editorBlocksByFieldRef.current = {
+          ...editorBlocksByFieldRef.current,
+          [targetField]: [existingBlock, emptyBlock],
+        };
+        setEditorBlocksByField(editorBlocksByFieldRef.current);
+        showMultiBausteinModeRef.current = true;
+        setShowMultiBausteinMode(true);
+        activeBlockIdRef.current = emptyBlock.id;
+        setActiveBlockId(emptyBlock.id);
+        setFieldTextWithFormats(targetField, '', []);
+        return;
+      }
+
+      // Steht am Ende schon ein leerer Freitext-Block, wird er nur aktiviert –
+      // sonst entstünden bei mehrfachem „fertig“ lauter leere Blöcke.
+      const existingEmpty = blocks[activeIndex >= 0 ? activeIndex + 1 : blocks.length - 1];
+      const emptyFreitext = existingEmpty
+        && existingEmpty.type === 'freitext'
+        && !existingEmpty.currentText.trim()
+        ? existingEmpty
+        : null;
+
+      if (emptyFreitext) {
+        activeBlockIdRef.current = emptyFreitext.id;
+        setActiveBlockId(emptyFreitext.id);
+        setFieldTextWithFormats(targetField, '', []);
+        return;
+      }
+
+      const newBlock = createFreitextBlock(targetField, '');
+      const insertAt = activeIndex >= 0 ? activeIndex + 1 : blocks.length;
+      const nextBlocks = [...blocks.slice(0, insertAt), newBlock, ...blocks.slice(insertAt)];
+      // Ref sofort mitziehen, damit der laufende Commit-Durchlauf den neuen Block
+      // schon sieht (React-State kommt erst beim nächsten Render).
+      editorBlocksByFieldRef.current = {
+        ...editorBlocksByFieldRef.current,
+        [targetField]: nextBlocks,
+      };
+      setEditorBlocksByField(editorBlocksByFieldRef.current);
+      activeBlockIdRef.current = newBlock.id;
+      setActiveBlockId(newBlock.id);
+      // Der Feld-State trägt in diesem Modus nur den **aktiven** Block. Die
+      // Baustein-Inhalte bleiben in `editorBlocksByField` erhalten.
       setFieldTextWithFormats(targetField, '', []);
-      return;
-    }
-
-    const newBlock = createFreitextBlock(targetField, '');
-    const insertAt = activeIndex >= 0 ? activeIndex + 1 : blocks.length;
-    const nextBlocks = [...blocks.slice(0, insertAt), newBlock, ...blocks.slice(insertAt)];
-    // Ref sofort mitziehen, damit der laufende Commit-Durchlauf den neuen Block
-    // schon sieht (React-State kommt erst beim nächsten Render).
-    editorBlocksByFieldRef.current = {
-      ...editorBlocksByFieldRef.current,
-      [targetField]: nextBlocks,
-    };
-    setEditorBlocksByField(editorBlocksByFieldRef.current);
-    activeBlockIdRef.current = newBlock.id;
-    setActiveBlockId(newBlock.id);
-    // Der Feld-State trägt in diesem Modus nur den **aktiven** Block. Die
-    // Baustein-Inhalte bleiben in `editorBlocksByField` erhalten.
-    setFieldTextWithFormats(targetField, '', []);
-  }, [setFieldTextWithFormats]);
+    }, 0);
+  }, [getFieldRichTextFormats, setFieldTextWithFormats]);
 
   /**
    * Öffnet einen Baustein als **neuen EditorBlock** im Multi-Baustein-Modus –
@@ -5269,15 +5302,34 @@ export default function HomePage() {
         if (activeBlock?.type === 'baustein') {
           // Bei Baustein-Blöcken: Text nur sammeln, LLM-Adaption erfolgt beim Stopp.
           templateAudioBufferRef.current = committed[0] || '';
-        } else {
-          // Freitext: direkter Text-Ersatz.
+        } else if (activeBlock) {
+          // Freitext: Das **neue** Diktat anhängen.
+          //
+          // Vorher wurde der Blockinhalt durch `fullText` (den gesamten
+          // Sitzungstext) ersetzt. Beim zweiten Satz stand damit nur noch der
+          // letzte im Block — genau das Fehlerbild „jeder weitere Satz
+          // überschreibt den bestehenden Text“ (19.10.2026).
           const fullText = committed[0] || '';
-          setEditorBlocksByField((prev) => ({
-            ...prev,
-            [field]: prev[field].map((b) =>
-              b.id === blockId ? { ...b, currentText: fullText } : b,
-            ),
-          }));
+          const delta = getIncrementalTranscript(previousCommittedText, fullText);
+          if (delta) {
+            const blockText = activeBlock.currentText;
+            const nextText = appendVoiceBlock(blockText, delta);
+            const nextFormats = remapRichTextRangesByContent(
+              blockText,
+              nextText,
+              activeBlock.formatRanges,
+            );
+            // Ref synchron mitziehen: Mehrere Commits laufen in derselben Runde
+            // hintereinander, der React-State ist dann noch nicht aktualisiert.
+            editorBlocksByFieldRef.current = {
+              ...editorBlocksByFieldRef.current,
+              [field]: editorBlocksByFieldRef.current[field].map((b) =>
+                b.id === blockId ? { ...b, currentText: nextText, formatRanges: nextFormats } : b,
+              ),
+            };
+            setEditorBlocksByField(editorBlocksByFieldRef.current);
+            setFieldTextWithFormats(field, nextText, nextFormats);
+          }
         }
       } else {
         // Transcript-State synchronisieren (für Export, Korrektur etc.).

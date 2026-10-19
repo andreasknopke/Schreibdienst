@@ -213,8 +213,23 @@ describe('Leerer Freitext-Block nach „fertig“', () => {
     page.indexOf('// Drainiert fertige Ergebnisse'),
   );
 
-  it('wirkt nur im Mehr-Baustein-Modus (sonst schreibt das Diktat ohnehin hinten)', () => {
-    expect(helper).toContain('if (!showMultiBausteinModeRef.current) return;');
+  it('schaltet ohne Block-Modus um und übernimmt den vorhandenen Feldtext', () => {
+    // Erste Vorlage in ein leeres Feld → reiner Textstrom. Nach „fertig“ muss
+    // trotzdem ein Block entstehen: vorhandener Text als Freitext-Block, dahinter
+    // der leere Block. Vorher passierte hier gar nichts.
+    expect(helper).toContain('if (!showMultiBausteinModeRef.current) {');
+    expect(helper).toContain('createFreitextBlock(\n          targetField,\n          existingText,');
+    expect(helper).toContain('showMultiBausteinModeRef.current = true;');
+    expect(helper).toContain('setShowMultiBausteinMode(true);');
+    // Ohne Text gibt es nichts zu übernehmen.
+    expect(helper).toContain('if (!existingText.trim()) return;');
+  });
+
+  it('läuft verzögert, damit der Text des abgeschlossenen Bausteins schon im Feld steht', () => {
+    // Der Aufruf passiert mitten im Commit-Durchlauf. Sofort ausgeführt würde
+    // der vorhandene Text fehlen bzw. doppelt geschrieben.
+    expect(helper).toContain('window.setTimeout(() => {');
+    expect(helper).toContain('}, 0);');
   });
 
   it('hängt den leeren Block direkt hinter den aktiven Block', () => {
@@ -243,5 +258,37 @@ describe('Leerer Freitext-Block nach „fertig“', () => {
   it('läuft auch beim sprechbefehl-unabhängigen „fertig“ (finishBaustein)', () => {
     const calls = finish.match(/openEmptyFreetextBlock\(/g) ?? [];
     expect(calls.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+/**
+ * Regression 19.10.2026: Im neuen Freitext-Block überschrieb jeder weitere Satz
+ * den bestehenden Text — am Ende stand nur der letzte Satz darin.
+ *
+ * Ursache: Der Freitext-Zweig schrieb `fullText` (den gesamten Sitzungstext) als
+ * Blockinhalt. Richtig ist, nur das **Delta** dieses Durchlaufs anzuhängen.
+ */
+describe('Diktat in einen Freitext-Block wird angehängt', () => {
+  const page = readFileSync(join(__dirname, '../app/page.tsx'), 'utf-8');
+  const drain = page.slice(
+    page.indexOf('const drainVadCommitQueue = useCallback'),
+    page.indexOf('// VAD Utterance Handler'),
+  );
+
+  it('berechnet das Delta statt den Block zu ersetzen', () => {
+    expect(drain).toContain("const delta = getIncrementalTranscript(previousCommittedText, fullText);");
+    expect(drain).toContain('const nextText = appendVoiceBlock(blockText, delta);');
+    // Der frühere Voll-Ersatz darf nicht mehr vorkommen.
+    expect(drain).not.toContain('{ ...b, currentText: fullText }');
+  });
+
+  it('zieht Ref und Feld-State mit', () => {
+    expect(drain).toContain('editorBlocksByFieldRef.current = {');
+    expect(drain).toContain('setFieldTextWithFormats(field, nextText, nextFormats);');
+  });
+
+  it('lässt den Baustein-Block weiterhin nur sammeln (LLM beim Stopp)', () => {
+    expect(drain).toContain("if (activeBlock?.type === 'baustein') {");
+    expect(drain).toContain('templateAudioBufferRef.current = committed[0] ||');
   });
 });

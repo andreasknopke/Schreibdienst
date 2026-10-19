@@ -255,7 +255,7 @@ export default function MultiBlockEditor({
                 </>
               ) : (
                 <div
-                  className={`whitespace-pre-wrap py-2 font-mono text-sm leading-relaxed ${
+                  className={`max-h-[60vh] overflow-y-auto whitespace-pre-wrap py-2 font-mono text-sm leading-relaxed ${
                     block.currentText ? 'text-gray-700 dark:text-gray-300' : 'italic text-gray-400 dark:text-gray-600'
                   }`}
                 >

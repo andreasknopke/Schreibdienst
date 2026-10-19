@@ -183,6 +183,12 @@ Die Hülle liegt in `components/ClientLayout.tsx`:
   Variable erweitern — sonst überdecken sich die Blöcke. Die angepinnten
   Wrapper brauchen außerdem den Seitenhintergrund (`bg-[rgb(var(--bg))]`) plus
   `-mx-3 px-3`, damit durchscrollender Text nicht an den Rändern sichtbar wird.
+- **Diktat-Felder scrollen intern, sie wachsen nicht:** Die Editor-Klassen
+  (`app/page.tsx`, `dictationEditorHeight` / `smallFieldHeightClass`) setzen
+  `h-[max(10rem,calc(100vh_-_…))]` bzw. `max-h-[45vh]`; `overflow: auto` kommt
+  aus `RichTextDictationEditor`. **Regel:** Neue Textfelder im Diktat MÜSSEN
+  eine Obergrenze (`max-h-…` oder feste Höhe) bekommen — sonst wächst die Seite
+  und die angepinnten Zeilen sowie die Exportieren-Leiste laufen aus dem Bild.
 - Die Seitenleiste (`components/SidebarNav.tsx`) ist **EIN** Scrollbereich
   (Wrapper mit `overflow-y-auto`), der die Navigation und den unteren Block
   (Hilfe / Updates / Einstellungen, `sticky bottom-0 mt-auto`) enthält.

@@ -220,8 +220,11 @@ export default function RightToolsPanel({ children, pinned, sections }: RightToo
     <div
       style={{ width: collapsed ? COLLAPSED_WIDTH : width }}
       // `--admin-console-h` wird von der Admin-Konsole gesetzt (0, wenn sie
-      // fehlt), damit die Leiste nicht unter ihr durchrutscht.
-      className={`relative h-[calc(100vh_-_10rem_-_var(--admin-console-h,0px))] ${dragging ? '' : 'transition-[width] duration-200'}`}
+      // fehlt), damit die Leiste nicht unter ihr durchrutscht. Die Höhe ist so
+      // gewählt, dass der angepinnte KI-Assistent unten fast bündig mit dem
+      // sichtbaren Bereich (Exportieren-Leiste) abschließt – 7.5rem sind
+      // Header, Footer und etwas Luft.
+      className={`relative h-[calc(100vh_-_7.5rem_-_var(--admin-console-h,0px))] ${dragging ? '' : 'transition-[width] duration-200'}`}
     >
       {/* Griffleiste: Klick klappt ein/aus, Ziehen stellt die Breite ein. */}
       <div

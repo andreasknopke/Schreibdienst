@@ -321,7 +321,7 @@ export default function CustomActionButtons({
           <form
             className={
               askComposer
-                ? 'flex items-end gap-1.5 rounded-2xl border border-gray-200 bg-gray-50 p-1.5 transition-colors focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-100 dark:border-gray-700 dark:bg-gray-800 dark:focus-within:ring-blue-900/40'
+                ? 'flex items-end gap-1.5 rounded-2xl border border-gray-200 bg-gray-50 p-1.5 transition-colors dark:border-gray-700 dark:bg-gray-800'
                 : 'flex items-center gap-1.5'
             }
             onSubmit={(event) => {

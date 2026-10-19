@@ -8237,12 +8237,11 @@ export default function HomePage() {
           </div>
           <div id={TEMPLATES_PANEL_SECTION_ID} className="card">
             <div className="card-body py-3">
-              <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100">
-                📁 Vorlagen
-              </h3>
+              {/* Überschrift und Suche rendert das Panel selbst – in einer Zeile. */}
               {/* Bausteine (📋) und Komplexbriefe (🧩) als getrennte Abschnitte;
                   die Bausteine lassen sich in Ordnern organisieren
-                  (anlegen, umbenennen, per Drag & Drop einsortieren). */}
+                  (umbenennen, per Drag & Drop einsortieren); angelegt werden
+                  Ordner in der zentralen Ansicht „Vorlagen bearbeiten“. */}
               <TemplatesToolbarPanel
                 templates={templates.map((t) => ({
                   id: t.id,

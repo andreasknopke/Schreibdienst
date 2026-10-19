@@ -460,16 +460,15 @@ sind (kein Einklappen, keine Umschalt-Buttons):
 | Bausteine | `📋` | einfache Bausteine (persönlich `📋` / Abteilung `🏢`) | in das aktuelle Feld einfügen |
 | Komplexbrief | `🧩` | Komplexbriefe mit Baustein-Anzahl | lädt den Komplexbrief (öffnet den Mehr-Baustein-Modus) |
 
-- Ein gemeinsames Suchfeld über beiden Listen filtert Bausteine (Name/Inhalt)
-  und Komplexbriefe (Name).
-- Die Abschnitts-Köpfe (`📋 Bausteine`, `🧩 Komplexbrief` mit Anzahl) sind
-  **reine Beschriftungen**, keine Knöpfe.
-
-**Ordner-Auswahl (Bausteine)**
-
-- Die Ordnerstruktur liegt hinter einem kompakten Dropdown: `🗂️ {Auswahl} ▾`.
-  Standard ist zugeklappt (`Alle Bausteine`), damit der Baum keinen Platz in der
-  Werkzeugleiste frisst. Ein Klick klappt den Baum darunter auf.
+- **Kopfzeile:** „📁 Vorlagen“ und das Suchfeld stehen in **einer** Zeile
+  (Titel links, Suche rechts). Das Panel rendert die Überschrift selbst –
+  `app/page.tsx` setzt KEINE eigene `<h3>` darüber.
+- **Keine Zähler-Überschrift:** Die frühere Zeile `📋 Bausteine 12` ist entfernt;
+  sie kostete nur Platz.
+- **Eigener Scrollbereich:** Die Baustein-Liste ist auf `max-h-[8.5rem]`
+  begrenzt (ca. vier Zeilen) und scrollt dann **intern**
+  (`overflow-y-auto`). Dadurch entsteht keine Scrollleiste für die gesamte
+  Werkzeugleiste. Neue Listen in diesem Panel folgen demselben Muster.
 - Beschriftung: `Alle Bausteine` (kein Filter) bzw. der Ordnerpfad
   (`Gruppe / Ordner / Unterordner`). Bei aktivem Filter erscheint ein `✕` zum
   Aufheben. Eine Auswahl im Baum schließt das Dropdown wieder.
@@ -481,8 +480,10 @@ sind (kein Einklappen, keine Umschalt-Buttons):
   Bäume sind über `treeId` getrennt – Ordner dürfen NICHT zwischen ihnen
   verschoben werden.
 - Anlegen/Umbenennen/Löschen laufen über `FolderExplorer`
-  (`components/FolderExplorer.tsx`); Ordner in Gruppenbäumen werden mit
-  `groupId` angelegt.
+  (`components/FolderExplorer.tsx`). **In der Werkzeugleiste werden KEINE
+  Ordner angelegt** – dort wird `allowCreate={false}` gesetzt; Anlegen gehört in
+  die zentrale Ansicht „Vorlagen bearbeiten“. Umbenennen/Löschen sind dort
+  weiterhin möglich.
 - Verschieben per Drag & Drop: Bausteine/Komplexbriefe senden
   `text/x-template` = `{ templateId, scope }`, Ordner `text/x-folder` =
   `{ folderId, treeId }`. Beim Ablegen auf „Ohne Ordner“ kommt `folderId = -1`

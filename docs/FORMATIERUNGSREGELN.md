@@ -220,9 +220,26 @@ Regeln:
     - **Dopplungs-Schutz „auffindbar“ statt „am Ende“:** Bei einer Briefvorlage
       stehen die Sätze mitten im Text. Der Schutz fragt deshalb, ob der Block
       **irgendwo** steht (`isTemplateBlockPresent`) — sonst setzte eine erneute
-      Nennung die ganze Vorlage ein zweites Mal ein. Ebenso sucht das An-/Abwählen
-      die Blöcke an ihren Abschnitten (`replaceOptionalSentenceBlocks`), statt am
-      Textende zu tauschen.
+      Nennung die ganze Vorlage ein zweites Mal ein.
+    - **Nachträgliche Auswahl wird zeilenweise nachgezogen
+      (`patchOptionalSentenceLines`):** Nur die betroffenen Punkte werden
+      angefasst. Eine neue Zusatzangabe hängt an der **vorhandenen** Zeile (auch
+      wenn die KI dort bereits Werte eingearbeitet hat). Neu gewählte Sätze
+      werden nur eingesetzt, wenn ihre Zeile nicht schon dasteht; abgewählte
+      werden entfernt, eine andere Sprechweise ersetzt die Zeile. Früher wurde
+      der ganze Block neu gebaut und der alte gesucht — nach einer
+      KI-Einarbeitung war er nicht mehr auffindbar und der Block stand
+      **doppelt** im Text (Fehler 19.10.2026).
+    - **Sprach-Pfad hängt nur an (`appendOnly`):** Wird die Auswahl durch eine
+      **Ansage** geändert, wird keine Zeile entfernt oder ersetzt — die
+      Ziel-App beim Direkt-Diktat kann Text nicht zurücknehmen. Eine andere
+      Sprechweise kommt dann ergänzend dazu. Beim **Klick** darf der Text
+      dagegen normal bearbeitet werden.
+    - **Klammer-Angaben werden auch im Klick-Pfad eingearbeitet:** Neue
+      Zusatzangaben laufen über denselben Endpunkt wie beim Sprachbefehl
+      (`/api/templates/integrate-annotations`, `force`-Auftrag). Nach Erfolg
+      wird die Angabe aus der Auswahl genommen, damit sie nicht erneut als
+      Klammer erscheint.
     - **Grenze:** Führender Leerraum macht eine Zeile zum Nicht-Marker (dieselbe
       Regel wie beim PDF-/Word-Export). Beim Einlesen von PDFs kann Einrückung
       vorkommen — dann muss diese Grenze bewusst geöffnet werden.
@@ -235,8 +252,9 @@ Regeln:
     welche Sprechweise gemeint ist, **die Reihenfolge ist die Aussage**. Wird
     eine Sprechweise **gesagt**, wird sie genauso deterministisch zugeordnet
     (inkl. Verneinung und Varianten) — es läuft **nicht** durch die
-    KI-Einarbeitung. Der eingesetzte Block wird dabei **getauscht** (alter Block
-    raus, neuer rein), damit ein abgewählter Satz nicht stehen bleibt. Fundort:
+    KI-Einarbeitung. Beim **Klick** wird der Text normal bearbeitet (Zeile
+    ersetzen/entfernen); per **Sprache** wird ausschließlich **angehängt**.
+    Fundort:
     `app/page.tsx` (`applyActiveOptionalSelections`,
     `toggleActiveOptionalSentence`), Anzeige
     `components/OptionalSentenceList.tsx`, Reihenfolge der Klick-Zustände

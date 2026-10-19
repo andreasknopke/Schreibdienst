@@ -25,7 +25,7 @@ const commit = page.slice(
   page.indexOf('/** Werte-Karte während des Füll-Modus'),
 );
 const write = page.slice(
-  page.indexOf('const writeDeferredBlock = useCallback('),
+  page.indexOf('const writeBlockIntoField = useCallback('),
   page.indexOf('const flushDeferredBlocksNow = useCallback('),
 );
 const flushNow = page.slice(
@@ -73,13 +73,19 @@ describe('Schreiben ist idempotent', () => {
   it('schreibt nur, solange der Block als zurückgehalten gilt', () => {
     // Ohne diese Sperre setzte ein noch laufender KI-Aufruf den Block ein
     // zweites Mal ein, nachdem er vorher schon gesetzt wurde.
-    expect(write).toMatch(
+    const deferred = page.slice(
+      page.indexOf('const writeDeferredBlock = useCallback('),
+      page.indexOf('const flushDeferredBlocksNow = useCallback('),
+    );
+    expect(deferred).toMatch(
       /if \(!deferredBlocksRef\.current\.has\(job\.block\.trim\(\)\)\) return;/,
     );
-    // Die Sperre steht **vor** dem Feldzugriff.
-    expect(write.indexOf('deferredBlocksRef.current.has(job.block.trim())')).toBeLessThan(
-      write.indexOf('textValueRefs.current[stateKey]'),
+    // Die Sperre steht **vor** dem Schreiben.
+    expect(deferred.indexOf('deferredBlocksRef.current.has(job.block.trim())')).toBeLessThan(
+      deferred.indexOf('writeBlockIntoField(job, text)'),
     );
+    // Die eigentliche Textoperation greift auf das Feld zu.
+    expect(write).toContain('textValueRefs.current[stateKey]');
   });
 });
 

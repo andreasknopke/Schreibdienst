@@ -59,7 +59,7 @@ describe('Anzeige „KI arbeitet…“', () => {
 
   it('erhöht den Zähler erst nach den Frühausstiegen', () => {
     // Ohne offene Aufträge darf die Anzeige nicht anspringen (und nicht hängen).
-    const firstReturn = annotationFlush.indexOf('pendingAnnotationJobsRef.current.length === 0) return;');
+    const firstReturn = annotationFlush.indexOf('if (queued.length === 0) return;');
     const increment = annotationFlush.indexOf('setLlmPostProcessing((count) => count + 1)');
     expect(firstReturn).toBeGreaterThan(0);
     expect(increment).toBeGreaterThan(firstReturn);

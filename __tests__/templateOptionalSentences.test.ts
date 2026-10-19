@@ -10,6 +10,7 @@ import {
   appendOptionalSentenceBlock,
   buildOptionalSentenceBlocks,
   cycleOptionalSelection,
+  findOptionalSentenceLine,
   groupOptionalSentences,
   insertOptionalSentenceBlocks,
   keywordSelection,
@@ -19,6 +20,7 @@ import {
   optionalSentenceInfos,
   optionalSentenceTriggers,
   parseOptionalSentences,
+  patchOptionalSentenceLines,
   replaceOptionalSentenceBlocks,
   sanitizeOptionalSentences,
   selectedAnnotations,
@@ -889,6 +891,127 @@ describe('replaceOptionalSentenceBlocks', () => {
 
   it('lässt den Text in Ruhe, wenn nichts gewählt war und nichts gewählt wird', () => {
     expect(replaceOptionalSentenceBlocks('Anamnese:', [], [])).toBe('Anamnese:');
+  });
+});
+
+/**
+ * Regression 19.10.2026: Nachdem die KI Werte in die Zeilen eingearbeitet hatte,
+ * fand `replaceOptionalSentenceBlocks` den alten Block nicht mehr und hängte den
+ * ganzen Block ein zweites Mal an. Zusätzlich blieben weitere Klammer-Angaben
+ * stehen. `patchOptionalSentenceLines` arbeitet deshalb zeilenweise.
+ */
+describe('patchOptionalSentenceLines', () => {
+  const scores: OptionalSentence[] = [
+    { keyword: 'Schmerzintensität', sentence: 'Schmerzintensität gemessen an VAS: Bei Aufnahme [Wert], vor Entlassung [Wert].' },
+    { keyword: 'BASDAI', sentence: 'BASDAI: Bei Aufnahme [Wert], vor Entlassung [Wert].' },
+    { keyword: 'SLEDAI', sentence: 'SLEDAI: Bei Aufnahme [Wert], vor Entlassung [Wert].' },
+  ];
+
+  const allSelected = (): Record<number, OptionalSelection> => ({
+    0: selection(scores[0].sentence, { match: 'Schmerzintensität' }),
+    1: selection(scores[1].sentence, { match: 'BASDAI' }),
+    2: selection(scores[2].sentence, { match: 'SLEDAI' }),
+  });
+
+  const templateWithValues = [
+    '**Krankheitsaktivitäts-Scores:**',
+    '',
+    scores[0].sentence,
+    '',
+    'BASDAI: Bei Aufnahme 15, vor Entlassung 38.',
+    '',
+    scores[2].sentence,
+  ].join('\n');
+
+  it('hängt eine Zusatzangabe an die Zeile, ohne eingearbeitete Werte zu verlieren', () => {
+    const previous = allSelected();
+    const next = {
+      ...previous,
+      0: { ...previous[0], annotation: '50 auf 15' },
+    };
+    const result = patchOptionalSentenceLines(templateWithValues, scores, previous, next);
+
+    expect(result).toContain(
+      'Schmerzintensität gemessen an VAS: Bei Aufnahme [Wert], vor Entlassung [Wert]. (50 auf 15)',
+    );
+    // Keine zweite Fassung des Satzes, und der KI-Wert bleibt stehen.
+    expect(result.match(/Schmerzintensität/g)).toHaveLength(1);
+    expect(result).toContain('BASDAI: Bei Aufnahme 15, vor Entlassung 38.');
+    expect(result.match(/BASDAI/g)).toHaveLength(1);
+  });
+
+  it('ersetzt eine vorhandene Angabe statt sie zu verdoppeln', () => {
+    const previous = {
+      ...allSelected(),
+      0: { ...selection(scores[0].sentence), annotation: '50 auf 15' },
+    };
+    const next = {
+      ...previous,
+      0: { ...previous[0], annotation: '50 auf 20' },
+    };
+    const added = patchOptionalSentenceLines(templateWithValues, scores, {
+      ...allSelected(),
+      0: { ...selection(scores[0].sentence), annotation: '50 auf 15' },
+    }, previous);
+    const result = patchOptionalSentenceLines(added, scores, previous, next);
+    expect(result).toContain('... (50 auf 20)'.replace('...', 'vor Entlassung [Wert].'));
+    expect(result).not.toContain('50 auf 15');
+  });
+
+  it('entfernt eine abgewählte, von der KI umgeschriebene Zeile', () => {
+    const previous = allSelected();
+    const next = { ...previous };
+    delete next[1];
+    const result = patchOptionalSentenceLines(templateWithValues, scores, previous, next);
+
+    expect(result).not.toContain('BASDAI');
+    // Die übrigen Sätze bleiben stehen.
+    expect(result).toContain('Schmerzintensität');
+    expect(result).toContain('SLEDAI');
+  });
+
+  it('setzt einen neu gewählten Satz nur einmal ein', () => {
+    const previous = { 0: allSelected()[0] };
+    const next = allSelected();
+    const once = patchOptionalSentenceLines(templateWithValues, scores, previous, next);
+    const twice = patchOptionalSentenceLines(once, scores, previous, next);
+    expect(once.match(/BASDAI/g)).toHaveLength(1);
+    expect(twice.match(/BASDAI/g)).toHaveLength(1);
+    expect(twice).toBe(once);
+  });
+
+  it('ersetzt bei einer anderen Sprechweise die vorhandene Zeile', () => {
+    const previous = { 2: allSelected()[2] };
+    const next = { 2: selection('Kein SLEDAI erhoben.', { match: 'kein SLEDAI' }) };
+    const result = patchOptionalSentenceLines(templateWithValues, scores, previous, next);
+    expect(result).toContain('Kein SLEDAI erhoben.');
+    expect(result).not.toContain('SLEDAI: Bei Aufnahme [Wert]');
+  });
+
+  it('findet eine Zeile auch nach einer KI-Umschreibung wieder', () => {
+    const found = findOptionalSentenceLine(
+      templateWithValues,
+      scores[1].sentence,
+    );
+    expect(found?.text).toBe('BASDAI: Bei Aufnahme 15, vor Entlassung 38.');
+  });
+
+  it('hängt im Sprach-Pfad nur an und ersetzt nie (Direkt-Diktat)', () => {
+    const previous = { 2: allSelected()[2] };
+    // Andere Sprechweise desselbe Punktes: Beim Anhängen bleibt die alte Zeile
+    // stehen, die neue kommt dazu.
+    const next = { 2: selection('Kein SLEDAI erhoben.', { match: 'kein SLEDAI' }) };
+    const result = patchOptionalSentenceLines(templateWithValues, scores, previous, next, { appendOnly: true });
+    expect(result).toContain('SLEDAI: Bei Aufnahme [Wert], vor Entlassung [Wert].');
+    expect(result).toContain('Kein SLEDAI erhoben.');
+  });
+
+  it('entfernt im Sprach-Pfad keine abgewählte Zeile', () => {
+    const previous = allSelected();
+    const next = { ...previous };
+    delete next[1];
+    const result = patchOptionalSentenceLines(templateWithValues, scores, previous, next, { appendOnly: true });
+    expect(result).toBe(templateWithValues);
   });
 });
 

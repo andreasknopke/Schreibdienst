@@ -183,7 +183,7 @@ describe('Client: zweiter Schritt nach dem Einsetzen', () => {
   it('schreibt nur im Plain-Pfad, nicht neben dem Baustein-Pfad', () => {
     // Sonst gäbe es zwei Schreiber auf dasselbe Feld.
     expect(page).toMatch(/if \(annotations\.length > 0 && usePlainField\)/);
-    expect(page).toContain('if (autoIntegrateTemplateAudioRef.current || showMultiBausteinModeRef.current) return;');
+    expect(page).toContain('const templatePathActive = autoIntegrateTemplateAudioRef.current || showMultiBausteinModeRef.current;');
   });
 
   it('ersetzt den Text nur bei einem geprüften Ergebnis', () => {
@@ -197,8 +197,8 @@ describe('Client: zweiter Schritt nach dem Einsetzen', () => {
     // dem Arzt nicht als Fehler gemeldet werden.
     expect(page).toContain("'Klammer-Einschübe nicht eingearbeitet'");
     const flush = page.slice(
-      page.indexOf('const flushAnnotationIntegration'),
-      page.indexOf('const commitVoiceTemplate'),
+      page.indexOf('const flushAnnotationIntegration = useCallback('),
+      page.indexOf('const commitVoiceTemplate = useCallback('),
     );
     expect(flush).toContain('continue;');
     // Kein setError im Rückfall-Zweig: Der Befund ist vollständig.
@@ -222,12 +222,12 @@ describe('Zurückgehaltener Baustein (Anzeige und Direkt-Diktat)', () => {
     page.indexOf('const showPersistentCaret'),
   );
   const write = page.slice(
-    page.indexOf('const writeDeferredBlock = useCallback'),
-    page.indexOf('const flushAnnotationIntegration = useCallback'),
+    page.indexOf('const writeBlockIntoField = useCallback('),
+    page.indexOf('const flushAnnotationIntegration = useCallback('),
   );
   const flush = page.slice(
-    page.indexOf('const flushAnnotationIntegration = useCallback'),
-    page.indexOf('const commitVoiceTemplate'),
+    page.indexOf('const flushAnnotationIntegration = useCallback('),
+    page.indexOf('const commitVoiceTemplate = useCallback('),
   );
   const commit = page.slice(
     page.indexOf('const commitVoiceTemplate = useCallback'),
@@ -293,10 +293,11 @@ describe('Zurückgehaltener Baustein (Anzeige und Direkt-Diktat)', () => {
   });
 
   it('schreibt und sendet genau einmal, in jedem Ausgang', () => {
-    // Alle Ausgänge laufen über denselben Helfer — der schreibt ins Feld **und**
-    // gibt die Injektion frei. Ein vergessener Ausgang hiesse: Baustein fehlt.
-    const calls = flush.match(/writeDeferredBlock\(/g) ?? [];
-    expect(calls.length).toBeGreaterThanOrEqual(2);
+    // Alle Ausgänge laufen über denselben Helfer (`write`) — für den Weg der
+    // gespeicherten Vorlage schreibt er ins Feld **und** gibt die Injektion frei.
+    // Ein vergessener Ausgang hiesse: Baustein fehlt.
+    expect(flush).toContain('write(adapted);');
+    expect((flush.match(/write\(job\.block\)/g) ?? []).length).toBeGreaterThanOrEqual(2);
     expect(write).toContain('releaseDeferredInject(job.block, text)');
     // Auch der übersprungene Fall (aktiver Baustein) setzt den Block — über den
     // gemeinsamen Helfer, damit es dafür nur eine Stelle gibt.

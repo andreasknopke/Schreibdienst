@@ -1097,6 +1097,205 @@ export function replaceOptionalSentenceBlocks(
   return insertOptionalSentenceBlocks(result, nextBlocks);
 }
 
+/** Eine Zeile im Text, in der ein optionaler Satz steht. */
+export interface OptionalSentenceLine {
+  /** Zeichenposition des ersten Zeichens der Zeile. */
+  start: number;
+  /** Zeichenposition direkt hinter dem letzten Zeichen der Zeile. */
+  end: number;
+  /** Der Zeilentext ohne umgebende Leerzeichen. */
+  text: string;
+}
+
+/** Grenzen der Zeile, in der `at` liegt (ohne umgebende Leerzeichen). */
+function lineAt(content: string, at: number): OptionalSentenceLine {
+  let start = content.lastIndexOf('\n', Math.max(0, at - 1)) + 1;
+  const breakIndex = content.indexOf('\n', at);
+  let end = breakIndex < 0 ? content.length : breakIndex;
+  while (start < end && /\s/.test(content[start])) start += 1;
+  while (end > start && /\s/.test(content[end - 1])) end -= 1;
+  return { start, end, text: content.slice(start, end) };
+}
+
+/** Findet eine Zeile, die mit `prefix` beginnt (getrimmt). */
+function lineStartingWith(content: string, prefix: string): OptionalSentenceLine | null {
+  if (!prefix) return null;
+  const lines = content.split('\n');
+  let offset = 0;
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith(prefix)) {
+      const start = offset + raw.indexOf(trimmed);
+      return { start, end: start + trimmed.length, text: trimmed };
+    }
+    offset += raw.length + 1;
+  }
+  return null;
+}
+
+/** Regulärer Ausdruck, der den Satz mit beliebigem Leerraum zwischen Wörtern findet. */
+function looseSentencePattern(sentence: string): RegExp {
+  const words = sentence
+    .trim()
+    .split(/\s+/)
+    .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(words.join('\\s+'));
+}
+
+/**
+ * Sucht die Zeile, in der ein Satz steht — **tolerant** gegenüber dem, was die
+ * KI mit dem Text gemacht hat.
+ *
+ * Warum nicht einfach exact-match: Nach der Einarbeitung von Werten schreibt das
+ * Modell die Zeile um („… [Wert] …“ → „… 15 …“). Der ursprüngliche Satz steht
+ * dann nicht mehr im Text; ohne Toleranz würde die Zeile beim nächsten
+ * Änderungsschritt **nicht gefunden** und der ganze Block ein zweites Mal
+ * angehängt.
+ *
+ * Reihenfolge:
+ * 1. exakt,
+ * 2. gleicher Wortlaut, nur anderer Leerraum,
+ * 3. Zeile beginnt mit dem Satzanfang vor der ersten `[`-Klammer,
+ * 4. Zeile beginnt mit den ersten vier Wörtern.
+ */
+export function findOptionalSentenceLine(
+  content: string,
+  sentence: string,
+): OptionalSentenceLine | null {
+  const target = sentence.trim();
+  if (!target || !content) return null;
+
+  const exact = content.indexOf(target);
+  if (exact >= 0) return lineAt(content, exact);
+
+  const loose = looseSentencePattern(target).exec(content);
+  if (loose) return lineAt(content, loose.index);
+
+  const bracket = target.indexOf('[');
+  const anchor = (bracket > 0 ? target.slice(0, bracket) : '').trim();
+  if (anchor.length >= 8) {
+    const byAnchor = lineStartingWith(content, anchor);
+    if (byAnchor) return byAnchor;
+  }
+
+  const leadingWords = target.split(/\s+/).slice(0, 4).join(' ');
+  if (leadingWords.length >= 12) {
+    const byWords = lineStartingWith(content, leadingWords);
+    if (byWords) return byWords;
+  }
+
+  return null;
+}
+
+/** Nimmt eine Zeile samt ihrem Trenn-Absatz heraus. */
+function removeLine(content: string, line: OptionalSentenceLine): string {
+  const before = content.slice(0, line.start).replace(/[ \t]+$/, '').replace(/\n+$/, '');
+  const after = content.slice(line.end).replace(/^[ \t]+/, '').replace(/^\n+/, '');
+  if (!before.trim()) return after;
+  if (!after.trim()) return before;
+  return `${before}\n\n${after}`;
+}
+
+/**
+ * Zieht den Text nach, wenn sich die Auswahl optionaler Sätze **nachträglich**
+ * ändert (Klick in der grünen Box, Ansage im aktiven Baustein).
+ *
+ * Anders als {@link replaceOptionalSentenceBlocks} arbeitet diese Funktion
+ * **zeilenweise** und nur für die betroffenen Punkte:
+ *
+ * - Nur die Zusatzangabe hat sich geändert → die vorhandene Zeile bleibt
+ *   **unangetastet** (samt bereits eingearbeiteter Werte) und bekommt nur die
+ *   Klammer hinten angehängt bzw. ersetzt.
+ * - Punkt neu gewählt → seine Zeile wird an seinem Abschnittsende eingesetzt —
+ *   aber nur, wenn sie nicht schon (in ähnlicher Form) im Text steht.
+ * - Punkt abgewählt → seine Zeile wird entfernt.
+ * - Andere Sprechweise (Variante) → die vorhandene Zeile wird ersetzt.
+ *
+ * **Hintergrund (Fehlerbild 19.10.2026):** Vorher wurde der Text aus den
+ * Vorlagensätzen **neu gebaut** und der alte Block gesucht. Hatte die KI
+ * zwischenzeitlich Werte eingearbeitet, fand die Suche den alten Block nicht
+ * mehr — der neue Block wurde zusätzlich angehängt, der Text stand doppelt da.
+ *
+ * **`appendOnly`** (Sprach-Pfad): Es wird ausschließlich **angehängt**. Keine
+ * Zeile wird entfernt oder ersetzt — die Ziel-App beim Direkt-Diktat kann Text
+ * nur anhängen, ein Zurücknehmen ist dort unmöglich. Eine geänderte
+ * Sprechweise wird deshalb ergänzt statt ausgetauscht; nur die Zusatzangabe
+ * einer bereits stehenden Zeile wird weiterhin nachgezogen (das ist ein
+ * Anhängen an die Zeile).
+ */
+export function patchOptionalSentenceLines(
+  content: string,
+  items: OptionalSentence[],
+  previous: OptionalSelectionMap,
+  next: OptionalSelectionMap,
+  options: { appendOnly?: boolean } = {},
+): string {
+  const appendOnly = options.appendOnly === true;
+  let result = content;
+
+  items.forEach((item, index) => {
+    const before = previous[index];
+    const after = next[index];
+    const beforeText = selectionText(before);
+    const afterText = selectionText(after);
+    if (beforeText === afterText) return;
+
+    const beforeSentence = (before?.sentence ?? '').trim();
+    const afterSentence = (after?.sentence ?? '').trim();
+    // Zuerst nach dem **bisherigen** Satz suchen (er steht im Text), sonst nach
+    // dem neuen — der kann bereits aus der Vorlage im Text stehen.
+    const line = (beforeSentence && findOptionalSentenceLine(result, beforeSentence))
+      || (afterSentence && findOptionalSentenceLine(result, afterSentence))
+      || null;
+
+    // Gleicher Satz, nur die Zusatzangabe ist neu/anders/weggefallen: Die Zeile
+    // bleibt stehen (inklusive eingearbeiteter Werte), nur die Klammer ändert sich.
+    if (line && before?.sentence && after?.sentence && before.sentence.trim() === after.sentence.trim()) {
+      let text = line.text;
+      const oldAnnotation = before.annotation?.trim();
+      // Beim reinen Anhängen wird eine vorhandene Klammer nicht entfernt.
+      if (oldAnnotation && !appendOnly) {
+        const suffix = ` (${oldAnnotation})`;
+        if (text.endsWith(suffix)) text = text.slice(0, -suffix.length).trimEnd();
+      }
+      const newAnnotation = after.annotation?.trim();
+      if (newAnnotation) text = `${text.trimEnd()} (${newAnnotation})`;
+      if (text !== line.text) {
+        result = result.slice(0, line.start) + text + result.slice(line.end);
+      }
+      return;
+    }
+
+    // Abgewählt (oder reine Verneinungs-Markierung ohne Satz).
+    if (!afterText) {
+      if (!appendOnly && line) result = removeLine(result, line);
+      return;
+    }
+
+    // Neu gewählt oder andere Sprechweise: steht die Zeile schon da, wird sie
+    // ersetzt statt ein zweites Mal eingesetzt.
+    if (line) {
+      if (!appendOnly) {
+        result = result.slice(0, line.start) + afterText + result.slice(line.end);
+        return;
+      }
+      // Reines Anhängen: Die neue Sprechweise kommt dazu, sofern sie nicht
+      // bereits im Text steht.
+      if (!findOptionalSentenceLine(result, afterSentence)) {
+        result = insertOptionalSentenceBlocks(result, [{ section: item.section ?? null, text: afterText }]);
+      }
+      return;
+    }
+
+    // Sonst an den Abschnitt (oder ans Ende) einsetzen. `afterText` bringt die
+    // Zusatzangabe bereits in Klammern mit.
+    result = insertOptionalSentenceBlocks(result, [{ section: item.section ?? null, text: afterText }]);
+  });
+
+  return result;
+}
+
+
 /** Die Auswahl, die ein **Klick** auf das Schlagwort erzeugt: der Standardsatz. */
 export function keywordSelection(item: OptionalSentence): OptionalSelection {
   return { sentence: item.sentence, match: item.keyword, negated: false };

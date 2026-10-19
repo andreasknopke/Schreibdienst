@@ -96,10 +96,10 @@ import {
 } from '@/lib/templateFillSession';
 import {
   applyOptionalUtterance,
-  buildOptionalSentenceBlocks,
+  findOptionalSentenceLine,
+  patchOptionalSentenceLines,
   cycleOptionalSelection,
   optionalSentenceInfos,
-  replaceOptionalSentenceBlocks,
   type OptionalSelectionMap,
   type OptionalSentence,
 } from '@/lib/templateOptionalSentences';
@@ -2200,6 +2200,20 @@ export default function HomePage() {
     field: TextInsertionTarget;
     block: string;
     annotations: string[];
+    /**
+     * `true` = Auftrag aus dem **Klick-Pfad** (aktiver Baustein, Checkboxen).
+     * Dort steht der Klammer-Einschub bereits im Feld und wird **sofort**
+     * eingearbeitet – auch während der Baustein aktiv ist (dann läuft sonst der
+     * Baustein-Pfad und würde die Einarbeitung überspringen). Die Anzeige wird
+     * dabei nicht zurückgehalten, die Zeile ist schon sichtbar.
+     */
+    force?: boolean;
+    /**
+     * Wird nach erfolgreicher Einarbeitung gerufen (Klick-Pfad): Die Angabe
+     * steckt dann im Satz und darf beim nächsten Nachziehen nicht erneut als
+     * Klammer angehängt werden.
+     */
+    onIntegrated?: () => void;
   }>>([]);
   const annotationProcessingRef = useRef(false);
   /**
@@ -2401,6 +2415,12 @@ export default function HomePage() {
   const activeTemplateContextRef = useRef(activeTemplateContext);
   activeTemplateContextRef.current = activeTemplateContext;
   const applyTemplateChangesRef = useRef<((template: Template, changesOverride?: string) => Promise<boolean>) | null>(null);
+  /**
+   * Vorwärts-Referenz auf `flushAnnotationIntegration`: Die Auswahl-Handler
+   * stehen im File **vor** der Funktion, dürfen sie aber anstoßen. Ein direkter
+   * Aufruf wäre „used before declaration“ (TS2448).
+   */
+  const flushAnnotationIntegrationRef = useRef<(() => Promise<void>) | null>(null);
   // Ref für den Block-Diktat-Pfad im Multi-Baustein-Modus.
   const processBlockDictationRef = useRef<((spoken: string) => Promise<void>) | null>(null);
   // Sammelt im Auto-Einarbeiten-Modus den gesprochenen Text, bis die Aufnahme endet.
@@ -3834,17 +3854,27 @@ export default function HomePage() {
 
   /**
    * Übernimmt eine neue Auswahl optionaler Sätze für den **aktiven Baustein** und
-   * zieht die Textblöcke im Feld nach. Einzige Stelle, die diesen Text anfasst –
+   * zieht den Text im Feld nach. Einzige Stelle, die diesen Text anfasst –
    * Klick in der grünen Box und Sprache laufen beide hier durch.
    *
-   * Die Blöcke werden **getauscht**, nicht angehängt: die bisher eingesetzten
-   * werden an ihren Abschnitten gesucht und entfernt, danach die neuen gesetzt
-   * (`replaceOptionalSentenceBlocks`). Sonst bliebe ein abgewählter Satz stehen
-   * und ein neuer würde ans Ende geschrieben statt in seinen Abschnitt. Der
-   * übrige Text — auch eine zwischenzeitliche KI-Anpassung — bleibt unangetastet;
-   * nur die Format-Bereiche werden inhaltsbasiert nachgezogen.
+   * Nachgezogen wird **zeilenweise nur für die betroffenen Punkte**
+   * (`patchOptionalSentenceLines`):
+   * - Eine neue Zusatzangabe („(50 auf 15)“) wird an die vorhandene Zeile
+   *   gehängt — der Satz bleibt stehen, auch wenn die KI bereits Werte
+   *   eingearbeitet hat.
+   * - Ein neu gewählter Punkt wird an seinem Abschnittsende eingesetzt, aber nur,
+   *   wenn seine Zeile nicht schon dasteht.
+   * - Ein abgewählter Punkt wird entfernt, eine andere Sprechweise ersetzt die
+   *   Zeile.
+   *
+   * Früher wurde stattdessen der ganze Block neu gebaut und der alte gesucht.
+   * Hatte die KI zwischenzeitlich Werte eingearbeitet, wurde der alte Block nicht
+   * mehr gefunden und der neue zusätzlich angehängt — der Text stand doppelt da.
    */
-  const applyActiveOptionalSelections = useCallback((next: OptionalSelectionMap) => {
+  const applyActiveOptionalSelections = useCallback((
+    next: OptionalSelectionMap,
+    options: { appendOnly?: boolean } = {},
+  ) => {
     const template = activeTemplateContextRef.current;
     if (!template) return false;
     const items = template.optionalSentences ?? [];
@@ -3853,11 +3883,28 @@ export default function HomePage() {
     const previous = activeOptionalSelectionsRef.current;
     const field = template.field;
     const content = getTextForBefundField(field);
-    const nextContent = replaceOptionalSentenceBlocks(
-      content,
-      buildOptionalSentenceBlocks(items, previous),
-      buildOptionalSentenceBlocks(items, next),
-    );
+    const nextContent = patchOptionalSentenceLines(content, items, previous, next, {
+      // Sprach-Pfad: nur anhängen. Die Ziel-App beim Direkt-Diktat kann Text
+      // nicht zurücknehmen — ein Ersetzen wäre dort unwiderruflich falsch.
+      appendOnly: options.appendOnly,
+    });
+
+    /**
+     * Neue oder geänderte Zusatzangaben: Sie stehen im Feld in Klammern und
+     * werden — wie im Sprach-Pfad — per KI in ihren Satz eingearbeitet. Ohne
+     * diesen Anstoß blieben sie beim Klick-Pfad dauerhaft als Klammer stehen.
+     */
+    const annotationsToIntegrate = items
+      .map((item, index) => {
+        const before = previous[index]?.annotation?.trim();
+        const after = next[index]?.annotation?.trim();
+        if (!after || after === before) return null;
+        const sentence = (next[index]?.sentence ?? '').trim();
+        if (!sentence) return null;
+        return { index, annotation: after, sentence };
+      })
+      .filter((entry): entry is { index: number; annotation: string; sentence: string } => entry !== null);
+
     if (nextContent === content) {
       // Textlich nichts zu tun (z. B. reine Verneinungs-Markierung ohne Satz),
       // aber die Auswahl muss die Box trotzdem widerspiegeln.
@@ -3872,6 +3919,37 @@ export default function HomePage() {
 
     activeOptionalSelectionsRef.current = next;
     setActiveOptionalSelections(next);
+
+    // Einarbeitung anstoßen (asynchron). Der Anker ist die **Zeile** im frisch
+    // geschriebenen Text — nicht der Vorlagensatz, denn die Zeile kann bereits
+    // eingearbeitete Werte tragen.
+    if (annotationsToIntegrate.length > 0) {
+      for (const entry of annotationsToIntegrate) {
+        const line = findOptionalSentenceLine(nextContent, entry.sentence);
+        if (!line) continue;
+        const annotation = entry.annotation;
+        pendingAnnotationJobsRef.current.push({
+          field,
+          block: line.text,
+          annotations: [annotation],
+          force: true,
+          onIntegrated: () => {
+            // Angabe steckt jetzt im Satz → aus der Auswahl nehmen, damit sie
+            // beim nächsten Nachziehen nicht erneut als Klammer erscheint.
+            const current = activeOptionalSelectionsRef.current;
+            const selection = current[entry.index];
+            if (!selection || selection.annotation !== annotation) return;
+            const cleaned: OptionalSelectionMap = {
+              ...current,
+              [entry.index]: { ...selection, annotation: undefined },
+            };
+            activeOptionalSelectionsRef.current = cleaned;
+            setActiveOptionalSelections(cleaned);
+          },
+        });
+      }
+      void flushAnnotationIntegrationRef.current?.();
+    }
 
     // Den aktiven Baustein mitziehen, damit weitere Runden auf dem neuen Stand
     // aufbauen (wie bei `applyTemplateChanges`).
@@ -4036,29 +4114,19 @@ export default function HomePage() {
   }, [queueLiveInject]);
 
   /**
-   * Bringt einen zurückgehaltenen Baustein ins Feld und sendet ihn **einmal** an
-   * die Ziel-App — mit der fertigen Fassung, sonst mit der Klammer-Fassung.
+   * Ersetzt einen Textblock im Feld durch `text` — ohne Zurückhalten und ohne
+   * Live-Injektion. Gemeinsame Textoperation für die KI-Einarbeitung:
    *
-   * Zwei Fälle:
-   * - **Schon im Feld** (Baustein war nicht zurückgehalten): die alte Fassung
-   *   wird an ihrer Stelle ersetzt, der übrige Text bleibt unangetastet.
-   * - **Noch nicht im Feld** (Anzeige war zurückgehalten): der Baustein wird
-   *   jetzt angehängt — über `replaceTextAtEndOrInsertDelta`, damit die Formate
-   *   des Bausteins (`pendingTemplateInsertsRef`) mitkommen.
-   *
-   * Wird in **jedem** Ausgang gerufen. Ohne diesen Aufruf fehlte der Baustein
-   * ganz — im Feld **und** in der Ziel-App.
+   * - **Schon im Feld**: die alte Fassung wird an ihrer Stelle ersetzt, der
+   *   übrige Text bleibt unangetastet.
+   * - **Nicht gefunden**: der Text wird angehängt — über
+   *   `replaceTextAtEndOrInsertDelta`, damit die Formate des Bausteins
+   *   (`pendingTemplateInsertsRef`) mitkommen.
    */
-  const writeDeferredBlock = useCallback((job: {
+  const writeBlockIntoField = useCallback((job: {
     field: TextInsertionTarget;
     block: string;
   }, text: string) => {
-    // **Idempotenz:** Nur schreiben, solange der Block als zurückgehalten gilt.
-    // Wird er vorher schon geschrieben (etwa weil er vor einem neuen Baustein
-    // sofort gesetzt wurde, siehe `flushDeferredBlocksNow`), darf der noch
-    // laufende KI-Aufruf ihn **nicht** ein zweites Mal einsetzen.
-    if (!deferredBlocksRef.current.has(job.block.trim())) return;
-
     const stateKey = getRichTextStateKey(job.field);
     const currentFieldText = textValueRefs.current[stateKey];
     const located = findInsertedTemplateBlock(currentFieldText, job.block);
@@ -4082,14 +4150,35 @@ export default function HomePage() {
       const nextText = appendVoiceBlock(currentFieldText, text);
       replaceTextAtEndOrInsertDelta(job.field, nextText, getIncrementalTranscript(currentFieldText, nextText));
     }
-
-    releaseDeferredInject(job.block, text);
   }, [
     getFieldRichTextFormats,
     getRichTextStateKey,
-    releaseDeferredInject,
     replaceTextAtEndOrInsertDelta,
     setFieldTextWithFormats,
+  ]);
+
+  /**
+   * Bringt einen zurückgehaltenen Baustein ins Feld und sendet ihn **einmal** an
+   * die Ziel-App — mit der fertigen Fassung, sonst mit der Klammer-Fassung.
+   *
+   * Wird in **jedem** Ausgang gerufen. Ohne diesen Aufruf fehlte der Baustein
+   * ganz — im Feld **und** in der Ziel-App.
+   */
+  const writeDeferredBlock = useCallback((job: {
+    field: TextInsertionTarget;
+    block: string;
+  }, text: string) => {
+    // **Idempotenz:** Nur schreiben, solange der Block als zurückgehalten gilt.
+    // Wird er vorher schon geschrieben (etwa weil er vor einem neuen Baustein
+    // sofort gesetzt wurde, siehe `flushDeferredBlocksNow`), darf der noch
+    // laufende KI-Aufruf ihn **nicht** ein zweites Mal einsetzen.
+    if (!deferredBlocksRef.current.has(job.block.trim())) return;
+
+    writeBlockIntoField(job, text);
+    releaseDeferredInject(job.block, text);
+  }, [
+    releaseDeferredInject,
+    writeBlockIntoField,
   ]);
 
   /**
@@ -4140,31 +4229,45 @@ export default function HomePage() {
    */
   const flushAnnotationIntegration = useCallback(async () => {
     if (annotationProcessingRef.current) return;
-    if (pendingAnnotationJobsRef.current.length === 0) return;
-    // Im Auto-Einarbeiten- und Multi-Baustein-Modus läuft die Einarbeitung über
-    // den Baustein-Pfad – dort darf nicht parallel hineingeschrieben werden.
-    // Sichtbar melden, damit im Log erkennbar ist, warum die Klammern bleiben
-    // (sonst sieht es wie ein stiller Fehlschlag aus).
-    if (autoIntegrateTemplateAudioRef.current || showMultiBausteinModeRef.current) {
-      appendAdminConsoleEntry(
-        'pipeline',
-        'Klammer-Einschübe nicht eingearbeitet',
-        formatPipelineDetails({
-          grund: 'Baustein ist aktiv (Auto-Einarbeiten/Multi-Baustein)',
-          einschübe: pendingAnnotationJobsRef.current[0].annotations.join(' | '),
-        }),
-      );
-      // Der zurückgehaltene Block muss trotzdem ins Feld — sonst fehlte er
-      // sowohl in der Anzeige als auch in der Ziel-App.
-      flushDeferredBlocksNow('Baustein ist aktiv (Auto-Einarbeiten/Multi-Baustein)');
-      return;
+    const queued = pendingAnnotationJobsRef.current;
+    if (queued.length === 0) return;
+    const templatePathActive = autoIntegrateTemplateAudioRef.current || showMultiBausteinModeRef.current;
+    let jobs: typeof queued;
+    if (templatePathActive) {
+      // Aufträge aus dem Klick-Pfad dürfen trotzdem laufen: Dort wurde der
+      // Klammer-Einschub bereits in eine **bestehende Zeile** geschrieben; der
+      // Baustein-Pfad würde sie nur überspringen und die Klammer stünde bleiben.
+      jobs = queued.filter((job) => job.force);
+      pendingAnnotationJobsRef.current = queued.filter((job) => !job.force);
+      if (jobs.length === 0) {
+        appendAdminConsoleEntry(
+          'pipeline',
+          'Klammer-Einschübe nicht eingearbeitet',
+          formatPipelineDetails({
+            grund: 'Baustein ist aktiv (Auto-Einarbeiten/Multi-Baustein)',
+            einschübe: queued[0].annotations.join(' | '),
+          }),
+        );
+        // Der zurückgehaltene Block muss trotzdem ins Feld — sonst fehlte er
+        // sowohl in der Anzeige als auch in der Ziel-App.
+        flushDeferredBlocksNow('Baustein ist aktiv (Auto-Einarbeiten/Multi-Baustein)');
+        return;
+      }
+    } else {
+      jobs = [...queued];
+      pendingAnnotationJobsRef.current = [];
     }
 
     annotationProcessingRef.current = true;
     setLlmPostProcessing((count) => count + 1);
     try {
-      while (pendingAnnotationJobsRef.current.length > 0) {
-        const job = pendingAnnotationJobsRef.current.shift()!;
+      while (jobs.length > 0) {
+        const job = jobs.shift()!;
+        /** Schreiben je nach Herkunft: Klick-Pfad ohne Zurückhalten/Injektion. */
+        const write = (text: string) => {
+          if (job.force) writeBlockIntoField(job, text);
+          else writeDeferredBlock(job, text);
+        };
         try {
           const res = await fetch('/api/templates/integrate-annotations', {
             method: 'POST',
@@ -4195,12 +4298,15 @@ export default function HomePage() {
               }),
             );
             // Klammer-Fassung schreiben und einmal senden.
-            writeDeferredBlock(job, job.block);
+            write(job.block);
             continue;
           }
 
           // Fertige Fassung schreiben und einmal senden.
-          writeDeferredBlock(job, adapted);
+          write(adapted);
+          // Klick-Pfad: Die Angabe steckt jetzt im Satz — sie darf beim nächsten
+          // Nachziehen nicht erneut als Klammer angehängt werden.
+          job.onIntegrated?.();
           appendAdminConsoleEntry(
             'pipeline',
             'Klammer-Einschübe eingearbeitet',
@@ -4210,12 +4316,19 @@ export default function HomePage() {
           // Auch ein Netzfehler darf den Befund nicht anfassen.
           console.warn('[Annotations] Einarbeitung fehlgeschlagen:', err?.message || err);
           // Der Baustein muss trotzdem ins Feld und an die Ziel-App.
-          writeDeferredBlock(job, job.block);
+          write(job.block);
         }
       }
     } finally {
       annotationProcessingRef.current = false;
       setLlmPostProcessing((count) => Math.max(0, count - 1));
+    }
+
+    // Während der Verarbeitung neu eingetroffene Einschübe (z. B. mehrere
+    // Äußerungen kurz hintereinander) jetzt abarbeiten — der Aufruf oben wäre an
+    // der Lauf-Sperre hängen geblieben.
+    if (pendingAnnotationJobsRef.current.length > 0) {
+      window.setTimeout(() => { void flushAnnotationIntegrationRef.current?.(); }, 0);
     }
   }, [
     appendAdminConsoleEntry,
@@ -4223,8 +4336,10 @@ export default function HomePage() {
     getAuthHeader,
     getDbTokenHeader,
     username,
+    writeBlockIntoField,
     writeDeferredBlock,
   ]);
+  flushAnnotationIntegrationRef.current = flushAnnotationIntegration;
 
   /**
    * Setzt einen erkannten Vorlagen-Befehl in den Diktatfluss um: bereitet den
@@ -4558,7 +4673,9 @@ export default function HomePage() {
           entry.text,
         );
         if (applied.matches.length > 0) {
-          applyActiveOptionalSelections(applied.selections);
+          // Sprach-Pfad: **nur anhängen** — das Direkt-Diktat hat den Text bereits
+          // an die Ziel-App gesendet, dort ist kein Ersetzen möglich.
+          applyActiveOptionalSelections(applied.selections, { appendOnly: true });
           appendAdminConsoleEntry('pipeline', `VAD #${seq}: Optionale Sätze im aktiven Baustein`, formatPipelineDetails({
             gesagt: entry.text,
             auslöser: applied.matches.map((match) => match.match).join(' | '),
@@ -6628,17 +6745,26 @@ export default function HomePage() {
     </div>
   );
 
-  // Mindesthöhe der Diktat-Felder: Das aktive Feld soll so weit nach unten
-  // reichen, dass die Exportieren-Leiste direkt über dem Footer endet.
-  // Die Offsets sind die Summe aller übrigen Elemente (Header, Toolbar,
-  // Feld-Labels, die weiteren Befund-Felder und die Exportieren-Leiste) und
-  // wurden bei 1920×950 gemessen. Bei sehr flachen Fenstern greift der
-  // Mindestwert 10rem. `--admin-console-h` ist die Höhe der Admin-Konsole
-  // (0, wenn sie nicht angezeigt wird) und wird von ihr gesetzt.
-  const dictationMinHeight = {
-    arztbrief: 'min-h-[max(10rem,calc(100vh_-_354px_-_var(--admin-console-h,0px)))]',
-    befund: 'min-h-[max(10rem,calc(100vh_-_744px_-_var(--admin-console-h,0px)))]',
+  // Höhe der Diktat-Felder: Das aktive Feld reicht so weit nach unten, dass die
+  // Exportieren-Leiste direkt über dem Footer endet. Die Offsets sind die Summe
+  // aller übrigen Elemente (Header, Toolbar, Feld-Labels, die weiteren
+  // Befund-Felder und die Exportieren-Leiste) und wurden bei 1920×950 gemessen.
+  // Bei sehr flachen Fenstern greift der Mindestwert 10rem. `--admin-console-h`
+  // ist die Höhe der Admin-Konsole (0, wenn sie nicht angezeigt wird) und wird
+  // von ihr gesetzt.
+  //
+  // Bewusst `h-…` statt `min-h-…`: Das Feld hat damit eine feste Höhe und
+  // scrollt **intern** (`overflow: auto` setzt der Rich-Text-Editor), sobald
+  // der Text länger ist. Vorher wuchs das Feld mit dem Text und die ganze
+  // Seite scrollte – die Diktat-Zeilen und die Export-Leiste wanderten aus dem
+  // Bild.
+  const dictationEditorHeight = {
+    arztbrief: 'h-[max(10rem,calc(100vh_-_354px_-_var(--admin-console-h,0px)))]',
+    befund: 'h-[max(10rem,calc(100vh_-_744px_-_var(--admin-console-h,0px)))]',
   } as const;
+  // Kleinere Felder (Methodik/Beurteilung) dürfen mitwachsen, aber nur bis zu
+  // dieser Grenze – danach scrollen sie ebenfalls intern.
+  const smallFieldHeightClass = 'min-h-20 max-h-[45vh]';
 
   // Der Multi-Baustein-Modus rendert pro Block ein eigenes Feld – dort würde
   // eine bildschirmhohe Mindesthöhe jeden Block aufblähen, daher bleibt es
@@ -7517,7 +7643,7 @@ export default function HomePage() {
                     value={methodik}
                     fieldFormats={getFieldRichTextFormats('methodik')}
                     selection={textSelectionsRef.current.methodik ?? null}
-                    className={`textarea font-mono text-sm min-h-20 ${activeField === 'methodik' && recording ? 'ring-2 ring-green-500' : ''} ${isProcessing ? 'opacity-60 cursor-not-allowed' : ''}`}
+                    className={`textarea font-mono text-sm ${smallFieldHeightClass} ${activeField === 'methodik' && recording ? 'ring-2 ring-green-500' : ''} ${isProcessing ? 'opacity-60 cursor-not-allowed' : ''}`}
                     isProcessing={isProcessing}
                     recording={recording}
                     focused={focusedTextField === 'methodik'}
@@ -7597,7 +7723,7 @@ export default function HomePage() {
                     value={transcript}
                     fieldFormats={getFieldRichTextFormats('befund')}
                     selection={textSelectionsRef.current.befund ?? null}
-                    className={`textarea font-mono text-sm ${hasMultipleBlocks(editorBlocksByField.befund) ? 'min-h-32' : dictationMinHeight.befund} ${activeField === 'befund' && recording ? 'ring-2 ring-green-500' : ''} ${isProcessing ? 'opacity-60 cursor-not-allowed' : ''}`}
+                    className={`textarea font-mono text-sm ${hasMultipleBlocks(editorBlocksByField.befund) ? 'min-h-32 max-h-[60vh]' : dictationEditorHeight.befund} ${activeField === 'befund' && recording ? 'ring-2 ring-green-500' : ''} ${isProcessing ? 'opacity-60 cursor-not-allowed' : ''}`}
                     isProcessing={isProcessing}
                     recording={recording}
                     focused={focusedTextField === 'befund'}
@@ -7691,7 +7817,7 @@ export default function HomePage() {
                     value={beurteilung}
                     fieldFormats={getFieldRichTextFormats('beurteilung')}
                     selection={textSelectionsRef.current.beurteilung ?? null}
-                    className={`textarea font-mono text-sm min-h-20 ${activeField === 'beurteilung' && recording ? 'ring-2 ring-green-500' : ''} ${isProcessing ? 'opacity-60 cursor-not-allowed' : ''}`}
+                    className={`textarea font-mono text-sm ${smallFieldHeightClass} ${activeField === 'beurteilung' && recording ? 'ring-2 ring-green-500' : ''} ${isProcessing ? 'opacity-60 cursor-not-allowed' : ''}`}
                     isProcessing={isProcessing}
                     recording={recording}
                     focused={focusedTextField === 'beurteilung'}
@@ -7851,7 +7977,7 @@ export default function HomePage() {
                   value={transcript}
                   fieldFormats={getFieldRichTextFormats('befund')}
                   selection={textSelectionsRef.current.transcript ?? null}
-                  className={`textarea font-mono text-sm w-full ${hasMultipleBlocks(editorBlocksByField.befund) ? 'min-h-40' : dictationMinHeight.arztbrief} ${isProcessing ? 'opacity-60 cursor-not-allowed' : ''}`}
+                  className={`textarea font-mono text-sm w-full ${hasMultipleBlocks(editorBlocksByField.befund) ? 'min-h-40 max-h-[70vh]' : dictationEditorHeight.arztbrief} ${isProcessing ? 'opacity-60 cursor-not-allowed' : ''}`}
                   isProcessing={isProcessing}
                   recording={recording}
                   focused={focusedTextField === 'transcript'}

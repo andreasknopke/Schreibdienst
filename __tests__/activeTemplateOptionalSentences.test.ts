@@ -62,22 +62,44 @@ describe('Optionale Sätze im aktiven Baustein', () => {
     expect(open).toContain('activeOptionalSelectionsRef.current = nextSelections');
   });
 
-  it('hat genau eine Stelle, die die Blöcke tauscht', () => {
-    const calls = source.match(/replaceOptionalSentenceBlocks\(/g) ?? [];
+  it('hat genau eine Stelle, die den Text nachzieht', () => {
+    const calls = source.match(/patchOptionalSentenceLines\(/g) ?? [];
     expect(calls).toHaveLength(1);
     expect(source).toContain('const applyActiveOptionalSelections = useCallback(');
   });
 
-  it('tauscht die Blöcke statt sie anzuhängen (sonst bleibt der alte Satz stehen)', () => {
+  it('zieht nur die betroffenen Zeilen nach (kein Neuaufbau des Blocks)', () => {
     const apply = source.slice(
       source.indexOf('const applyActiveOptionalSelections'),
       source.indexOf('const toggleActiveOptionalSentence'),
     );
-    // Plural: ein Block je Abschnitt (ADR 0003) - sonst landete alles am Briefende.
-    expect(apply).toContain('buildOptionalSentenceBlocks(items, previous)');
-    expect(apply).toContain('buildOptionalSentenceBlocks(items, next)');
+    // Zeilenweises Nachziehen statt Block-Neuaufbau: Nach einer KI-Einarbeitung
+    // wäre der alte Block nicht mehr auffindbar (Dopplung, Fehler 19.10.2026).
+    expect(apply).toContain('patchOptionalSentenceLines(content, items, previous, next, {');
+    expect(apply).not.toContain('replaceOptionalSentenceBlocks');
+    expect(apply).not.toContain('buildOptionalSentenceBlocks');
     // Formate inhaltsbasiert nachziehen.
     expect(apply).toContain('remapRichTextRangesByContent');
+  });
+
+  it('arbeitet neue Klammer-Angaben aus dem Klick-Pfad sofort ein', () => {
+    const apply = source.slice(
+      source.indexOf('const applyActiveOptionalSelections'),
+      source.indexOf('const toggleActiveOptionalSentence'),
+    );
+    // Auftrag mit `force` läuft auch, während der Baustein aktiv ist.
+    expect(apply).toContain('force: true');
+    expect(apply).toContain('findOptionalSentenceLine(nextContent, entry.sentence)');
+    expect(apply).toContain('void flushAnnotationIntegrationRef.current?.()');
+    // Nach der Einarbeitung steckt die Angabe im Satz → nicht erneut anhängen.
+    expect(apply).toContain('onIntegrated:');
+    expect(apply).toContain('annotation: undefined');
+  });
+
+  it('ersetzt per Sprachbefehl nichts — dort wird nur angehängt', () => {
+    // Das Direkt-Diktat hat den Text bereits an die Ziel-App gesendet; dort kann
+    // nichts zurückgenommen werden.
+    expect(source).toContain('applyActiveOptionalSelections(applied.selections, { appendOnly: true });');
   });
   it('ordnet eine Ansage auch ohne Füll-Modus deterministisch zu', () => {
     // Der Zweig muss vor dem normalen Diktat/Einarbeiten liegen. Als Anker dient

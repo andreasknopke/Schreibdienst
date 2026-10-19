@@ -324,6 +324,18 @@ function fieldToStateKey(field: TextInsertionTarget): TextStateKey {
 }
 
 /**
+ * Schlüssel der Editor-Blöcke (`editorBlocksByField`) für ein Einfüge-Ziel.
+ *
+ * Achtung: `fieldToStateKey('befund')` heißt `'transcript'` (der Feld-State im
+ * Arztbrief-Modus), die Block-Map ist dagegen nach Befund-Feldern geschlüsselt.
+ */
+function blockFieldFor(field: TextInsertionTarget): BefundField {
+  if (field === 'methodik') return 'methodik';
+  if (field === 'beurteilung') return 'beurteilung';
+  return 'befund';
+}
+
+/**
  * Verschiebt Format-Bereiche um `shift` Zeichen und begrenzt sie auf `length`.
  * Wird gebraucht, wenn ein fertiger Baustein (mit eigenen Formaten) irgendwo in
  * einen bestehenden Text eingesetzt wird.
@@ -2202,6 +2214,13 @@ export default function HomePage() {
     values: string;
     field: TextInsertionTarget;
     ranges: RichTextFormatRange[];
+    /**
+     * `true` = der Baustein liegt als **eigener EditorBlock** (Mehr-Baustein-
+     * Modus), nicht im flachen Textstrom. Die Einarbeitung muss dann in den
+     * Block zurückschreiben — sonst blieben die Angaben in Klammern stehen
+     * (Fehlerbild 19.10.2026).
+     */
+    asBlock?: boolean;
   }>>([]);
   /**
    * Der zuletzt per Sprachbefehl eingesetzte Baustein (ID + eingefügter Text).
@@ -2237,6 +2256,12 @@ export default function HomePage() {
      * Klammer angehängt werden.
      */
     onIntegrated?: () => void;
+    /**
+     * Ziel ist ein **Block** des Mehr-Baustein-Editors statt des flachen
+     * Feldes. Der Blockinhalt ist der Suchanker; geschrieben wird in
+     * `editorBlocksByField` (und zusätzlich ins Feld, wenn der Block aktiv ist).
+     */
+    blockId?: string;
   }>>([]);
   const annotationProcessingRef = useRef(false);
   /**
@@ -2444,6 +2469,16 @@ export default function HomePage() {
    * Aufruf wäre „used before declaration“ (TS2448).
    */
   const flushAnnotationIntegrationRef = useRef<(() => Promise<void>) | null>(null);
+  /**
+   * Vorwärts-Referenz auf `writeBlockIntoField`: `flushVoiceTemplateJobs` steht
+   * im File **vor** der Funktion, muss aber in einen EditorBlock schreiben
+   * können (Block-Pfad der KI-Einarbeitung).
+   */
+  const writeBlockIntoFieldRef = useRef<((job: {
+    field: TextInsertionTarget;
+    block: string;
+    blockId?: string;
+  }, text: string) => void) | null>(null);
   // Ref für den Block-Diktat-Pfad im Multi-Baustein-Modus.
   const processBlockDictationRef = useRef<((spoken: string) => Promise<void>) | null>(null);
   // Sammelt im Auto-Einarbeiten-Modus den gesprochenen Text, bis die Aufnahme endet.
@@ -2862,17 +2897,20 @@ export default function HomePage() {
       content,
       formatRanges,
     );
-    setEditorBlocksByField((prev) => ({
-      ...prev,
-      [field]: prependFreitext
-        // Bestehender Text bleibt als eigener Block erhalten, der Baustein kommt
-        // dahinter – die Feld-State trägt danach nur noch den aktiven Block.
-        ? [
-            createFreitextBlock(field, existingText, cloneRichTextRanges(getFieldRichTextFormats(field))),
-            newBlock,
-          ]
-        : [...prev[field], newBlock],
-    }));
+    // Ref **sofort** mitziehen: Der Block ist der Suchanker für nachträgliche
+    // KI-Einarbeitungen (Klammer-Einschübe). React aktualisiert den State erst
+    // beim nächsten Render – der Auftrag darf nicht ins Leere greifen.
+    const currentBlocks = editorBlocksByFieldRef.current[field] ?? [];
+    const nextBlocks = prependFreitext
+      // Bestehender Text bleibt als eigener Block erhalten, der Baustein kommt
+      // dahinter – die Feld-State trägt danach nur noch den aktiven Block.
+      ? [
+          createFreitextBlock(field, existingText, cloneRichTextRanges(getFieldRichTextFormats(field))),
+          newBlock,
+        ]
+      : [...currentBlocks, newBlock];
+    editorBlocksByFieldRef.current = { ...editorBlocksByFieldRef.current, [field]: nextBlocks };
+    setEditorBlocksByField(editorBlocksByFieldRef.current);
     setActiveBlockId(newBlock.id);
     setShowMultiBausteinMode(true);
     // Refs **sofort** mitziehen: Der laufende Commit-Durchlauf liest sie noch in
@@ -2888,6 +2926,9 @@ export default function HomePage() {
     setPendingCorrection(false);
     setTemplateUnusedText('');
     openBaustein({ template, content, formatRanges, recognition, selections });
+    // Der Aufrufer braucht die Block-ID, um nachträgliche KI-Einarbeitungen
+    // (Klammer-Einschübe) in genau diesen Block schreiben zu können.
+    return newBlock.id;
   }, [cloneRichTextRanges, createBausteinBlock, createFreitextBlock, getFieldRichTextFormats, setEditorBlocksByField, setActiveBlockId, setShowMultiBausteinMode, setFieldTextWithFormats, openBaustein]);
 
   const insertTemplateIntoField = useCallback((template: Template, insertMode: 'append' | 'replace') => {
@@ -4118,15 +4159,30 @@ export default function HomePage() {
   const flushVoiceTemplateJobs = useCallback(async () => {
     if (voiceTemplateProcessingRef.current) return;
     if (pendingVoiceTemplateJobsRef.current.length === 0) return;
-    // Im Auto-Einarbeiten- und Multi-Baustein-Modus läuft die Einarbeitung
-    // bereits über den Baustein-Pfad – nicht doppelt einarbeiten.
-    if (autoIntegrateTemplateAudioRef.current || showMultiBausteinModeRef.current) return;
+
+    /**
+     * Zwei Arten von Aufträgen:
+     * - **Textstrom** (`asBlock` falsch): läuft nur, wenn kein Baustein aktiv ist
+     *   (sonst arbeitet der Baustein-Pfad).
+     * - **Block** (`asBlock`): Der Baustein liegt als eigener EditorBlock; der
+     *   Auftrag schreibt in **diesen Block** zurück. Er darf deshalb auch laufen,
+     *   während der Baustein „aktiv“ ist — sonst blieben die Werte als Klammer
+     *   stehen (Fehlerbild 19.10.2026).
+     */
+    const templatePathActive = autoIntegrateTemplateAudioRef.current || showMultiBausteinModeRef.current;
+    const blockMode = Boolean(showMultiBausteinModeRef.current && activeBlockIdRef.current);
+    const processable = pendingVoiceTemplateJobsRef.current.filter((job) => (
+      job.asBlock ? blockMode : !templatePathActive
+    ));
+    if (processable.length === 0) return;
+    pendingVoiceTemplateJobsRef.current = pendingVoiceTemplateJobsRef.current
+      .filter((job) => !processable.includes(job));
 
     voiceTemplateProcessingRef.current = true;
     setLlmPostProcessing((count) => count + 1);
     try {
-      while (pendingVoiceTemplateJobsRef.current.length > 0) {
-        const job = pendingVoiceTemplateJobsRef.current.shift()!;
+      while (processable.length > 0) {
+        const job = processable.shift()!;
         if (looksLikeRawJson(job.templateContent)) continue;
         try {
           const res = await fetch('/api/templates/adapt', {
@@ -4154,36 +4210,52 @@ export default function HomePage() {
           }
 
           const adapted: string = data.adaptedText;
-          // Der Baustein wurde hinten angehängt. Text und Formate des Bausteins
-          // an dessen Stelle übertragen (Textersetzung, keine Diktat-Bereinigung).
-          const stateKey = getRichTextStateKey(job.field);
-          const currentFieldText = textValueRefs.current[stateKey];
-          const block = findInsertedTemplateBlock(currentFieldText, job.templateContent);
-          if (!block) {
-            console.warn(`[VoiceTemplate] Baustein „${job.templateName}“ nicht im Feld gefunden – Werte nicht eingebaut.`);
-            continue;
+
+          if (job.asBlock) {
+            // **Block-Pfad:** Der Baustein liegt als eigener EditorBlock. Dort
+            // ersetzen — das flache Feld trägt in diesem Modus nicht seinen
+            // Inhalt.
+            const blockId = activeBlockIdRef.current;
+            if (!blockId) {
+              console.warn(`[VoiceTemplate] Kein aktiver Block für „${job.templateName}“ – Werte nicht eingebaut.`);
+              continue;
+            }
+            writeBlockIntoFieldRef.current?.(
+              { field: job.field, block: job.templateContent, blockId },
+              adapted,
+            );
+          } else {
+            // Der Baustein wurde hinten angehängt. Text und Formate des Bausteins
+            // an dessen Stelle übertragen (Textersetzung, keine Diktat-Bereinigung).
+            const stateKey = getRichTextStateKey(job.field);
+            const currentFieldText = textValueRefs.current[stateKey];
+            const block = findInsertedTemplateBlock(currentFieldText, job.templateContent);
+            if (!block) {
+              console.warn(`[VoiceTemplate] Baustein „${job.templateName}“ nicht im Feld gefunden – Werte nicht eingebaut.`);
+              continue;
+            }
+            const nextText = currentFieldText.slice(0, block.start) + adapted + currentFieldText.slice(block.end);
+            const existingRanges = getFieldRichTextFormats(job.field);
+            const lengthDelta = nextText.length - currentFieldText.length;
+            // Bereiche außerhalb des Blocks bleiben bzw. verschieben sich; Bereiche,
+            // die in den Block hineinreichen, werden auf dessen Anfang gekappt.
+            const carriedRanges = existingRanges
+              .map((range) => {
+                if (range.end <= block.start) return range;
+                if (range.start >= block.end) {
+                  return { ...range, start: range.start + lengthDelta, end: range.end + lengthDelta };
+                }
+                return { ...range, start: Math.min(range.start, block.start), end: block.start };
+              })
+              .filter((range) => range.end > range.start);
+            // Formate des Bausteins auf den neuen Text übertragen und einsetzen.
+            const adaptedRanges = shiftRichTextRanges(
+              remapRichTextRanges(job.templateContent, adapted, job.ranges),
+              block.start,
+              nextText.length,
+            );
+            setFieldTextWithFormats(job.field, nextText, [...carriedRanges, ...adaptedRanges]);
           }
-          const nextText = currentFieldText.slice(0, block.start) + adapted + currentFieldText.slice(block.end);
-          const existingRanges = getFieldRichTextFormats(job.field);
-          const lengthDelta = nextText.length - currentFieldText.length;
-          // Bereiche außerhalb des Blocks bleiben bzw. verschieben sich; Bereiche,
-          // die in den Block hineinreichen, werden auf dessen Anfang gekappt.
-          const carriedRanges = existingRanges
-            .map((range) => {
-              if (range.end <= block.start) return range;
-              if (range.start >= block.end) {
-                return { ...range, start: range.start + lengthDelta, end: range.end + lengthDelta };
-              }
-              return { ...range, start: Math.min(range.start, block.start), end: block.start };
-            })
-            .filter((range) => range.end > range.start);
-          // Formate des Bausteins auf den neuen Text übertragen und einsetzen.
-          const adaptedRanges = shiftRichTextRanges(
-            remapRichTextRanges(job.templateContent, adapted, job.ranges),
-            block.start,
-            nextText.length,
-          );
-          setFieldTextWithFormats(job.field, nextText, [...carriedRanges, ...adaptedRanges]);
 
           const unused = String(data.unusedText || '').trim();
           if (unused) {
@@ -4239,7 +4311,40 @@ export default function HomePage() {
   const writeBlockIntoField = useCallback((job: {
     field: TextInsertionTarget;
     block: string;
+    /** Ziel ist ein Block des Mehr-Baustein-Editors (statt des flachen Feldes). */
+    blockId?: string;
   }, text: string) => {
+    if (job.blockId) {
+      // **Block-Pfad.** Der Baustein liegt als eigener EditorBlock; das flache
+      // Feld trägt in diesem Modus nicht seinen Inhalt. Deshalb wird direkt im
+      // Block ersetzt — und zusätzlich das Feld nachgezogen, wenn er aktiv ist
+      // (Export/Korrektur lesen den Feld-State).
+      // Im Arztbrief-Modus liegen die Blöcke unter `befund`.
+      const blockField = blockFieldFor(job.field);
+      const blocks = editorBlocksByFieldRef.current[blockField];
+      const block = blocks.find((candidate) => candidate.id === job.blockId);
+      if (block) {
+        const located = findInsertedTemplateBlock(block.currentText, job.block);
+        const nextText = located
+          ? block.currentText.slice(0, located.start) + text + block.currentText.slice(located.end)
+          : appendVoiceBlock(block.currentText, text);
+        const nextFormats = remapRichTextRangesByContent(block.currentText, nextText, block.formatRanges);
+        setEditorBlocksByField((prev) => ({
+          ...prev,
+          [blockField]: prev[blockField].map((candidate) => (
+            candidate.id === job.blockId
+              ? { ...candidate, currentText: nextText, formatRanges: nextFormats }
+              : candidate
+          )),
+        }));
+        if (activeBlockIdRef.current === job.blockId) {
+          setFieldTextWithFormats(job.field, nextText, nextFormats);
+        }
+        return;
+      }
+      // Block nicht mehr vorhanden (gelöscht?) → unten über das Feld versuchen.
+    }
+
     const stateKey = getRichTextStateKey(job.field);
     const currentFieldText = textValueRefs.current[stateKey];
     const located = findInsertedTemplateBlock(currentFieldText, job.block);
@@ -4268,7 +4373,9 @@ export default function HomePage() {
     getRichTextStateKey,
     replaceTextAtEndOrInsertDelta,
     setFieldTextWithFormats,
+    setEditorBlocksByField,
   ]);
+  writeBlockIntoFieldRef.current = writeBlockIntoField;
 
   /**
    * Bringt einen zurückgehaltenen Baustein ins Feld und sendet ihn **einmal** an
@@ -4519,10 +4626,9 @@ export default function HomePage() {
      * 19.10.2026). Ist das Feld leer, läuft alles wie bisher — dann gibt es
      * nichts, wovon der Baustein getrennt werden müsste.
      *
-     * Ausnahme `needsIntegration`: Vorlagen **ohne** Eingabefelder lassen ihre
-     * Angaben erst per LLM einarbeiten. Dieser Schritt läuft über den flachen
-     * Textstrom; als Block würden die gesagten Werte verloren gehen. Diese
-     * Vorlagen bleiben deshalb im bisherigen Weg.
+     * Die LLM-Einarbeitung (Werte ohne Eingabefelder, Klammer-Angaben) läuft
+     * auch im Block-Pfad: Die Aufträge tragen `asBlock` und schreiben ihr
+     * Ergebnis in den Block zurück.
      */
     const templateFieldText = template
       ? textValueRefs.current[fieldToStateKey(template.field)]
@@ -4530,7 +4636,6 @@ export default function HomePage() {
     const appendAsBlock =
       Boolean(template)
       && !isMultiBlock
-      && !command.needsIntegration
       && templateFieldText.trim().length > 0;
 
     // Vorlage ohne Eingabefelder: Der Baustein wird roh eingesetzt, die Werte
@@ -4549,21 +4654,24 @@ export default function HomePage() {
       });
     }
 
-    if (command.needsIntegration && usePlainField) {
+    if (command.needsIntegration && (usePlainField || appendAsBlock)) {
       pendingVoiceTemplateJobsRef.current.push({
         templateName: command.templateName,
         templateContent: command.filledContent,
         values: command.valueText,
         field: mode === 'befund' ? activeFieldRef.current : 'transcript',
         ranges: command.formatRanges,
+        asBlock: appendAsBlock,
       });
     }
 
     // Klammer-Einschübe („(seit 3 Tagen)“) gehören zu ihrem Satz und werden
     // nachträglich per LLM eingearbeitet. Sie stehen exakt so im eingesetzten
     // Block, deshalb ist der Block der Suchanker für die Textersetzung.
-    // Nur im Plain-Pfad: Im Baustein-/Multi-Block-Modus schreibt der jeweilige
-    // Baustein-Pfad in dasselbe Feld – ein zweiter Schreiber wäre gefährlich.
+    //
+    // **Auch im Baustein-/Block-Modus**: Dort wird der Auftrag mit der Block-ID
+    // versehen und in den Block geschrieben (siehe `writeBlockIntoField`). Ohne
+    // das blieben die Werte als Klammern stehen (Fehler 19.10.2026).
     const annotations = (command.optionalSentences ?? [])
       .map((info) => info.annotation)
       .filter((annotation): annotation is string => Boolean(annotation));
@@ -4615,7 +4723,7 @@ export default function HomePage() {
         // Diktat einfließen lassen – deshalb ist der Rückgabewert leer.
         // `keepExistingText` stellt den vorhandenen Feldtext als eigenen
         // Freitext-Block davor (Sprachbefehl bei nicht-leerem Feld).
-        openBausteinAsBlock({
+        const blockId = openBausteinAsBlock({
           template,
           content: command.filledContent,
           formatRanges: command.formatRanges,
@@ -4623,6 +4731,22 @@ export default function HomePage() {
           selections,
           keepExistingText: appendAsBlock,
         });
+
+        // Klammer-Einschübe jetzt in **diesen Block** einarbeiten lassen.
+        // Der Anker ist der Blockinhalt (Klammer-Fassung).
+        if (blockId && annotations.length > 0) {
+          pendingAnnotationJobsRef.current.push({
+            field: template.field,
+            block: command.filledContent,
+            annotations,
+            force: true,
+            blockId,
+          });
+          void flushAnnotationIntegrationRef.current?.();
+        }
+        // Werte ohne Eingabefelder ebenfalls (Auftrag trägt `asBlock`).
+        void flushVoiceTemplateJobs();
+
         if (options.closeAfterInsert) closeBaustein();
         return '';
       }
@@ -4646,7 +4770,7 @@ export default function HomePage() {
     }
 
     return inserted;
-  }, [appendAdminConsoleEntry, closeBaustein, flushDeferredBlocksNow, formatPipelineDetails, getVadLogPreview, mode, openBaustein, openBausteinAsBlock]);
+  }, [appendAdminConsoleEntry, closeBaustein, flushDeferredBlocksNow, flushVoiceTemplateJobs, formatPipelineDetails, getVadLogPreview, mode, openBaustein, openBausteinAsBlock]);
 
   /** Werte-Karte während des Füll-Modus aktualisieren (ohne Textänderung). */
   const publishFillRecognition = useCallback((session: TemplateFillSession) => {
@@ -4716,10 +4840,13 @@ export default function HomePage() {
 
     // Klammer-Einschlüsse jetzt einarbeiten lassen (asynchron, vor der Anzeige).
     void flushAnnotationIntegration();
+    // Werte ohne Eingabefelder (auch im Block-Pfad) einarbeiten.
+    void flushVoiceTemplateJobs();
   }, [
     closeBaustein,
     commitVoiceTemplate,
     flushAnnotationIntegration,
+    flushVoiceTemplateJobs,
     mode,
     replaceTextAtEndOrInsertDelta,
   ]);
@@ -5102,13 +5229,17 @@ export default function HomePage() {
         }
 
         // Vorlagen-Sprachbefehle ohne Felder: Werte jetzt per LLM einarbeiten.
-        void flushVoiceTemplateJobs();
         // Zurückgehaltener Baustein? Dann jetzt die Klammer-Einschübe einarbeiten
         // (und den Block ins Feld schreiben). Ohne diesen Anstoß blieb er hängen,
         // wenn der Füll-Modus per „fertig“ endete – `finalizeTemplateFillSession`
         // läuft dann nicht mehr, weil die Sitzung bereits beendet ist.
         void flushAnnotationIntegration();
       }
+
+      // Aufträge, die in einen **EditorBlock** schreiben, laufen in jedem Modus –
+      // auch wenn ein Baustein „aktiv“ ist. Im Textstrom-Modus bleibt der Aufruf
+      // folgenlos (die Warteschlange ist dort noch offen).
+      void flushVoiceTemplateJobs();
     }
 
     // Tentative nur aktualisieren/löschen, wenn keine Requests mehr in flight sind

@@ -332,3 +332,60 @@ describe('Zurückgehaltener Baustein (Anzeige und Direkt-Diktat)', () => {
     expect(page).toMatch(/queueLiveInject\(text \?\? block\)/);
   });
 });
+/**
+ * Regression 19.10.2026: Seit dem Anhängen als eigener Block lief die
+ * LLM-Einarbeitung nicht mehr — Werte blieben als Klammer stehen
+ * („Schober: cm (5)“).
+ *
+ * Ursache: Beide Auftragsarten wurden nur im Textstrom-Pfad gequeued, und
+ * `flushVoiceTemplateJobs` brach im Mehr-Baustein-Modus ab.
+ */
+describe('LLM-Einarbeitung im Block-Pfad', () => {
+  const commit = page.slice(
+    page.indexOf('const commitVoiceTemplate = useCallback('),
+    page.indexOf('/** Werte-Karte während des Füll-Modus'),
+  );
+  const flushVoice = page.slice(
+    page.indexOf('const flushVoiceTemplateJobs = useCallback('),
+    page.indexOf('const releaseDeferredInject = useCallback('),
+  );
+  const writeIntoField = page.slice(
+    page.indexOf('const writeBlockIntoField = useCallback('),
+    page.indexOf('const writeDeferredBlock = useCallback('),
+  );
+
+  it('queued Klammer-Angaben mit Block-ID und als erzwungenen Auftrag', () => {
+    expect(commit).toContain('blockId,');
+    expect(commit).toContain('force: true,');
+    // Genau **einmal** pro Block — sonst würde zweimal eingearbeitet.
+    expect((commit.match(/pendingAnnotationJobsRef\.current\.push\(/g) ?? []).length).toBe(2);
+  });
+
+  it('queued die Werte-Einarbeitung mit asBlock', () => {
+    expect(commit).toContain('asBlock: appendAsBlock');
+    expect(commit).toContain('command.needsIntegration && (usePlainField || appendAsBlock)');
+  });
+
+  it('lässt Block-Aufträge auch bei aktivem Baustein laufen', () => {
+    expect(flushVoice).toContain('job.asBlock ? blockMode : !templatePathActive');
+    expect(flushVoice).not.toContain('if (autoIntegrateTemplateAudioRef.current || showMultiBausteinModeRef.current) return;');
+  });
+
+  it('schreibt das Ergebnis in den EditorBlock zurück', () => {
+    expect(flushVoice).toContain('writeBlockIntoFieldRef.current?.(');
+    expect(writeIntoField).toContain('if (job.blockId) {');
+    expect(writeIntoField).toContain('candidate.id === job.blockId');
+    expect(writeIntoField).toContain('setEditorBlocksByField');
+  });
+
+  it('wird nach jedem Commit angestoßen (auch im Mehr-Baustein-Modus)', () => {
+    const drain = page.slice(
+      page.indexOf('const drainVadCommitQueue = useCallback'),
+      page.indexOf('// VAD Utterance Handler'),
+    );
+    const multiBranch = drain.indexOf('showMultiBausteinModeRef.current && activeBlockIdRef.current');
+    const flushCall = drain.lastIndexOf('void flushVoiceTemplateJobs();');
+    expect(multiBranch).toBeGreaterThan(0);
+    expect(flushCall).toBeGreaterThan(multiBranch);
+  });
+});

@@ -166,10 +166,13 @@ describe('Sprachbefehl hängt die Vorlage als eigenen Block an', () => {
     expect(commit).toContain('if (isMultiBlock || appendAsBlock) {');
   });
 
-  it('lässt Vorlagen mit reiner KI-Einarbeitung im Textstrom', () => {
-    // Ohne Eingabefelder werden die Angaben erst per LLM eingebaut; als Block
-    // wären sie verloren.
-    expect(commit).toContain('&& !command.needsIntegration');
+  it('lässt die LLM-Einarbeitung auch im Block-Pfad laufen', () => {
+    // Ohne Eingabefelder werden die Angaben erst per LLM eingebaut. Der Auftrag
+    // muss deshalb auch als Block gequeued werden (`asBlock`) und in den Block
+    // zurückschreiben — sonst bleiben die Werte in Klammern stehen.
+    expect(commit).toContain('asBlock: appendAsBlock');
+    expect(commit).toMatch(/command\.needsIntegration && \(usePlainField \|\| appendAsBlock\)/);
+    expect(commit).toContain('keepExistingText: appendAsBlock');
   });
 
   it('stellt den vorhandenen Text als Freitext-Block davor', () => {

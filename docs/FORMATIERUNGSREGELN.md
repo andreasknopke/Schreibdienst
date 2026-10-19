@@ -161,6 +161,13 @@ Regeln:
     Diktat-Runden gehen wieder normal in den Text. Bei `absorb`/`leave` (Diktat
     in derselben Ansage) sowie beim Aufnahme-Stopp bleibt er dagegen offen,
     weil noch Angaben fehlen können.
+  - **Neuer Freitext-Block nach „fertig“:** Im Mehr-Baustein-Modus wird direkt
+    hinter dem Baustein-Block ein **leerer Freitext-Block** geöffnet und aktiv
+    (`openEmptyFreetextBlock` in `app/page.tsx`). Ohne ihn bliebe der
+    Baustein-Block aktiv und weiteres Diktat liefe per LLM in die Vorlage.
+    Außerhalb des Mehr-Baustein-Modus passiert nichts — dort hängt das Diktat
+    ohnehin hinten an das Feld. Ist der aktive Block bereits ein leerer
+    Freitext-Block, wird nichts angelegt (keine Block-Kette).
   - **Verlassen ohne laufenden Füll-Modus:** „fertig“/„abbrechen“ wirken auch
     bei einem per Klick geöffneten Baustein oder nachdem der Füll-Modus schon
     per Aufnahme-Stopp beendet wurde (`parseBausteinCloseCommand`). Vorher

@@ -2858,6 +2858,63 @@ export default function HomePage() {
   }, []);
 
   /**
+   * Öffnet im **Mehr-Baustein-Modus** direkt hinter dem aktiven Block einen
+   * neuen, leeren Freitext-Block und macht ihn aktiv.
+   *
+   * Wozu das nötig ist. Nach „fertig“ bleibt der Baustein-Block aktiv; weiteres
+   * Diktat würde über `processBlockDictation` **per LLM in die Vorlage**
+   * eingearbeitet — der Arzt will nach dem Abschluss aber normalen Freitext
+   * ergänzen. Mit dem leeren Block landet der Text dort, wo er hingehört.
+   *
+   * Außerhalb des Mehr-Baustein-Modus passiert nichts: Dort hängt der normale
+   * Diktat-Pfad den Text ohnehin hinten an das Feld.
+   */
+  const openEmptyFreetextBlock = useCallback((field?: BefundField) => {
+    if (!showMultiBausteinModeRef.current) return;
+    const targetField = field ?? activeFieldRef.current;
+    const blocks = editorBlocksByFieldRef.current[targetField] ?? [];
+    const activeIndex = blocks.findIndex((block) => block.id === activeBlockIdRef.current);
+    // Ist der aktive Block schon ein leerer Freitext-Block, ist alles erledigt.
+    // (Der Helfer kann mehrfach laufen: `commitVoiceTemplate` beim Abschluss und
+    // `finishBaustein` danach.)
+    const activeBlock = blocks[activeIndex];
+    if (activeBlock && activeBlock.type === 'freitext' && !activeBlock.currentText.trim()) {
+      return;
+    }
+    // Steht am Ende schon ein leerer Freitext-Block, wird er nur aktiviert –
+    // sonst entstünden bei mehrfachem „fertig“ lauter leere Blöcke.
+    const existingEmpty = blocks[activeIndex >= 0 ? activeIndex + 1 : blocks.length - 1];
+    const emptyFreitext = existingEmpty
+      && existingEmpty.type === 'freitext'
+      && !existingEmpty.currentText.trim()
+      ? existingEmpty
+      : null;
+
+    if (emptyFreitext) {
+      activeBlockIdRef.current = emptyFreitext.id;
+      setActiveBlockId(emptyFreitext.id);
+      setFieldTextWithFormats(targetField, '', []);
+      return;
+    }
+
+    const newBlock = createFreitextBlock(targetField, '');
+    const insertAt = activeIndex >= 0 ? activeIndex + 1 : blocks.length;
+    const nextBlocks = [...blocks.slice(0, insertAt), newBlock, ...blocks.slice(insertAt)];
+    // Ref sofort mitziehen, damit der laufende Commit-Durchlauf den neuen Block
+    // schon sieht (React-State kommt erst beim nächsten Render).
+    editorBlocksByFieldRef.current = {
+      ...editorBlocksByFieldRef.current,
+      [targetField]: nextBlocks,
+    };
+    setEditorBlocksByField(editorBlocksByFieldRef.current);
+    activeBlockIdRef.current = newBlock.id;
+    setActiveBlockId(newBlock.id);
+    // Der Feld-State trägt in diesem Modus nur den **aktiven** Block. Die
+    // Baustein-Inhalte bleiben in `editorBlocksByField` erhalten.
+    setFieldTextWithFormats(targetField, '', []);
+  }, [setFieldTextWithFormats]);
+
+  /**
    * Öffnet einen Baustein als **neuen EditorBlock** im Multi-Baustein-Modus –
    * unabhängig davon, ob er per Klick oder per Sprachbefehl kam. Ein einziger
    * Ort für: Block anlegen, aktivieren, Modus einschalten, Feld-State synchron
@@ -4747,7 +4804,12 @@ export default function HomePage() {
         // Werte ohne Eingabefelder ebenfalls (Auftrag trägt `asBlock`).
         void flushVoiceTemplateJobs();
 
-        if (options.closeAfterInsert) closeBaustein();
+        if (options.closeAfterInsert) {
+          closeBaustein();
+          // Direkt danach ein leerer Freitext-Block: Nach „fertig“ soll weiteres
+          // Diktat normalen Text ergeben, nicht per LLM in die Vorlage laufen.
+          openEmptyFreetextBlock(template.field);
+        }
         return '';
       }
 
@@ -4757,6 +4819,7 @@ export default function HomePage() {
       // weitere Diktat-Runden würden in den Baustein eingearbeitet.
       if (options.closeAfterInsert) {
         closeBaustein();
+        openEmptyFreetextBlock(template.field);
         return inserted;
       }
 
@@ -4770,7 +4833,7 @@ export default function HomePage() {
     }
 
     return inserted;
-  }, [appendAdminConsoleEntry, closeBaustein, flushDeferredBlocksNow, flushVoiceTemplateJobs, formatPipelineDetails, getVadLogPreview, mode, openBaustein, openBausteinAsBlock]);
+  }, [appendAdminConsoleEntry, closeBaustein, flushDeferredBlocksNow, flushVoiceTemplateJobs, formatPipelineDetails, getVadLogPreview, mode, openBaustein, openBausteinAsBlock, openEmptyFreetextBlock]);
 
   /** Werte-Karte während des Füll-Modus aktualisieren (ohne Textänderung). */
   const publishFillRecognition = useCallback((session: TemplateFillSession) => {
@@ -4863,15 +4926,27 @@ export default function HomePage() {
    * Das ist der gemeinsame Weg für „fertig“ und den Knopf in der grünen Box.
    */
   const finishBaustein = useCallback(() => {
+    // Der Baustein-Block, aus dem diktiert wurde – für den neuen Freitext-Block.
+    const finishedField = activeBlockIdRef.current
+      ? editorBlocksByFieldRef.current.methodik.some((block) => block.id === activeBlockIdRef.current)
+        ? 'methodik'
+        : editorBlocksByFieldRef.current.beurteilung.some((block) => block.id === activeBlockIdRef.current)
+          ? 'beurteilung'
+          : 'befund'
+      : undefined;
     if (templateFillSessionRef.current) {
+      // `finalizeTemplateFillSession` setzt ein und schließt; den leeren Block
+      // für weiteres Diktat hängt es im Block-Pfad selbst an.
       finalizeTemplateFillSession('Baustein abgeschlossen', { close: true });
+      openEmptyFreetextBlock(finishedField);
       return;
     }
     // Noch zurückgehaltene Klammer-Einschübe zuerst ins Feld bringen, dann
     // schließen – sonst bliebe der Baustein in der Warteschlange hängen.
     void flushAnnotationIntegration();
     closeBaustein();
-  }, [closeBaustein, finalizeTemplateFillSession, flushAnnotationIntegration]);
+    openEmptyFreetextBlock(finishedField);
+  }, [closeBaustein, finalizeTemplateFillSession, flushAnnotationIntegration, openEmptyFreetextBlock]);
 
   // Drainiert fertige Ergebnisse in der korrekten Reihenfolge in den committed-State.
   // Garantiert dass Utterances NIE in falscher Reihenfolge erscheinen oder verloren gehen.

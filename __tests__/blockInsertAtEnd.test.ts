@@ -190,3 +190,58 @@ describe('Sprachbefehl hängt die Vorlage als eigenen Block an', () => {
     expect(commit).toContain('return \'\';');
   });
 });
+
+/**
+ * Nach „fertig“ soll direkt ein leerer Freitext-Block offen sein.
+ *
+ * Problem vorher: Der Baustein-Block blieb aktiv. Weiteres Diktat lief damit über
+ * `processBlockDictation` **per LLM in die Vorlage** statt als normaler Text
+ * daneben. Der leere Block direkt dahinter nimmt den Freitext auf.
+ */
+describe('Leerer Freitext-Block nach „fertig“', () => {
+  const page = readFileSync(join(__dirname, '../app/page.tsx'), 'utf-8');
+  const helper = page.slice(
+    page.indexOf('const openEmptyFreetextBlock = useCallback('),
+    page.indexOf('const openBausteinAsBlock = useCallback('),
+  );
+  const commit = page.slice(
+    page.indexOf('const commitVoiceTemplate = useCallback('),
+    page.indexOf('/** Werte-Karte während des Füll-Modus'),
+  );
+  const finish = page.slice(
+    page.indexOf('const finishBaustein = useCallback('),
+    page.indexOf('// Drainiert fertige Ergebnisse'),
+  );
+
+  it('wirkt nur im Mehr-Baustein-Modus (sonst schreibt das Diktat ohnehin hinten)', () => {
+    expect(helper).toContain('if (!showMultiBausteinModeRef.current) return;');
+  });
+
+  it('hängt den leeren Block direkt hinter den aktiven Block', () => {
+    expect(helper).toContain("createFreitextBlock(targetField, '')");
+    expect(helper).toContain('const insertAt = activeIndex >= 0 ? activeIndex + 1 : blocks.length;');
+    expect(helper).toContain('[...blocks.slice(0, insertAt), newBlock, ...blocks.slice(insertAt)]');
+  });
+
+  it('aktiviert ihn sofort und leert den Feld-State (er trägt nur den aktiven Block)', () => {
+    expect(helper).toContain('editorBlocksByFieldRef.current = {');
+    expect(helper).toContain('activeBlockIdRef.current = newBlock.id;');
+    expect(helper).toContain("setFieldTextWithFormats(targetField, '', []);");
+  });
+
+  it('erzeugt bei mehrfachem Abschluss keine Block-Kette', () => {
+    // Ist der aktive Block schon ein leerer Freitext-Block, passiert nichts.
+    expect(helper).toContain("activeBlock.type === 'freitext' && !activeBlock.currentText.trim()");
+  });
+
+  it('läuft in beiden Abschluss-Zweigen von commitVoiceTemplate', () => {
+    const calls = commit.match(/openEmptyFreetextBlock\(template\.field\)/g) ?? [];
+    expect(calls).toHaveLength(2);
+    expect(commit).toContain('openEmptyFreetextBlock]');
+  });
+
+  it('läuft auch beim sprechbefehl-unabhängigen „fertig“ (finishBaustein)', () => {
+    const calls = finish.match(/openEmptyFreetextBlock\(/g) ?? [];
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+  });
+});

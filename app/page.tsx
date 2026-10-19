@@ -2058,6 +2058,28 @@ export default function HomePage() {
       }
 
       if (fullText !== currentText) {
+        // **Schutz vor Datenverlust.** Der Textlauf kennt Inhalte nicht, die
+        // außerhalb von ihm ins Feld geschrieben wurden (z. B. optionale Sätze
+        // aus einem Klick oder ein noch zurückgehaltener Baustein). Würde er
+        // hier den Feldinhalt ersetzen, wären diese Inhalte weg – genau das
+        // Fehlerbild „am Ende waren alle Sätze entfernt“ (19.10.2026). Ein
+        // Sprung auf weniger als die Hälfte des Textes ist deshalb gesperrt.
+        if (
+          currentText.trim().length >= 200
+          && fullText.trim().length < currentText.trim().length * 0.5
+        ) {
+          appendAdminConsoleEntry(
+            'pipeline',
+            `replaceTextAtEndOrInsertDelta (${field}) Vollersetzung verworfen`,
+            formatPipelineDetails({
+              grund: 'Ergebnis deutlich kürzer als der Feldinhalt',
+              vorher: currentText.length,
+              nachher: fullText.length,
+            }),
+          );
+          return currentText;
+        }
+
         // Bei Vollersetzung ist der Baustein kein Delta mehr – Formate des
         // Bausteins kann dieser Pfad nicht zuordnen.
         pendingTemplateInsertsRef.current = [];
@@ -2523,6 +2545,24 @@ export default function HomePage() {
         adaptDataRef.current = data;
         setTemplateUnusedText((data.unusedText || '').trim());
 
+        /**
+         * **Schutz vor Inhaltsverlust.** Antwortet das Modell mit einem Bruchstück
+         * statt der bearbeiteten Vorlage, würde der gesamte Feldinhalt durch
+         * dieses Bruchstück ersetzt. Genau so gingen am 19.10.2026 alle bereits
+         * eingefügten Sätze verloren (nur der zuletzt angesagte blieb stehen).
+         * Liegt das Ergebnis deutlich unter der Vorlage, bleibt der Text
+         * unverändert – lieber ein nicht eingebauter Wert als ein halber Befund.
+         */
+        if (baseText.length >= 200 && nextText.trim().length < baseText.trim().length * 0.5) {
+          appendAdminConsoleEntry(
+            'pipeline',
+            'KI-Anpassung verworfen (Ergebnis zu kurz)',
+            `Baustein: ${template.name} | vorher: ${baseText.length} Zeichen | nachher: ${nextText.trim().length} Zeichen`,
+          );
+          setError('Die KI-Antwort war unvollständig und wurde verworfen. Der Text blieb unverändert.');
+          return false;
+        }
+
         // Widerspruchsprüfung als separater Schritt
         setTemplateContradictions([]);
         if (checkContradictionsRef.current && data.adaptedText) {
@@ -2580,7 +2620,7 @@ export default function HomePage() {
     } finally {
       setCorrecting(false);
     }
-  }, [cloneRichTextRanges, getFieldRichTextFormats, getTextForBefundField, getAuthHeader, getDbTokenHeader, username, methodik, transcript, beurteilung, setFieldTextWithFormats, templateContradictionMode, checkContradictions]);
+  }, [appendAdminConsoleEntry, cloneRichTextRanges, getFieldRichTextFormats, getTextForBefundField, getAuthHeader, getDbTokenHeader, username, methodik, transcript, beurteilung, setFieldTextWithFormats, templateContradictionMode, checkContradictions]);
   applyTemplateChangesRef.current = applyTemplateChanges;
 
   /**
@@ -2754,6 +2794,29 @@ export default function HomePage() {
       setTemplateRecognition(null);
     }
   }, [optionalSentenceInfos]);
+
+  /**
+   * Schließt den Baustein: Der aktive Kontext, die Vorschau (zentral **und** in
+   * der Werkzeugleiste) und die Auswahl optionaler Sätze werden geräumt.
+   *
+   * Wird beim Abschluss per „fertig“ aufgerufen (der Arzt ist fertig – weitere
+   * Angaben gehören nicht mehr in den Baustein) und vom ✕ in der grünen Box.
+   * Der eingesetzte Text bleibt natürlich im Feld stehen.
+   */
+  const closeBaustein = useCallback(() => {
+    activeTemplateContextRef.current = null;
+    setActiveTemplateContext(null);
+    activeOptionalSelectionsRef.current = {};
+    setActiveOptionalSelections({});
+    // Refs sofort mitziehen: Der laufende Commit-Durchlauf liest sie noch in
+    // derselben Runde (React setzt den State erst beim nächsten Render).
+    autoIntegrateTemplateAudioRef.current = false;
+    setAutoIntegrateTemplateAudio(false);
+    templateFillSessionRef.current = null;
+    // Vorschau: seitliche Karte in der Werkzeugleiste und zentrale Karte.
+    setTemplateRecognition(null);
+    setTemplateUnusedText('');
+  }, []);
 
   /**
    * Öffnet einen Baustein als **neuen EditorBlock** im Multi-Baustein-Modus –
@@ -3882,7 +3945,13 @@ export default function HomePage() {
 
     const previous = activeOptionalSelectionsRef.current;
     const field = template.field;
-    const content = getTextForBefundField(field);
+    // **Immer den aktuellen Feldstand aus dem Ref lesen**, nicht aus dem
+    // Render-Closure: Diese Funktion läuft auch aus `drainVadCommitQueue`, und
+    // dessen Callback-Deps sind bei laufender Aufnahme eingefroren. Mit einem
+    // veralteten Stand (z. B. leer) würde die Textoperation den gesamten
+    // Feldinhalt durch die eben gewählten Sätze ersetzen — genau das Fehlerbild
+    // „am Ende sind alle Sätze weg, nur der letzte steht noch da“ (19.10.2026).
+    const content = textValueRefs.current[getRichTextStateKey(field)];
     const nextContent = patchOptionalSentenceLines(content, items, previous, next, {
       // Sprach-Pfad: nur anhängen. Die Ziel-App beim Direkt-Diktat kann Text
       // nicht zurücknehmen — ein Ersetzen wäre dort unwiderruflich falsch.
@@ -3916,6 +3985,19 @@ export default function HomePage() {
     const formats = remapRichTextRangesByContent(content, nextContent, getFieldRichTextFormats(field));
     setFieldTextWithFormats(field, nextContent, formats);
     setPendingCorrection(false);
+
+    /**
+     * **Textlauf mitziehen.** `committedUtterancesRef` ist die zweite Quelle des
+     * Feldinhalts (Diktat-Pfad). Liefe er hinterher, hielte der nächste Commit
+     * den Feldinhalt für eine Abweichung und würde ihn per Vollersetzung durch
+     * den kürzeren Textlauf ersetzen — alle optionalen Sätze wären weg
+     * (Fehlerbild 19.10.2026). Nur für das Hauptfeld: Methodik/Beurteilung haben
+     * keinen eigenen Textlauf.
+     */
+    if (getRichTextStateKey(field) === 'transcript') {
+      committedUtterancesRef.current = nextContent.trim() ? [nextContent] : [];
+      setCommittedUtterances(committedUtterancesRef.current);
+    }
 
     activeOptionalSelectionsRef.current = next;
     setActiveOptionalSelections(next);
@@ -3957,7 +4039,7 @@ export default function HomePage() {
     activeTemplateContextRef.current = updatedContext;
     setActiveTemplateContext(updatedContext);
     return true;
-  }, [getFieldRichTextFormats, getTextForBefundField, setFieldTextWithFormats]);
+  }, [getFieldRichTextFormats, getRichTextStateKey, setFieldTextWithFormats]);
 
   /**
    * Klick in der grünen Box: schaltet durch die Sprechweisen des Punkts —
@@ -4364,6 +4446,7 @@ export default function HomePage() {
     original: string,
     existingText = '',
     selections: OptionalSelectionMap = {},
+    options: { closeAfterInsert?: boolean } = {},
   ): string => {
     // Baustein + Prosa davor/danach zusammenfügen. `templateVoiceBlockText` setzt
     // keinen Trenner, wenn der Baustein mit einem Umbruch beginnt – so bleiben
@@ -4486,7 +4569,17 @@ export default function HomePage() {
           recognition,
           selections,
         });
+        if (options.closeAfterInsert) closeBaustein();
         return '';
+      }
+
+      // „fertig“ (oder automatisch vollständig): Der Arzt ist mit dem Baustein
+      // durch. Er wird eingesetzt, aber **nicht** als aktiver Baustein geöffnet –
+      // sonst bliebe die Vorschau (zentral bzw. in der Werkzeugleiste) stehen und
+      // weitere Diktat-Runden würden in den Baustein eingearbeitet.
+      if (options.closeAfterInsert) {
+        closeBaustein();
+        return inserted;
       }
 
       openBaustein({
@@ -4499,7 +4592,7 @@ export default function HomePage() {
     }
 
     return inserted;
-  }, [appendAdminConsoleEntry, flushDeferredBlocksNow, formatPipelineDetails, getVadLogPreview, mode, openBaustein, openBausteinAsBlock]);
+  }, [appendAdminConsoleEntry, closeBaustein, flushDeferredBlocksNow, formatPipelineDetails, getVadLogPreview, mode, openBaustein, openBausteinAsBlock]);
 
   /** Werte-Karte während des Füll-Modus aktualisieren (ohne Textänderung). */
   const publishFillRecognition = useCallback((session: TemplateFillSession) => {
@@ -4657,7 +4750,17 @@ export default function HomePage() {
               : outcome.kind === 'abort'
                 ? 'Füll-Modus abgebrochen'
                 : 'Füll-Modus beendet (Themenwechsel)';
-          appendBlock(commitVoiceTemplate(outcome.session.result, seq, suffix, entry.text, combinedCommittedText, outcome.session.selectedOptionals));
+          appendBlock(commitVoiceTemplate(
+            outcome.session.result,
+            seq,
+            suffix,
+            entry.text,
+            combinedCommittedText,
+            outcome.session.selectedOptionals,
+            // „fertig“ schließt den Baustein: keine Vorschau, keine weiteren
+            // Einarbeitungen. Bei absorb/leave bleiben offene Stellen aktiv.
+            { closeAfterInsert: outcome.kind === 'complete' },
+          ));
           // Nur beim Themenwechsel gehört die Äußerung noch dem normalen Diktat.
           // Bei `absorb` steckt der Rest bereits im eingesetzten Baustein.
           if (outcome.kind !== 'leave') continue;
@@ -4749,7 +4852,17 @@ export default function HomePage() {
             // fertig“, „Vorlage Anamnese, und der Patient ist stabil“): sofort
             // einsetzen, statt auf ein weiteres „fertig“ zu warten.
             if (session.finished) {
-              appendBlock(commitVoiceTemplate(session.result, seq, 'Füll-Modus in einem Atemzug abgeschlossen', entry.text, combinedCommittedText, session.selectedOptionals));
+              // In der ersten Ansage schon abgeschlossen („… fertig“): einsetzen
+              // und den Baustein schließen – keine Vorschau stehen lassen.
+              appendBlock(commitVoiceTemplate(
+                session.result,
+                seq,
+                'Füll-Modus in einem Atemzug abgeschlossen',
+                entry.text,
+                combinedCommittedText,
+                session.selectedOptionals,
+                { closeAfterInsert: true },
+              ));
               appendAdminConsoleEntry('pipeline', `VAD #${seq}: Füll-Modus „${voiceCommand.templateName}“ in der ersten Ansage beendet`, formatPipelineDetails({
                 original: entry.text,
                 werte: JSON.stringify(session.result.values),
@@ -4932,7 +5045,7 @@ export default function HomePage() {
         }
       }
     }
-  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, flushAnnotationIntegration, commitVoiceTemplate, publishFillRecognition]);
+  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, flushAnnotationIntegration, commitVoiceTemplate, publishFillRecognition, applyActiveOptionalSelections]);
 
   // VAD Utterance Handler: Reiht Utterance reihenfolgetreu ein, retried bei Fehlern.
   // GARANTIE: Eine Utterance geht NIE verloren – bei permanentem Fehler wird ein
@@ -7420,13 +7533,7 @@ export default function HomePage() {
               </button>
               <button
                 className="inline-flex h-7 w-7 items-center justify-center rounded border border-emerald-300 bg-white text-emerald-700 transition-colors hover:bg-emerald-100 hover:text-emerald-900 dark:border-emerald-700 dark:bg-gray-900 dark:text-emerald-300 dark:hover:bg-emerald-800/40"
-                onClick={() => {
-                  setActiveTemplateContext(null);
-                  setAutoIntegrateTemplateAudio(false);
-                  setTemplateUnusedText('');
-                  activeOptionalSelectionsRef.current = {};
-                  setActiveOptionalSelections({});
-                }}
+                onClick={closeBaustein}
                 title="Baustein-Kontext beenden"
                 aria-label="Baustein-Kontext beenden"
               >

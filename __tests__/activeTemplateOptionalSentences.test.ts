@@ -101,6 +101,38 @@ describe('Optionale Sätze im aktiven Baustein', () => {
     // nichts zurückgenommen werden.
     expect(source).toContain('applyActiveOptionalSelections(applied.selections, { appendOnly: true });');
   });
+
+  it('liest den Feldstand aus dem Ref, nicht aus dem Render-Closure', () => {
+    // **Regression 19.10.2026:** Im VAD-Pfad ist der Callback eingefroren. Mit
+    // einem veralteten Stand (leer) ersetzte die Textoperation den ganzen
+    // Feldinhalt durch die eben gewählten Sätze — alle anderen Sätze waren weg.
+    const apply = source.slice(
+      source.indexOf('const applyActiveOptionalSelections'),
+      source.indexOf('const toggleActiveOptionalSentence'),
+    );
+    expect(apply).toContain('textValueRefs.current[getRichTextStateKey(field)]');
+    expect(apply).not.toContain('getTextForBefundField(field)');
+  });
+
+  it('zieht den Textlauf mit, damit der nächste Commit ihn nicht überschreibt', () => {
+    // Feld und `committedUtterancesRef` müssen denselben Stand haben; sonst
+    // greift der Vollersetzungs-Zweig und entfernt die Sätze wieder.
+    const apply = source.slice(
+      source.indexOf('const applyActiveOptionalSelections'),
+      source.indexOf('const toggleActiveOptionalSentence'),
+    );
+    expect(apply).toContain("if (getRichTextStateKey(field) === 'transcript')");
+    expect(apply).toContain('committedUtterancesRef.current = nextContent.trim() ? [nextContent] : [];');
+    expect(apply).toContain('setCommittedUtterances(committedUtterancesRef.current);');
+  });
+
+  it('führt den Handler in den Abhängigkeiten des VAD-Drains', () => {
+    const depsLine = source.slice(
+      source.indexOf('const drainVadCommitQueue = useCallback'),
+      source.indexOf('// VAD Utterance Handler'),
+    ).match(/\}, \[([^\]]*)\]\);/);
+    expect(depsLine?.[1]).toContain('applyActiveOptionalSelections');
+  });
   it('ordnet eine Ansage auch ohne Füll-Modus deterministisch zu', () => {
     // Der Zweig muss vor dem normalen Diktat/Einarbeiten liegen. Als Anker dient
     // der Kommentar des Vorlagen-Sprachbefehls (der Aufruf selbst kommt schon im
@@ -129,7 +161,29 @@ describe('Optionale Sätze im aktiven Baustein', () => {
   });
 
   it('räumt die Auswahl beim Beenden des Bausteins auf', () => {
-    expect(greenBox).toContain('activeOptionalSelectionsRef.current = {}');
+    // Das ✕ in der grünen Box nutzt den gemeinsamen Schließen-Helfer.
+    expect(greenBox).toContain('onClick={closeBaustein}');
+    const close = source.slice(
+      source.indexOf('const closeBaustein = useCallback'),
+      source.indexOf('const openBausteinAsBlock'),
+    );
+    expect(close).toContain('activeOptionalSelectionsRef.current = {}');
+    expect(close).toContain('setActiveTemplateContext(null)');
+    expect(close).toContain('setTemplateRecognition(null)');
+  });
+
+  it('schließt den Baustein beim „fertig“ (keine Vorschau stehen lassen)', () => {
+    // Beim Abschluss per Befehl wird eingesetzt und geschlossen – die Vorschau
+    // (zentral bzw. Werkzeugleiste) verschwindet damit.
+    expect(source).toMatch(/closeAfterInsert: outcome\.kind === 'complete'/);
+    expect(source).toMatch(/\{ closeAfterInsert: true \}/);
+    const commit = source.slice(
+      source.indexOf('const commitVoiceTemplate = useCallback'),
+      source.indexOf('Werte-Karte während des Füll-Modus'),
+    );
+    expect(commit).toContain('if (options.closeAfterInsert) {');
+    expect(commit).toContain('closeBaustein();');
+    expect(commit).toContain('closeBaustein,');
   });
 
   it('schaltet per Klick durch die Sprechweisen (auch die Verneinung)', () => {

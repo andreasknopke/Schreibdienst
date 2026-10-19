@@ -122,3 +122,42 @@ describe('Die beiden übrigen Stellen, an denen Feld und Textlauf auseinanderlau
     expect(start).toContain('if (!autoIntegrateActive) {');
   });
 });
+
+/**
+ * Regression 19.10.2026: Beim schrittweisen Ansagen optionaler Sätze gingen am
+ * Ende alle bereits eingefügten Sätze verloren – nur der zuletzt angesagte blieb
+ * stehen. Feld und Textlauf liefen auseinander; ein anschließender
+ * Vollersetzungs-/LLM-Schreibvorgang ersetzte den Feldinhalt durch ein Bruchstück.
+ *
+ * Zwei Sicherungen verhindern das dauerhaft: Der optionale-Sätze-Pfad liest den
+ * Feldstand aus dem Ref (kein eingefrorener Closure-Stand) und zieht den
+ * Textlauf mit; beide Schreibwege verwerfen ein Ergebnis, das den Text halbiert.
+ */
+describe('Schutz vor Inhaltsverlust bei Vorlagen', () => {
+  const replaceFn = page.slice(
+    page.indexOf('const replaceTextAtEndOrInsertDelta = useCallback'),
+    page.indexOf('const showPersistentCaret'),
+  );
+  const applyChanges = page.slice(
+    page.indexOf('const applyTemplateChanges = useCallback'),
+    page.indexOf('applyTemplateChangesRef.current = applyTemplateChanges'),
+  );
+
+  it('verwirft eine Vollersetzung, die den Feldinhalt halbiert', () => {
+    expect(replaceFn).toContain('Vollersetzung verworfen');
+    expect(replaceFn).toMatch(/fullText\.trim\(\)\.length < currentText\.trim\(\)\.length \* 0\.5/);
+    // Der Schutz steht **vor** dem Schreiben.
+    expect(replaceFn.indexOf('Vollersetzung verworfen')).toBeLessThan(
+      replaceFn.indexOf('return fullText;'),
+    );
+  });
+
+  it('verwirft eine LLM-Anpassung, die den Text halbiert', () => {
+    expect(applyChanges).toContain('KI-Anpassung verworfen (Ergebnis zu kurz)');
+    expect(applyChanges).toMatch(/nextText\.trim\(\)\.length < baseText\.trim\(\)\.length \* 0\.5/);
+    // Kein Schreiben des Bruchstücks.
+    expect(applyChanges.indexOf('KI-Anpassung verworfen')).toBeLessThan(
+      applyChanges.indexOf('setFieldTextWithFormats(template.field, nextText, nextFormats)'),
+    );
+  });
+});

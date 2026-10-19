@@ -154,6 +154,13 @@ Regeln:
     30 s ohne neuen Wert · Aufnahme-Stopp · Schließen der Karte · Diktat
     („Themenwechsel“). Danach wird der Baustein mit dem bisherigen Stand
     eingesetzt, offene Felder bleiben sichtbar stehen.
+  - **„fertig“ schließt den Baustein:** Beim Abschluss durch einen Befehl
+    („fertig“, „einfügen“, „passt“, „übernehmen“) wird der Baustein eingesetzt
+    und danach **geschlossen** – aktiver Baustein, Vorschau (zentral **und** in
+    der Werkzeugleiste) und die Auswahl optionaler Sätze verschwinden. Weitere
+    Diktat-Runden gehen wieder normal in den Text. Bei `absorb`/`leave` (Diktat
+    in derselben Ansage) sowie beim Aufnahme-Stopp bleibt er dagegen offen,
+    weil noch Angaben fehlen können.
   - **Fortsetzen:** Nennt der Arzt denselben Baustein während des Füll-Modus
     erneut („Vorlage Wirbelsäule … weitere Werte“), laufen die Werte in
     **dieselbe** Sitzung – der Baustein wird nicht doppelt eingesetzt.

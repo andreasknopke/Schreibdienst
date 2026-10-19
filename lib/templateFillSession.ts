@@ -93,8 +93,14 @@ const COMMAND_MAX_WORDS = 3;
 /** Ansagen, die den Füll-Modus sofort verwerfen (Baustein wird trotzdem gesetzt). */
 const ABORT_PATTERN = /\b(?:abbrechen|abbruch|vergiss\s+die\s+vorlage|stop)\b/i;
 
-/** Ansagen, die den Füll-Modus sofort abschließen. */
-const FINISH_PATTERN = /\b(?:fertig|einfügen|einfuegen|passt|übernehmen|uebernehmen)\b/i;
+/**
+ * Ansagen, die den Füll-Modus sofort abschließen.
+ *
+ * Bewusst **Unicode-Grenzen** statt `\b`: `\b` prüft ASCII-Wortzeichen, und
+ * „übernehmen“ beginnt mit „ü“ – dort gibt es nach einem Leerzeichen keine
+ * ASCII-Wortgrenze, das Wort wurde also nie erkannt.
+ */
+const FINISH_PATTERN = /(?<![\p{L}\p{N}])(?:fertig|einfügen|einfuegen|passt|übernehmen|uebernehmen)(?![\p{L}\p{N}])/iu;
 
 /** Zerlegt eine Äußerung in kleingeschriebene Wörter ohne Satzzeichen. */
 function spokenWords(text: string): string[] {
@@ -129,6 +135,24 @@ function isStandaloneCommand(text: string, pattern: RegExp): boolean {
  */
 function isFillCommand(text: string): boolean {
   return isStandaloneCommand(text, FINISH_PATTERN) || isStandaloneCommand(text, ABORT_PATTERN);
+}
+
+/**
+ * Erkennt einen **eigenständigen** Abschluss- oder Abbruch-Befehl.
+ *
+ * Wird gebraucht, damit der Arzt einen Baustein auch dann sauber verlassen kann,
+ * wenn gerade **kein** Füll-Modus läuft (typisch: Baustein per Klick geöffnet
+ * oder Füll-Modus schon durch Aufnahme-Stopp beendet). Ohne das landete „fertig“
+ * als Fließtext im Befund und die Vorschau blieb stehen.
+ *
+ * Bewusst dieselben Regeln wie im Füll-Modus (`isStandaloneCommand`): Nur eine
+ * kurze Äußerung, die **ausschließlich** aus dem Befehl besteht, zählt. „Die
+ * Therapie ist fertig geplant“ bleibt Diktat.
+ */
+export function parseBausteinCloseCommand(text: string): 'finish' | 'abort' | null {
+  if (isStandaloneCommand(text, ABORT_PATTERN)) return 'abort';
+  if (isStandaloneCommand(text, FINISH_PATTERN)) return 'finish';
+  return null;
 }
 
 /**

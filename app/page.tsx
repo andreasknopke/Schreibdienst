@@ -91,6 +91,7 @@ import {
   applyFillUtterance,
   isFillComplete,
   isFillIdle,
+  parseBausteinCloseCommand,
   startFillSession,
   type TemplateFillSession,
 } from '@/lib/templateFillSession';
@@ -4622,12 +4623,16 @@ export default function HomePage() {
    * Aufflackern). Der Textlauf wird trotzdem sofort fortgeschrieben, damit
    * nachfolgendes Diktat nicht vor den Baustein gerät.
    */
-  const finalizeTemplateFillSession = useCallback((suffix: string) => {
+  const finalizeTemplateFillSession = useCallback((
+    suffix: string,
+    options: { close?: boolean } = {},
+  ) => {
     const session = templateFillSessionRef.current;
     if (!session) {
       // Kein Füll-Modus mehr aktiv – es kann aber noch ein **zurückgehaltener**
       // Baustein in der Warteschlange stehen (der Füll-Modus endete per „fertig“).
       // Ohne diesen Anstoß bliebe er ganz aus dem Feld.
+      if (options.close) closeBaustein();
       void flushAnnotationIntegration();
       return;
     }
@@ -4640,6 +4645,7 @@ export default function HomePage() {
       '',
       committedUtterancesRef.current.join(' '),
       session.selectedOptionals,
+      { closeAfterInsert: options.close },
     );
     if (!inserted) return;
 
@@ -4658,11 +4664,34 @@ export default function HomePage() {
     // Klammer-Einschlüsse jetzt einarbeiten lassen (asynchron, vor der Anzeige).
     void flushAnnotationIntegration();
   }, [
+    closeBaustein,
     commitVoiceTemplate,
     flushAnnotationIntegration,
     mode,
     replaceTextAtEndOrInsertDelta,
   ]);
+
+  /**
+   * Beendet den Baustein auf Wunsch des Arztes – **unabhängig davon, wie er
+   * geöffnet wurde**:
+   *
+   * - Läuft ein Füll-Modus, wird der Baustein mit den bisherigen Werten
+   *   eingesetzt und geschlossen.
+   * - Sonst (per Klick geöffnet oder Füll-Modus schon durch Aufnahme-Stopp
+   *   beendet) wird nur geschlossen; der Text bleibt stehen.
+   *
+   * Das ist der gemeinsame Weg für „fertig“ und den Knopf in der grünen Box.
+   */
+  const finishBaustein = useCallback(() => {
+    if (templateFillSessionRef.current) {
+      finalizeTemplateFillSession('Baustein abgeschlossen', { close: true });
+      return;
+    }
+    // Noch zurückgehaltene Klammer-Einschübe zuerst ins Feld bringen, dann
+    // schließen – sonst bliebe der Baustein in der Warteschlange hängen.
+    void flushAnnotationIntegration();
+    closeBaustein();
+  }, [closeBaustein, finalizeTemplateFillSession, flushAnnotationIntegration]);
 
   // Drainiert fertige Ergebnisse in der korrekten Reihenfolge in den committed-State.
   // Garantiert dass Utterances NIE in falscher Reihenfolge erscheinen oder verloren gehen.
@@ -4764,6 +4793,30 @@ export default function HomePage() {
           // Nur beim Themenwechsel gehört die Äußerung noch dem normalen Diktat.
           // Bei `absorb` steckt der Rest bereits im eingesetzten Baustein.
           if (outcome.kind !== 'leave') continue;
+        }
+      }
+
+      /**
+       * „fertig“ / „abbrechen“ bei einem **offenen Baustein ohne Füll-Modus**:
+       * typisch nach dem Öffnen per Klick oder nachdem der Füll-Modus schon
+       * durch Aufnahme-Stopp beendet wurde. Ohne diesen Zweig landete „fertig“
+       * als Fließtext im Befund und die Vorschau blieb stehen – der Arzt kam aus
+       * dem Modus nicht heraus (19.10.2026).
+       */
+      const openBausteinForClose = activeTemplateContextRef.current;
+      if (openBausteinForClose) {
+        const closeCommand = parseBausteinCloseCommand(entry.text);
+        if (closeCommand) {
+          finishBaustein();
+          // Noch offene Werte-Einarbeitungen (Vorlage ohne Felder) jetzt abarbeiten.
+          void flushVoiceTemplateJobs();
+          appendAdminConsoleEntry(
+            'pipeline',
+            `VAD #${seq}: Baustein „${openBausteinForClose.name}“ geschlossen`,
+            formatPipelineDetails({ gesagt: entry.text, befehl: closeCommand }),
+          );
+          // Der Befehl ist keine Diktat-Äußerung.
+          continue;
         }
       }
 
@@ -5045,7 +5098,7 @@ export default function HomePage() {
         }
       }
     }
-  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, flushAnnotationIntegration, commitVoiceTemplate, publishFillRecognition, applyActiveOptionalSelections]);
+  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, flushAnnotationIntegration, commitVoiceTemplate, publishFillRecognition, applyActiveOptionalSelections, finishBaustein]);
 
   // VAD Utterance Handler: Reiht Utterance reihenfolgetreu ein, retried bei Fehlern.
   // GARANTIE: Eine Utterance geht NIE verloren – bei permanentem Fehler wird ein
@@ -7507,6 +7560,14 @@ export default function HomePage() {
               >
                 {autoIntegrateTemplateAudio ? '✓ Audio automatisch in Baustein einarbeiten' : '☐ Audio automatisch in Baustein einarbeiten'}
               </button>
+              {/* Sichtbarer Ausweg aus dem Modus – wirkt genau wie „fertig“. */}
+              <button
+                className="btn btn-success text-sm py-1.5 px-3"
+                onClick={finishBaustein}
+                title="Baustein abschließen und schließen (wie „fertig“ sagen)"
+              >
+                ✓ Fertig
+              </button>
               <button
                 className="inline-flex h-7 w-7 items-center justify-center rounded border border-emerald-300 bg-white text-emerald-700 transition-colors hover:bg-emerald-100 hover:text-emerald-900 dark:border-emerald-700 dark:bg-gray-900 dark:text-emerald-300 dark:hover:bg-emerald-800/40"
                 onClick={() => {
@@ -8405,11 +8466,10 @@ export default function HomePage() {
               <TemplateRecognitionCard
                 recognition={templateRecognition}
                 onClose={() => {
-                  // Während des Füll-Modus beendet das Schließen die Ansage: der
-                  // Baustein wird mit dem bisherigen Stand eingesetzt.
-                  if (templateFillSessionRef.current) {
-                    finalizeTemplateFillSession('Füll-Modus beendet (geschlossen)');
-                  }
+                  // Schließen beendet den Baustein **ganz** – inklusive der
+                  // zentralen grünen Box. Läuft noch ein Füll-Modus, wird er
+                  // vorher mit den bisherigen Werten eingesetzt.
+                  finishBaustein();
                   setTemplateRecognition(null);
                 }}
                 onToggleOptionalSentence={

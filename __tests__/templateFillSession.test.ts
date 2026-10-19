@@ -11,6 +11,7 @@ import {
   hasOpenFields,
   isFillComplete,
   isFillIdle,
+  parseBausteinCloseCommand,
   recomputeFillResult,
   startFillSession,
   type TemplateFillSession,
@@ -828,5 +829,37 @@ describe('Schnelles Diktat: mehrere Schlagwörter in einer Äußerung', () => {
       'affirmed',
     ]);
     expect(step(session, 'fertig', T0 + 2000).kind).toBe('complete');
+  });
+});
+
+/**
+ * „fertig“ muss den Baustein auch dann verlassen können, wenn gerade **kein**
+ * Füll-Modus läuft (per Klick geöffnet oder Füll-Modus schon durch
+ * Aufnahme-Stopp beendet). Ohne diese Erkennung landete „fertig“ als Fließtext
+ * im Befund und die Vorschau blieb stehen (19.10.2026).
+ */
+describe('parseBausteinCloseCommand', () => {
+  it('erkennt Abschluss-Befehle', () => {
+    for (const utterance of ['fertig', 'Fertig.', 'passt', 'einfügen', 'übernehmen', 'ja fertig']) {
+      expect(parseBausteinCloseCommand(utterance)).toBe('finish');
+    }
+  });
+
+  it('erkennt Abbruch-Befehle', () => {
+    for (const utterance of ['abbrechen', 'stop', 'Abbruch']) {
+      expect(parseBausteinCloseCommand(utterance)).toBe('abort');
+    }
+  });
+
+  it('lässt Fließtext in Ruhe', () => {
+    expect(parseBausteinCloseCommand('Die Therapie ist fertig geplant')).toBeNull();
+    expect(parseBausteinCloseCommand('Der Patient ist beschwerdefrei')).toBeNull();
+    expect(parseBausteinCloseCommand('')).toBeNull();
+  });
+
+  it('stimmt mit der Einordnung im Füll-Modus überein', () => {
+    const session = startFillSession(wirbelsaeule, '', T0)!;
+    expect(step(session, 'fertig', T0 + 1000).kind).toBe('complete');
+    expect(step(session, 'abbrechen', T0 + 1000).kind).toBe('abort');
   });
 });

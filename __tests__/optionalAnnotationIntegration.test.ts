@@ -191,11 +191,11 @@ describe('Client: zweiter Schritt nach dem Einsetzen', () => {
   });
 
   it('deckt beide Enden des Füll-Modus ab', () => {
-    // „Aufnahme-Stopp“ und „Karte geschlossen“ rufen beide finalize…
+    // „Aufnahme-Stopp“ finalisiert direkt; das ✕ der Karte läuft über den
+    // gemeinsamen Abschluss (setzt ein **und** schließt).
     const stopCall = 'finalizeTemplateFillSession(\'Füll-Modus beendet (Aufnahme-Stopp)\')';
-    const closeCall = 'finalizeTemplateFillSession(\'Füll-Modus beendet (geschlossen)\')';
     expect(page).toContain(stopCall);
-    expect(page).toContain(closeCall);
+    expect(page).toContain('onClick={finishBaustein}');
   });
 
   it('übergibt die Angaben aus der Auswahl, statt sie aus dem Text zu raten', () => {

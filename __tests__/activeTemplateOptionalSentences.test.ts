@@ -186,6 +186,32 @@ describe('Optionale Sätze im aktiven Baustein', () => {
     expect(commit).toContain('closeBaustein,');
   });
 
+  it('erkennt „fertig“ auch ohne laufenden Füll-Modus', () => {
+    // Per Klick geöffnet oder Füll-Modus schon durch Aufnahme-Stopp beendet:
+    // Ohne diesen Zweig landete „fertig“ als Fließtext im Befund.
+    const drain = source.slice(
+      source.indexOf('const drainVadCommitQueue = useCallback'),
+      source.indexOf('// VAD Utterance Handler'),
+    );
+    const closeBranch = drain.indexOf('parseBausteinCloseCommand(entry.text)');
+    const optionalBranch = drain.indexOf('const optionalContext = activeTemplateContextRef.current');
+    expect(closeBranch).toBeGreaterThan(0);
+    expect(optionalBranch).toBeGreaterThan(closeBranch);
+    expect(drain).toContain('finishBaustein();');
+    // Der Befehl darf nicht als Diktat weiterlaufen.
+    const branch = drain.slice(closeBranch, optionalBranch);
+    expect(branch).toContain('continue;');
+  });
+
+  it('hat einen sichtbaren Ausweg in beiden Vorschauen', () => {
+    // Grüne Box und angeheftete/seitliche Karte – jeweils derselbe Weg.
+    expect(source).toContain('onClick={finishBaustein}');
+    expect(source).toContain('✓ Fertig');
+    const card = readFileSync(join(__dirname, '../components/TemplateRecognitionCard.tsx'), 'utf-8');
+    expect(card).toContain('✓ Fertig – einsetzen und schließen');
+    expect(card).toContain('onClick={onClose}');
+  });
+
   it('schaltet per Klick durch die Sprechweisen (auch die Verneinung)', () => {
     const toggle = source.slice(
       source.indexOf('const toggleActiveOptionalSentence'),

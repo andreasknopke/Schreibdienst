@@ -161,6 +161,15 @@ Regeln:
     Diktat-Runden gehen wieder normal in den Text. Bei `absorb`/`leave` (Diktat
     in derselben Ansage) sowie beim Aufnahme-Stopp bleibt er dagegen offen,
     weil noch Angaben fehlen können.
+  - **Verlassen ohne laufenden Füll-Modus:** „fertig“/„abbrechen“ wirken auch
+    bei einem per Klick geöffneten Baustein oder nachdem der Füll-Modus schon
+    per Aufnahme-Stopp beendet wurde (`parseBausteinCloseCommand`). Vorher
+    landete „fertig“ als Fließtext im Befund und die Vorschau blieb stehen.
+    Zusätzlich gibt es in der grünen Box und in der Baustein-Karte einen
+    sichtbaren Knopf **„✓ Fertig“** – derselbe Weg, ohne Sprechen.
+  - **Befehlserkennung ist Unicode-fest:** `\b` prüft ASCII-Wortzeichen, und
+    „übernehmen“ beginnt mit „ü“ – mit `\b` wurde das Wort nie erkannt. Die
+    Muster nutzen deshalb `(?<![\p{L}\p{N}])…(?![\p{L}\p{N}])` mit `u`-Flag.
   - **Fortsetzen:** Nennt der Arzt denselben Baustein während des Füll-Modus
     erneut („Vorlage Wirbelsäule … weitere Werte“), laufen die Werte in
     **dieselbe** Sitzung – der Baustein wird nicht doppelt eingesetzt.

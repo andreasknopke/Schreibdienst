@@ -139,13 +139,24 @@ export default function TemplateRecognitionCard({
       </div>
 
       {fillMode && (
-        <p className="mb-2 text-xs text-blue-700 dark:text-blue-300">
-          {openFields.length > 0
-            ? 'Bitte die Werte nacheinander ansagen – „fertig“ setzt den Baustein ein.'
-            : optionals.length > 0
-              ? 'Bitte die Schlagwörter ansagen – „fertig“ setzt den Baustein ein.'
-              : '„fertig“ setzt den Baustein ein.'}
-        </p>
+        <div className="mb-2 space-y-1.5">
+          <p className="text-xs text-blue-700 dark:text-blue-300">
+            {openFields.length > 0
+              ? 'Bitte die Werte nacheinander ansagen – „fertig“ setzt den Baustein ein.'
+              : optionals.length > 0
+                ? 'Bitte die Schlagwörter ansagen – „fertig“ setzt den Baustein ein.'
+                : '„fertig“ setzt den Baustein ein.'}
+          </p>
+          {/* Sichtbarer Ausweg: dieselbe Wirkung wie „fertig“ sagen. */}
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full rounded-lg bg-emerald-600 px-2 py-1.5 text-xs font-medium text-white transition-colors hover:bg-emerald-700"
+            title="Baustein mit den bisherigen Werten einsetzen und schließen"
+          >
+            ✓ Fertig – einsetzen und schließen
+          </button>
+        </div>
       )}
 
       {needsIntegration && (

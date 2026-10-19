@@ -140,3 +140,50 @@ describe('Der Editor lässt keine 0-Selection zurück', () => {
     expect(sync).toMatch(/rootElement\.contains\(/);
   });
 });
+
+/**
+ * Sprachbefehl „Vorlage …“ bei **nicht-leerem** Feld: Der Baustein wird als
+ * eigener Block angehängt (der vorhandene Text bleibt als Freitext-Block davor).
+ * Ist das Feld leer, wird er wie bisher einfach eingesetzt — dann gibt es nichts,
+ * wovon er getrennt werden müsste.
+ */
+describe('Sprachbefehl hängt die Vorlage als eigenen Block an', () => {
+  const page = readFileSync(join(__dirname, '../app/page.tsx'), 'utf-8');
+  const commit = page.slice(
+    page.indexOf('const commitVoiceTemplate = useCallback('),
+    page.indexOf('/** Werte-Karte während des Füll-Modus'),
+  );
+  const openBlock = page.slice(
+    page.indexOf('const openBausteinAsBlock = useCallback('),
+    page.indexOf('const insertTemplateIntoField = useCallback('),
+  );
+
+  it('entscheidet am Feldinhalt: leer = normal einsetzen', () => {
+    expect(commit).toContain("const templateFieldText = template");
+    expect(commit).toContain('textValueRefs.current[fieldToStateKey(template.field)]');
+    expect(commit).toMatch(/const appendAsBlock =\s*Boolean\(template\)[\s\S]*?templateFieldText\.trim\(\)\.length > 0;/);
+    // Leeres Feld → Texteinsatz wie bisher, kein Block.
+    expect(commit).toContain('if (isMultiBlock || appendAsBlock) {');
+  });
+
+  it('lässt Vorlagen mit reiner KI-Einarbeitung im Textstrom', () => {
+    // Ohne Eingabefelder werden die Angaben erst per LLM eingebaut; als Block
+    // wären sie verloren.
+    expect(commit).toContain('&& !command.needsIntegration');
+  });
+
+  it('stellt den vorhandenen Text als Freitext-Block davor', () => {
+    expect(openBlock).toContain('keepExistingText === true');
+    expect(openBlock).toContain('existingText.trim().length > 0');
+    expect(openBlock).toContain('createFreitextBlock(field, existingText, cloneRichTextRanges(getFieldRichTextFormats(field)))');
+    // Baustein steht **hinter** dem Freitext-Block.
+    expect(openBlock).toMatch(/\[\s*createFreitextBlock\(/);
+    expect(commit).toContain('keepExistingText: appendAsBlock');
+  });
+
+  it('schreibt den Text dann nicht zusätzlich in das flache Feld', () => {
+    // Sonst stünde die Vorlage zweimal da (Block + Textstrom).
+    expect(commit).toContain("const usePlainField =\n      !appendAsBlock");
+    expect(commit).toContain('return \'\';');
+  });
+});

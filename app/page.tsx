@@ -2773,6 +2773,9 @@ export default function HomePage() {
     activeTemplateContextRef.current = updatedTemplate;
     setActiveTemplateContext(updatedTemplate);
     setAutoIntegrateTemplateAudio(true);
+    // Ref sofort mitziehen (siehe `openBausteinAsBlock`) – sonst sähe der
+    // laufende Commit-Durchlauf den Baustein noch nicht als aktiv.
+    autoIntegrateTemplateAudioRef.current = true;
     activeOptionalSelectionsRef.current = nextSelections;
     setActiveOptionalSelections(nextSelections);
 
@@ -2834,9 +2837,23 @@ export default function HomePage() {
     formatRanges: RichTextFormatRange[];
     recognition?: TemplateRecognition;
     selections?: OptionalSelectionMap;
+    /**
+     * Den vorhandenen Feldtext als eigenen Freitext-Block **vor** den Baustein
+     * stellen. Gedacht für den Sprachbefehl bei nicht-leerem Feld: Der Baustein
+     * wird dann als eigener Block angehängt, statt den bestehenden Text zu
+     * vermischen. Ist das Feld leer oder läuft der Multi-Block-Modus schon,
+     * passiert nichts Zusätzliches.
+     */
+    keepExistingText?: boolean;
   }) => {
-    const { template, content, formatRanges, recognition, selections } = input;
+    const { template, content, formatRanges, recognition, selections, keepExistingText } = input;
     const field = template.field;
+
+    const existingText = textValueRefs.current[fieldToStateKey(field)];
+    const prependFreitext =
+      keepExistingText === true
+      && !(showMultiBausteinModeRef.current && activeBlockIdRef.current)
+      && existingText.trim().length > 0;
 
     const newBlock = createBausteinBlock(
       field,
@@ -2847,10 +2864,23 @@ export default function HomePage() {
     );
     setEditorBlocksByField((prev) => ({
       ...prev,
-      [field]: [...prev[field], newBlock],
+      [field]: prependFreitext
+        // Bestehender Text bleibt als eigener Block erhalten, der Baustein kommt
+        // dahinter – die Feld-State trägt danach nur noch den aktiven Block.
+        ? [
+            createFreitextBlock(field, existingText, cloneRichTextRanges(getFieldRichTextFormats(field))),
+            newBlock,
+          ]
+        : [...prev[field], newBlock],
     }));
     setActiveBlockId(newBlock.id);
     setShowMultiBausteinMode(true);
+    // Refs **sofort** mitziehen: Der laufende Commit-Durchlauf liest sie noch in
+    // derselben Runde (React setzt den State erst beim nächsten Render). Ohne das
+    // könnte er den flachen Texteinsatz-Pfad wählen und den Feldinhalt
+    // überschreiben.
+    activeBlockIdRef.current = newBlock.id;
+    showMultiBausteinModeRef.current = true;
     // Feld-State auf den neuen aktiven Block zeigen lassen, damit
     // `getTextForBefundField` (Ersetzen-/Anhängen-Logik) konsistent bleibt und
     // der Caret ans Ende des frisch geöffneten Bausteins wandert.
@@ -2858,7 +2888,7 @@ export default function HomePage() {
     setPendingCorrection(false);
     setTemplateUnusedText('');
     openBaustein({ template, content, formatRanges, recognition, selections });
-  }, [createBausteinBlock, setEditorBlocksByField, setActiveBlockId, setShowMultiBausteinMode, setFieldTextWithFormats, openBaustein]);
+  }, [cloneRichTextRanges, createBausteinBlock, createFreitextBlock, getFieldRichTextFormats, setEditorBlocksByField, setActiveBlockId, setShowMultiBausteinMode, setFieldTextWithFormats, openBaustein]);
 
   const insertTemplateIntoField = useCallback((template: Template, insertMode: 'append' | 'replace') => {
     const existingText = getTextForBefundField(template.field);
@@ -4481,11 +4511,34 @@ export default function HomePage() {
     // Nennung desselben Bausteins (auch ohne Werte) nicht wieder einsetzt.
     lastVoiceTemplateInsertRef.current = { id: command.templateId, block: inserted };
 
+    const template = templatesRef.current.find((candidate) => candidate.id === command.templateId);
+    const isMultiBlock = showMultiBausteinModeRef.current && activeBlockIdRef.current;
+    /**
+     * **Sprachbefehl bei nicht-leerem Feld:** Der Baustein wird als eigener
+     * Block angehängt, statt den vorhandenen Text zu vermischen (Wunsch
+     * 19.10.2026). Ist das Feld leer, läuft alles wie bisher — dann gibt es
+     * nichts, wovon der Baustein getrennt werden müsste.
+     *
+     * Ausnahme `needsIntegration`: Vorlagen **ohne** Eingabefelder lassen ihre
+     * Angaben erst per LLM einarbeiten. Dieser Schritt läuft über den flachen
+     * Textstrom; als Block würden die gesagten Werte verloren gehen. Diese
+     * Vorlagen bleiben deshalb im bisherigen Weg.
+     */
+    const templateFieldText = template
+      ? textValueRefs.current[fieldToStateKey(template.field)]
+      : '';
+    const appendAsBlock =
+      Boolean(template)
+      && !isMultiBlock
+      && !command.needsIntegration
+      && templateFieldText.trim().length > 0;
+
     // Vorlage ohne Eingabefelder: Der Baustein wird roh eingesetzt, die Werte
     // baut das LLM danach an die passende Stelle ein. Im Baustein-/Multi-Block-
     // Modus übernimmt die Einarbeitung bereits der jeweilige Pfad.
     const usePlainField =
-      !(autoIntegrateTemplateAudioRef.current && activeTemplateContextRef.current)
+      !appendAsBlock
+      && !(autoIntegrateTemplateAudioRef.current && activeTemplateContextRef.current)
       && !(showMultiBausteinModeRef.current && activeBlockIdRef.current);
     if (usePlainField) {
       // Baustein + Formate für `combineTextForField` bereitstellen: dort wird
@@ -4544,7 +4597,6 @@ export default function HomePage() {
     // „aktiven Baustein“: Weitere Diktat-Runden tragen fehlende Stellen nach
     // oder ändern die optionalen Sätze. Die Vorschau beginnt mit genau dem
     // Stand, der gerade eingesetzt wurde.
-    const template = templatesRef.current.find((candidate) => candidate.id === command.templateId);
     if (template) {
       const recognition: TemplateRecognition = {
         name: command.templateName,
@@ -4557,18 +4609,19 @@ export default function HomePage() {
         fillMode: false,
       };
 
-      const isMultiBlock = showMultiBausteinModeRef.current && activeBlockIdRef.current;
-      if (isMultiBlock) {
-        // Im Multi-Baustein-Modus wird der Baustein als neuer Block angehängt
-        // (nicht in den flachen Textstrom gemischt). Der Aufrufer darf ihn dann
-        // NICHT zusätzlich als Diktat in den aktiven Block einfließen lassen –
-        // deshalb ist der Rückgabewert leer.
+      if (isMultiBlock || appendAsBlock) {
+        // Der Baustein wird als neuer Block angehängt (nicht in den flachen
+        // Textstrom gemischt). Der Aufrufer darf ihn dann NICHT zusätzlich als
+        // Diktat einfließen lassen – deshalb ist der Rückgabewert leer.
+        // `keepExistingText` stellt den vorhandenen Feldtext als eigenen
+        // Freitext-Block davor (Sprachbefehl bei nicht-leerem Feld).
         openBausteinAsBlock({
           template,
           content: command.filledContent,
           formatRanges: command.formatRanges,
           recognition,
           selections,
+          keepExistingText: appendAsBlock,
         });
         if (options.closeAfterInsert) closeBaustein();
         return '';

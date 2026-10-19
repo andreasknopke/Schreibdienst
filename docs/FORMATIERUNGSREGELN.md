@@ -287,6 +287,16 @@ Regeln:
     `toggleActiveOptionalSentence`), Anzeige
     `components/OptionalSentenceList.tsx`, Reihenfolge der Klick-Zustände
     `optionalClickOptions` in `lib/templateOptionalSentences.ts`.
+  - **Sprachbefehl bei nicht-leerem Feld = eigener Block:** Lautet der Befehl
+    „Vorlage …“, während im Zielfeld schon Text steht, wird die Vorlage nicht in
+    den Text gemischt, sondern als **eigener EditorBlock** angehängt; der
+    vorhandene Text bleibt als Freitext-Block davor (Multi-Baustein-Modus).
+    Ist das Feld leer, wird sie wie bisher einfach eingesetzt. Ausnahme sind
+    Vorlagen **ohne** Eingabefelder mit angesagten Werten
+    (`needsIntegration`): Deren Werte baut erst das LLM ein — im Block gingen
+    sie verloren, sie bleiben deshalb im Textstrom. Fundort:
+    `commitVoiceTemplate` (`appendAsBlock`) und `openBausteinAsBlock`
+    (`keepExistingText`) in `app/page.tsx`.
   - **Schnelles Diktieren (mehrere Schlagwörter in einer Äußerung):** Der Arzt
     muss zwischen den Schlagwörtern **nicht** pausieren. Enthält eine Äußerung
     mehrere Sprechweisen, werden **alle** ausgewertet — spezifischste zuerst

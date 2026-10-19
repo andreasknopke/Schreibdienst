@@ -37,6 +37,11 @@ export interface ToolsPanelSection {
 
 interface RightToolsPanelProps {
   children: ReactNode;
+  /**
+   * Fest am unteren Rand der Leiste. Der Inhalt darüber scrollt, dieser
+   * Bereich bleibt immer sichtbar (z. B. der KI-Assistent).
+   */
+  pinned?: ReactNode;
   /** Abschnitte für die eingeklappte Icon-Leiste. */
   sections: ToolsPanelSection[];
 }
@@ -46,7 +51,7 @@ interface RightToolsPanelProps {
  * Klick auf den Griff klappt ein/aus, Ziehen stellt die Breite ein — analog
  * zur linken Navigation, nur mit dem Griff an der linken Kante.
  */
-export default function RightToolsPanel({ children, sections }: RightToolsPanelProps) {
+export default function RightToolsPanel({ children, pinned, sections }: RightToolsPanelProps) {
   // Werte erst nach dem Mount laden und nur in den Interaktions-Handlern
   // zurückschreiben, damit kein Effekt die gespeicherten Werte überschreibt.
   const [collapsed, setCollapsed] = useState(false);
@@ -304,8 +309,12 @@ export default function RightToolsPanel({ children, sections }: RightToolsPanelP
           ))}
         </div>
       ) : (
-        <div className="flex max-h-full flex-col gap-4 overflow-y-auto">
-          {children}
+        <div className="flex h-full min-h-0 flex-col gap-4">
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+            {children}
+          </div>
+          {/* Angepinnter Abschnitt: bleibt beim Scrollen am unteren Rand. */}
+          {pinned && <div className="shrink-0">{pinned}</div>}
         </div>
       )}
     </div>

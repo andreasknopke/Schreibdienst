@@ -433,6 +433,23 @@ angemeldeten Nutzer und wirkt es dauerhaft, gehört es hierhin.
   (`pointer-events-none opacity-60`).
 - Keine Exportfunktionen – die haben in der Exportieren-Leiste zu stehen.
 
+**Aufbau (von oben nach unten):**
+
+| Abschnitt | ID | Inhalt |
+|---|---|---|
+| 🛠️ Funktion | `FUNCTIONS_PANEL_SECTION_ID` | benutzerdefinierte Aktions-Buttons, Rechtschreibkorrektur, Widerspruchsprüfung |
+| 📁 Vorlagen | `TEMPLATES_PANEL_SECTION_ID` | Bausteine + Komplexbriefe (siehe unten) |
+| ✨ KI-Assistent | `KI_PANEL_SECTION_ID` | freie Anfrage als Chat-Feld |
+
+- Der **KI-Assistent ist angepinnt**: `RightToolsPanel` bekommt ihn über die
+  Prop `pinned` und rendert ihn außerhalb des scrollenden Bereichs am unteren
+  Rand. Beim Scrollen der übrigen Abschnitte bleibt er sichtbar.
+- Die freie Anfrage ist **nicht** mehr Teil des Funktions-Abschnitts:
+  `CustomActionButtons` wird dort mit `showAskInput={false}` eingebunden, im
+  KI-Assistenten mit `showActions={false}` + `askComposer`.
+- Ein optionaler, zeitkritischer Abschnitt (erkannter Baustein) steht ganz
+  oben in `children` und wird bei Bedarf hervorgehoben (`highlight`).
+
 #### Vorlagen-Bereich der Werkzeugleiste (`TemplatesToolbarPanel`)
 
 Der Abschnitt „📁 Vorlagen“ besteht aus zwei Abschnitten, die **immer sichtbar**
@@ -582,8 +599,8 @@ Aktion (`components/CustomActionsManager.tsx`, Spalte `custom_actions.target_fie
 
 | `targetField` | Ort | Verhalten |
 |---|---|---|
-| `current` | rechte Werkzeugleiste | wirkt auf das gerade aktive Feld |
-| `all` | rechte Werkzeugleiste | bekommt alle drei Feldtexte zusammen |
+| `current` | Abschnitt „🛠️ Funktion“ | wirkt auf das gerade aktive Feld |
+| `all` | Abschnitt „🛠️ Funktion“ | bekommt alle drei Feldtexte zusammen |
 | `methodik` \| `befund` \| `beurteilung` | **Kopf des jeweiligen Diktatfeldes** | liest und schreibt **ausschließlich** dieses Feld |
 
 **Regeln**
@@ -605,11 +622,17 @@ Aktion (`components/CustomActionsManager.tsx`, Spalte `custom_actions.target_fie
   (`ensureUtf8mb4()` in `lib/customActionsDb.ts` rüstet das nach).
 #### Freie Anfrage: „Frag die lokale KI…“
 
-Über den gespeicherten Knöpfen steht in der Werkzeugleiste eine einzeilige
-Eingabe (`<form>` → Enter oder Pfeil-Knopf), daneben das Zahnrad als
-Verwalten-Knopf. Damit lässt sich die KI einmalig befragen, **ohne** vorher eine
-Aktion anzulegen.
+Die freie Anfrage steht im **angepinnten Abschnitt „✨ KI-Assistent“** unten
+rechts. Sie ist als mehrzeiliges Chat-Feld umgesetzt (`askComposer`):
 
+- Das `textarea` wächst mit dem Inhalt bis `160 px` (`max-h-40`) und scrollt
+  danach intern. **Enter sendet**, **Shift+Enter** erzeugt einen Umbruch.
+- Der runde Senden-Knopf nutzt `--primary-600`; solange das Feld leer ist, ist
+  er deaktiviert. Umrahmt wird das Feld von einem `rounded-2xl`-Container, der
+  bei Fokus blau aufleuchtet.
+- Die gespeicherten Aktionen stehen im Abschnitt „Funktion“; das frühere
+  Zahnrad neben der Eingabe entfällt im Chat-Feld. Das Verwalten-Zahnrad sitzt
+  in der Kopfzeile des Funktions-Abschnitts.
 - Die Anfrage wirkt **immer auf das gerade aktive Feld** (`getText()` der
   Werkzeugleiste) und wird **nicht** gespeichert.
 - Sie nutzt denselben Endpunkt wie gespeicherte Aktionen
@@ -697,10 +720,13 @@ Zusatzinhalte gehören in `children` des `CentralViewHeader`:
 ### 13.2 Knopf in der rechten Werkzeugleiste
 
 1. Abschnitts-ID als Konstante anlegen (`app/page.tsx`, Muster
-   `KI_PANEL_SECTION_ID`).
+   `KI_PANEL_SECTION_ID` / `FUNCTIONS_PANEL_SECTION_ID`).
 2. Eintrag in `sections` von `RightToolsPanel` ergänzen (Icon + Label für die
-   eingeklappte Leiste).
-3. Karte mit dieser ID rendern:
+   eingeklappte Leiste). Die Reihenfolge dort ist: erkannter Baustein (falls
+   vorhanden), Funktion, Vorlagen, KI-Assistent.
+3. Karte mit dieser ID rendern. Für einen dauerhaft sichtbaren Abschnitt wie
+   den KI-Assistenten die `pinned`-Prop von `RightToolsPanel` verwenden, statt
+   die Karte in `children` zu legen:
 
 ```tsx
 <div id={MEINE_ID} className="card">

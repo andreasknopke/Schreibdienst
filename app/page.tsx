@@ -113,6 +113,7 @@ const SETTINGS_CHANGED_EVENT = 'schreibdienst:settings-changed';
 // Anker-IDs der beiden Abschnitte in der rechten Werkzeugleiste. Die eingeklappte
 // Leiste springt damit zum gewünschten Abschnitt.
 const KI_PANEL_SECTION_ID = 'tools-panel-section-ki';
+const FUNCTIONS_PANEL_SECTION_ID = 'tools-panel-section-functions';
 const TEMPLATES_PANEL_SECTION_ID = 'tools-panel-section-templates';
 const TEMPLATE_RECOGNITION_PANEL_SECTION_ID = 'tools-panel-section-recognition';
 // Linkes Panel „Verfügbare Bausteine" (Multi-Baustein-Modus) vorerst ausblenden.
@@ -8106,9 +8107,10 @@ export default function HomePage() {
         />
       )}
 
-      {/* Persistente Werkzeugleiste rechts (KI-Assistent + Vorlagen) — wird per Portal
-          in den von ClientLayout reservierten Slot neben dem Diktat-Inhalt gerendert.
-          Sie bleibt in allen Ansichten sichtbar; außerhalb des Diktats ist sie
+      {/* Persistente Werkzeugleiste rechts (Funktion + Vorlagen + KI-Assistent) —
+          wird per Portal in den von ClientLayout reservierten Slot neben dem
+          Diktat-Inhalt gerendert. Der KI-Assistent ist unten angepinnt und
+          bleibt beim Scrollen sichtbar. Außerhalb des Diktats ist die Leiste
           ausgegraut und ohne Funktion. */}
       {mounted && document.getElementById('ki-tools-panel-slot') && createPortal(
         <RightToolsPanel
@@ -8123,9 +8125,36 @@ export default function HomePage() {
                   highlight: true,
                 }]
               : []),
-            { id: KI_PANEL_SECTION_ID, icon: '✨', label: 'KI-Assistent' },
+            { id: FUNCTIONS_PANEL_SECTION_ID, icon: '🛠️', label: 'Funktion' },
             { id: TEMPLATES_PANEL_SECTION_ID, icon: '📁', label: 'Vorlagen' },
+            { id: KI_PANEL_SECTION_ID, icon: '✨', label: 'KI-Assistent' },
           ]}
+          pinned={
+            <div id={KI_PANEL_SECTION_ID} className="card">
+              <div className="card-body py-3">
+                <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                  ✨ KI-Assistent
+                </h3>
+                {/* Freie Anfrage als Chat-Feld. Sie wirkt immer auf das gerade
+                    aktive Feld; das Ergebnis erscheint im Dialog.
+                    `showActions={false}`: gespeicherte Aktionen stehen unter
+                    „Funktion“. */}
+                <CustomActionButtons
+                  currentField={customActionField}
+                  getText={() => customActionText}
+                  onResult={handleCustomActionResult}
+                  disabled={isProcessing}
+                  onManageClick={() => setShowCustomActionsManager(true)}
+                  onSavePrompt={(draft) => {
+                    setCustomActionDraft(draft);
+                    setShowCustomActionsManager(true);
+                  }}
+                  showActions={false}
+                  askComposer
+                />
+              </div>
+            </div>
+          }
         >
           {/* Der Füll-Modus (Werte ansagen) zeigt die Karte immer seitlich; die
               „gesetzte“ Baustein-Vorschau folgt dagegen der persistierten Position. */}
@@ -8155,12 +8184,29 @@ export default function HomePage() {
               />
             </div>
           )}
-          <div id={KI_PANEL_SECTION_ID} className="card">
+          <div id={FUNCTIONS_PANEL_SECTION_ID} className="card">
             <div className="card-body py-3">
-              <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100">
-                ✨ KI-Assistent
-              </h3>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h3 className="flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                  🛠️ Funktion
+                </h3>
+                {/* Verwalten-Knopf für die benutzerdefinierten Aktionen. */}
+                <button
+                  type="button"
+                  onClick={() => setShowCustomActionsManager(true)}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 transition-colors hover:bg-gray-50 hover:text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+                  title="Benutzerdefinierte Aktionen verwalten"
+                  aria-label="Benutzerdefinierte Aktionen verwalten"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+                  </svg>
+                </button>
+              </div>
               <div className="flex flex-col gap-2">
+                {/* Benutzerdefinierte Aktionen — die freie Anfrage steht im
+                    angepinnten KI-Assistenten. */}
                 <CustomActionButtons
                   currentField={customActionField}
                   getText={() => customActionText}
@@ -8168,11 +8214,8 @@ export default function HomePage() {
                   onResult={handleCustomActionResult}
                   disabled={isProcessing}
                   onManageClick={() => setShowCustomActionsManager(true)}
-                  onSavePrompt={(draft) => {
-                    setCustomActionDraft(draft);
-                    setShowCustomActionsManager(true);
-                  }}
                   layout="vertical"
+                  showAskInput={false}
                 />
                 <button
                   className={`btn text-xs py-2 flex items-center justify-center gap-1.5 ${pendingCorrection && !correctionButtonDisabled ? 'btn-primary animate-pulse' : 'btn-outline'}`}

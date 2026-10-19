@@ -10,13 +10,11 @@ der Datenhaltung.
 - **Eigener Objekttyp** (eigene Tabelle, eigener Editor, eigene Auswahl). Abgelehnt: Das hieße ein
   zweiter Ordnerbaum, ein zweiter Editor, eine zweite Auswahl, eine zweite Rechteprüfung — viel
   Duplikat. Und der Arzt müsste zwei Listen durchsuchen, um „Anamnese“ zu finden.
-- **Ein Flag** `isBriefvorlage` als reine Anzeige-Kennzeichnung. Nicht nötig: Ob eine Vorlage
-  Abschnitte hat, steht bereits im Text (die Marker). Ein Flag wäre eine zweite Wahrheit.
+- **Ein Flag** `isBriefvorlage` als reine Anzeige-Kennzeichnung. Nicht nötig: Der Unterschied
+  zeigt sich am Text der Vorlage. Ein Flag wäre eine zweite Wahrheit.
 
 ## Konsequenzen
 
-- Die **Sätze** liegen weiter in `templates.optional_sentences`, es kommt nur das Feld
-  `section` je Satz dazu. Die bestehende Spalte bleibt gültig; **Bausteine ohne Abschnitte
-  verhalten sich unverändert** (Sätze ans Ende) — Abschnitte sind optional je Satz.
-- Die Oberfläche darf eine Briefvorlage trotzdem kenntlich machen (Badge, Zählung der
-  Abschnitte) — aber abgeleitet aus dem Text, nicht aus einem eigenen Feld.
+- Die **optionalen Sätze** liegen in `templates.optional_sentences`; die gewählten Sätze werden
+  als Block ans Feldende gehängt. Es gibt **kein** Feld `section` — eine Zuordnung zu
+  Textabschnitten wurde entfernt (das Block-System des Editors ersetzt sie).

@@ -41,7 +41,6 @@
  */
 
 import { isSimilarWord, normalizeWord } from '@/lib/wordSimilarity';
-import { parseSectionMarkers } from '@/lib/templateSections';
 
 /** Ein zusätzlicher Auslöser eines optionalen Satzes mit eigenem Wortlaut. */
 export interface OptionalSentenceVariant {
@@ -68,19 +67,6 @@ export interface OptionalSentence {
   sentence: string;
   /** Weitere Auslöser (z. B. Verneinungen) mit eigenem Satz. */
   variants?: OptionalSentenceVariant[];
-  /**
-   * **Abschnitt** der Briefvorlage, in den dieser Satz gehört („Anamnese“).
-   *
-   * Der Name, nicht eine ID: Er steht als Marker im Vorlagentext und ist damit
-   * die einzige Quelle der Gliederung (siehe `docs/adr/0001-abschnitte-als-marker.md`).
-   * Er überlebt das Umsortieren des Textes; beim Umbenennen eines Markers müssen
-   * die Sätze mitgezogen werden.
-   *
-   * Fehlt er (oder findet sich kein passender Marker), kommt der Satz ans Ende
-   * der Vorlage — es wird **kein** Abschnitt erfunden
-   * (`docs/adr/0003-saetze-ans-abschnittsende.md`).
-   */
-  section?: string;
 }
 
 /** Ein Auslöser mit dem Satz, der bei ihm eingesetzt wird. */
@@ -232,12 +218,6 @@ export interface TemplateOptionalInfo {
   /** Bei `state === 'variant'`: die Nummer der getroffenen Variante. */
   variantNumber?: number;
   /**
-   * Abschnitt, zu dem der Satz gehört („Anamnese“); fehlt ohne Abschnitt. Die
-   * Checkliste zeigt ihn nur, wenn er sich von den Nachbarn unterscheidet —
-   * sonst stünde er in jeder Zeile.
-   */
-  section?: string;
-  /**
    * Zusätzliche Angabe hinter dem Schlagwort („seit 3 Tagen“), wie sie in
    * Klammern an den Satz gehängt wird. Nur gesetzt, wenn der Arzt sie gesagt hat.
    */
@@ -318,65 +298,9 @@ export function optionalSentenceInfos(
           matched: selection?.variantNumber === variantIndex + 1,
         })),
       variantNumber: state === 'variant' ? selection?.variantNumber : undefined,
-      section: clean(item.section) || undefined,
       annotation: selection?.annotation?.trim() || undefined,
     };
   });
-}
-
-/**
- * Ein Abschnitt mit den Sätzen, die ihm zugeordnet sind.
- *
- * Quelle für die Oberfläche (Satz-Liste und Checkliste gruppieren danach). Die
- * Reihenfolge der Sätze bleibt die der Liste — sie bestimmt die Reihenfolge im
- * Befund, auch innerhalb eines Abschnitts.
- */
-export interface OptionalSentenceGroup {
-  /**
-   * Name des Abschnitts, oder `null` für Sätze **ohne** Abschnitt. Die kommen
-   * ans Ende der Vorlage (siehe `docs/adr/0003-saetze-ans-abschnittsende.md`).
-   */
-  section: string | null;
-  /** Indizes der zugehörigen Sätze in der ursprünglichen Liste. */
-  indexes: number[];
-}
-
-/**
- * Gruppiert die Sätze nach ihrem Abschnitt — in der Reihenfolge des ersten
- * Vorkommens, damit die Anzeige stabil bleibt und der Vorlagenreihenfolge folgt.
- *
- * Sätze **ohne** Abschnitt landen in einer eigenen Gruppe mit `section: null`.
- * Sie stehen am Ende, weil sie auch beim Einsetzen ans Vorlagenende gehen.
- *
- * Bewusst **ohne** die Marker aus dem Text: Diese Funktion kennt den Vorlagentext
- * nicht. Ob ein genannter Abschnitt im Text überhaupt existiert, weiß nur der
- * Aufrufer — er hat den Text (`lib/templateSections.ts`).
- */
-export function groupOptionalSentences(items: OptionalSentence[]): OptionalSentenceGroup[] {
-  const groups: OptionalSentenceGroup[] = [];
-  const bySection = new Map<string, OptionalSentenceGroup>();
-
-  items.forEach((item, index) => {
-    const name = clean(item.section);
-    if (!name) return;
-
-    let group = bySection.get(name);
-    if (!group) {
-      group = { section: name, indexes: [] };
-      bySection.set(name, group);
-      groups.push(group);
-    }
-    group.indexes.push(index);
-  });
-
-  const withoutSection = items
-    .map((item, index) => (clean(item.section) ? -1 : index))
-    .filter((index) => index >= 0);
-  if (withoutSection.length > 0) {
-    groups.push({ section: null, indexes: withoutSection });
-  }
-
-  return groups;
 }
 
 /** Ab so vielen Zeichen gilt ein Wortstamm-Präfix als Treffer (Plural/Beugung). */
@@ -433,13 +357,6 @@ export function sanitizeOptionalSentences(raw: unknown): OptionalSentence[] {
     if (!keywordKey || seenKeywords.has(keywordKey)) continue;
     seenKeywords.add(keywordKey);
 
-    // Abschnitt: bereinigen, aber **nicht** prüfen, ob es ihn im Text gibt — das
-    // weiß nur der Aufrufer (er hat den Vorlagentext). Ab hier wird der Wert
-    // unverändert durchgereicht; eine Position im Text hält bewusst **nichts**
-    // fest (ADR 0001), denn eine gespeicherte Position würde bei jeder
-    // Textänderung falsch.
-    const section = clean(candidate.section);
-
     const variants: OptionalSentenceVariant[] = [];
     const seenMatches = new Set<string>([keywordKey]);
     let negationSeen = false;
@@ -462,10 +379,12 @@ export function sanitizeOptionalSentences(raw: unknown): OptionalSentence[] {
       }
     }
 
+    // Abschnitte gibt es nicht mehr: Die gewählten Sätze werden als eigener
+    // Block an das Feld angehängt (das Block-System ersetzt sie).
     result.push(
       variants.length > 0
-        ? { keyword, sentence, section: section || undefined, variants }
-        : { keyword, sentence, section: section || undefined },
+        ? { keyword, sentence, variants }
+        : { keyword, sentence },
     );
   }
 
@@ -916,33 +835,25 @@ function selectionText(selection?: OptionalSelection): string {
 }
 
 /**
- * Ein Textblock optionaler Sätze — **ein Block je Abschnitt**.
+ * Ein Textblock optionaler Sätze.
  *
- * Warum je Abschnitt und nicht ein großer Block: Die Sätze gehören an
- * unterschiedliche Stellen des Briefs (siehe
- * `docs/adr/0003-saetze-ans-abschnittsende.md`). Ein Block je Abschnitt ist die
- * kleinste Einheit, die sich an genau eine Stelle setzen lässt.
+ * Die gewählten Sätze bilden **einen** Block; er wird an das Feld angehängt.
+ * Frühere Abschnitts-Zuordnung gibt es nicht mehr — das Block-System des
+ * Editors ersetzt sie.
  */
 export interface OptionalSentenceBlock {
-  /**
-   * Abschnitt, in den der Block gehört; `null` = ohne Abschnitt (ans Ende der
-   * Vorlage).
-   */
-  section: string | null;
   /** Der fertige Text des Blocks (Sätze durch Leerzeile getrennt). */
   text: string;
 }
 
 /**
- * Baut die Textblöcke der gewählten Sätze, gruppiert nach Abschnitt.
+ * Baut den Textblock der gewählten Sätze.
  *
- * Die Reihenfolge **innerhalb** eines Blocks ist die Listenreihenfolge der
- * Vorlage (nicht die Ansage-Reihenfolge) — dadurch ist der Befund
- * reproduzierbar. Die Reihenfolge der Blöcke ist die des ersten Vorkommens
- * ihres Abschnitts; Blöcke ohne Abschnitt stehen zuletzt.
+ * Die Reihenfolge ist die Listenreihenfolge der Vorlage (nicht die
+ * Ansage-Reihenfolge) — dadurch ist der Befund reproduzierbar.
  *
  * Eine zusätzliche Angabe des Arztes („Trauma seit 3 Tagen“) steht **in
- * Klammern direkt hinter ihrem Satz** — sie wandert mit ihm an seine Stelle.
+ * Klammern direkt hinter ihrem Satz**.
  *
  * Eine reine Verneinungs-Markierung („kein Trauma“ ohne hinterlegten Satz)
  * trägt nichts bei — sie erscheint nur als ✗ in der Checkliste.
@@ -951,23 +862,16 @@ export function buildOptionalSentenceBlocks(
   items: OptionalSentence[],
   selections: OptionalSelectionMap,
 ): OptionalSentenceBlock[] {
-  return groupOptionalSentences(items)
-    .map((group) => ({
-      section: group.section,
-      text: group.indexes
-        .map((index) => selectionText(selections[index]))
-        .filter(Boolean)
-        .join('\n\n'),
-    }))
-    .filter((block) => block.text !== '');
+  const text = items
+    .map((_, index) => selectionText(selections[index]))
+    .filter(Boolean)
+    .join('\n\n');
+  return text ? [{ text }] : [];
 }
 
 /**
  * Hängt den Block der optionalen Sätze **hinten** an den Vorlagentext an.
- *
- * Für Sätze **ohne** Abschnitt (und wenn ein genannter Abschnitt im Text fehlt):
- * Es wird kein Abschnitt erfunden, sie kommen ans Ende. Das verschiebt keine
- * Format-Bereiche.
+ * Das verschiebt keine Format-Bereiche.
  */
 export function appendOptionalSentenceBlock(content: string, block: string): string {
   const trimmedBlock = block.trim();
@@ -980,121 +884,17 @@ export function appendOptionalSentenceBlock(content: string, block: string): str
 }
 
 /**
- * Setzt einen Block an eine Stelle im Text, mit genau einem Trenn-Absatz
- * davor und dahinter. Vorhandene Trenn-Absätze werden nicht verdoppelt.
- */
-function insertBlockAt(content: string, at: number, block: string): string {
-  const before = content.slice(0, at).replace(/[ \t]+$/, '');
-  const after = content.slice(at);
-
-  const separatorBefore = !before
-    ? ''
-    : before.endsWith('\n\n')
-      ? ''
-      : before.endsWith('\n')
-        ? '\n'
-        : '\n\n';
-  const separatorAfter = !after
-    ? ''
-    : after.startsWith('\n\n')
-      ? ''
-      : after.startsWith('\n')
-        ? '\n'
-        : '\n\n';
-
-  return `${before}${separatorBefore}${block}${separatorAfter}${after}`;
-}
-
-/**
- * Setzt die Blöcke der optionalen Sätze in den Text ein — jeder ans Ende
- * **seines** Abschnitts.
- *
- * Ohne Abschnitt am Block (oder wenn der Abschnitt im Text nicht vorkommt) wird
- * angehängt; es wird **kein** Abschnitt erfunden.
- *
- * Trägt der Text zwei Marker mit demselben Namen, gewinnt der **erste** — ein
- * doppelter Name ist ein Eingabefehler und wird in der Oberfläche gemeldet, hier
- * nicht geraten.
+ * Setzt die Textblöcke der optionalen Sätze **ans Ende** des Textes ein.
  */
 export function insertOptionalSentenceBlocks(
   content: string,
   blocks: OptionalSentenceBlock[],
 ): string {
-  const usable = blocks.filter((block) => block.text.trim());
-  if (usable.length === 0) return content;
-  if (!content.trim()) return usable.map((block) => block.text.trim()).join('\n\n');
-
-  const markers = parseSectionMarkers(content);
-  const insertions: Array<{ at: number; text: string }> = [];
-  const appended: string[] = [];
-
-  for (const block of usable) {
-    const marker = block.section
-      ? markers.find((candidate) => candidate.name === block.section)
-      : undefined;
-    if (!marker) {
-      appended.push(block.text.trim());
-      continue;
-    }
-    insertions.push({ at: marker.bodyEnd, text: block.text.trim() });
-  }
-
-  // Von hinten nach vorn einsetzen, damit noch offene Positionen gültig bleiben.
-  insertions.sort((a, b) => b.at - a.at);
-  let result = content;
-  for (const insertion of insertions) {
-    result = insertBlockAt(result, insertion.at, insertion.text);
-  }
-
-  if (appended.length > 0) result = appendOptionalSentenceBlock(result, appended.join('\n\n'));
-  return result;
-}
-
-/**
- * Nimmt einen eingesetzten Block wieder heraus — samt des Trenn-Absatzes um ihn.
- *
- * Findet den Block **irgendwo** im Text (nicht nur am Ende): Beim Abschnitts-
- * Einsetzen steht er mitten im Brief. Gesucht wird das **letzte** Vorkommen —
- * stehen zwei gleiche Sätze im Text, wird der zuletzt eingesetzte entfernt.
- */
-function removeOptionalSentenceBlock(content: string, block: string): string {
-  const target = block.trim();
-  if (!target) return content;
-
-  const at = content.lastIndexOf(target);
-  if (at < 0) return content;
-
-  const before = content.slice(0, at).replace(/[ \t]+$/, '').replace(/\n+$/, '');
-  const after = content.slice(at + target.length).replace(/^\n+/, '');
-  if (!before) return after;
-  if (!after) return before;
-  return `${before}\n\n${after}`;
-}
-
-/**
- * Ersetzt die eingesetzten Blöcke durch neue — die Textoperation hinter dem An-
- * und Abwählen **nach** dem Einsetzen (Klick-Pfad und Sprachpfad im aktiven
- * Baustein).
- *
- * Anders als früher wird nicht **ein** Block am Textende getauscht, sondern die
- * Blöcke werden an ihren **jeweiligen Abschnitten** gesucht und entfernt,
- * danach die neuen gesetzt. Sonst bliebe ein abgewählter Satz stehen und ein
- * neuer würde ans Ende geschrieben statt in seinen Abschnitt.
- *
- * Findet sich ein alter Block nicht mehr (etwa weil die KI den Text umgeschrieben
- * hat), wird er **übersprungen** statt geraten; ein falsch platziertes Löschen
- * wäre schlimmer als ein doppelter Satz.
- */
-export function replaceOptionalSentenceBlocks(
-  content: string,
-  previousBlocks: OptionalSentenceBlock[],
-  nextBlocks: OptionalSentenceBlock[],
-): string {
-  let result = content;
-  for (const block of previousBlocks) {
-    result = removeOptionalSentenceBlock(result, block.text);
-  }
-  return insertOptionalSentenceBlocks(result, nextBlocks);
+  const text = blocks
+    .map((block) => block.text.trim())
+    .filter(Boolean)
+    .join('\n\n');
+  return appendOptionalSentenceBlock(content, text);
 }
 
 /** Eine Zeile im Text, in der ein optionaler Satz steht. */
@@ -1200,14 +1000,13 @@ function removeLine(content: string, line: OptionalSentenceLine): string {
  * Zieht den Text nach, wenn sich die Auswahl optionaler Sätze **nachträglich**
  * ändert (Klick in der grünen Box, Ansage im aktiven Baustein).
  *
- * Anders als {@link replaceOptionalSentenceBlocks} arbeitet diese Funktion
- * **zeilenweise** und nur für die betroffenen Punkte:
+ * Die Funktion arbeitet **zeilenweise** und nur für die betroffenen Punkte:
  *
  * - Nur die Zusatzangabe hat sich geändert → die vorhandene Zeile bleibt
  *   **unangetastet** (samt bereits eingearbeiteter Werte) und bekommt nur die
  *   Klammer hinten angehängt bzw. ersetzt.
- * - Punkt neu gewählt → seine Zeile wird an seinem Abschnittsende eingesetzt —
- *   aber nur, wenn sie nicht schon (in ähnlicher Form) im Text steht.
+ * - Punkt neu gewählt → seine Zeile wird ans Textende eingesetzt — aber nur,
+ *   wenn sie nicht schon (in ähnlicher Form) im Text steht.
  * - Punkt abgewählt → seine Zeile wird entfernt.
  * - Andere Sprechweise (Variante) → die vorhandene Zeile wird ersetzt.
  *
@@ -1282,14 +1081,14 @@ export function patchOptionalSentenceLines(
       // Reines Anhängen: Die neue Sprechweise kommt dazu, sofern sie nicht
       // bereits im Text steht.
       if (!findOptionalSentenceLine(result, afterSentence)) {
-        result = insertOptionalSentenceBlocks(result, [{ section: item.section ?? null, text: afterText }]);
+        result = insertOptionalSentenceBlocks(result, [{ text: afterText }]);
       }
       return;
     }
 
-    // Sonst an den Abschnitt (oder ans Ende) einsetzen. `afterText` bringt die
-    // Zusatzangabe bereits in Klammern mit.
-    result = insertOptionalSentenceBlocks(result, [{ section: item.section ?? null, text: afterText }]);
+    // Sonst ans Ende einsetzen. `afterText` bringt die Zusatzangabe bereits in
+    // Klammern mit.
+    result = insertOptionalSentenceBlocks(result, [{ text: afterText }]);
   });
 
   return result;

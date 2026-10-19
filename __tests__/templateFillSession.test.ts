@@ -522,15 +522,15 @@ describe('Regression: sofortiges Einsetzen bleibt unverändert', () => {
 });
 
 /**
- * **Briefvorlage:** Die gewählten Sätze landen am Ende **ihres Abschnitts**
- * (ADR 0003) — nicht alle am Ende des Briefs.
+ * Die gewählten Sätze werden als **Block an das Ende** der Vorlage gehängt.
+ * Eine Abschnitts-Zuordnung gibt es nicht mehr — das Block-System des Editors
+ * ersetzt sie.
  *
- * Das ist der Hauptweg: Der Füll-Modus baut den Text über
- * `recomputeFillResult` → `insertOptionalSentenceBlocks`. Genau hier muss die
- * Gliederung ankommen; die Regel selbst ist in
+ * Der Füll-Modus baut den Text über `recomputeFillResult` →
+ * `insertOptionalSentenceBlocks`; die Regel selbst ist in
  * `templateOptionalSentences.test.ts` abgedeckt.
  */
-describe('Briefvorlage: Sätze landen in ihrem Abschnitt', () => {
+describe('Optionale Sätze werden ans Vorlagenende gehängt', () => {
   const brief: VoiceTemplate = {
     id: 60,
     name: 'Entlassungsbrief',
@@ -540,64 +540,26 @@ describe('Briefvorlage: Sätze landen in ihrem Abschnitt', () => {
       '',
       'Befund:',
       'Unauffällig.',
-      '',
-      'Testergebnisse:',
-      'Labor steht aus.',
     ].join('\n'),
     optionalSentences: [
-      { keyword: 'Trauma', sentence: 'Trauma berichtet.', section: 'Anamnese' },
-      { keyword: 'Labor', sentence: 'Labor unauffällig.', section: 'Testergebnisse' },
-      { keyword: 'Röntgen', sentence: 'Röntgen unauffällig.' },
-      { keyword: 'Allergien', sentence: 'Allergien bekannt.', section: 'Anamnese' },
-      { keyword: 'Unbekannt', sentence: 'Unbekannter Abschnitt.', section: 'Gibt es nicht' },
+      { keyword: 'Trauma', sentence: 'Trauma berichtet.' },
+      { keyword: 'Labor', sentence: 'Labor unauffällig.' },
+      { keyword: 'Allergien', sentence: 'Allergien bekannt.' },
     ],
   };
 
-  it('setzt jeden Satz an das Ende seines Abschnitts', () => {
+  it('hängt den ersten Satz an das Ende', () => {
+    const session = step(startFillSession(brief, '', T0)!, 'Trauma', T0 + 1000).session;
+    expect(session.result.filledContent).toBe(`${brief.content}\n\nTrauma berichtet.`);
+  });
+
+  it('hängt weitere Sätze in Listenreihenfolge dahinter', () => {
     let session = startFillSession(brief, '', T0)!;
-    session = step(session, 'Trauma', T0 + 1000).session;
-    session = step(session, 'Labor', T0 + 2000).session;
-
-    expect(session.result.filledContent).toBe(
-      [
-        'Anamnese:',
-        'Der Patient ist wach.',
-        '',
-        'Trauma berichtet.',
-        '',
-        'Befund:',
-        'Unauffällig.',
-        '',
-        'Testergebnisse:',
-        'Labor steht aus.',
-        '',
-        'Labor unauffällig.',
-      ].join('\n'),
-    );
-  });
-
-  it('fasst mehrere Sätze desselben Abschnitts zusammen', () => {
-    let session = startFillSession(brief, '', T0)!;
-    session = step(session, 'Trauma', T0 + 1000).session;
-    session = step(session, 'Allergien', T0 + 2000).session;
-
-    // Beide gehören in die Anamnese und stehen dort in Listenreihenfolge.
-    const filled = session.result.filledContent;
-    expect(filled).toContain('Der Patient ist wach.\n\nTrauma berichtet.\n\nAllergien bekannt.');
-    // Der Befund-Abschnitt bleibt unberührt dazwischen.
-    expect(filled).toContain('\n\nBefund:\nUnauffällig.\n\n');
-  });
-
-  it('hängt einen Satz ohne Abschnitt ans Vorlagenende', () => {
-    const session = step(startFillSession(brief, '', T0)!, 'Röntgen', T0 + 1000).session;
-    expect(session.result.filledContent.endsWith('Labor steht aus.\n\nRöntgen unauffällig.')).toBe(true);
-  });
-
-  it('hängt an, wenn der Abschnitt im Text fehlt (kein Abschnitt erfunden)', () => {
-    const session = step(startFillSession(brief, '', T0)!, 'Unbekannt', T0 + 1000).session;
-    expect(session.result.filledContent.endsWith('Labor steht aus.\n\nUnbekannter Abschnitt.')).toBe(
-      true,
-    );
+    session = step(session, 'Labor', T0 + 1000).session;
+    session = step(session, 'Trauma', T0 + 2000).session;
+    expect(session.result.filledContent.endsWith(
+      'Trauma berichtet.\n\nLabor unauffällig.',
+    )).toBe(true);
   });
 
   it('lässt den Brief unverändert, solange nichts gewählt ist', () => {
@@ -605,33 +567,19 @@ describe('Briefvorlage: Sätze landen in ihrem Abschnitt', () => {
     expect(session.result.filledContent).toBe(brief.content);
   });
 
-  /**
-   * Vorangestellte Zusatzangabe im Abschnitts-Einsetzen (Fehlerbild aus der Praxis):
-   *
-   *     „kein trauma, gutes erscheinungsbild“
-   *
-   * „gutes“ klebte am Trauma-Satz im **Befund**, statt beim Bild-Satz in der
-   * **Anamnese** zu landen. Hier wird geprüft, dass beides zusammenpasst: die
-   * richtige Angabe am richtigen Satz **und** im richtigen Abschnitt.
-   */
-  it('setzt eine vorangestellte Angabe am richtigen Satz im richtigen Abschnitt', () => {
+  it('setzt eine vorangestellte Angabe am richtigen Satz ein', () => {
     const praxis: VoiceTemplate = {
       id: 61,
       name: 'Untersuchung',
-      content: ['Anamnese:', 'Der Patient ist wach.', '', 'Befund:', 'Kein Befund.'].join('\n'),
+      content: ['Anamnese:', 'Der Patient ist wach.'].join('\n'),
       optionalSentences: [
-        {
-          keyword: 'Erscheinungsbild',
-          sentence: 'Der Patient hat ein Erscheinungsbild.',
-          section: 'Anamnese',
-        },
+        { keyword: 'Erscheinungsbild', sentence: 'Der Patient hat ein Erscheinungsbild.' },
         {
           keyword: 'Trauma',
           sentence: 'Der Patient hat ein Trauma.',
           variants: [
             { match: 'kein Trauma', sentence: 'Der Patient hat kein Trauma.', negated: true },
           ],
-          section: 'Befund',
         },
       ],
     };
@@ -643,12 +591,7 @@ describe('Briefvorlage: Sätze landen in ihrem Abschnitt', () => {
     ).session;
 
     const filled = session.result.filledContent;
-    // Der Bild-Satz steht in der Anamnese und trägt die Angabe.
-    expect(filled).toContain(
-      'Anamnese:\nDer Patient ist wach.\n\nDer Patient hat ein Erscheinungsbild. (gutes)',
-    );
-    // Der Trauma-Satz steht im Befund und trägt sie **nicht**.
-    expect(filled).toContain('\n\nBefund:\nKein Befund.\n\nDer Patient hat kein Trauma.');
+    expect(filled).toContain('Der Patient hat ein Erscheinungsbild. (gutes)');
     expect(filled).not.toContain('kein Trauma. (gutes)');
   });
 });

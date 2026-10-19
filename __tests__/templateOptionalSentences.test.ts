@@ -11,7 +11,6 @@ import {
   buildOptionalSentenceBlocks,
   cycleOptionalSelection,
   findOptionalSentenceLine,
-  groupOptionalSentences,
   insertOptionalSentenceBlocks,
   keywordSelection,
   matchAllOptionalSentences,
@@ -21,7 +20,6 @@ import {
   optionalSentenceTriggers,
   parseOptionalSentences,
   patchOptionalSentenceLines,
-  replaceOptionalSentenceBlocks,
   sanitizeOptionalSentences,
   selectedAnnotations,
   selectedClickOptionIndex,
@@ -531,11 +529,11 @@ describe('Beugungs-Mehrdeutigkeit: der spezifischere Auslöser gewinnt', () => {
 });
 
 /**
- * Der Kern von S4: **ein Block je Abschnitt** (ADR 0003). Die Sätze eines
- * Abschnitts gehören zusammen an dessen Ende — nicht alle ans Ende des Briefs.
+ * Die gewählten Sätze bilden **einen** Textblock, der ans Feld angehängt wird.
+ * Eine Abschnitts-Zuordnung gibt es nicht mehr — das Block-System des Editors
+ * ersetzt sie.
  */
 describe('buildOptionalSentenceBlocks', () => {
-  /** Reihenfolge und Verneinungs-Markierung — ohne Abschnitte, wie bisher. */
   it('gibt die gewählten Sätze in Listenreihenfolge aus', () => {
     const blocks = buildOptionalSentenceBlocks(anamnese, {
       2: selection('Allergien werden verneint.', { negated: true, variantNumber: 1 }),
@@ -543,7 +541,6 @@ describe('buildOptionalSentenceBlocks', () => {
     });
     expect(blocks).toEqual([
       {
-        section: null,
         text:
           'Der Patient berichtet über ein vorausgegangenes Trauma.\n\n' +
           'Allergien werden verneint.',
@@ -557,58 +554,15 @@ describe('buildOptionalSentenceBlocks', () => {
     ).toEqual([]);
   });
 
-  const mitAbschnitten: OptionalSentence[] = [
-    { keyword: 'Trauma', sentence: 'Trauma berichtet.', section: 'Anamnese' },
-    { keyword: 'Labor', sentence: 'Labor unauffällig.', section: 'Testergebnisse' },
-    { keyword: 'Allergien', sentence: 'Allergien bekannt.', section: 'Anamnese' },
-    { keyword: 'Röntgen', sentence: 'Röntgen unauffällig.' },
-  ];
-
-  it('bildet einen Block je Abschnitt, in Reihenfolge des ersten Vorkommens', () => {
-    const blocks = buildOptionalSentenceBlocks(mitAbschnitten, {
-      0: selection('Trauma berichtet.'),
-      1: selection('Labor unauffällig.'),
-      2: selection('Allergien bekannt.'),
-      3: selection('Röntgen unauffällig.'),
-    });
-    expect(blocks).toEqual([
-      { section: 'Anamnese', text: 'Trauma berichtet.\n\nAllergien bekannt.' },
-      { section: 'Testergebnisse', text: 'Labor unauffällig.' },
-      { section: null, text: 'Röntgen unauffällig.' },
-    ]);
-  });
-
-  it('lässt Abschnitte ohne Auswahl weg', () => {
-    const blocks = buildOptionalSentenceBlocks(mitAbschnitten, { 1: selection('Labor unauffällig.') });
-    expect(blocks).toEqual([{ section: 'Testergebnisse', text: 'Labor unauffällig.' }]);
-  });
-
   it('liefert eine leere Liste ohne Auswahl', () => {
-    expect(buildOptionalSentenceBlocks(mitAbschnitten, {})).toEqual([]);
+    expect(buildOptionalSentenceBlocks(anamnese, {})).toEqual([]);
   });
 
   it('nimmt die Klammer-Angabe in den Block auf', () => {
-    const blocks = buildOptionalSentenceBlocks(mitAbschnitten, {
+    const blocks = buildOptionalSentenceBlocks(anamnese, {
       0: selection('Trauma berichtet.', { annotation: 'seit 3 Tagen' }),
     });
     expect(blocks[0].text).toBe('Trauma berichtet. (seit 3 Tagen)');
-  });
-
-  it('gruppiert Sätze ohne Abschnitt zusammen und stellt sie ans Ende', () => {
-    const gemischt: OptionalSentence[] = [
-      { keyword: 'A', sentence: 'A.' },
-      { keyword: 'B', sentence: 'B.', section: 'Befund' },
-      { keyword: 'C', sentence: 'C.' },
-    ];
-    const blocks = buildOptionalSentenceBlocks(gemischt, {
-      0: selection('A.'),
-      1: selection('B.'),
-      2: selection('C.'),
-    });
-    expect(blocks).toEqual([
-      { section: 'Befund', text: 'B.' },
-      { section: null, text: 'A.\n\nC.' },
-    ]);
   });
 });
 
@@ -738,168 +692,38 @@ describe('appendOptionalSentenceBlock', () => {
 });
 
 /**
- * Der Kern von S4: Einsetzen **am Ende des jeweiligen Abschnitts** (ADR 0003).
- *
- * Ohne Abschnitt am Block — oder wenn der Marker im Text fehlt — wird angehängt.
- * Es wird **kein** Abschnitt erfunden.
+ * Die Blöcke werden **ans Ende** des Textes gehängt; vorhandene Trenn-Absätze
+ * werden nicht verdoppelt.
  */
 describe('insertOptionalSentenceBlocks', () => {
   const brief = 'Anamnese:\nA.\n\nBefund:\nB.';
 
-  it('setzt den Block ans Ende seines Abschnitts', () => {
-    const result = insertOptionalSentenceBlocks(brief, [
-      { section: 'Anamnese', text: 'X.' },
-    ]);
-    // Der Anamnese-Block steht vor dem Befund-Marker, nicht am Briefende.
-    expect(result).toBe('Anamnese:\nA.\n\nX.\n\nBefund:\nB.');
+  it('hängt den Block ans Ende', () => {
+    expect(insertOptionalSentenceBlocks(brief, [{ text: 'X.' }])).toBe(`${brief}\n\nX.`);
   });
 
-  it('setzt mehrere Abschnitte unabhängig voneinander ein', () => {
-    const result = insertOptionalSentenceBlocks(brief, [
-      { section: 'Anamnese', text: 'X.' },
-      { section: 'Befund', text: 'Y.' },
-    ]);
-    expect(result).toBe('Anamnese:\nA.\n\nX.\n\nBefund:\nB.\n\nY.');
-  });
-
-  it('hängt einen Block ohne Abschnitt ans Ende', () => {
-    const result = insertOptionalSentenceBlocks(brief, [{ section: null, text: 'X.' }]);
-    expect(result).toBe(`${brief}\n\nX.`);
-  });
-
-  it('hängt an, wenn der Abschnitt im Text fehlt (kein Abschnitt erfunden)', () => {
-    const result = insertOptionalSentenceBlocks(brief, [
-      { section: 'Gibt es nicht', text: 'X.' },
-    ]);
-    expect(result).toBe(`${brief}\n\nX.`);
-  });
-
-  it('hängt an, wenn der Text gar keine Marker hat', () => {
-    const result = insertOptionalSentenceBlocks('Nur Fließtext.', [
-      { section: 'Anamnese', text: 'X.' },
-    ]);
-    expect(result).toBe('Nur Fließtext.\n\nX.');
-  });
-
-  it('nimmt beim doppelten Marker den ersten', () => {
-    // Ein doppelter Abschnittsname ist ein Eingabefehler; hier wird nicht geraten.
-    const result = insertOptionalSentenceBlocks('Befund:\nA.\n\nBefund:\nB.', [
-      { section: 'Befund', text: 'X.' },
-    ]);
-    expect(result).toBe('Befund:\nA.\n\nX.\n\nBefund:\nB.');
+  it('hängt mehrere Blöcke in Reihenfolge an', () => {
+    expect(insertOptionalSentenceBlocks(brief, [{ text: 'X.' }, { text: 'Y.' }])).toBe(
+      `${brief}\n\nX.\n\nY.`,
+    );
   });
 
   it('verdoppelt vorhandene Trenn-Absätze nicht', () => {
-    const result = insertOptionalSentenceBlocks('Anamnese:\nA.\n\n', [
-      { section: 'Anamnese', text: 'X.' },
-    ]);
-    expect(result).toBe('Anamnese:\nA.\n\nX.');
-  });
-
-  it('rührt Text vor dem ersten Marker nicht an', () => {
-    const result = insertOptionalSentenceBlocks('Briefkopf\n\nAnamnese:\nA.', [
-      { section: 'Anamnese', text: 'X.' },
-    ]);
-    expect(result).toBe('Briefkopf\n\nAnamnese:\nA.\n\nX.');
-  });
-
-  it('behandelt einen leeren Abschnitt', () => {
-    const result = insertOptionalSentenceBlocks('Anamnese:\nBefund:\nB.', [
-      { section: 'Anamnese', text: 'X.' },
-    ]);
-    expect(result).toBe('Anamnese:\n\nX.\n\nBefund:\nB.');
+    expect(insertOptionalSentenceBlocks('Anamnese:\nA.\n\n', [{ text: 'X.' }])).toBe(
+      'Anamnese:\nA.\n\nX.',
+    );
   });
 
   it('lässt den Text in Ruhe, wenn nichts zu setzen ist', () => {
     expect(insertOptionalSentenceBlocks(brief, [])).toBe(brief);
-    expect(insertOptionalSentenceBlocks(brief, [{ section: 'Anamnese', text: '   ' }])).toBe(brief);
+    expect(insertOptionalSentenceBlocks(brief, [{ text: '   ' }])).toBe(brief);
   });
 
   it('füllt einen leeren Text mit den Blöcken', () => {
-    expect(
-      insertOptionalSentenceBlocks('', [
-        { section: null, text: 'A.' },
-        { section: 'X', text: 'B.' },
-      ]),
-    ).toBe('A.\n\nB.');
-  });
-
-  it('überlebt Windows-Zeilenenden', () => {
-    const result = insertOptionalSentenceBlocks('Anamnese:\r\nA.\r\n\r\nBefund:\r\nB.', [
-      { section: 'Anamnese', text: 'X.' },
-    ]);
-    expect(result).toContain('X.');
-    // Der Block steht vor dem Befund-Marker.
-    expect(result.indexOf('X.')).toBeLessThan(result.indexOf('Befund:'));
+    expect(insertOptionalSentenceBlocks('', [{ text: 'A.' }, { text: 'B.' }])).toBe('A.\n\nB.');
   });
 });
 
-/**
- * Die Textoperation hinter dem An-/Abwählen **nach** dem Einsetzen (Klick-Pfad).
- * Ohne sie bliebe ein abgewählter Satz stehen und ein neuer würde ans Ende
- * geschrieben statt in seinen Abschnitt.
- */
-describe('replaceOptionalSentenceBlocks', () => {
-  it('tauscht einen Block mitten im Text gegen einen neuen', () => {
-    const result = replaceOptionalSentenceBlocks(
-      'Anamnese:\nA.\n\nTrauma.',
-      [{ section: 'Anamnese', text: 'Trauma.' }],
-      [{ section: 'Anamnese', text: 'Allergien.' }],
-    );
-    expect(result).toBe('Anamnese:\nA.\n\nAllergien.');
-  });
-
-  it('entfernt alle Blöcke, wenn nichts mehr gewählt ist', () => {
-    const result = replaceOptionalSentenceBlocks(
-      'Anamnese:\nA.\n\nX.\n\nBefund:\nB.\n\nY.',
-      [
-        { section: 'Anamnese', text: 'X.' },
-        { section: 'Befund', text: 'Y.' },
-      ],
-      [],
-    );
-    expect(result).toBe('Anamnese:\nA.\n\nBefund:\nB.');
-  });
-
-  it('rührt den Grundtext nicht an', () => {
-    const result = replaceOptionalSentenceBlocks(
-      'Anamnese:\nA.\n\nBefund:\nB.\n\nX.',
-      [{ section: null, text: 'X.' }],
-      [{ section: null, text: 'Z.' }],
-    );
-    expect(result).toBe('Anamnese:\nA.\n\nBefund:\nB.\n\nZ.');
-  });
-
-  it('überspringt einen nicht mehr auffindbaren alten Block (KI-Umschreibung)', () => {
-    // Lieber ein doppelter Satz als ein falsch platziertes Löschen.
-    const result = replaceOptionalSentenceBlocks(
-      'Anamnese: umgeschrieben.',
-      [{ section: 'Anamnese', text: 'Trauma.' }],
-      [{ section: 'Anamnese', text: 'Allergien.' }],
-    );
-    expect(result).toBe('Anamnese: umgeschrieben.\n\nAllergien.');
-  });
-
-  it('verschiebt einen Satz in einen anderen Abschnitt', () => {
-    const result = replaceOptionalSentenceBlocks(
-      'Anamnese:\nA.\n\nBefund:\nX.',
-      [{ section: 'Befund', text: 'X.' }],
-      [{ section: 'Anamnese', text: 'X.' }],
-    );
-    expect(result).toBe('Anamnese:\nA.\n\nX.\n\nBefund:');
-  });
-
-  it('lässt den Text in Ruhe, wenn nichts gewählt war und nichts gewählt wird', () => {
-    expect(replaceOptionalSentenceBlocks('Anamnese:', [], [])).toBe('Anamnese:');
-  });
-});
-
-/**
- * Regression 19.10.2026: Nachdem die KI Werte in die Zeilen eingearbeitet hatte,
- * fand `replaceOptionalSentenceBlocks` den alten Block nicht mehr und hängte den
- * ganzen Block ein zweites Mal an. Zusätzlich blieben weitere Klammer-Angaben
- * stehen. `patchOptionalSentenceLines` arbeitet deshalb zeilenweise.
- */
 describe('patchOptionalSentenceLines', () => {
   const scores: OptionalSentence[] = [
     { keyword: 'Schmerzintensität', sentence: 'Schmerzintensität gemessen an VAS: Bei Aufnahme [Wert], vor Entlassung [Wert].' },
@@ -1154,112 +978,3 @@ describe('selectedAnnotations', () => {
     expect(selectedAnnotations(anamnese, { 0: selection('A.', { annotation: '   ' }) })).toEqual([]);
   });
 });
-
-/**
- * Der **Abschnitt** eines Satzes (`docs/adr/0001`): ein Name, der als Marker im
- * Vorlagentext steht. Damit weiß das Einsetzen (S4), wohin der Satz gehört.
- */
-describe('section am Satz', () => {
-  const mitAbschnitt: OptionalSentence[] = [
-    { keyword: 'Trauma', sentence: 'Trauma berichtet.', section: 'Anamnese' },
-    { keyword: 'Allergien', sentence: 'Allergien bekannt.', section: 'Anamnese' },
-    { keyword: 'Labor', sentence: 'Labor unauffällig.', section: 'Testergebnisse' },
-    { keyword: 'Röntgen', sentence: 'Röntgen unauffällig.' },
-  ];
-
-  it('überlebt den Sanitizer unverändert', () => {
-    expect(sanitizeOptionalSentences(mitAbschnitt)).toEqual(mitAbschnitt);
-  });
-
-  it('überlebt einen JSON-Round-Trip', () => {
-    const json = serializeOptionalSentences(mitAbschnitt)!;
-    expect(parseOptionalSentences(json)).toEqual(mitAbschnitt);
-  });
-
-  it('wird getrimmt und bei leerem Wert weggelassen', () => {
-    const [only] = sanitizeOptionalSentences([
-      { keyword: 'Trauma', sentence: 'Satz.', section: '  Anamnese  ' },
-      { keyword: 'Allergien', sentence: 'Satz.', section: '   ' },
-    ]);
-    expect(only.section).toBe('Anamnese');
-    const [, zweiter] = sanitizeOptionalSentences([
-      { keyword: 'Trauma', sentence: 'Satz.', section: 'Anamnese' },
-      { keyword: 'Allergien', sentence: 'Satz.', section: '   ' },
-    ]);
-    expect(zweiter.section).toBeUndefined();
-  });
-
-  it('nimmt einen unbekannten Abschnittsnamen hin', () => {
-    // Ob der Abschnitt im Text existiert, weiß nur der Aufrufer (er hat den Text).
-    const [only] = sanitizeOptionalSentences([
-      { keyword: 'Trauma', sentence: 'Satz.', section: 'Gibt es nicht' },
-    ]);
-    expect(only.section).toBe('Gibt es nicht');
-  });
-
-  it('kommt ohne Abschnitt aus (Rückwärtskompatibilität)', () => {
-    const [only] = sanitizeOptionalSentences([{ keyword: 'Trauma', sentence: 'Satz.' }]);
-    expect(only.section).toBeUndefined();
-  });
-
-  it('wird in der Anzeige-Sicht mitgeführt', () => {
-    const infos = optionalSentenceInfos(mitAbschnitt);
-    expect(infos.map((info) => info.section)).toEqual([
-      'Anamnese',
-      'Anamnese',
-      'Testergebnisse',
-      undefined,
-    ]);
-  });
-});
-
-describe('groupOptionalSentences', () => {
-  const items: OptionalSentence[] = [
-    { keyword: 'Trauma', sentence: 'A.', section: 'Anamnese' },
-    { keyword: 'Allergien', sentence: 'B.', section: 'Befund' },
-    { keyword: 'Labor', sentence: 'C.', section: 'Anamnese' },
-    { keyword: 'Röntgen', sentence: 'D.' },
-  ];
-
-  it('gruppiert nach Abschnitt, in Reihenfolge des ersten Vorkommens', () => {
-    expect(groupOptionalSentences(items)).toEqual([
-      { section: 'Anamnese', indexes: [0, 2] },
-      { section: 'Befund', indexes: [1] },
-      { section: null, indexes: [3] },
-    ]);
-  });
-
-  it('stellt Sätze ohne Abschnitt immer ans Ende', () => {
-    const ohneZuerst: OptionalSentence[] = [
-      { keyword: 'Röntgen', sentence: 'D.' },
-      { keyword: 'Trauma', sentence: 'A.', section: 'Anamnese' },
-    ];
-    expect(groupOptionalSentences(ohneZuerst).map((g) => g.section)).toEqual(['Anamnese', null]);
-  });
-
-  it('hält die Reihenfolge innerhalb eines Abschnitts (= Einsetz-Reihenfolge)', () => {
-    const [anamnese] = groupOptionalSentences(items);
-    expect(anamnese.indexes).toEqual([0, 2]);
-  });
-
-  it('liefert eine leere Liste ohne Sätze', () => {
-    expect(groupOptionalSentences([])).toEqual([]);
-  });
-
-  it('liefert nur die Gruppe ohne Abschnitt, wenn nichts zugeordnet ist', () => {
-    expect(groupOptionalSentences([{ keyword: 'A', sentence: 'B.' }])).toEqual([
-      { section: null, indexes: [0] },
-    ]);
-  });
-
-  it('behandelt gleiche Abschnitte mit unterschiedlicher Schreibweise getrennt', () => {
-    // Bewusst so: Der Name ist der Schlüssel, und die Oberfläche meldet
-    // Abweichungen (S6) statt sie hier stillschweigend zu vereinheitlichen.
-    const gemischt: OptionalSentence[] = [
-      { keyword: 'A', sentence: 'A.', section: 'Anamnese' },
-      { keyword: 'B', sentence: 'B.', section: 'anamnese' },
-    ];
-    expect(groupOptionalSentences(gemischt).map((g) => g.section)).toEqual(['Anamnese', 'anamnese']);
-  });
-});
-

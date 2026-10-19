@@ -325,9 +325,8 @@ export function recomputeFillResult(
   // Nur horizontale Ränder trimmen, damit bewusst definierte leere Zeilen am
   // Vorlagenanfang beim Einsetzen erhalten bleiben.
   const baseContent = trimHorizontalWhitespace(fillTemplateContent(markdown.text, values));
-  // Die gewählten optionalen Sätze kommen ans Ende **ihres Abschnitts** (ohne
-  // Abschnitt ans Vorlagenende). Das verschiebt Format-Bereiche hinter der
-  // Einfügestelle – deshalb wird darunter inhaltsbasiert neu zugeordnet.
+  // Die gewählten optionalen Sätze werden ans Vorlagenende gehängt. Das
+  // verschiebt keine Format-Bereiche.
   const filledContent = insertOptionalSentenceBlocks(
     baseContent,
     buildOptionalSentenceBlocks(optionalItems, selectedOptionals),

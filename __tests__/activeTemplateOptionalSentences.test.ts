@@ -76,7 +76,6 @@ describe('Optionale Sätze im aktiven Baustein', () => {
     // Zeilenweises Nachziehen statt Block-Neuaufbau: Nach einer KI-Einarbeitung
     // wäre der alte Block nicht mehr auffindbar (Dopplung, Fehler 19.10.2026).
     expect(apply).toContain('patchOptionalSentenceLines(content, items, previous, next, {');
-    expect(apply).not.toContain('replaceOptionalSentenceBlocks');
     expect(apply).not.toContain('buildOptionalSentenceBlocks');
     // Formate inhaltsbasiert nachziehen.
     expect(apply).toContain('remapRichTextRangesByContent');

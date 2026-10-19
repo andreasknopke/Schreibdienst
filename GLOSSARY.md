@@ -9,19 +9,18 @@ Ein wiederverwendbarer Textblock mit Platzhaltern, den der Arzt per Klick oder S
 _Avoid_: Textbaustein, Vorlage, Template
 
 **Briefvorlage**:
-Ein Baustein, der einen ganzen Brief abbildet und in **Abschnitte** gegliedert ist. Statt vieler kleiner Bausteine trägt er die wiederkehrenden Sätze aller Abschnitte. Technisch ein Baustein — der eigene Name hält den Unterschied beim Sprechen und Schreiben fest.
+Ein Baustein, der einen ganzen Brief abbildet. Statt vieler kleiner Bausteine trägt er die wiederkehrenden Sätze des Briefs. Technisch ein Baustein — der eigene Name hält den Unterschied beim Sprechen und Schreiben fest.
 _Avoid_: Vorlage, Große Vorlage, Mastervorlage, Template
 
-**Abschnitt**:
-Ein benannter Teil einer Briefvorlage (etwa Anamnese, Befund, Testergebnisse). Ein Abschnitt steht als **Marker** im Text der Briefvorlage; dieser Marker ist die einzige Quelle für die Gliederung.
-_Avoid_: Sektion, Kapitel, Rubrik
-
 **Grundtext**:
-Der Text eines Abschnitts, der immer im Befund steht — unabhängig davon, welche **Sätze** der Arzt ansagt.
-_Avoid_: Grundgerüst, Basis, Rumpf
+Der Text einer Briefvorlage, der immer im Befund steht — unabhängig davon, welche
+**Sätze** der Arzt ansagt.
+_Avoid_: Grundgerüst, Basis, Rumpf, Abschnittstext
 
 **Satz**:
-Ein wählbarer Textbaustein innerhalb eines Abschnitts, der nur dann in den Befund kommt, wenn der Arzt ihn ansagt oder anklickt. Gehört zu genau einem Abschnitt.
+Ein wählbarer Textbaustein einer Vorlage, der nur dann in den Befund kommt, wenn
+der Arzt ihn ansagt oder anklickt. Die gewählten Sätze werden als Block **ans
+Feldende** angehängt; eine Zuordnung zu Textabschnitten gibt es nicht.
 _Avoid_: Optionssatz, optionaler Satz, Standardabsatz
 
 **Schlagwort**:

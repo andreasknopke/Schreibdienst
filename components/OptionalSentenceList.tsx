@@ -49,12 +49,6 @@ interface OptionalSentenceListProps {
   /** Text, wenn die Liste leer ist. Ohne Angabe wird dann nichts gerendert. */
   emptyText?: string;
   /**
-   * Zeigt je Zeile den **Abschnitt** an, wenn er sich vom vorigen unterscheidet.
-   * Sinnvoll bei einer **Briefvorlage** (viele Sätze, gegliedert); bei einem
-   * Baustein ohne Abschnitte passiert nichts.
-   */
-  showSections?: boolean;
-  /**
    * Macht die Zeilen anklickbar: Ein Klick schaltet durch die Sprechweisen des
    * Punkts (Schlagwort, dann die Varianten — auch die Verneinung) und am Ende
    * wieder auf „offen“. `index` ist die Zeile, nicht die Variante.
@@ -81,7 +75,6 @@ export default function OptionalSentenceList({
   emptyText,
   onToggle,
   disabled = false,
-  showSections = false,
 }: OptionalSentenceListProps) {
   if (items.length === 0) {
     return emptyText ? (
@@ -91,28 +84,15 @@ export default function OptionalSentenceList({
 
   return (
     <ul className="space-y-1 text-sm">
-      {items.map((item, index) => {
-        // Die Abschnitts-Überschrift nur, wenn sie sich vom vorigen Eintrag
-        // unterscheidet — sonst stünde sie in jeder Zeile. Bei einer
-        // Briefvorlage (viele Sätze) ist sie die Orientierung; ohne Abschnitte
-        // passiert nichts.
-        const previous = index > 0 ? items[index - 1].section : undefined;
-        const showHeading = showSections && item.section !== previous && Boolean(item.section);
-        return (
-          <li key={`optional-${index}`}>
-            {showHeading && (
-              <p className="mt-2 mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                {item.section}
-              </p>
-            )}
-            <OptionalRow
-              item={item}
-              disabled={disabled}
-              onToggle={onToggle ? () => onToggle(index) : undefined}
-            />
-          </li>
-        );
-      })}
+      {items.map((item, index) => (
+        <li key={`optional-${index}`}>
+          <OptionalRow
+            item={item}
+            disabled={disabled}
+            onToggle={onToggle ? () => onToggle(index) : undefined}
+          />
+        </li>
+      ))}
     </ul>
   );
 }

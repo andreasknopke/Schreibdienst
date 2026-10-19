@@ -83,7 +83,7 @@ ein. Fundort: `lib/templateVoiceCommand.ts`, verdrahtet im VAD-Commit
 | `Vorlage Blutdruck systolisch 120 diastolisch 80` | benannte Zuordnung zu `[systolisch]` / `[diastolisch]` |
 | `Vorlage Puls` | Standardwert `[puls=72]` → `Puls 72/min.` |
 | `Vorlage Wirbelsäule` … *Pause* … `Schober 5` `Ott 10` | **Füll-Modus**: Karte zeigt die offenen Felder, Baustein kommt erst am Ende |
-| `Vorlage Anamnese` … *Pause* … `Trauma` … `Keine Allergien` … `fertig` | **Optionale Sätze**: Karte zeigt die Schlagwörter als Checkliste, gewählte Sätze kommen ans Ende **ihres Abschnitts** |
+| `Vorlage Anamnese` … *Pause* … `Trauma` … `Keine Allergien` … `fertig` | **Optionale Sätze**: Karte zeigt die Schlagwörter als Checkliste, die gewählten Sätze werden als Block ans Feldende angehängt |
 | `Briefvorlage Standardbefund 120 zu 80` | **Briefvorlage** (Vorlage mit Abschnitten) — identisch zu `Vorlage …` |
 | `Vorlage Standardbefund 120 zu 80` | Vorlage **ohne** Felder → Werte per LLM einbauen |
 
@@ -250,17 +250,15 @@ Regeln:
     Editor-Vorschau).
   - **Live-Vorschau:** Der Editor zeigt unter den Eingaben dieselbe Liste wie
     die Karte beim Diktieren — so sieht der Autor sein Ergebnis sofort.
-  - **Abschnitte (Briefvorlage):** Eine Vorlage kann **Abschnitte** tragen — eine
-    Zeile, die nur aus dem Namen und einem Doppelpunkt besteht (`Anamnese:`,
-    `Befund:`). `Diagnose: Gonarthrose` ist **kein** Abschnitt (dahinter steht
-    Inhalt). Der Abschnitt steht als **Name** am Satz (nicht als ID oder Position),
-    damit er das Umsortieren des Textes überlebt. Beim Einsetzen kommen die Sätze
-    ans Ende **ihres** Abschnitts (in Listenreihenfolge, durch Leerzeile getrennt);
-    ohne Abschnitt am Satz — oder wenn der Marker im Text fehlt — ans
-    Vorlagenende. Es wird **kein** Abschnitt erfunden. Fundort:
-    `lib/templateSections.ts` (Marker lesen), `buildOptionalSentenceBlocks` /
-    `insertOptionalSentenceBlocks` in `lib/templateOptionalSentences.ts`;
-    Begriffe im `GLOSSARY.md`, Entscheidungen in `docs/adr/0001`–`0003`.
+  - **Keine Abschnitts-Zuordnung (entfernt):** Frühere Versionen konnten einen
+    optionalen Satz einem benannten Abschnitt der Vorlage zuordnen
+    (`section` am Satz). Das ist **entfallen**: Die gewählten Sätze werden als
+    **ein Block ans Feldende** gehängt. Die Gliederung übernimmt das
+    Block-System des Editors (mehrere Blöcke nebeneinander). Marker-Zeilen
+    (`Anamnese:`) werden nur noch beim Export/der Formatierung als Gliederung
+    erkannt (`lib/templateSections.ts`), nicht mehr für optionale Sätze.
+    Fundort: `buildOptionalSentenceBlocks` / `insertOptionalSentenceBlocks` in
+    `lib/templateOptionalSentences.ts` (hängen nur noch an).
     - **Dopplungs-Schutz „auffindbar“ statt „am Ende“:** Bei einer Briefvorlage
       stehen die Sätze mitten im Text. Der Schutz fragt deshalb, ob der Block
       **irgendwo** steht (`isTemplateBlockPresent`) — sonst setzte eine erneute

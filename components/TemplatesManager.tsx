@@ -9,7 +9,6 @@ import { normalizeRichTextRanges, type RichTextFormatRange } from '@/lib/richTex
 import { templatesListUrl } from '@/lib/templateScope';
 import { SHOW_COMPLEX_TEMPLATES } from '@/lib/templateScope';
 import { buildFolderTreeFromFlat, buildFolderCopyPlan, type FolderTreeNode } from '@/lib/complexBriefFolders';
-import { parseSectionMarkers } from '@/lib/templateSections';
 import type { OptionalSentence } from '@/lib/templateOptionalSentences';
 
 /** Schlüssel der Gruppe „Ohne Ordner“ im Klapp-Zustand. */
@@ -1449,8 +1448,6 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
           value={optionalSentences}
           onChange={setOptionalSentences}
           disabled={adding}
-          getSectionOptions={() => parseSectionMarkers(content).map((section) => section.name)}
-          sectionExists={(name) => parseSectionMarkers(content).some((section) => section.name === name)}
         />
       </div>
 
@@ -1589,8 +1586,6 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
                     <OptionalSentencesEditor
                       value={editOptionalSentences}
                       onChange={setEditOptionalSentences}
-                      getSectionOptions={() => parseSectionMarkers(editContent).map((section) => section.name)}
-                      sectionExists={(name) => parseSectionMarkers(editContent).some((section) => section.name === name)}
                     />
                   </div>
                   {template.scope === 'group' ? (

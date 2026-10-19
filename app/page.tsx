@@ -2232,6 +2232,13 @@ export default function HomePage() {
    */
   const pendingTemplateInsertsRef = useRef<Array<{ text: string; ranges: RichTextFormatRange[] }>>([]);
   const [autoIntegrateTemplateAudio, setAutoIntegrateTemplateAudio] = useState(false);
+  /**
+   * Diktier-Modus und Widerspruchsprüfung sind derzeit **nicht** in der UI
+   * wählbar: Der Modus ist immer `wortgetreu`, die Prüfung ist immer aus. Die
+   * Logik dahinter bleibt vollständig erhalten und wird an den Endpunkt
+   * weitergegeben – nur die Bedienelemente im „Aktiven Baustein“ fehlen. Zum
+   * Wiedereinschalten genügt es, die Bedienelemente wieder zu rendern.
+   */
   const [templateContradictionMode, setTemplateContradictionMode] = useState<'wortgetreu' | 'optionen'>('wortgetreu');
   const [checkContradictions, setCheckContradictions] = useState(false);
   const [templateContradictions, setTemplateContradictions] = useState<{ passage: string; description: string }[]>([]);
@@ -6435,6 +6442,10 @@ export default function HomePage() {
   // Mikrofon-Box: ihre Höhe wird gemessen, damit die Diktat-Kopfzeile beim
   // Scrollen langer Texte direkt darunter klebt (beide bleiben so sichtbar).
   const micPanelRef = useRef<HTMLDivElement | null>(null);
+  // „Aktiver Baustein“-Box: ebenfalls angepinnt, direkt unter der Mikrofon-Box.
+  // Ihre Höhe wird gemessen, damit die Diktat-Kopfzeile darunter klebt statt
+  // dahinter zu verschwinden.
+  const activeTemplatePinRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const el = micPanelRef.current;
     if (!el) return;
@@ -6450,6 +6461,28 @@ export default function HomePage() {
       window.removeEventListener('resize', apply);
     };
   }, [centralView]);
+  useEffect(() => {
+    const el = activeTemplatePinRef.current;
+    const root = document.documentElement;
+    if (!el) {
+      // Keine Box sichtbar (kein aktiver Baustein oder seitliche Lage):
+      // die Diktat-Kopfzeile rückt wieder direkt unter die Mikrofon-Box.
+      root.style.setProperty('--active-template-pin-h', '0px');
+      return;
+    }
+    const apply = () => {
+      root.style.setProperty('--active-template-pin-h', `${el.offsetHeight}px`);
+    };
+    apply();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(apply) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', apply);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', apply);
+      root.style.setProperty('--active-template-pin-h', '0px');
+    };
+  }, [centralView, activeTemplateContext, bausteinLocation, mode]);
   const hasCorrectionText = mode === 'befund'
     ? Boolean(methodik.trim() || transcript.trim() || beurteilung.trim())
     : Boolean(transcript.trim());
@@ -7202,7 +7235,14 @@ export default function HomePage() {
       )}
 
       {activeTemplateContext && bausteinLocation === 'center' && (
-        <div className="text-sm bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 px-3 py-2 rounded-lg">
+        <div
+          ref={activeTemplatePinRef}
+          // Angepinnt direkt unter der Mikrofon-Box: Der äußere Rahmen maskiert
+          // durchscrollenden Text (Seitenhintergrund), innen steht die Karte.
+          className="sticky z-30 -mx-3 bg-[rgb(var(--bg))] px-3 py-1 text-sm"
+          style={{ top: 'var(--mic-pin-h, 0px)' }}
+        >
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 dark:border-emerald-800 dark:bg-emerald-900/20">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2">
               <span className="text-emerald-700 dark:text-emerald-300 font-medium">🧩 Aktiver Baustein: {activeTemplateContext.name}</span>
@@ -7264,47 +7304,6 @@ export default function HomePage() {
               ? 'Neue Audio-Transkripte werden direkt in diesen Baustein eingearbeitet.'
               : 'Neue Audio-Transkripte werden normal am Cursor oder am Feldende eingefügt.'}
           </p>
-          <div className="mt-2 flex items-center gap-4 flex-wrap">
-            {/* Diktier-Modus */}
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium whitespace-nowrap">Diktier-Modus:</span>
-              <div className="flex rounded border border-emerald-300 dark:border-emerald-700 overflow-hidden">
-                <button
-                  type="button"
-                  className={`px-2 py-0.5 text-[11px] transition-colors ${
-                    templateContradictionMode === 'wortgetreu'
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-800/40'
-                  }`}
-                  onClick={() => setTemplateContradictionMode('wortgetreu')}
-                  title="Diktierten Text möglichst genau übernehmen"
-                >
-                  wortgetreu
-                </button>
-                <button
-                  type="button"
-                  className={`px-2 py-0.5 text-[11px] transition-colors ${
-                    templateContradictionMode === 'optionen'
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-800/40'
-                  }`}
-                  onClick={() => setTemplateContradictionMode('optionen')}
-                  title="Nur aus [Optionen] im Baustein auswählen"
-                >
-                  optionen-getreu
-                </button>
-              </div>
-              <label className="flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={checkContradictions}
-                  onChange={(e) => setCheckContradictions(e.target.checked)}
-                  className="rounded border-emerald-300 text-emerald-600 focus:ring-emerald-500 dark:border-emerald-700"
-                />
-                Widerspruchsprüfung
-              </label>
-            </div>
-          </div>
 
           {/* Optionale Sätze des Bausteins – anklickbar ODER ansagbar. Damit
               funktioniert der Baustein gleich, egal ob er per Klick oder per
@@ -7330,6 +7329,7 @@ export default function HomePage() {
               />
             </div>
           )}
+          </div>
         </div>
       )}
 
@@ -7432,7 +7432,7 @@ export default function HomePage() {
               sichtbar sind. */}
           <div
             className="sticky z-30 -mx-3 flex items-center justify-between gap-2 bg-[rgb(var(--bg))] px-3 py-1.5"
-            style={{ top: 'var(--mic-pin-h, 0px)' }}
+            style={{ top: 'calc(var(--mic-pin-h, 0px) + var(--active-template-pin-h, 0px))' }}
           >
             <div className="flex items-center gap-2">
               <label className="text-xs font-medium">Diktat</label>
@@ -7788,7 +7788,7 @@ export default function HomePage() {
           <div className="card-body py-3 space-y-2">
             <div
               className="sticky z-30 -mx-5 flex items-center justify-between border-b border-[rgb(var(--border))] bg-[rgb(var(--card))] px-5 py-1.5"
-              style={{ top: 'var(--mic-pin-h, 0px)' }}
+              style={{ top: 'calc(var(--mic-pin-h, 0px) + var(--active-template-pin-h, 0px))' }}
             >
               <div className="flex items-center gap-2">
                 <label className="text-xs font-medium">Diktat</label>

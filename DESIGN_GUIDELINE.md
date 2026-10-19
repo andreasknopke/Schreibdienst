@@ -168,6 +168,21 @@ Die Hülle liegt in `components/ClientLayout.tsx`:
   `--admin-console-h` setzt die `AdminConsole` per `ResizeObserver`.
   **Regel:** Neue Vollflächen in der Mitte MÜSSEN diesen Ausdruck verwenden, sonst
   rutschen Inhalte unter die Konsole oder den Footer.
+- **Angepinnte Blöcke im Diktat** kleben in einer Kette untereinander:
+
+  | Block | Position | z-index |
+  |---|---|---|
+  | Mikrofon-/Aufnahme-Box | `sticky top-0`, setzt `--mic-pin-h` | `z-40` |
+  | „🧩 Aktiver Baustein“ | `sticky top: var(--mic-pin-h)`, setzt `--active-template-pin-h` | `z-30` |
+  | Diktat-Zeile (Befund/Arztbrief) | `sticky top: calc(var(--mic-pin-h) + var(--active-template-pin-h))` | `z-30` |
+
+  Beide Höhen schreibt ein `ResizeObserver` als CSS-Variablen auf
+  `document.documentElement`; fehlt ein Block, wird seine Variable auf `0px`
+  gesetzt. **Regel:** Kommt ein weiterer angepinnter Block hinzu, hinten in die
+  Kette einreihen und die `top`-Werte der nachfolgenden Blöcke um die neue
+  Variable erweitern — sonst überdecken sich die Blöcke. Die angepinnten
+  Wrapper brauchen außerdem den Seitenhintergrund (`bg-[rgb(var(--bg))]`) plus
+  `-mx-3 px-3`, damit durchscrollender Text nicht an den Rändern sichtbar wird.
 - Die Seitenleiste (`components/SidebarNav.tsx`) ist **EIN** Scrollbereich
   (Wrapper mit `overflow-y-auto`), der die Navigation und den unteren Block
   (Hilfe / Updates / Einstellungen, `sticky bottom-0 mt-auto`) enthält.

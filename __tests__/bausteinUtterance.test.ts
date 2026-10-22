@@ -37,7 +37,6 @@ const aktiveAnamnese = {
   name: anamnese.name,
   optionalSentences: anamnese.optionalSentences ?? [],
 };
-
 const laufenderFuellModus = startFillSession(wirbelsaeule, '', T0)!;
 
 function context(overrides: Partial<UtteranceContext> = {}): UtteranceContext {
@@ -47,6 +46,7 @@ function context(overrides: Partial<UtteranceContext> = {}): UtteranceContext {
     fillSession: null,
     activeBaustein: null,
     activeSelections: {},
+    anchor: null,
     autoIntegrate: false,
     lastInsert: null,
     currentText: '',
@@ -245,6 +245,62 @@ describe('classifyUtterance — Nutzlast der Einordnung', () => {
     if (result.kind !== 'selection') throw new Error('erwartet: selection');
     expect(result.selections[1]).toEqual(vorher[1]);
     expect(result.selections[0]?.match).toBe('Trauma');
+  });
+});
+
+describe('classifyUtterance — Anker', () => {
+  const mitAnker = { activeBaustein: aktiveAnamnese, anchor: 1 };
+
+  it('macht eine Äußerung ohne Schlagwort zur Angabe des Ankers', () => {
+    // Der Fehlerfall aus der Praxis: Klick auf „Erscheinungsbild“, dann „gutes“.
+    const result = classifyUtterance(
+      context({ ...mitAnker, text: 'gutes' }),
+    );
+    expect(result).toEqual({ kind: 'anchored-annotation', anchor: 1, text: 'gutes' });
+  });
+
+  it('das Schlagwort schlägt den Anker', () => {
+    const result = classifyUtterance(
+      context({ ...mitAnker, text: 'Trauma' }),
+    );
+    expect(result.kind).toBe('selection');
+  });
+
+  it('ein erkannter Bausteinname schlägt den Anker', () => {
+    // Sonst würde „Vorlage Anamnese“ zur Angabe am angeklickten Satz.
+    expect(
+      classifyUtterance(context({ ...mitAnker, text: 'Vorlage Anamnese' })).kind,
+    ).toBe('template-start-fill');
+  });
+
+  it('ein Schließbefehl schlägt den Anker', () => {
+    expect(classifyUtterance(context({ ...mitAnker, text: 'fertig' }))).toEqual({
+      kind: 'close',
+      command: 'finish',
+      bausteinName: 'Anamnese',
+    });
+  });
+
+  it('ohne Anker bleibt die Äußerung Diktat', () => {
+    expect(
+      classifyUtterance(
+        context({ activeBaustein: aktiveAnamnese, anchor: null, text: 'gutes' }),
+      ).kind,
+    ).toBe('dictation');
+  });
+
+  it('ein ganzer dikierter Absatz bleibt Diktat, statt eine endlose Klammer zu werden', () => {
+    // Ohne diese Grenze hinge der Absatz als eine Klammer am angeklickten Satz,
+    // und der Arzt käme nur über ein Schlagwort oder Schließen heraus.
+    const paragraph =
+      'Der Patient berichtet außerdem über wiederkehrende Kopfschmerzen seit dem letzten Aufenthalt';
+    expect(classifyUtterance(context({ ...mitAnker, text: paragraph })).kind).toBe('dictation');
+  });
+
+  it('eine kurze Angabe bleibt eine Angabe', () => {
+    expect(classifyUtterance(context({ ...mitAnker, text: 'seit drei Tagen' })).kind).toBe(
+      'anchored-annotation',
+    );
   });
 });
 

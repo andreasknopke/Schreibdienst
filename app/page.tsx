@@ -2197,6 +2197,7 @@ export default function HomePage() {
     templateFillSessionRef.current = state.fillSession;
     activeOptionalSelectionsRef.current = state.selections;
     setActiveOptionalSelections(state.selections);
+    setActiveAnchor(state.anchor);
     // **Nicht eingebaut** ist die Anzeige des Protokolls — eine Sicht, keine
     // zweite Wahrheit. Geleert wird nur über `clearLifecycleLog`.
     //
@@ -2278,6 +2279,11 @@ export default function HomePage() {
   const [activeOptionalSelections, setActiveOptionalSelections] = useState<OptionalSelectionMap>({});
   const activeOptionalSelectionsRef = useRef(activeOptionalSelections);
   activeOptionalSelectionsRef.current = activeOptionalSelections;
+  /**
+   * Der **Anker** als Anzeige-Sicht: Auf diesen Satz bezieht sich die nächste
+   * Äußerung ohne Schlagwort. Die Wahrheit steht im Lebenszyklus-Zustand.
+   */
+  const [activeAnchor, setActiveAnchor] = useState<number | null>(null);
   // Aktueller Vorlagenstand für den Vorlagen-Sprachbefehl im VAD-Commit (siehe
   // lib/templateVoiceCommand.ts). Als Ref, damit der Commit-Callback nicht bei
   // jeder Vorlagenänderung neu erzeugt werden muss.
@@ -4329,6 +4335,19 @@ export default function HomePage() {
     if (!template || !item) return;
 
     const next = cycleOptionalSelection(items, activeOptionalSelectionsRef.current, index);
+
+    // **Anker setzen**: Der angeklickte Satz ist das Ziel für die nächste
+    // Äußerung **ohne** Schlagwort („Klick auf Erscheinungsbild, dann ‚gutes‘“).
+    // Nur wenn danach ein **Satz** gewählt ist: Eine reine Verneinungs-Markierung
+    // („kein Trauma“ ohne Wortlaut) hat kein Ziel, an das eine Angabe passt. Ein
+    // Klick, der den Punkt abwählt, lässt ebenfalls keinen Anker zurück.
+    const anchoredSentence = next[index]?.sentence?.trim();
+    lifecycleRef.current = {
+      ...lifecycleRef.current,
+      anchor: anchoredSentence ? index : null,
+    };
+
+    // Setzt die Auswahl **und** zieht die Sichten nach (inklusive Anker).
     applyActiveOptionalSelections(next);
 
     // Auch die Seiten-Karte (falls sichtbar) auf den neuen Auswahl-Stand und
@@ -5202,11 +5221,19 @@ export default function HomePage() {
       case 'apply-selection':
         // Sprach-Pfad: **nur anhängen**, siehe `LifecycleContext.appendOnly`.
         applyActiveOptionalSelections(effect.selections, { appendOnly: effect.appendOnly });
-        appendAdminConsoleEntry('pipeline', `VAD #${commit.seq}: Optionale Sätze im aktiven Baustein`, formatPipelineDetails({
-          gesagt: commit.text,
-          auslöser: effect.matches.map((match) => match.match).join(' | '),
-          nichtVerwendet: effect.remainder,
-        }));
+        appendAdminConsoleEntry(
+          'pipeline',
+          effect.source === 'anchor'
+            ? `VAD #${commit.seq}: Angabe am Anker`
+            : `VAD #${commit.seq}: Optionale Sätze im aktiven Baustein`,
+          formatPipelineDetails({
+            gesagt: commit.text,
+            auslöser: effect.source === 'anchor'
+              ? 'Anker'
+              : effect.matches.map((match) => match.match).join(' | '),
+            nichtVerwendet: effect.remainder,
+          }),
+        );
         return;
       case 'integrate-annotations':
         void flushAnnotationIntegration();
@@ -5315,11 +5342,15 @@ export default function HomePage() {
         },
       );
       lifecycleRef.current = decision.state;
-      syncBausteinMirrors(lifecycleRef.current);
 
       // Wirkungen in der vorgegebenen Reihenfolge ausführen. `dictation` läuft
       // nicht hier, sondern im normalen Textpfad weiter unten — es steht in der
       // Wirkungsliste immer am Ende.
+      //
+      // **Erst ausführen, dann die Sichten nachziehen.** `apply-selection` muss
+      // die *bisherige* Auswahl als Vergleichsstand lesen; würde der Ref vorher
+      // schon die neue enthalten, sähe `patchOptionalSentenceLines` keinen
+      // Unterschied und schriebe nichts (kein Satz, keine Klammer-Angabe).
       let mustDictate = false;
       for (const effect of decision.effects) {
         if (effect.kind === 'dictation') {
@@ -5339,9 +5370,14 @@ export default function HomePage() {
       // `commitVoiceTemplate` einen Baustein und setzt dabei den Füll-Modus auf
       // `null` — bei „anderer Baustein während des Füllens“ ist die Äußerung aber
       // gerade der Start des **neuen** Füll-Modus.
+      //
+      // Die Auswahl gehört ebenfalls der Entscheidung: `apply-selection` hat sie
+      // beim Schreiben des Textes ggf. um die Einarbeitung bereinigt
+      // (`annotation: undefined`); der Entscheidungsstand ist der ältere.
       lifecycleRef.current = {
         ...lifecycleRef.current,
         fillSession: decision.state.fillSession,
+        selections: activeOptionalSelectionsRef.current,
       };
       syncBausteinMirrors(lifecycleRef.current);
 
@@ -8068,6 +8104,7 @@ export default function HomePage() {
                 )}
                 onToggle={toggleActiveOptionalSentence}
                 disabled={correcting}
+                anchorIndex={activeAnchor}
               />
             </div>
           )}
@@ -8914,6 +8951,7 @@ export default function HomePage() {
                 onToggleOptionalSentence={
                   templateRecognition.fillMode ? undefined : toggleActiveOptionalSentence
                 }
+                anchorIndex={templateRecognition.fillMode ? null : activeAnchor}
                 onShowCenter={
                   templateRecognition.fillMode
                     ? undefined

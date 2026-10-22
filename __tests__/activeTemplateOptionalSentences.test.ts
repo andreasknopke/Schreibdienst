@@ -150,10 +150,31 @@ describe('Optionale Sätze im aktiven Baustein', () => {
     expect(source).toContain("case 'apply-selection':");
   });
 
+  it('schreibt die Auswahl, bevor die Sichten nachgezogen werden', () => {
+    // **Regression:** `apply-selection` liest die *bisherige* Auswahl als
+    // Vergleichsstand. Stand der Ref schon auf der neuen, sah
+    // `patchOptionalSentenceLines` keinen Unterschied und schrieb nichts — der
+    // Arzt hätte „Angabe am Anker“ im Log gesehen, aber keinen Text bekommen.
+    const drain = source.slice(
+      source.indexOf('const drainVadCommitQueue = useCallback'),
+      source.indexOf('// VAD Utterance Handler'),
+    );
+    const decisionLine = drain.indexOf('lifecycleRef.current = decision.state');
+    const effectsLoop = drain.indexOf('for (const effect of decision.effects)');
+    expect(decisionLine).toBeGreaterThan(0);
+    expect(effectsLoop).toBeGreaterThan(decisionLine);
+    // Zwischen Entscheidung und Wirkungen darf kein Abgleich stehen.
+    expect(drain.slice(decisionLine, effectsLoop)).not.toContain('syncBausteinMirrors(');
+  });
+
   it('meldet die Zuordnung im Log mit Auslöser und übrigem Text', () => {
-    expect(source).toMatch(/auslöser: effect\.matches\.map\(\(match\) => match\.match\)/);
+    // Die Wirkung trägt die Treffer; die Seite schreibt sie ins Admin-Protokoll.
+    expect(source).toMatch(/auslöser:/);
+    expect(source).toMatch(/match\.match\)\.join/);
     // Was nicht verwendet wurde, darf nicht unbemerkt verschwinden.
     expect(source).toMatch(/nichtVerwendet: effect\.remainder/);
+    // Eine Angabe am Anker wird als solche benannt, nicht als Schlagwort.
+    expect(source).toContain("effect.source === 'anchor'");
   });
 
   it('zeigt die Schlagwörter anklickbar in der grünen Box', () => {
@@ -264,5 +285,13 @@ describe('OptionalSentenceList: Klick nur wo gewollt', () => {
   it('ist mit onToggle ein echter Knopf mit aria-pressed', () => {
     expect(list).toContain('aria-pressed={item.selected}');
     expect(list).toMatch(/onClick=\{onToggle\}/);
+  });
+
+  it('zeigt den Anker an, damit die nächste Angabe vorhersagbar ist', () => {
+    expect(list).toContain('anchorIndex');
+    expect(list).toMatch(/anchored=\{anchorIndex === index\}/);
+    expect(list).toContain('⟵ Angabe');
+    // Die grüne Box reicht die Sicht weiter.
+    expect(source).toContain('anchorIndex={activeAnchor}');
   });
 });

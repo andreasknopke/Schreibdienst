@@ -19,6 +19,12 @@ interface TemplateRecognitionCardProps {
    */
   onToggleOptionalSentence?: (index: number) => void;
   /**
+   * Der **Anker**: Auf diesen Punkt bezieht sich die nächste Äußerung ohne
+   * Schlagwort. Auch die seitliche Karte muss ihn zeigen — sonst setzt ein Klick
+   * hier einen Anker, den der Arzt nirgends sieht.
+   */
+  anchorIndex?: number | null;
+  /**
    * Wechselt die Vorschau zurück in die zentrale Ansicht (Pfeil-Symbol). Wird
    * nur bei der „gesetzten“ Seiten-Vorschau angezeigt, nicht im Füll-Modus.
    */
@@ -39,8 +45,8 @@ export default function TemplateRecognitionCard({
   onClose,
   onToggleOptionalSentence,
   onShowCenter,
-}: TemplateRecognitionCardProps) {
-  const { name, fields, optionGroups, optionalSentences, unused, needsIntegration, content, fillMode } = recognition;
+  anchorIndex = null,
+}: TemplateRecognitionCardProps) {  const { name, fields, optionGroups, optionalSentences, unused, needsIntegration, content, fillMode } = recognition;
   // Ein Standardwert versorgt das Feld auch ohne Ansage – es gilt nicht als offen.
   const openFields = fields.filter((field) => !field.filled && !field.defaultValue);
   const optionals = optionalSentences ?? [];
@@ -233,7 +239,11 @@ export default function TemplateRecognitionCard({
           <p className="mb-1 text-xs font-medium text-gray-600 dark:text-gray-300">
             Optionale Sätze
           </p>
-          <OptionalSentenceList items={optionals} onToggle={onToggleOptionalSentence} />
+          <OptionalSentenceList
+            items={optionals}
+            onToggle={onToggleOptionalSentence}
+            anchorIndex={anchorIndex}
+          />
         </div>
       )}
 

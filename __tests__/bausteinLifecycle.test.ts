@@ -411,6 +411,82 @@ describe('appendLog — Fälle, die die Seite selbst sieht', () => {
   });
 });
 
+describe('decide — Anker', () => {
+  /** Baustein mit zwei Sätzen, „Erscheinungsbild“ auf Index 1. */
+  const brief: VoiceTemplate = {
+    id: 5,
+    name: 'Brief',
+    content: 'Der Patient hat ein Trauma. Der Patient hat ein Erscheinungsbild.',
+    optionalSentences: [
+      { keyword: 'Trauma', sentence: 'Der Patient hat ein Trauma.' },
+      { keyword: 'Erscheinungsbild', sentence: 'Der Patient hat ein Erscheinungsbild.' },
+    ],
+  };
+
+  const mitBrief = (overrides: Partial<BausteinLifecycleState> = {}): BausteinLifecycleState => ({
+    ...emptyLifecycleState(),
+    activeBaustein: {
+      id: brief.id,
+      name: brief.name,
+      content: brief.content,
+      formatRanges: undefined,
+      optionalSentences: brief.optionalSentences,
+    },
+    selections: {
+      0: { sentence: brief.optionalSentences![0].sentence, match: 'Trauma', negated: false },
+      1: { sentence: brief.optionalSentences![1].sentence, match: 'Erscheinungsbild', negated: false },
+    },
+    anchor: 1,
+    ...overrides,
+  });
+
+  it('hängt „gutes“ an den angeklickten Satz (Fehlerfall aus der Praxis)', () => {
+    // Vorher landete die Angabe am Ende des Befunds, während die grüne Box
+    // weiter „Erscheinungsbild“ hervorhob.
+    const { state, effects } = decide(
+      mitBrief(),
+      { text: 'gutes', now: T0 },
+      context({ templates: [brief] }),
+    );
+
+    expect(state.selections[1]?.annotation).toBe('gutes');
+    const apply = effects.find((effect) => effect.kind === 'apply-selection');
+    if (apply?.kind !== 'apply-selection') throw new Error('erwartet: apply-selection');
+    expect(apply.selections[1]?.annotation).toBe('gutes');
+    expect(apply.source).toBe('anchor');
+  });
+
+  it('verbraucht den Anker mit der Äußerung', () => {
+    const { state } = decide(mitBrief(), { text: 'gutes', now: T0 }, context({ templates: [brief] }));
+    expect(state.anchor).toBeNull();
+  });
+
+  it('lässt die zweite Äußerung ohne Schlagwort wieder Diktat sein', () => {
+    const erste = decide(mitBrief(), { text: 'gutes', now: T0 }, context({ templates: [brief] }));
+    const zweite = decide(erste.state, { text: 'und sonst nichts', now: T0 }, context({ templates: [brief] }));
+    expect(kinds(zweite.effects)).toEqual(['dictation']);
+  });
+
+  it('setzt den Anker per Klick-Auswahl neu', () => {
+    const { state } = decide(
+      mitBrief({ anchor: null }),
+      { text: 'Trauma', now: T0 },
+      context({ templates: [brief] }),
+    );
+    expect(state.anchor).toBe(0);
+  });
+
+  it('hebt den Anker beim Schließen auf', () => {
+    const { state } = decide(mitBrief(), { text: 'fertig', now: T0 }, context({ templates: [brief] }));
+    expect(state.anchor).toBeNull();
+  });
+
+  it('hebt den Anker am Ende des Füll-Modus auf', () => {
+    const { state } = decide(withFillSession(), { text: 'fertig', now: T0 }, context());
+    expect(state.anchor).toBeNull();
+  });
+});
+
 describe('decide — Reinheit', () => {
   it('verändert den übergebenen Zustand nicht', () => {
     const state = withActiveAnamnese();

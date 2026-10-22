@@ -39,8 +39,7 @@ import {
   isFillIdle,
   parseBausteinCloseCommand,
   type TemplateFillSession,
-} from '@/lib/templateFillSession';
-import {
+} from '@/lib/templateFillSession';import {
   applyOptionalUtterance,
   type OptionalSelectionMap,
   type OptionalSentence,
@@ -87,6 +86,11 @@ export interface UtteranceContext {
   /** Auswahl der optionalen Sätze im aktiven Baustein. */
   activeSelections: OptionalSelectionMap;
   /**
+   * Der **Anker**: Index des Satzes, auf den sich eine Äußerung **ohne**
+   * Schlagwort bezieht. Entsteht durch jede Auswahl, per Klick wie per Sprache.
+   */
+  anchor: number | null;
+  /**
    * `true`, wenn der aktive Baustein gesammeltes Diktat übernehmen soll.
    * Entscheidet, ob ein erneut genannter Baustein Werte nachträgt (`template-continue`)
    * oder einen neuen Zyklus beginnt.
@@ -129,6 +133,11 @@ export type UtteranceClassification =
       remainder: string;
       command?: BausteinCloseCommand;
     }
+  /**
+   * Eine Äußerung **ohne** Schlagwort gehört zum **Anker**: Sie wird zur
+   * Klammerfassung hinter diesem Satz.
+   */
+  | { kind: 'anchored-annotation'; anchor: number; text: string }
   /** Genannte Werte gehören in den bereits aktiven Baustein. */
   | { kind: 'template-continue'; command: TemplateVoiceCommandResult }
   /** Der Baustein steht bereits im Text — erneute Nennung ignorieren. */
@@ -141,11 +150,26 @@ export type UtteranceClassification =
   | { kind: 'dictation' };
 
 /**
+ * Höchstens so viele Wörter, damit eine Äußerung als **Zusatzangabe** zum
+ * **Anker** gilt.
+ *
+ * Eine Angabe ist kurz („seit 3 Tagen“, „gutes“). Diktiert der Arzt nach einem
+ * Klick einen ganzen Absatz, ist das Diktat: Ohne diese Grenze würde der Absatz
+ * als eine endlose Klammer am angeklickten Satz hängen und der Arzt käme nur
+ * über ein Schlagwort oder Schließen wieder heraus.
+ */
+const ANNOTATION_MAX_WORDS = 8;
+
+/**
  * Ordnet eine Äußerung ein. Rein: gleiche Eingabe, gleiche Ausgabe, keine
  * Nebenwirkung.
  */
 export function classifyUtterance(context: UtteranceContext): UtteranceClassification {
-  const { text, now, fillSession, activeBaustein, templates } = context;
+  const { text, now, fillSession, activeBaustein } = context;
+  const templates = context.templates;
+  // Der Bausteinname wird **einmal** geparst: Die Anker-Regel muss wissen, ob
+  // ein Name genannt wurde, und Regel 5 braucht das Ergebnis ohnehin.
+  const parsedCommand = parseTemplateVoiceCommand(text, templates);
 
   // 1. Ein Füll-Modus läuft: Der Arzt ergänzt gerade die Werte eines erkannten
   //    Bausteins. Denselben Baustein erneut zu nennen führt den Modus weiter,
@@ -204,13 +228,27 @@ export function classifyUtterance(context: UtteranceContext): UtteranceClassific
       return { kind: 'close', command: closeCommand, bausteinName: activeBaustein.name };
     }
 
-    // 4. Anker: Der Satz, auf den sich eine Äußerung ohne Schlagwort bezieht.
-    //    Der Anker entsteht erst in Ticket 04 — bis dahin greift die Regel nie und
-    //    die Äußerung bleibt Diktat.
+    // 4. **Anker**: Der Satz, auf den sich eine Äußerung **ohne** Schlagwort
+    //    bezieht — typisch „Klick auf Erscheinungsbild, dann ‚gutes'“. Vorher
+    //    landete die Angabe am Ende des Befunds.
+    //
+    //    Ein erkannter Bausteinname schlägt auch den Anker („Vorlage Anamnese“
+    //    darf keine Angabe am angeklickten Satz werden).
+    const trimmed = text.trim();
+    if (context.anchor !== null && trimmed && !parsedCommand) {
+      // **Längengrenze.** Eine Zusatzangabe ist kurz („seit 3 Tagen“, „gutes“).
+      //    Diktiert der Arzt nach einem Klick einen ganzen Absatz, ist das Diktat
+      //    und keine Angabe — sonst würde der Absatz als eine endlose Klammer am
+      //    angeklickten Satz hängen. Dieselbe Größenordnung wie die Wortzahl-Grenze
+      //    für Schließbefehle.
+      if (trimmed.split(/\s+/).filter(Boolean).length <= ANNOTATION_MAX_WORDS) {
+        return { kind: 'anchored-annotation', anchor: context.anchor, text: trimmed };
+      }
+    }
   }
 
   // 5. Bausteinname genannt.
-  const command = parseTemplateVoiceCommand(text, templates);
+  const command = parsedCommand;
   if (command) {
     // Werte in den bereits aktiven Baustein, statt ihn erneut einzusetzen.
     if (

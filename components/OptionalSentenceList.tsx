@@ -56,6 +56,12 @@ interface OptionalSentenceListProps {
   onToggle?: (index: number) => void;
   /** Sperrt die Klicks (z. B. während gespeichert wird). */
   disabled?: boolean;
+  /**
+   * Der **Anker**: Auf diesen Punkt bezieht sich die nächste Äußerung **ohne**
+   * Schlagwort. Sichtbar markiert, damit der Arzt vorhersagen kann, wohin seine
+   * Angabe geht.
+   */
+  anchorIndex?: number | null;
 }
 
 /**
@@ -75,6 +81,7 @@ export default function OptionalSentenceList({
   emptyText,
   onToggle,
   disabled = false,
+  anchorIndex = null,
 }: OptionalSentenceListProps) {
   if (items.length === 0) {
     return emptyText ? (
@@ -89,6 +96,7 @@ export default function OptionalSentenceList({
           <OptionalRow
             item={item}
             disabled={disabled}
+            anchored={anchorIndex === index}
             onToggle={onToggle ? () => onToggle(index) : undefined}
           />
         </li>
@@ -105,10 +113,13 @@ export default function OptionalSentenceList({
 function OptionalRow({
   item,
   disabled,
+  anchored = false,
   onToggle,
 }: {
   item: TemplateOptionalInfo;
   disabled: boolean;
+  /** `true` = Ziel der nächsten Äußerung ohne Schlagwort. */
+  anchored?: boolean;
   onToggle?: () => void;
 }) {
   const content = (
@@ -136,11 +147,21 @@ function OptionalRow({
           </span>
         ))}
       </span>
+      {anchored && (
+        <span
+          className="ml-auto shrink-0 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+          title="Auf diesen Satz bezieht sich deine nächste Angabe ohne Schlagwort"
+        >
+          ⟵ Angabe
+        </span>
+      )}
     </>
   );
 
   if (!onToggle) {
-    return <div className="flex items-start gap-2">{content}</div>;
+    return (
+      <div className={`flex items-start gap-2 ${anchored ? 'font-medium' : ''}`}>{content}</div>
+    );
   }
 
   return (
@@ -149,7 +170,11 @@ function OptionalRow({
       onClick={onToggle}
       disabled={disabled}
       className={`flex w-full items-start gap-2 rounded px-1 py-0.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-        item.selected ? 'hover:bg-white/60' : 'hover:bg-white/40'
+        anchored
+          ? 'bg-emerald-100/70 ring-1 ring-emerald-400 dark:bg-emerald-900/40 dark:ring-emerald-600'
+          : item.selected
+            ? 'hover:bg-white/60'
+            : 'hover:bg-white/40'
       }`}
       aria-pressed={item.selected}
       title={

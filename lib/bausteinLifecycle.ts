@@ -119,6 +119,8 @@ export type LifecycleEffect =
       /** Was keinem Schlagwort zugeordnet werden konnte. */
       remainder: string;
       appendOnly: boolean;
+      /** Herkunft: Schlagwort oder **Anker** (für das Protokoll). */
+      source: 'keyword' | 'anchor';
     }
   /** **Klammerfassungen** jetzt durch das Modell einarbeiten lassen. */
   | { kind: 'integrate-annotations' }
@@ -217,6 +219,7 @@ export function decide(
     fillSession: state.fillSession,
     activeBaustein: summaryOf(state),
     activeSelections: state.selections,
+    anchor: state.anchor,
     autoIntegrate: context.autoIntegrate,
     lastInsert: context.lastInsert,
     currentText: context.currentText,
@@ -326,6 +329,7 @@ function applyClassification(
           fillSession: null,
           activeBaustein: summaryOf(state),
           activeSelections: state.selections,
+          anchor: null,
           autoIntegrate: context.autoIntegrate,
           lastInsert: context.lastInsert,
           currentText: context.currentText,
@@ -357,6 +361,7 @@ function applyClassification(
         matches: classification.matches,
         remainder: classification.remainder,
         appendOnly: context.appendOnly ?? false,
+        source: 'keyword',
       };
       if (classification.command) {
         return {
@@ -365,6 +370,41 @@ function applyClassification(
         };
       }
       return { state: nextState, effects: [{ kind: 'show-preview' }, selectionEffect] };
+    }
+
+    // ── Anker: Äußerung ohne Schlagwort gehört zum zuletzt gewählten Satz ────
+    case 'anchored-annotation': {
+      const sentence = state.selections[classification.anchor]?.sentence?.trim();
+      if (!sentence) {
+        // Kein Satz am Anker (z. B. reine Verneinungs-Markierung): Dann gibt es
+        // nichts, wohin die Angabe gehört — sie bleibt Diktat, statt zu
+        // verschwinden.
+        return { state: { ...state, anchor: null }, effects: [{ kind: 'dictation', text: utterance.text }] };
+      }
+
+      // Die Angabe wird zur **Klammerfassung** dieses Satzes; die Einarbeitung
+      // stößt `applyActiveOptionalSelections` selbst an.
+      const selections: OptionalSelectionMap = {
+        ...state.selections,
+        [classification.anchor]: {
+          ...state.selections[classification.anchor],
+          annotation: classification.text,
+        },
+      };
+
+      return {
+        state: { ...state, selections, anchor: null },
+        effects: [
+          {
+            kind: 'apply-selection',
+            selections,
+            matches: [],
+            remainder: '',
+            appendOnly: context.appendOnly ?? false,
+            source: 'anchor',
+          },
+        ],
+      };
     }
 
     case 'close':

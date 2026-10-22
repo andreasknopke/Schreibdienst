@@ -47,4 +47,9 @@ gesammeltes Diktat an das Modell. Er bleibt unverändert, wird aber während ein
 `templateFillSessionRef` werden über `openBaustein`, `closeBaustein` und `applyActiveOptionalSelections`
 mitgeschrieben. Eine vollständige Zusammenlegung hätte über 50 Stellen betroffen; sie ist bewusst
 nicht Teil dieses Tickets — die **Entscheidung** liegt aber bereits an einer Stelle.
-
+**Korrektur (22.10.2026):** Das Kriterium „die grüne Box zeigt den Baustein während des Füll-Modus“
+führte zu **zwei** Anzeigen gleichzeitig: Die grüne Box erschien zentral (weil der Baustein jetzt
+aktiv ist) und die Karte zusätzlich seitlich (weil sie im Füll-Modus immer seitlich gezeigt wird).
+Der Baustein bleibt Besitzer des Lebenszyklus, wird aber nur noch **einmal** angezeigt; die
+Entscheidung liegt in `lib/bausteinAnzeige.ts` (Ticket 06). Im Füll-Modus gewinnt die Karte, weil
+sie die noch fehlenden Werte zeigt.

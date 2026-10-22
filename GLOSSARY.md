@@ -44,7 +44,7 @@ Der Zustand nach dem Aufruf einer Vorlage: Das Programm sammelt Schlagwörter un
 _Avoid_: Sammelmodus, Wartemodus
 
 **Aktiver Baustein**:
-Der Baustein, den der Arzt gerade führt — gleich ob er noch Werte sammelt (Füll-Modus) oder schon im Text steht. Er ist der einzige Besitzer des Lebenszyklus: Es gibt immer höchstens einen, und alles, was der Arzt als Nächstes sagt, gehört zu ihm. Wird in der grünen Box angezeigt.
+Der Baustein, den der Arzt gerade führt — gleich ob er noch Werte sammelt (Füll-Modus) oder schon im Text steht. Er ist der einzige Besitzer des Lebenszyklus: Es gibt immer höchstens einen, und alles, was der Arzt als Nächstes sagt, gehört zu ihm. Er wird an **einer** Stelle gezeigt: in der grünen Box oder — während des Füll-Modus und bei seitlicher Position — in der Karte der Werkzeugleiste.
 _Avoid_: Offener Baustein, Kontext, Füll-Modus (das ist eine Phase des aktiven Bausteins, nicht sein Nachbar)
 
 **Bedienart**:

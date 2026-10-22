@@ -38,6 +38,7 @@ import MultiBlockEditor from '@/components/MultiBlockEditor';
 import BracketHighlight from '@/components/BracketHighlight';
 import TemplateRecognitionCard from '@/components/TemplateRecognitionCard';
 import UnusedLogPanel from '@/components/UnusedLogPanel';
+import { bausteinAnzeige } from '@/lib/bausteinAnzeige';
 import { getUnusedLocation, setUnusedLocation, type UnusedLogPosition } from '@/lib/unusedLogLocation';
 import FolderSelect from '@/components/FolderSelect';
 import MicrophoneSelector from '@/components/MicrophoneSelector';
@@ -7479,6 +7480,19 @@ export default function HomePage() {
     applyCustomActionResult(mode === 'befund' ? activeField : 'befund', result);
   };
 
+  /**
+   * **Genau eine** Anzeige für den aktiven Baustein (grüne Box zentral oder
+   * Karte seitlich). Die Entscheidung steht in `lib/bausteinAnzeige.ts`, damit
+   * die beiden Anzeigen nicht wieder unabhängig voneinander erscheinen können —
+   * genau das war der gemeldete Fehler vom 22.10.2026.
+   */
+  const bausteinAnzeigeOrt = bausteinAnzeige({
+    hasActiveBaustein: Boolean(activeTemplateContext),
+    hasRecognition: Boolean(templateRecognition),
+    fillMode: Boolean(templateRecognition?.fillMode),
+    location: bausteinLocation,
+  });
+
   return (
     <div className="space-y-3 min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))]" onContextMenu={handleContextMenu}>
       {/* Zentrierte Warmup-Anzeige: bleibt sichtbar, bis das Hintergrund-Prewarm
@@ -8026,7 +8040,12 @@ export default function HomePage() {
         </div>
       )}
 
-      {activeTemplateContext && bausteinLocation === 'center' && (
+      {/*
+        Die grüne Box zeigt den aktiven Baustein — aber nur, wenn
+        `bausteinAnzeige` sie wählt. Im Füll-Modus gewinnt die Karte (sie zeigt
+        die fehlenden Werte), sonst stünden beide Anzeigen gleichzeitig da.
+      */}
+      {bausteinAnzeigeOrt === 'green-box' && activeTemplateContext && (
         <div
           ref={activeTemplatePinRef}
           // Angepinnt direkt unter der Mikrofon-Box: Der äußere Rahmen maskiert
@@ -8925,9 +8944,9 @@ export default function HomePage() {
               onClear={clearLifecycleLog}
             />
           )}
-          {/* Der Füll-Modus (Werte ansagen) zeigt die Karte immer seitlich; die
-              „gesetzte“ Baustein-Vorschau folgt dagegen der persistierten Position. */}
-          {templateRecognition && (templateRecognition.fillMode || bausteinLocation === 'side') && (
+          {/* Die Karte erscheint nur, wenn `bausteinAnzeige` sie wählt — im
+              Füll-Modus (Werte ansagen) oder bei seitlicher Position. */}
+          {bausteinAnzeigeOrt === 'card' && templateRecognition && (
             <div id={TEMPLATE_RECOGNITION_PANEL_SECTION_ID}>
               <TemplateRecognitionCard
                 recognition={templateRecognition}

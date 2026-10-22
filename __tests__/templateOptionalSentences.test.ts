@@ -450,6 +450,96 @@ describe('applyOptionalUtterance / matchAllOptionalSentences', () => {
 });
 
 /**
+ * Auslöser dürfen höchstens durch **Füllwörter** getrennt sein.
+ *
+ * Fehlerbild aus der Praxis: Der Arzt sagt ohne Satzzeichen
+ *
+ *     „kein trauma keine allergien belastungsschmerz seit drei wochen
+ *      schlafstörung seit zwei tagen“
+ *
+ * Vorher band sich „kein“ aus „kein **Trauma**“ an das vier Wörter spätere
+ * „Belastungsschmerz“. Der Auslöser „kein Belastungsschmerz“ verschluckte
+ * „kein trauma keine allergien belastungsschmerz“ als **einen** Treffer — Trauma
+ * und Allergien fielen stillschweigend weg, und Belastungsschmerz bekam den
+ * verneinten Satz.
+ */
+describe('Auslöser: nur Füllwörter dürfen dazwischenstehen', () => {
+  const praxis: OptionalSentence[] = [
+    {
+      keyword: 'Trauma',
+      sentence: 'Patient berichtet von einem Trauma.',
+      variants: [{ match: 'kein Trauma', sentence: 'Patient negiert Trauma.', negated: true }],
+    },
+    {
+      keyword: 'Allergien',
+      sentence: 'Allergien sind bekannt.',
+      variants: [{ match: 'keine Allergien', sentence: 'Patient negiert Allergien.', negated: true }],
+    },
+    {
+      keyword: 'Belastungsschmerz',
+      sentence: 'Patient berichtet von Belastungsschmerz.',
+      variants: [
+        { match: 'kein Belastungsschmerz', sentence: 'Patient negiert Belastungsschmerz.', negated: true },
+      ],
+    },
+    { keyword: 'Schlafstörung', sentence: 'Patient berichtet von Schlafstörungen.' },
+  ];
+
+  it('versteht vier Ansagen in einem Atemzug (Fall aus der Praxis)', () => {
+    const result = applyOptionalUtterance(
+      praxis,
+      {},
+      'kein trauma keine allergien belastungsschmerz seit drei wochen schlafstörung seit zwei tagen',
+    );
+
+    expect(result.matches.map((match) => match.index)).toEqual([0, 1, 2, 3]);
+    expect(result.matches.map((match) => match.negated)).toEqual([true, true, false, false]);
+    expect(result.matches.map((match) => match.annotation)).toEqual([
+      undefined,
+      undefined,
+      'seit drei wochen',
+      'seit zwei tagen',
+    ]);
+    // Jeder Punkt hat seine eigene Auswahl — keiner fällt weg.
+    expect(Object.keys(result.selections).sort()).toEqual(['0', '1', '2', '3']);
+  });
+
+  it('bindet „kein“ nicht an ein Schlagwort, das hinter einem Inhaltswort steht', () => {
+    // „kein Trauma Belastungsschmerz“ heißt: kein Trauma, aber Belastungsschmerz.
+    const result = applyOptionalUtterance(praxis, {}, 'kein trauma belastungsschmerz');
+    expect(result.matches.map((match) => match.index)).toEqual([0, 2]);
+    expect(result.matches[0].negated).toBe(true);
+    expect(result.matches[1].negated).toBe(false);
+  });
+
+  it('lässt Füllwörter zwischen den Teilen zu', () => {
+    // Weiterhin ein Treffer: „keine, und Allergien“.
+    const result = applyOptionalUtterance(praxis, {}, 'keine und allergien');
+    expect(result.matches).toHaveLength(1);
+    expect(result.matches[0].match).toBe('keine Allergien');
+    expect(result.matches[0].negated).toBe(true);
+  });
+
+  it('bricht bei einem Inhaltswort dazwischen ab', () => {
+    // „und“ ist erlaubt, „Trauma“ nicht — sonst entstünde „keine Trauma Allergien“.
+    const result = applyOptionalUtterance(praxis, {}, 'keine trauma allergien');
+    const match = result.matches.find((entry) => entry.index === 1);
+    expect(match?.negated).toBe(false);
+    expect(match?.match).toBe('Allergien');
+  });
+
+  it('meldet auch einzeln dieselbe Sprechweise wie die Mehrfach-Suche', () => {
+    // Zwei Funktionen, eine Regel — sie dürfen nicht auseinanderlaufen.
+    for (const utterance of ['kein trauma', 'keine allergien', 'keine und allergien']) {
+      const single = matchOptionalSentence(praxis, utterance);
+      const [all] = matchAllOptionalSentences(praxis, utterance);
+      expect(all.match).toBe(single?.match);
+      expect(all.negated).toBe(single?.negated);
+    }
+  });
+});
+
+/**
  * Mehrdeutigkeit durch **Beugung**.
  *
  * Stehen ein Grundwort und seine Beugung beide in der Liste („Schmerz“ und

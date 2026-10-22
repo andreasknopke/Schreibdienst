@@ -113,8 +113,43 @@ function compareTriggerRank(
 }
 
 /**
+ * Wörter, die **zwischen** den Teilen eines Auslösers stehen dürfen
+ * („keine, und Allergien“).
+ *
+ * Der Grund für diese enge Liste: Ohne Grenze band sich „kein“ aus
+ * „kein **Trauma**, keine Allergien, **Belastungsschmerz**“ an
+ * „Belastungsschmerz“ — der Auslöser „kein Belastungsschmerz“ verschluckte drei
+ * andere Ansagen, und Trauma und Allergien fielen stillschweigend weg. Das ist
+ * bei echtem Diktat (ohne Satzzeichen, mehrere Schlagwörter in einem Atemzug)
+ * der Normalfall, nicht der Ausnahmefall.
+ */
+const TRIGGER_GAP_WORDS = new Set([
+  'und', 'oder', 'bzw', 'beziehungsweise', 'sowie',
+  'äh', 'ähm', 'ä', 'hmm', 'also',
+]);
+
+/** Höchstens so viele Füllwörter insgesamt zwischen den Teilen eines Auslösers. */
+const TRIGGER_GAP_MAX = 2;
+
+/** `true`, wenn ein Wort zwischen zwei Teilen eines Auslösers stehen darf. */
+function isTriggerGapWord(key: string): boolean {
+  return TRIGGER_GAP_WORDS.has(key);
+}
+
+/** Trefferqualität eines einzelnen Wortes: `2` exakt, `1` tolerant, `0` keins. */
+function wordQuality(spoken: string, word: string): number {
+  if (spoken === word) return 2;
+  return wordsMatch(spoken, word) ? 1 : 0;
+}
+
+/**
  * Wie gut passen die Wörter eines Auslösers auf die gesprochenen Wörter?
  * `0` = kein Treffer, `1` = über Wortstamm/Verhörer, `2` = exakt.
+ *
+ * Die Wörter müssen in der gesprochenen **Reihenfolge** stehen und dürfen
+ * höchstens durch wenige **Füllwörter** getrennt sein ({@link TRIGGER_GAP_WORDS}).
+ * Ein Inhaltswort dazwischen beendet den Versuch: Dort beginnt eine andere
+ * Ansage, nicht diese.
  *
  * Bei mehreren Wörtern zählt das **schlechteste** — ein Auslöser gilt nur dann
  * als exakt getroffen, wenn alle seine Wörter exakt vorkommen.
@@ -122,20 +157,41 @@ function compareTriggerRank(
 function phraseMatchQuality(spokenWords: string[], words: string[]): number {
   if (words.length === 0 || spokenWords.length === 0) return 0;
 
-  let worst = 2;
-  for (const word of words) {
-    let best = 0;
-    for (const spoken of spokenWords) {
-      if (spoken === word) {
-        best = 2;
+  for (let start = 0; start < spokenWords.length; start += 1) {
+    const first = wordQuality(spokenWords[start], words[0]);
+    if (first === 0) continue;
+
+    let worst = first;
+    let cursor = start + 1;
+    let gap = 0;
+    let complete = true;
+
+    for (let p = 1; p < words.length; p += 1) {
+      let found = -1;
+      let quality = 0;
+      for (let j = cursor; j < spokenWords.length; j += 1) {
+        const candidate = wordQuality(spokenWords[j], words[p]);
+        if (candidate > 0) {
+          found = j;
+          quality = candidate;
+          break;
+        }
+        if (!isTriggerGapWord(spokenWords[j])) break;
+        gap += 1;
+        if (gap > TRIGGER_GAP_MAX) break;
+      }
+      if (found < 0) {
+        complete = false;
         break;
       }
-      if (best === 0 && wordsMatch(spoken, word)) best = 1;
+      if (quality < worst) worst = quality;
+      cursor = found + 1;
     }
-    if (best === 0) return 0;
-    if (best < worst) worst = best;
+
+    if (complete) return worst;
   }
-  return worst;
+
+  return 0;
 }
 
 /**
@@ -608,9 +664,14 @@ function tokenizeSpoken(utterance: string): SpokenToken[] {
 
 /**
  * Sucht die erste Stelle, an der die Wörter eines Auslösers in der Äußerung
- * vorkommen. Die Wörter müssen in der gesprochenen **Reihenfolge** stehen,
- * dürfen aber durch andere Wörter getrennt sein („keine, und Allergien“) —
- * das entspricht dem toleranten Treffer des Einzel-Vergleichs.
+ * vorkommen. Die Wörter müssen in der gesprochenen **Reihenfolge** stehen und
+ * dürfen höchstens durch wenige **Füllwörter** getrennt sein
+ * ({@link TRIGGER_GAP_WORDS}) — „keine, und Allergien“ bleibt also ein Treffer.
+ *
+ * Ein Inhaltswort zwischen den Teilen beendet den Versuch. Ohne diese Grenze
+ * band sich „kein“ aus „kein Trauma, keine Allergien, Belastungsschmerz“ an
+ * „Belastungsschmerz“: Der Auslöser „kein Belastungsschmerz“ verschluckte drei
+ * Ansagen, die beiden ersten fielen stillschweigend weg.
  *
  * @param consumed Wörter, die ein spezifischerer Auslöser schon belegt hat.
  */
@@ -626,6 +687,7 @@ function findTriggerSpan(
 
     let cursor = start + 1;
     let last = start;
+    let gap = 0;
     let complete = true;
     for (let p = 1; p < phraseWords.length; p += 1) {
       let found = -1;
@@ -635,6 +697,11 @@ function findTriggerSpan(
           found = j;
           break;
         }
+        // Nur Füllwörter dürfen zwischen den Teilen stehen. Alles andere
+        // bedeutet: Hier beginnt eine andere Ansage.
+        if (!isTriggerGapWord(tokens[j].key)) break;
+        gap += 1;
+        if (gap > TRIGGER_GAP_MAX) break;
       }
       if (found < 0) {
         complete = false;

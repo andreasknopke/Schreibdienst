@@ -75,7 +75,6 @@ import { type DictionarySet, readDictionarySet, DICTIONARY_SET_CHANGED_EVENT } f
 import { templatesListUrl, SHOW_COMPLEX_TEMPLATES } from '@/lib/templateScope';
 import {
   buildTemplateRecognition,
-  parseTemplateVoiceCommand,
   templateVoiceBlockText,
   isTemplateBlockPresent,
   type TemplateRecognition,
@@ -88,14 +87,11 @@ import {
 } from '@/lib/bausteinPreviewLocation';
 import {
   applyFillUtterance,
-  isFillComplete,
-  isFillIdle,
-  parseBausteinCloseCommand,
   startFillSession,
   type TemplateFillSession,
 } from '@/lib/templateFillSession';
+import { classifyUtterance, type UtteranceContext } from '@/lib/bausteinUtterance';
 import {
-  applyOptionalUtterance,
   findOptionalSentenceLine,
   patchOptionalSentenceLines,
   cycleOptionalSelection,
@@ -5010,39 +5006,78 @@ export default function HomePage() {
         continue;
       }
 
-      // Füll-Modus: Der Arzt ergänzt gerade die Werte eines bereits erkannten
-      // Bausteins („Vorlage Wirbelsäule“ … Pause … „Schober 5“). Jede Äußerung
-      // wird zuerst dagegen geprüft; gehört sie nicht dazu, wird der Baustein
-      // eingesetzt und die Äußerung normal weiterverarbeitet.
-      const fillSession = templateFillSessionRef.current;
-      if (fillSession) {
-        const now = Date.now();
-        const fillCommand = parseTemplateVoiceCommand(entry.text, templatesRef.current);
-        // Derselbe Baustein erneut genannt („Vorlage Wirbelsäule … noch offene
-        // Werte“)? Dann die Sitzung weiterführen und nur die Werte übernehmen.
-        // Sonst würde der halb gefüllte Baustein eingesetzt und anschließend der
-        // vollständige erneut – eine Dopplung im Feld.
-        const continuesTemplate = fillCommand !== null && fillCommand.templateId === fillSession.template.id;
-        const startsNewCommand = fillCommand !== null && !continuesTemplate;
-        const idle = isFillIdle(fillSession, now);
+      /**
+       * Einordnung der Äußerung – **eine** Stelle statt einer Kette von
+       * Bedingungen in dieser Komponente (siehe `lib/bausteinUtterance`).
+       *
+       * Das Modul sagt nur, **was** die Äußerung ist; ausgeführt wird hier. Die
+       * Regeln und ihre Reihenfolge stehen dort und sind tabellengetrieben
+       * geprüft — vorher ließen sie sich nur durch Mustersuche im Quelltext
+       * absichern, weshalb Fehler wie „abbrechen öffnet den Baustein" unbemerkt
+       * blieben.
+       *
+       * Der Kontext wird bei jedem Aufruf **neu aus den Refs** gebaut: Ein
+       * beendeter Füll-Modus setzt einen Baustein ein und verändert damit
+       * `lastInsert` und den Textlauf. Deshalb wird nach einem `fill-end` erneut
+       * eingeordnet, statt mit einem veralteten Stand weiterzurechnen.
+       */
+      const utteranceNow = Date.now();
+      const buildUtteranceContext = (): UtteranceContext => {
+        const contextBaustein = activeTemplateContextRef.current;
+        return {
+          text: entry.text,
+          now: utteranceNow,
+          fillSession: templateFillSessionRef.current,
+          activeBaustein: contextBaustein
+            ? {
+                id: contextBaustein.id,
+                name: contextBaustein.name,
+                optionalSentences: contextBaustein.optionalSentences ?? [],
+              }
+            : null,
+          activeSelections: activeOptionalSelectionsRef.current,
+          autoIntegrate: autoIntegrateTemplateAudioRef.current,
+          lastInsert: lastVoiceTemplateInsertRef.current,
+          currentText: combinedCommittedText,
+          templates: templatesRef.current,
+        };
+      };
 
-        if (startsNewCommand || (idle && !continuesTemplate)) {
-          // Beenden und die Äußerung normal weiterlaufen lassen (ggf. neuer Baustein).
-          templateFillSessionRef.current = null;
+      let classification = classifyUtterance(buildUtteranceContext());
+
+      // Die Sitzung endet, weil eine andere Vorlage genannt wurde oder der
+      // Leerlauf abgelaufen ist: Baustein mit dem bisherigen Stand einsetzen und
+      // die Äußerung mit dem neuen Zustand erneut einordnen — sie gehört nicht
+      // mehr zur beendeten Sitzung.
+      if (classification.kind === 'fill-end') {
+        const endedSession = templateFillSessionRef.current;
+        templateFillSessionRef.current = null;
+        if (endedSession) {
           appendBlock(commitVoiceTemplate(
-            fillSession.result,
+            endedSession.result,
             seq,
-            idle ? 'Füll-Modus beendet (Leerlauf)' : 'Füll-Modus beendet (neuer Baustein)',
+            classification.reason === 'idle'
+              ? 'Füll-Modus beendet (Leerlauf)'
+              : 'Füll-Modus beendet (neuer Baustein)',
             entry.text,
             combinedCommittedText,
-            fillSession.selectedOptionals,
+            endedSession.selectedOptionals,
           ));
-        } else {
-          const outcome = applyFillUtterance(
-            fillSession,
-            continuesTemplate ? fillCommand!.rawValueText : entry.text,
-            now,
-          );
+        }
+        // Der Zustand hat sich geändert (der Baustein steht jetzt im Text, der
+        // Textlauf ist fortgeschrieben) — deshalb neu einordnen statt mit dem
+        // alten Stand weiterzurechnen.
+        classification = classifyUtterance(buildUtteranceContext());
+      }
+
+      // Füll-Modus: Der Arzt ergänzt gerade die Werte eines bereits erkannten
+      // Bausteins („Vorlage Wirbelsäule“ … Pause … „Schober 5“).
+      if (classification.kind === 'fill-continue' || classification.kind === 'fill-apply') {
+        const session = templateFillSessionRef.current;
+        if (session) {
+          // `fill-continue` trägt bereits den Wertetext nach dem erneuten
+          // Vorlagennamen; `fill-apply` die rohe Äußerung.
+          const outcome = applyFillUtterance(session, classification.text, utteranceNow);
           if (outcome.kind === 'collect') {
             templateFillSessionRef.current = outcome.session;
             publishFillRecognition(outcome.session);
@@ -5087,21 +5122,17 @@ export default function HomePage() {
        * als Fließtext im Befund und die Vorschau blieb stehen – der Arzt kam aus
        * dem Modus nicht heraus (19.10.2026).
        */
-      const openBausteinForClose = activeTemplateContextRef.current;
-      if (openBausteinForClose) {
-        const closeCommand = parseBausteinCloseCommand(entry.text);
-        if (closeCommand) {
-          finishBaustein();
-          // Noch offene Werte-Einarbeitungen (Vorlage ohne Felder) jetzt abarbeiten.
-          void flushVoiceTemplateJobs();
-          appendAdminConsoleEntry(
-            'pipeline',
-            `VAD #${seq}: Baustein „${openBausteinForClose.name}“ geschlossen`,
-            formatPipelineDetails({ gesagt: entry.text, befehl: closeCommand }),
-          );
-          // Der Befehl ist keine Diktat-Äußerung.
-          continue;
-        }
+      if (classification.kind === 'close') {
+        finishBaustein();
+        // Noch offene Werte-Einarbeitungen (Baustein ohne Felder) jetzt abarbeiten.
+        void flushVoiceTemplateJobs();
+        appendAdminConsoleEntry(
+          'pipeline',
+          `VAD #${seq}: Baustein „${classification.bausteinName}“ geschlossen`,
+          formatPipelineDetails({ gesagt: entry.text, befehl: classification.command }),
+        );
+        // Der Befehl ist keine Diktat-Äußerung.
+        continue;
       }
 
       // Aktiver Baustein mit optionalen Sätzen (typisch: per Klick geöffnet):
@@ -5110,117 +5141,115 @@ export default function HomePage() {
       // können mehrere in einer Äußerung stecken (schnell gesprochen).
       // Ohne diesen Zweig liefe die Ansage in die KI-Einarbeitung und der Satz
       // käme als Fließtext oder gar nicht an.
-      const optionalContext = activeTemplateContextRef.current;
-      const optionalItems = optionalContext?.optionalSentences ?? [];
-      if (optionalContext && optionalItems.length > 0) {
-        const applied = applyOptionalUtterance(
-          optionalItems,
-          activeOptionalSelectionsRef.current,
-          entry.text,
-        );
-        if (applied.matches.length > 0) {
-          // Sprach-Pfad: **nur anhängen** — das Direkt-Diktat hat den Text bereits
-          // an die Ziel-App gesendet, dort ist kein Ersetzen möglich.
-          applyActiveOptionalSelections(applied.selections, { appendOnly: true });
-          appendAdminConsoleEntry('pipeline', `VAD #${seq}: Optionale Sätze im aktiven Baustein`, formatPipelineDetails({
-            gesagt: entry.text,
-            auslöser: applied.matches.map((match) => match.match).join(' | '),
-            nichtVerwendet: applied.remainder,
-          }));
-          // Übrig gebliebener Text ist hier bewusst nicht eingesetzt (der aktive
-          // Baustein kennt keinen Fließtext-Anhang) – er steht im Log unter
-          // „nichtVerwendet“, damit er nicht unbemerkt verschwindet.
-          continue;
+      if (classification.kind === 'selection') {
+        // Sprach-Pfad: **nur anhängen** — das Direkt-Diktat hat den Text bereits
+        // an die Ziel-App gesendet, dort ist kein Ersetzen möglich.
+        applyActiveOptionalSelections(classification.selections, { appendOnly: true });
+        appendAdminConsoleEntry('pipeline', `VAD #${seq}: Optionale Sätze im aktiven Baustein`, formatPipelineDetails({
+          gesagt: entry.text,
+          auslöser: classification.matches.map((match) => match.match).join(' | '),
+          nichtVerwendet: classification.remainder,
+        }));
+        // „Trauma fertig“: erst wählen, dann schließen. Ohne das bliebe der
+        // Schließbefehl unerledigt oder die Auswahl ginge verloren.
+        if (classification.command) {
+          finishBaustein();
+          void flushVoiceTemplateJobs();
+          appendAdminConsoleEntry(
+            'pipeline',
+            `VAD #${seq}: Baustein nach Auswahl geschlossen`,
+            formatPipelineDetails({ gesagt: entry.text, befehl: classification.command }),
+          );
         }
+        // Übrig gebliebener Text ist hier bewusst nicht eingesetzt (der aktive
+        // Baustein kennt keinen Fließtext-Anhang) – er steht im Log unter
+        // „nichtVerwendet“, damit er nicht unbemerkt verschwindet.
+        continue;
       }
 
       // Vorlagen-Sprachbefehl („Vorlage Blutdruck 120 zu 80“): deterministisch
       // erkennen und den vorbefüllten Baustein direkt in den Textstrom einsetzen.
       // Kein LLM, keine Rückfrage – greift nur bei einem bekannten Vorlagennamen.
-      const voiceCommand = parseTemplateVoiceCommand(entry.text, templatesRef.current);
-      if (voiceCommand) {
+      if (classification.kind === 'template-continue') {
         // Läuft für dieselbe Vorlage bereits ein aktiver Baustein (z. B. weil
         // nach dem Füll-Modus noch Felder offen sind), wird der Baustein NICHT
         // erneut eingesetzt: Die genannten Werte gehören als Änderung in den
         // aktiven Baustein – wie beim Öffnen per Klick.
-        const activeContext = activeTemplateContextRef.current;
-        if (
-          activeContext
-          && autoIntegrateTemplateAudioRef.current
-          && voiceCommand.templateId === activeContext.id
-        ) {
-          appendBlock(voiceCommand.rawValueText.trim());
-          appendAdminConsoleEntry('pipeline', `VAD #${seq}: Werte in aktiven Baustein „${voiceCommand.templateName}“`, formatPipelineDetails({
+        appendBlock(classification.command.rawValueText.trim());
+        appendAdminConsoleEntry('pipeline', `VAD #${seq}: Werte in aktiven Baustein „${classification.command.templateName}“`, formatPipelineDetails({
+          original: entry.text,
+          werte: classification.command.rawValueText,
+        }));
+        continue;
+      }
+
+      // Derselbe Baustein wurde gerade eben schon eingesetzt und steht noch im
+      // Text (typisch: der Arzt nennt die Vorlage nach dem Füllen erneut, um
+      // noch eine offene Optionsklammer zu ergänzen). Dann weder einen neuen
+      // Füll-Modus starten noch erneut einsetzen – das würde die ganze Vorlage
+      // ein zweites Mal in das Feld schreiben. Bei einer Briefvorlage stehen die
+      // Sätze mitten im Text, deshalb „auffindbar“ statt „am Ende“ (ADR 0003).
+      if (classification.kind === 'template-duplicate') {
+        appendAdminConsoleEntry(
+          'pipeline',
+          `VAD #${seq}: Baustein „${classification.command.templateName}“ steht bereits am Ende – erneute Nennung ignoriert`,
+          formatPipelineDetails({ original: entry.text, werte: classification.command.rawValueText }),
+        );
+        continue;
+      }
+
+      // Offene Eingabefelder ODER optionale Sätze? Dann nicht sofort einsetzen,
+      // sondern den Füll-Modus starten: Der Arzt sieht in der Werkzeugleiste,
+      // was fehlt, und sagt die Werte/Schlagwörter nacheinander an.
+      if (classification.kind === 'template-start-fill') {
+        const command = classification.command;
+        const template = templatesRef.current.find((t) => t.id === command.templateId);
+        const session = template ? startFillSession(template, command.rawValueText, utteranceNow) : null;
+
+        // Vorlage nicht gefunden (kann nur bei veralteter Liste eintreten):
+        // wie bisher einsetzen, statt die Äußerung zu verlieren.
+        if (!session) {
+          appendBlock(commitVoiceTemplate(command, seq, 'eingefügt', entry.text, combinedCommittedText));
+          continue;
+        }
+
+        // Die Startäußerung enthielt schon alles („Vorlage Anamnese Trauma
+        // fertig“, „Vorlage Anamnese, und der Patient ist stabil“): sofort
+        // einsetzen, statt auf ein weiteres „fertig“ zu warten.
+        if (session.finished) {
+          // In der ersten Ansage schon abgeschlossen („… fertig“): einsetzen
+          // und den Baustein schließen – keine Vorschau stehen lassen.
+          appendBlock(commitVoiceTemplate(
+            session.result,
+            seq,
+            'Füll-Modus in einem Atemzug abgeschlossen',
+            entry.text,
+            combinedCommittedText,
+            session.selectedOptionals,
+            { closeAfterInsert: true },
+          ));
+          appendAdminConsoleEntry('pipeline', `VAD #${seq}: Füll-Modus „${command.templateName}“ in der ersten Ansage beendet`, formatPipelineDetails({
             original: entry.text,
-            werte: voiceCommand.rawValueText,
+            werte: JSON.stringify(session.result.values),
           }));
           continue;
         }
 
-        // Derselbe Baustein wurde gerade eben schon eingesetzt und steht noch im
-        // Text (typisch: der Arzt nennt die Vorlage nach dem Füllen erneut, um
-        // noch eine offene Optionsklammer zu ergänzen). Dann weder einen neuen
-        // Füll-Modus starten noch erneut einsetzen – das würde die ganze Vorlage
-        // ein zweites Mal in das Feld schreiben. Bei einer Briefvorlage stehen die
-        // Sätze mitten im Text, deshalb „auffindbar“ statt „am Ende“ (ADR 0003).
-        const lastInsert = lastVoiceTemplateInsertRef.current;
-        if (
-          lastInsert
-          && lastInsert.id === voiceCommand.templateId
-          && isTemplateBlockPresent(combinedCommittedText, lastInsert.block)
-        ) {
-          appendAdminConsoleEntry(
-            'pipeline',
-            `VAD #${seq}: Baustein „${voiceCommand.templateName}“ steht bereits am Ende – erneute Nennung ignoriert`,
-            formatPipelineDetails({ original: entry.text, werte: voiceCommand.rawValueText }),
-          );
-          continue;
-        }
+        templateFillSessionRef.current = session;
+        publishFillRecognition(session);
+        // Prosa VOR dem Befehl gehört zum Diktat und wird sofort übernommen;
+        // der Baustein selbst erst am Ende des Füll-Modus.
+        appendBlock(command.before.trim());
+        appendAdminConsoleEntry('pipeline', `VAD #${seq}: Füll-Modus für „${command.templateName}“ gestartet`, formatPipelineDetails({
+          original: entry.text,
+          offen: command.fields.filter((f) => !f.filled).map((f) => f.label).join(', '),
+        }));
+        continue;
+      }
 
-        // Offene Eingabefelder ODER optionale Sätze? Dann nicht sofort einsetzen,
-        // sondern den Füll-Modus starten: Der Arzt sieht in der Werkzeugleiste,
-        // was fehlt, und sagt die Werte/Schlagwörter nacheinander an.
-        const hasOptionalSentences = voiceCommand.optionalSentences.length > 0;
-        if (hasOptionalSentences || (voiceCommand.fields.length > 0 && !isFillComplete(voiceCommand))) {
-          const template = templatesRef.current.find((t) => t.id === voiceCommand.templateId);
-          const session = template ? startFillSession(template, voiceCommand.rawValueText, Date.now()) : null;
-          if (session) {
-            // Die Startäußerung enthielt schon alles („Vorlage Anamnese Trauma
-            // fertig“, „Vorlage Anamnese, und der Patient ist stabil“): sofort
-            // einsetzen, statt auf ein weiteres „fertig“ zu warten.
-            if (session.finished) {
-              // In der ersten Ansage schon abgeschlossen („… fertig“): einsetzen
-              // und den Baustein schließen – keine Vorschau stehen lassen.
-              appendBlock(commitVoiceTemplate(
-                session.result,
-                seq,
-                'Füll-Modus in einem Atemzug abgeschlossen',
-                entry.text,
-                combinedCommittedText,
-                session.selectedOptionals,
-                { closeAfterInsert: true },
-              ));
-              appendAdminConsoleEntry('pipeline', `VAD #${seq}: Füll-Modus „${voiceCommand.templateName}“ in der ersten Ansage beendet`, formatPipelineDetails({
-                original: entry.text,
-                werte: JSON.stringify(session.result.values),
-              }));
-              continue;
-            }
-            templateFillSessionRef.current = session;
-            publishFillRecognition(session);
-            // Prosa VOR dem Befehl gehört zum Diktat und wird sofort übernommen;
-            // der Baustein selbst erst am Ende des Füll-Modus.
-            appendBlock(voiceCommand.before.trim());
-            appendAdminConsoleEntry('pipeline', `VAD #${seq}: Füll-Modus für „${voiceCommand.templateName}“ gestartet`, formatPipelineDetails({
-              original: entry.text,
-              offen: voiceCommand.fields.filter((f) => !f.filled).map((f) => f.label).join(', '),
-            }));
-            continue;
-          }
-        }
-
-        // Alles gefüllt (oder Vorlage ohne Felder): wie bisher einsetzen.
-        appendBlock(commitVoiceTemplate(voiceCommand, seq, 'eingefügt', entry.text, combinedCommittedText));
+      // Alles gefüllt (oder Vorlage ohne Felder): wie bisher einsetzen.
+      if (classification.kind === 'template-insert') {
+        appendBlock(commitVoiceTemplate(classification.command, seq, 'eingefügt', entry.text, combinedCommittedText));
         continue;
       }
 

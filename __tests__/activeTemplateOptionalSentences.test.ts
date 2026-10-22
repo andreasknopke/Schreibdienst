@@ -98,7 +98,7 @@ describe('Optionale Sätze im aktiven Baustein', () => {
   it('ersetzt per Sprachbefehl nichts — dort wird nur angehängt', () => {
     // Das Direkt-Diktat hat den Text bereits an die Ziel-App gesendet; dort kann
     // nichts zurückgenommen werden.
-    expect(source).toContain('applyActiveOptionalSelections(applied.selections, { appendOnly: true });');
+    expect(source).toContain('applyActiveOptionalSelections(classification.selections, { appendOnly: true });');
   });
 
   it('liest den Feldstand aus dem Ref, nicht aus dem Render-Closure', () => {
@@ -133,23 +133,26 @@ describe('Optionale Sätze im aktiven Baustein', () => {
     expect(depsLine?.[1]).toContain('applyActiveOptionalSelections');
   });
   it('ordnet eine Ansage auch ohne Füll-Modus deterministisch zu', () => {
-    // Der Zweig muss vor dem normalen Diktat/Einarbeiten liegen. Als Anker dient
-    // der Kommentar des Vorlagen-Sprachbefehls (der Aufruf selbst kommt schon im
-    // Füll-Modus-Block vor und wäre kein eindeutiger Anker).
-    const voiceBranch = source.indexOf('const optionalContext = activeTemplateContextRef.current');
-    const normalPath = source.indexOf('// Vorlagen-Sprachbefehl („Vorlage Blutdruck');
-    expect(voiceBranch).toBeGreaterThan(0);
-    expect(normalPath).toBeGreaterThan(0);
-    expect(voiceBranch).toBeLessThan(normalPath);
-    // Mehrere Schlagwörter in einer Äußerung gehören ebenfalls dazu.
-    expect(source).toMatch(/applyOptionalUtterance\(\s*optionalItems,\s*activeOptionalSelectionsRef\.current,\s*entry\.text,/);
-    expect(source).toMatch(/applied\.matches\.length > 0/);
+    // Die **Regel** selbst prüft `bausteinUtterance.test.ts` (Auswahl ohne
+    // Füll-Modus). Hier bleibt nur die Verdrahtung: Die Einordnung läuft vor dem
+    // Diktat-Pfad, und der Auswahl-Zweig setzt die Sätze wörtlich ein.
+    const drain = source.slice(
+      source.indexOf('const drainVadCommitQueue = useCallback'),
+      source.indexOf('// VAD Utterance Handler'),
+    );
+    const classification = drain.indexOf('classifyUtterance(buildUtteranceContext())');
+    const dictationPath = drain.indexOf('applyOnlineUtteranceToText');
+    expect(classification).toBeGreaterThan(0);
+    expect(dictationPath).toBeGreaterThan(0);
+    expect(classification).toBeLessThan(dictationPath);
+    expect(drain).toContain("classification.kind === 'selection'");
+    expect(drain).toContain('classification.selections');
   });
 
   it('meldet die Zuordnung im Log mit Auslöser und übrigem Text', () => {
-    expect(source).toMatch(/auslöser: applied\.matches\.map\(\(match\) => match\.match\)/);
+    expect(source).toMatch(/auslöser: classification\.matches\.map\(\(match\) => match\.match\)/);
     // Was nicht verwendet wurde, darf nicht unbemerkt verschwinden.
-    expect(source).toMatch(/nichtVerwendet: applied\.remainder/);
+    expect(source).toMatch(/nichtVerwendet: classification\.remainder/);
   });
 
   it('zeigt die Schlagwörter anklickbar in der grünen Box', () => {
@@ -188,17 +191,19 @@ describe('Optionale Sätze im aktiven Baustein', () => {
   it('erkennt „fertig“ auch ohne laufenden Füll-Modus', () => {
     // Per Klick geöffnet oder Füll-Modus schon durch Aufnahme-Stopp beendet:
     // Ohne diesen Zweig landete „fertig“ als Fließtext im Befund.
+    // Die **Regel** prüft `bausteinUtterance.test.ts` (close nur bei aktivem
+    // Baustein, Sätze mit „fertig“ bleiben Diktat). Hier bleibt die Verdrahtung.
     const drain = source.slice(
       source.indexOf('const drainVadCommitQueue = useCallback'),
       source.indexOf('// VAD Utterance Handler'),
     );
-    const closeBranch = drain.indexOf('parseBausteinCloseCommand(entry.text)');
-    const optionalBranch = drain.indexOf('const optionalContext = activeTemplateContextRef.current');
+    const closeBranch = drain.indexOf("classification.kind === 'close'");
+    const dictationPath = drain.indexOf('applyOnlineUtteranceToText');
     expect(closeBranch).toBeGreaterThan(0);
-    expect(optionalBranch).toBeGreaterThan(closeBranch);
+    expect(dictationPath).toBeGreaterThan(closeBranch);
     expect(drain).toContain('finishBaustein();');
     // Der Befehl darf nicht als Diktat weiterlaufen.
-    const branch = drain.slice(closeBranch, optionalBranch);
+    const branch = drain.slice(closeBranch, dictationPath);
     expect(branch).toContain('continue;');
   });
 

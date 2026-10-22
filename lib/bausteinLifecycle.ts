@@ -224,9 +224,10 @@ function applyClassification(
         kind: 'insert-baustein',
         result: outcome.session.result,
         selections: outcome.session.selectedOptionals,
-        // „fertig“ schließt den Baustein. Bei absorb/leave bleiben offene
-        // Stellen aktiv — und bei `abort` ebenfalls, bis Ticket 03 das ändert.
-        closeAfterInsert: outcome.kind === 'complete',
+        // „fertig“ **und** „abbrechen“ schließen den Baustein (ADR-0004):
+        // Abbrechen heißt „ich will hier raus“, nicht „behalte mich hier“.
+        // Bei `absorb`/`leave` bleiben offene Stellen aktiv.
+        closeAfterInsert: outcome.kind === 'complete' || outcome.kind === 'abort',
         reason: reasonForOutcome(outcome.kind),
       };
 

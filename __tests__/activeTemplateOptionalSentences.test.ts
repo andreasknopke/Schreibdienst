@@ -206,6 +206,34 @@ describe('Optionale Sätze im aktiven Baustein', () => {
     expect(source).toContain('closeBaustein();');
   });
 
+  it('schließt beim Knopf in der grünen Box genauso wie per Sprache', () => {
+    // Zwei Wege für dieselbe Absicht: Der Knopf läuft über
+    // `finalizeTemplateFillSession`, die Sprache über die Wirkung
+    // `insert-baustein`. Beide müssen einsetzen **und** schließen, sonst wäre
+    // nur einer von beiden verlässlich. Das Verhalten selbst prüft
+    // `bausteinLifecycle.test.ts` („fertig“ und „abbrechen“ gleich) — hier steht
+    // nur, dass die Seitenkomponente beide Wege gleich verdrahtet.
+    const finish = source.slice(
+      source.indexOf('const finishBaustein = useCallback'),
+      source.indexOf('const applyLifecycleEffect'),
+    );
+    expect(finish).toContain('{ close: true }');
+
+    const finalize = source.slice(
+      source.indexOf('const finalizeTemplateFillSession = useCallback'),
+      source.indexOf('const finishBaustein'),
+    );
+    expect(finalize).toContain('closeAfterInsert: options.close');
+
+    // Auch wenn `commitVoiceTemplate` nichts einsetzt (Block steht schon im
+    // Text), muss der Baustein schließen — sonst bliebe der Arzt darin hängen.
+    const executor = source.slice(
+      source.indexOf('const applyLifecycleEffect = useCallback'),
+      source.indexOf('const drainVadCommitQueue = useCallback'),
+    );
+    expect(executor).toMatch(/if \(!inserted && effect\.closeAfterInsert\)/);
+  });
+
   it('hat einen sichtbaren Ausweg in beiden Vorschauen', () => {
     // Grüne Box und angeheftete/seitliche Karte – jeweils derselbe Weg.
     expect(source).toContain('onClick={finishBaustein}');

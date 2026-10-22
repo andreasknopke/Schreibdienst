@@ -21,3 +21,25 @@ bleibt ein Satz.
 - [ ] „Trauma fertig" wählt weiterhin den Satz **und** schließt — das Schlagwort geht nicht verloren.
 - [ ] Ein Test hält fest, dass beide Wege (Sprache und Knopf in der grünen Box) dasselbe Ergebnis
       liefern.
+
+## Umsetzung (22.10.2026)
+
+Eine Zeile in `lib/bausteinLifecycle.ts`: `closeAfterInsert` gilt für `complete` **und** `abort`.
+Der Füll-Modus endet in beiden Fällen; eingesetzt wird der bisherige Stand, nichts geht verloren.
+
+**Zwei Lücken, die die Prüfung gefunden hat** (beide behoben, beide betrafen „fertig“ genauso):
+
+1. **Block steht schon im Text.** `commitVoiceTemplate` setzt dann nichts ein — und schloss deshalb
+   auch nicht. „fertig“/„abbrechen“ ließen den Arzt im Baustein. Beide Wege ziehen das Schließen
+   jetzt nach, wenn nichts eingesetzt wurde.
+2. **Der Knopf hatte dieselbe Lücke** (`if (!inserted) return`). Damit ist die Gleichheit beider
+   Wege nicht nur behauptet, sondern hergestellt.
+
+**Offen, absichtlich:** `closeBaustein` räumt weiterhin `templateUnusedText`. Damit verschwinden
+nicht untergebrachte Angaben beim Abschließen. Das ist **Ticket 05** („Einträge werden nie durch
+Öffnen, Einsetzen oder Schließen eines Bausteins entfernt“) und wird dort behoben, nicht hier.
+
+**Zum Parity-Test:** Die Seitenkomponente lässt sich nicht rendern, deshalb prüft der Test in
+`activeTemplateOptionalSentences.test.ts` nur die **Verdrahtung** beider Wege. Das Verhalten selbst
+deckt `bausteinLifecycle.test.ts` ab („fertig“ und „abbrechen“ ergeben dieselben Wirkungen).
+

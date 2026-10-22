@@ -137,13 +137,42 @@ describe('decide — Füll-Modus', () => {
     expect(insert.closeAfterInsert).toBe(true);
   });
 
-  it('lässt „abbrechen“ den Baustein einsetzen, aber nicht schließen', () => {
-    // **Ticket 02 ändert kein Verhalten.** Dass „abbrechen“ schließen soll, ist
-    // ADR-0004 und kommt in Ticket 03; hier bleibt der bisherige Ablauf.
-    const { effects } = decide(withFillSession(), { text: 'abbrechen', now: T0 }, context());
+  it('setzt beim Abbrechen ein und schließt den Baustein', () => {
+    // ADR-0004: Abbrechen heißt „ich will hier raus“, nicht „behalte mich hier“.
+    // Vorher setzte „abbrechen“ ein und **öffnete** den Baustein anschließend.
+    const session = startFillSession(wirbelsaeuleDetail, 'Schober 5', T0)!;
+    const { effects } = decide(
+      { ...withFillSession(), fillSession: session },
+      { text: 'abbrechen', now: T0 },
+      context(),
+    );
     const insert = effects.find((effect) => effect.kind === 'insert-baustein');
     if (insert?.kind !== 'insert-baustein') throw new Error('erwartet: insert-baustein');
-    expect(insert.closeAfterInsert).toBe(false);
+    expect(insert.closeAfterInsert).toBe(true);
+    // Nichts geht verloren: Der schon genannte Wert steht im eingesetzten Text.
+    expect(insert.result.filledContent).toContain('Schober: 5');
+  });
+
+  it('behandelt „fertig“ und „abbrechen“ gleich', () => {
+    // Der Knopf in der grünen Box („✓ Fertig“) und das gesprochene „fertig“
+    // laufen über verschiedene Wege; „abbrechen“ darf sich davon nicht
+    // unterscheiden, sonst wäre die Taste die einzige verlässliche.
+    const fertig = decide(withFillSession(), { text: 'fertig', now: T0 }, context());
+    const abbruch = decide(withFillSession(), { text: 'abbrechen', now: T0 }, context());
+
+    expect(kinds(abbruch.effects)).toEqual(kinds(fertig.effects));
+
+    const fertigInsert = fertig.effects.find((effect) => effect.kind === 'insert-baustein');
+    const abbruchInsert = abbruch.effects.find((effect) => effect.kind === 'insert-baustein');
+    if (fertigInsert?.kind !== 'insert-baustein') throw new Error('erwartet: insert-baustein');
+    if (abbruchInsert?.kind !== 'insert-baustein') throw new Error('erwartet: insert-baustein');
+
+    expect(abbruchInsert.closeAfterInsert).toBe(fertigInsert.closeAfterInsert);
+  });
+
+  it('setzt einen laufenden Füll-Modus beim Abbrechen zurück', () => {
+    const { state } = decide(withFillSession(), { text: 'abbrechen', now: T0 }, context());
+    expect(state.fillSession).toBeNull();
   });
 
   it('setzt beim Themenwechsel ein und lässt die Äußerung weiterlaufen', () => {

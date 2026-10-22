@@ -149,6 +149,12 @@ describe('classifyUtterance — die Leiter als Tabelle', () => {
       kind: 'dictation',
       aktiverBaustein: true,
     },
+    {
+      name: 'ein Satz mit „abbrechen“ bleibt Diktat',
+      text: 'Patient möchte Behandlung abbrechen',
+      kind: 'dictation',
+      aktiverBaustein: true,
+    },
     { name: '„fertig“ ohne aktiven Baustein ist Diktat', text: 'fertig', kind: 'dictation' },
     { name: '„abbrechen“ ohne aktiven Baustein ist Diktat', text: 'abbrechen', kind: 'dictation' },
     {

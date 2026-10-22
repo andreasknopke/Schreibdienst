@@ -4983,7 +4983,21 @@ export default function HomePage() {
       session.selectedOptionals,
       { closeAfterInsert: options.close },
     );
-    if (!inserted) return;
+    if (!inserted) {
+      // Der Block steht schon im Text (`commitVoiceTemplate` setzt dann nichts
+      // ein und schließt deshalb auch nicht). Ein Abschluss muss den Baustein
+      // trotzdem verlassen — sonst bliebe der Arzt darin hängen.
+      if (options.close) {
+        closeBaustein();
+        // Das Feld kommt aus der Vorlagenliste: `VoiceTemplate` (die Sitzung)
+        // kennt es nicht, der gespeicherte Baustein schon.
+        const templateField = templatesRef.current.find(
+          (candidate) => candidate.id === session.template.id,
+        )?.field;
+        if (templateField) openEmptyFreetextBlock(templateField);
+      }
+      return;
+    }
 
     const previous = committedUtterancesRef.current.join(' ');
     const next = appendVoiceBlock(previous, inserted);
@@ -5007,6 +5021,7 @@ export default function HomePage() {
     flushAnnotationIntegration,
     flushVoiceTemplateJobs,
     mode,
+    openEmptyFreetextBlock,
     replaceTextAtEndOrInsertDelta,
   ]);
 
@@ -5073,8 +5088,8 @@ export default function HomePage() {
     },
   ) => {
     switch (effect.kind) {
-      case 'insert-baustein':
-        commit.appendBlock(commitVoiceTemplate(
+      case 'insert-baustein': {
+        const inserted = commitVoiceTemplate(
           effect.result,
           commit.seq,
           effect.reason,
@@ -5082,8 +5097,20 @@ export default function HomePage() {
           commit.combinedCommittedText,
           effect.selections,
           { closeAfterInsert: effect.closeAfterInsert },
-        ));
+        );
+        /**
+         * `commitVoiceTemplate` schließt selbst, **wenn es einsetzt**. Steht der
+         * Block aber schon im Text (typisch: offene Klammer nachtragen), setzt es
+         * nichts ein und schließt deshalb auch nicht — der Arzt bliebe trotz
+         * „fertig“/„abbrechen“ im Baustein. Deshalb hier nachziehen.
+         */
+        if (!inserted && effect.closeAfterInsert) {
+          closeBaustein();
+          openEmptyFreetextBlock(resolveFinishedField());
+        }
+        commit.appendBlock(inserted);
         return;
+      }
       case 'close-baustein':
         // Noch offene Werte-Einarbeitungen (Baustein ohne Felder) jetzt abarbeiten.
         void flushVoiceTemplateJobs();

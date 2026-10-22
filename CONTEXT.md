@@ -107,6 +107,39 @@ Ergebnissen für Gruppe vs. Standard. Sie ist jetzt in einem tiefen Modul gebün
 
 Tests: [`__tests__/dictionaryMerge.test.ts`](__tests__/dictionaryMerge.test.ts).
 
+## Korrektur-Pipeline (Nahtstelle)
+
+Die Diktat-Korrektur (`correctText`) lag zweimal kopiert vor: im Worker
+(`dictationProcessor`) und in der `recorrect`-Route — near-identisch bei Kontext,
+Prompt, Chunking, Bereinigung und Guards. Die `recorrect`-Kopie umging zudem den
+`llmClient`-Seam mit drei rohen `fetch`-Blöcken (openai/mistral/lmstudio) und
+implementierte Timeout, `max_tokens` und Prompt-Logging selbst. `cleanLLMOutput`
+existierte divergent (Worker: `string`; `correct`-Route: `string | null` mit
+`safeReplace` + Prompt-Leak-Erkennung). Jetzt in einem tiefen Modul gebündelt:
+
+- [`lib/korrektur.ts`](lib/korrektur.ts):
+  - `correctDictation(request, text, opts)` — der einzige Aufruf. Das Modul besitzt
+    die ganze Kette: Prompt-Aufbau (DIKTAT-KONTEXT, Gruppen-Inserts, OVERRULE) →
+    Chunking → LLM-Call → `cleanLLMOutput` → `removeMarkdownFormatting` →
+    `applyLLMPhoneticGuard` → `enforceAbbreviations`.
+  - Alle LLM-Calls laufen über `llmClient.chat` (Timeout, `max_tokens`, Prompt-
+    Logging via `opts.meta` sind dort versteckt). `opts.deps.fetch` injiziert ein
+    Fake-fetch für Tests — das interface ist die Testfläche.
+  - Politik bleibt Caller-Parameter: `basePrompt`/`chunkPrompt`/`overrideKey`
+    (recorrect löst per `getEffectivePrompt` auf), `maxSentences`/
+    `dedupeAdjacentSentences` (Worker chunkt LM Studio satzweise + dedupe,
+    recorrect nicht), `phoneticNameHint` (Worker ja, recorrect nein).
+  - `cleanLLMOutput` (kanonisch, robust) und `extractDoctorName` sind hier exportiert.
+  - Die `recorrect`-Double-Precision-Merge ruft das LLM jetzt ebenfalls über `chat`
+    auf (statt roher fetch); die Merge-Logik bleibt in der Route.
+
+Nicht enthalten: die `correct`-Route (Mehrfeld: Methodik/Befund/Beurteilung, ohne
+phonetischen Guard) bleibt ein eigener Kandidat.
+
+Tests: [`__tests__/korrektur.test.ts`](__tests__/korrektur.test.ts) (Fake-`deps.fetch`
+über die öffentliche Schnittstelle: Kontext-Aufbau, Chunking, Chunk-Fallback bei
+Prompt-Leak, `safeReplace`).
+
 ## Hinweise
 
 - API-Keys kommen ausschließlich aus Umgebungsvariablen (`OPENAI_API_KEY`,

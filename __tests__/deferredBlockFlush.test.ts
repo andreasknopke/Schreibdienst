@@ -56,7 +56,10 @@ describe('Rückstand vor einem neuen Einsetzen aufholen', () => {
       page.indexOf('const flushAnnotationIntegration = useCallback('),
       page.indexOf('const commitVoiceTemplate = useCallback('),
     );
-    expect(flush).toContain("flushDeferredBlocksNow('Baustein ist aktiv");
+    // Der Grund steht in einer Variablen, damit Log und Feld-Freigabe denselben
+    // Text tragen.
+    expect(flush).toContain("const grund = 'Baustein ist aktiv");
+    expect(flush).toContain('flushDeferredBlocksNow(grund)');
     // Nicht mehr die eigene Schleife — eine Stelle, ein Verhalten.
     expect(flush).not.toContain('for (const job of skipped) writeDeferredBlock');
   });

@@ -19,3 +19,25 @@ Fall: eine **abgelehnte Einarbeitung**.
       lesbar bleibt.
 - [ ] Einträge werden **nie** durch Öffnen, Einsetzen oder Schließen eines Bausteins entfernt.
 - [ ] Ein Test prüft beide Quellen und den Fall „Modell hat eingearbeitet" (kein Eintrag).
+
+## Umsetzung (22.10.2026)
+
+`log` lebt im Entscheidungszustand, `appendLog` ist rein. `decide` faltet die Reste eines
+Einsetzens direkt in den Zustand — **kein** eigener Wirkungsfall, sonst stünde derselbe Eintrag
+zweimal (die Prüfung hat genau das gefunden).
+
+Die Anzeige ist eine **Sicht**: `syncBausteinMirrors` ist der einzige Schreiber, die ✕-Knöpfe rufen
+`clearLifecycleLog`. Vorher schrieben vier Stellen unabhängig, und ✕ leerte nur den Text — der
+Eintrag kam beim nächsten Abgleich zurück.
+
+Quellen des Protokolls:
+
+1. **Deterministische Reste** aus `decide` (nur wenn `needsIntegration` falsch ist).
+2. **Abgelehnte Einarbeitung** mit Grund (`flushAnnotationIntegration`).
+3. **Übersprungene Einarbeitung** (Baustein-Pfad aktiv) mit Grund.
+4. **Netzfehler** bei der Einarbeitung.
+5. Der **Knopf-Pfad** des Füll-Modus, der nicht durch `decide` läuft.
+
+**Bewusst nicht hier:** Die Anzeige ist weiterhin an drei Stellen gerendert und an den
+Befund-Modus gebunden. Das ist Ticket 06.
+

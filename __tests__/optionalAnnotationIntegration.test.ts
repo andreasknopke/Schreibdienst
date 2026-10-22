@@ -348,7 +348,7 @@ describe('Zurückgehaltener Baustein (Anzeige und Direkt-Diktat)', () => {
     expect(write).toContain('releaseDeferredInject(job.block, text)');
     // Auch der übersprungene Fall (aktiver Baustein) setzt den Block — über den
     // gemeinsamen Helfer, damit es dafür nur eine Stelle gibt.
-    expect(flush).toContain("flushDeferredBlocksNow('Baustein ist aktiv");
+    expect(flush).toContain('flushDeferredBlocksNow(grund)');
   });
 
   it('nutzt den vorhandenen Injektor, statt einen neuen Weg zu bauen', () => {

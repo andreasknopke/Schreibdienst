@@ -87,9 +87,11 @@ import {
 } from '@/lib/bausteinPreviewLocation';
 import { type TemplateFillSession } from '@/lib/templateFillSession';
 import {
+  appendLog,
   decide,
   emptyLifecycleState,
   type BausteinLifecycleState,
+  type BausteinLogEntry,
   type LifecycleEffect,
 } from '@/lib/bausteinLifecycle';
 import {
@@ -2195,6 +2197,20 @@ export default function HomePage() {
     templateFillSessionRef.current = state.fillSession;
     activeOptionalSelectionsRef.current = state.selections;
     setActiveOptionalSelections(state.selections);
+    // **Nicht eingebaut** ist die Anzeige des Protokolls — eine Sicht, keine
+    // zweite Wahrheit. Geleert wird nur über `clearLifecycleLog`.
+    //
+    // Jede Zeile nennt den Baustein, zu dem sie gehört, und — wenn es einen gibt
+    // — den Grund. Ohne den Grund bliebe eine stehengebliebene Klammer
+    // unerklärt.
+    setTemplateUnusedText(
+      state.log
+        .map((entry) => {
+          const grund = entry.reason ? ` (${entry.reason})` : '';
+          return `${entry.bausteinName}: ${entry.text}${grund}`;
+        })
+        .join('\n'),
+    );
 
     const baustein = state.activeBaustein;
     if (!baustein) {
@@ -2218,6 +2234,25 @@ export default function HomePage() {
     activeTemplateContextRef.current = template;
     setActiveTemplateContext(template);
   }, []);
+
+  /**
+   * Hängt eine Zeile an **Nicht eingebaut**.
+   *
+   * Für Fälle, die die Seite selbst sieht: eine **abgelehnte Einarbeitung**, ein
+   * Einschub, der wegen des Baustein-Pfads gar nicht erst versucht wurde.
+   */
+  const appendLifecycleLog = useCallback((entry: BausteinLogEntry) => {
+    const next = appendLog(lifecycleRef.current, entry);
+    if (next === lifecycleRef.current) return;
+    lifecycleRef.current = next;
+    syncBausteinMirrors(next);
+  }, [syncBausteinMirrors]);
+
+  /** Leert das Protokoll — nur der Arzt darf das. */
+  const clearLifecycleLog = useCallback(() => {
+    lifecycleRef.current = { ...lifecycleRef.current, log: [] };
+    syncBausteinMirrors(lifecycleRef.current);
+  }, [syncBausteinMirrors]);
   const [pendingTemplateInsertChoice, setPendingTemplateInsertChoice] = useState<PendingTemplateInsertChoice | null>(null);
   const [activeTemplateContext, setActiveTemplateContext] = useState<Template | null>(null);
   /**
@@ -2626,7 +2661,12 @@ export default function HomePage() {
 
         nextText = data.adaptedText;
         adaptDataRef.current = data;
-        setTemplateUnusedText((data.unusedText || '').trim());
+        if (String(data.unusedText || '').trim()) {
+          appendLifecycleLog({
+            bausteinName: template.name,
+            text: String(data.unusedText).trim(),
+          });
+        }
 
         /**
          * **Schutz vor Inhaltsverlust.** Antwortet das Modell mit einem Bruchstück
@@ -2671,7 +2711,7 @@ export default function HomePage() {
           }
         }
       } else {
-        setTemplateUnusedText('');
+        // Das Protokoll bleibt stehen: Geleert wird nur vom Arzt.
         setTemplateContradictions([]);
       }
 
@@ -2703,7 +2743,7 @@ export default function HomePage() {
     } finally {
       setCorrecting(false);
     }
-  }, [appendAdminConsoleEntry, cloneRichTextRanges, getFieldRichTextFormats, getTextForBefundField, getAuthHeader, getDbTokenHeader, username, methodik, transcript, beurteilung, setFieldTextWithFormats, templateContradictionMode, checkContradictions]);
+  }, [appendAdminConsoleEntry, appendLifecycleLog, cloneRichTextRanges, getFieldRichTextFormats, getTextForBefundField, getAuthHeader, getDbTokenHeader, username, methodik, transcript, beurteilung, setFieldTextWithFormats, templateContradictionMode, checkContradictions]);
   applyTemplateChangesRef.current = applyTemplateChanges;
 
   /**
@@ -2779,7 +2819,15 @@ export default function HomePage() {
           b.id === blockId ? { ...b, currentText: nextText, formatRanges: nextFormats } : b,
         ),
       }));
-      setTemplateUnusedText((data.unusedText || '').trim());
+      // Protokoll fortschreiben statt ersetzen — sonst gingen frühere Einträge
+      // verloren, und der Arzt bekäme nur die letzte Zeile zu sehen.
+      const blockUnused = String(data.unusedText || '').trim();
+      if (blockUnused) {
+        appendLifecycleLog({
+          bausteinName: activeTemplateContextRef.current?.name ?? field,
+          text: blockUnused,
+        });
+      }
 
       // Widerspruchsprüfung als separater Schritt
       setTemplateContradictions([]);
@@ -2811,7 +2859,7 @@ export default function HomePage() {
       console.error('[BlockDictation] Error:', err);
       setError(err.message || 'Fehler bei Block-Diktat');
     }
-  }, [getAuthHeader, getDbTokenHeader, username, templateContradictionMode]);
+  }, [appendLifecycleLog, getAuthHeader, getDbTokenHeader, username, templateContradictionMode]);
   processBlockDictationRef.current = processBlockDictation;
 
   const applySelectedTemplate = useCallback(async (changesOverride?: string) => {
@@ -2918,7 +2966,8 @@ export default function HomePage() {
     setAutoIntegrateTemplateAudio(false);
     // Vorschau: seitliche Karte in der Werkzeugleiste und zentrale Karte.
     setTemplateRecognition(null);
-    setTemplateUnusedText('');
+    // **Nicht eingebaut bleibt stehen** (ADR-0004): Schließen ist keine
+    // Entscheidung des Arztes darüber, ob ein Hinweis erledigt ist.
   }, [syncBausteinMirrors]);
 
   /**
@@ -3078,7 +3127,6 @@ export default function HomePage() {
     // der Caret ans Ende des frisch geöffneten Bausteins wandert.
     setFieldTextWithFormats(field, content, formatRanges);
     setPendingCorrection(false);
-    setTemplateUnusedText('');
     openBaustein({ template, content, formatRanges, recognition, selections });
     // Der Aufrufer braucht die Block-ID, um nachträgliche KI-Einarbeitungen
     // (Klammer-Einschübe) in genau diesen Block schreiben zu können.
@@ -3145,9 +3193,6 @@ export default function HomePage() {
     // wird.
     setFieldTextWithFormats(template.field, nextText, nextFormats);
     setPendingCorrection(false);
-    // Klick-Pfad: verwaiste „Nicht eingebaut“-Hinweise eines vorherigen
-    // Sprachbefehls räumen; die übrige Aktivierung übernimmt `openBaustein`.
-    setTemplateUnusedText('');
     openBaustein({ template, content: nextText, formatRanges: nextFormats });
   }, [cloneRichTextRanges, createBausteinBlock, createFreitextBlock, getFieldRichTextFormats, getTextForBefundField, setEditorBlocksByField, setActiveBlockId, setShowMultiBausteinMode, setFieldTextWithFormats, openBaustein]);
 
@@ -4415,7 +4460,10 @@ export default function HomePage() {
 
           const unused = String(data.unusedText || '').trim();
           if (unused) {
-            setTemplateUnusedText((prev) => (prev ? `${prev}\n${unused}` : unused));
+            appendLifecycleLog({
+              bausteinName: job.templateName,
+              text: unused,
+            });
           }
           appendAdminConsoleEntry(
             'pipeline',
@@ -4432,6 +4480,7 @@ export default function HomePage() {
     }
   }, [
     appendAdminConsoleEntry,
+    appendLifecycleLog,
     formatPipelineDetails,
     getAuthHeader,
     getDbTokenHeader,
@@ -4616,17 +4665,25 @@ export default function HomePage() {
       jobs = queued.filter((job) => job.force);
       pendingAnnotationJobsRef.current = queued.filter((job) => !job.force);
       if (jobs.length === 0) {
+        const grund = 'Baustein ist aktiv (Auto-Einarbeiten/Multi-Baustein)';
         appendAdminConsoleEntry(
           'pipeline',
           'Klammer-Einschübe nicht eingearbeitet',
           formatPipelineDetails({
-            grund: 'Baustein ist aktiv (Auto-Einarbeiten/Multi-Baustein)',
+            grund,
             einschübe: queued[0].annotations.join(' | '),
           }),
         );
+        // Auch dieser Fall ist für den Arzt „nicht eingebaut“ — die Klammer
+        // bleibt sichtbar stehen.
+        appendLifecycleLog({
+          bausteinName: activeTemplateContextRef.current?.name ?? queued[0].field,
+          text: queued[0].annotations.join(' / '),
+          reason: grund,
+        });
         // Der zurückgehaltene Block muss trotzdem ins Feld — sonst fehlte er
         // sowohl in der Anzeige als auch in der Ziel-App.
-        flushDeferredBlocksNow('Baustein ist aktiv (Auto-Einarbeiten/Multi-Baustein)');
+        flushDeferredBlocksNow(grund);
         return;
       }
     } else {
@@ -4664,7 +4721,8 @@ export default function HomePage() {
 
           if (!res.ok || !data?.changed || !adapted) {
             // Kein Fehler für den Arzt: Die Einschübe stehen sichtbar in
-            // Klammern, der Befund ist vollständig.
+            // Klammern, der Befund ist vollständig. **Erklärt** werden muss die
+            // Klammer trotzdem — sonst bleibt sie ohne Begründung stehen.
             appendAdminConsoleEntry(
               'pipeline',
               'Klammer-Einschübe nicht eingearbeitet',
@@ -4673,6 +4731,11 @@ export default function HomePage() {
                 einschübe: job.annotations.join(' | '),
               }),
             );
+            appendLifecycleLog({
+              bausteinName: activeTemplateContextRef.current?.name ?? job.field,
+              text: job.annotations.join(' / '),
+              reason: data?.reason || (res.ok ? 'unverändert' : `HTTP ${res.status}`),
+            });
             // Klammer-Fassung schreiben und einmal senden.
             write(job.block);
             continue;
@@ -4691,6 +4754,11 @@ export default function HomePage() {
         } catch (err: any) {
           // Auch ein Netzfehler darf den Befund nicht anfassen.
           console.warn('[Annotations] Einarbeitung fehlgeschlagen:', err?.message || err);
+          appendLifecycleLog({
+            bausteinName: activeTemplateContextRef.current?.name ?? job.field,
+            text: job.annotations.join(' / '),
+            reason: err?.message || 'Einarbeitung fehlgeschlagen',
+          });
           // Der Baustein muss trotzdem ins Feld und an die Ziel-App.
           write(job.block);
         }
@@ -4708,6 +4776,7 @@ export default function HomePage() {
     }
   }, [
     appendAdminConsoleEntry,
+    appendLifecycleLog,
     formatPipelineDetails,
     getAuthHeader,
     getDbTokenHeader,
@@ -4839,11 +4908,8 @@ export default function HomePage() {
       deferredBlocksRef.current.add(inserted.trim());
     }
 
-    // Nicht zuordenbare Wertangaben werden NICHT angehängt, sondern im Feld
-    // „Nicht eingebaut“ gemeldet.
-    if (command.unused) {
-      setTemplateUnusedText((prev) => (prev ? `${prev}\n${command.unused}` : command.unused));
-    }
+    // Nicht zuordenbare Wertangaben werden nicht angehängt; das Protokoll
+    // **Nicht eingebaut** führt sie (die Entscheidung meldet sie als Wirkung).
 
     appendAdminConsoleEntry('pipeline', `${seq === undefined ? '' : `VAD #${seq}: `}Vorlage „${command.templateName}“ ${suffix}`, formatPipelineDetails({
       original,
@@ -4974,6 +5040,16 @@ export default function HomePage() {
     }
     templateFillSessionRef.current = null;
 
+    // Der Knopf-Pfad läuft **nicht** durch `decide`, deshalb meldet er die
+    // Reste selbst ins Protokoll (gleiche Regel: nur wenn keine Einarbeitung
+    // lief).
+    if (!session.result.needsIntegration && session.result.unused.trim()) {
+      appendLifecycleLog({
+        bausteinName: session.result.templateName,
+        text: session.result.unused.trim(),
+      });
+    }
+
     const inserted = commitVoiceTemplate(
       session.result,
       undefined,
@@ -5016,6 +5092,7 @@ export default function HomePage() {
     // Werte ohne Eingabefelder (auch im Block-Pfad) einarbeiten.
     void flushVoiceTemplateJobs();
   }, [
+    appendLifecycleLog,
     closeBaustein,
     commitVoiceTemplate,
     flushAnnotationIntegration,
@@ -5133,13 +5210,6 @@ export default function HomePage() {
         return;
       case 'integrate-annotations':
         void flushAnnotationIntegration();
-        return;
-      case 'append-log':
-        // Das Protokoll **Nicht eingebaut** wird hier nur angereichert; geleert
-        // wird es ausschließlich vom Arzt (Ticket 05).
-        setTemplateUnusedText((prev) =>
-          prev ? `${prev}\n${effect.entry.text}` : effect.entry.text,
-        );
         return;
       case 'ignore':
         // Bewusst nicht verwendet — der Grund gehört ins Protokoll, sonst bleibt
@@ -5760,9 +5830,11 @@ export default function HomePage() {
     setPendingCorrection(false);
     setActiveTemplateContext(null);
     setAutoIntegrateTemplateAudio(false);
-    setTemplateUnusedText('');
     setTemplateRecognition(null);
-    templateFillSessionRef.current = null;
+    // Neue Sitzung: Auch das Protokoll beginnt leer — das ist die Entscheidung
+    // des Arztes (Dokument zurücksetzen), keine Baustein-Aktion.
+    lifecycleRef.current = emptyLifecycleState();
+    syncBausteinMirrors(lifecycleRef.current);
     lastVoiceTemplateInsertRef.current = null;
     setPendingTemplateInsertChoice(null);
     templateAudioBufferRef.current = '';
@@ -8413,7 +8485,7 @@ export default function HomePage() {
               </label>
               <button
                 type="button"
-                onClick={() => setTemplateUnusedText('')}
+                onClick={clearLifecycleLog}
                 className="shrink-0 text-xs text-amber-700 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-100"
                 title="Hinweis schließen"
                 aria-label="Hinweis schließen"
@@ -8548,7 +8620,7 @@ export default function HomePage() {
                       </label>
                       <button
                         type="button"
-                        onClick={() => setTemplateUnusedText('')}
+                        onClick={clearLifecycleLog}
                         className="shrink-0 text-xs text-amber-700 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-100"
                         title="Hinweis schließen"
                         aria-label="Hinweis schließen"

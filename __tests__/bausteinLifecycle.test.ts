@@ -6,6 +6,7 @@
  * Oberfläche tun muss. Geprüft wird das äußere Verhalten, nicht der Aufbau.
  */
 import {
+  appendLog,
   decide,
   emptyLifecycleState,
   type BausteinLifecycleState,
@@ -317,6 +318,96 @@ describe('decide — Bausteinname', () => {
       }),
     );
     expect(kinds(effects)).toEqual(['ignore']);
+  });
+});
+
+describe('decide — Protokoll „Nicht eingebaut“', () => {
+  it('meldet einen Rest, der keinem Feld zugeordnet werden konnte', () => {
+    // Zwei Zahlen, ein Feld: Die zweite kann nirgends hin.
+    const { state } = decide(
+      emptyLifecycleState(),
+      { text: 'Vorlage Wirbelsäule 5 7', now: T0 },
+      context(),
+    );
+    expect(state.log).toEqual([{ bausteinName: 'Wirbelsäule', text: '7' }]);
+  });
+
+  it('meldet nichts, wenn die Werte an das Modell gehen', () => {
+    // Der Kern des Fehlers: Werte, die eingearbeitet werden, sind nicht
+    // „nicht eingebaut“ — auch wenn sie nicht wörtlich im Text stehen.
+    const ohneFelder: VoiceTemplate = {
+      id: 4,
+      name: 'Befund',
+      content: 'Der Patient ist beschwerdefrei.',
+    };
+    const { state, effects } = decide(
+      emptyLifecycleState(),
+      { text: 'Vorlage Befund seit 3 Tagen', now: T0 },
+      context({ templates: [ohneFelder] }),
+    );
+    const insert = effects.find((effect) => effect.kind === 'insert-baustein');
+    if (insert?.kind !== 'insert-baustein') throw new Error('erwartet: insert-baustein');
+    expect(insert.result.needsIntegration).toBe(true);
+    expect(state.log).toEqual([]);
+  });
+
+  it('nennt den Baustein in jeder Zeile', () => {
+    const { state } = decide(
+      emptyLifecycleState(),
+      { text: 'Vorlage Wirbelsäule 5 7', now: T0 },
+      context(),
+    );
+    expect(state.log).toHaveLength(1);
+    expect(state.log[0].bausteinName).toBe('Wirbelsäule');
+  });
+
+  it('behält das Protokoll beim Schließen', () => {
+    // ADR-0004: Es wird nur vom Arzt geleert, nie durch Baustein-Aktionen.
+    const mitEintrag = {
+      ...withActiveAnamnese(),
+      log: [{ bausteinName: 'Anamnese', text: 'irgendwas' }],
+    };
+    const { state } = decide(mitEintrag, { text: 'fertig', now: T0 }, context());
+    expect(state.log).toEqual(mitEintrag.log);
+  });
+
+  it('behält das Protokoll beim Öffnen eines Bausteins', () => {
+    const mitEintrag = {
+      ...emptyLifecycleState(),
+      log: [{ bausteinName: 'Anamnese', text: 'irgendwas' }],
+    };
+    const { state } = decide(mitEintrag, { text: 'Vorlage Anamnese', now: T0 }, context());
+    expect(state.log).toEqual(mitEintrag.log);
+  });
+});
+
+describe('appendLog — Fälle, die die Seite selbst sieht', () => {
+  it('nimmt eine abgelehnte Einarbeitung mit Grund auf', () => {
+    // Die Sicherung lehnt ein Modellergebnis ab; ohne diesen Eintrag bliebe die
+    // stehengebliebene Klammer unerklärt.
+    const state = appendLog(emptyLifecycleState(), {
+      bausteinName: 'Anamnese',
+      text: 'seit 3 Tagen',
+      reason: 'Angabe „seit 3 Tagen“ fehlt im Ergebnis',
+    });
+    expect(state.log).toEqual([
+      {
+        bausteinName: 'Anamnese',
+        text: 'seit 3 Tagen',
+        reason: 'Angabe „seit 3 Tagen“ fehlt im Ergebnis',
+      },
+    ]);
+  });
+
+  it('verwirft einen leeren Eintrag', () => {
+    const state = emptyLifecycleState();
+    expect(appendLog(state, { bausteinName: 'Anamnese', text: '   ' })).toBe(state);
+  });
+
+  it('sammelt Einträge, statt sie zu ersetzen', () => {
+    const erste = appendLog(emptyLifecycleState(), { bausteinName: 'A', text: 'x' });
+    const zweite = appendLog(erste, { bausteinName: 'B', text: 'y' });
+    expect(zweite.log.map((entry) => entry.text)).toEqual(['x', 'y']);
   });
 });
 

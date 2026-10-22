@@ -110,8 +110,6 @@ export type LifecycleEffect =
   | { kind: 'dictation'; text: string }
   /** Angaben unverändert an den Textlauf anhängen (Werte in den aktiven Baustein). */
   | { kind: 'append-to-run'; text: string }
-  /** Eine Zeile ins Protokoll **Nicht eingebaut** aufnehmen. */
-  | { kind: 'append-log'; entry: BausteinLogEntry }
   /** Die Auswahl der optionalen Sätze in den Text schreiben. */
   | {
       kind: 'apply-selection';
@@ -138,6 +136,56 @@ export function emptyLifecycleState(): BausteinLifecycleState {
     anchor: null,
     log: [],
     idleExpired: false,
+  };
+}
+
+/**
+ * Hängt eine Zeile an das Protokoll **Nicht eingebaut**.
+ *
+ * Bewusst eine eigene, reine Funktion: Die Seitenkomponente schreibt damit auch
+ * die Fälle fort, die sie selbst sieht (eine abgelehnte **Einarbeitung**), ohne
+ * den Zustand nachzubauen.
+ */
+export function appendLog(
+  state: BausteinLifecycleState,
+  entry: BausteinLogEntry,
+): BausteinLifecycleState {
+  const text = entry.text.trim();
+  if (!text) return state;
+  return { ...state, log: [...state.log, { ...entry, text }] };
+}
+
+/**
+ * Die Protokoll-Zeilen eines eingesetzten Bausteins.
+ *
+ * **Nur wenn keine Einarbeitung lief.** Werte, die an das Modell gingen, sind
+ * damit versorgt — auch wenn sie später nicht wörtlich im Text stehen. Sie als
+ * „nicht eingebaut“ zu melden war der Grund, warum das Protokoll ständig
+ * falschen Alarm gab.
+ */
+function logEntriesFor(result: TemplateVoiceCommandResult): BausteinLogEntry[] {
+  if (result.needsIntegration) return [];
+  const text = result.unused.trim();
+  if (!text) return [];
+  return [{ bausteinName: result.templateName, text }];
+}
+
+/**
+ * Faltet die Protokoll-Zeilen eines Einsetzens in den Zustand.
+ *
+ * Bewusst **kein** eigener Wirkungsfall: Der Zustand ist die Wahrheit für das
+ * Protokoll, und die Oberfläche bekommt ihn ohnehin mit jeder Entscheidung. Eine
+ * zusätzliche Wirkung hätte denselben Eintrag ein zweites Mal geschrieben.
+ */
+function withLog(
+  result: { state: BausteinLifecycleState; effects: LifecycleEffect[] },
+  inserted: TemplateVoiceCommandResult,
+): { state: BausteinLifecycleState; effects: LifecycleEffect[] } {
+  const entries = logEntriesFor(inserted);
+  if (entries.length === 0) return result;
+  return {
+    state: entries.reduce((current, entry) => appendLog(current, entry), result.state),
+    effects: result.effects,
   };
 }
 
@@ -241,12 +289,15 @@ function applyClassification(
       // Nur beim Themenwechsel gehört die Äußerung noch dem normalen Diktat.
       // Bei `absorb` steckt der Rest bereits im eingesetzten Baustein.
       if (outcome.kind === 'leave') {
-        return {
-          state: nextState,
-          effects: [inserted, { kind: 'dictation', text: utterance.text }],
-        };
+        return withLog(
+          {
+            state: nextState,
+            effects: [inserted, { kind: 'dictation', text: utterance.text }],
+          },
+          outcome.session.result,
+        );
       }
-      return { state: nextState, effects: [inserted] };
+      return withLog({ state: nextState, effects: [inserted] }, outcome.session.result);
     }
 
     // ── Füll-Modus endet, Äußerung zählt neu ──────────────────────────────────
@@ -283,7 +334,10 @@ function applyClassification(
         utterance,
         context,
       );
-      return { state: nested.state, effects: [inserted, ...nested.effects] };
+      return withLog(
+        { state: nested.state, effects: [inserted, ...nested.effects] },
+        ended.result,
+      );
     }
 
     // ── Aktiver Baustein ohne Füll-Modus ──────────────────────────────────────
@@ -314,7 +368,11 @@ function applyClassification(
     }
 
     case 'close':
-      return { state: { ...state, activeBaustein: null, selections: {}, anchor: null }, effects: closeEffects() };
+      // Das Protokoll bleibt: Es wird nur vom Arzt geleert (ADR-0004).
+      return {
+        state: { ...state, activeBaustein: null, selections: {}, anchor: null },
+        effects: closeEffects(),
+      };
 
     // ── Bausteinname genannt ──────────────────────────────────────────────────
     case 'template-continue':
@@ -341,34 +399,40 @@ function applyClassification(
 
       if (!template || !session) {
         // Nicht verlieren: einsetzen, was erkannt wurde.
-        return {
-          state,
-          effects: [
-            {
-              kind: 'insert-baustein',
-              result: command,
-              selections: {},
-              closeAfterInsert: false,
-              reason: 'eingefügt',
-            },
-          ],
-        };
+        return withLog(
+          {
+            state,
+            effects: [
+              {
+                kind: 'insert-baustein',
+                result: command,
+                selections: {},
+                closeAfterInsert: false,
+                reason: 'eingefügt',
+              },
+            ],
+          },
+          command,
+        );
       }
 
       // Die Startäußerung enthielt schon alles („… fertig“): sofort einsetzen.
       if (session.finished) {
-        return {
-          state: { ...state, fillSession: null, idleExpired: false },
-          effects: [
-            {
-              kind: 'insert-baustein',
-              result: session.result,
-              selections: session.selectedOptionals,
-              closeAfterInsert: true,
-              reason: 'Füll-Modus in einem Atemzug abgeschlossen',
-            },
-          ],
-        };
+        return withLog(
+          {
+            state: { ...state, fillSession: null, idleExpired: false },
+            effects: [
+              {
+                kind: 'insert-baustein',
+                result: session.result,
+                selections: session.selectedOptionals,
+                closeAfterInsert: true,
+                reason: 'Füll-Modus in einem Atemzug abgeschlossen',
+              },
+            ],
+          },
+          session.result,
+        );
       }
 
       const nextState: BausteinLifecycleState = {
@@ -396,18 +460,21 @@ function applyClassification(
     }
 
     case 'template-insert':
-      return {
-        state,
-        effects: [
-          {
-            kind: 'insert-baustein',
-            result: classification.command,
-            selections: {},
-            closeAfterInsert: false,
-            reason: 'eingefügt',
-          },
-        ],
-      };
+      return withLog(
+        {
+          state,
+          effects: [
+            {
+              kind: 'insert-baustein',
+              result: classification.command,
+              selections: {},
+              closeAfterInsert: false,
+              reason: 'eingefügt',
+            },
+          ],
+        },
+        classification.command,
+      );
 
     // ── Diktat ────────────────────────────────────────────────────────────────
     case 'dictation':

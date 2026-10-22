@@ -160,18 +160,42 @@ describe('Client: zweiter Schritt nach dem Einsetzen', () => {
   });
 
   it('stößt die Einarbeitung auch aus dem VAD-Pfad an', () => {
+    // Die **Reihenfolge** legt die Wirkungsliste des Lebenszyklus fest; die
+    // Seitenkomponente führt sie nur aus. Deshalb wird beides geprüft: dass die
+    // Wirkung die Einarbeitung anstößt, und dass sie vor dem Schließen steht.
+    expect(page).toContain("case 'integrate-annotations':");
+    const executor = page.slice(
+      page.indexOf('const applyLifecycleEffect = useCallback'),
+      page.indexOf('const drainVadCommitQueue = useCallback'),
+    );
+    expect(executor).toContain('void flushAnnotationIntegration();');
+
+    const lifecycle = readFileSync(
+      join(__dirname, '../lib/bausteinLifecycle.ts'),
+      'utf-8',
+    );
+    const closeEffects = lifecycle.slice(
+      lifecycle.indexOf('function closeEffects()'),
+      lifecycle.indexOf('function reasonForOutcome'),
+    );
+    const integrate = closeEffects.indexOf("kind: 'integrate-annotations'");
+    const close = closeEffects.indexOf("kind: 'close-baustein'");
+    expect(integrate).toBeGreaterThan(0);
+    expect(close).toBeGreaterThan(integrate);
+  });
+
+  it('schreibt das Feld im Commit-Zweig weiterhin vor dem Anstoß', () => {
+    // **Regression 19.10.2026:** Der Anstoß stand nur als toter Code hinter einem
+    // `continue;` im Füll-Modus-Zweig. Im Commit-Zweig muss er nach dem Schreiben
+    // des Feldes laufen — sonst arbeitet das Modell einen Text ein, der noch
+    // nicht im Feld steht.
     const drain = page.slice(
       page.indexOf('const drainVadCommitQueue = useCallback'),
       page.indexOf('// VAD Utterance Handler'),
     );
-    expect(drain).toContain('void flushAnnotationIntegration();');
-    // **Regression 19.10.2026:** Der Anstoß stand nur als toter Code hinter einem
-    // `continue;` im Füll-Modus-Zweig. Er muss im Commit-Zweig laufen — nach dem
-    // Werte-Einbau und nur dort, wo das Feld geschrieben wird.
     const commitFlush = drain.lastIndexOf('void flushAnnotationIntegration();');
-    expect(commitFlush).toBeGreaterThan(drain.indexOf('void flushVoiceTemplateJobs();'));
+    expect(commitFlush).toBeGreaterThan(0);
     expect(drain.indexOf('const deferredPending =')).toBeLessThan(commitFlush);
-    // Nicht hinter einem `continue;` (dann würde er nie erreicht).
     const beforeCall = drain.slice(Math.max(0, commitFlush - 120), commitFlush);
     expect(beforeCall).not.toContain('continue;');
   });

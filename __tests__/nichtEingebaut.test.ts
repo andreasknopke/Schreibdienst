@@ -31,10 +31,12 @@ describe('Nicht eingebaut: eine Sicht, ein Schreiber', () => {
   });
 
   it('leert das Protokoll nur auf Wunsch des Arztes', () => {
-    // Beide ✕-Knöpfe. Ein `setTemplateUnusedText('')` würde nur die Sicht
-    // leeren — der nächste Abgleich brächte den Eintrag zurück.
-    const clears = source.match(/onClick=\{clearLifecycleLog\}/g) ?? [];
-    expect(clears.length).toBeGreaterThanOrEqual(2);
+    // Der Knopf lebt in der Anzeige; die Seite reicht nur `clearLifecycleLog`
+    // hinein. Ein `setTemplateUnusedText('')` würde nur die Sicht leeren — der
+    // nächste Abgleich brächte den Eintrag zurück.
+    const panel = readFileSync(join(__dirname, '../components/UnusedLogPanel.tsx'), 'utf-8');
+    expect(panel).toContain('onClear');
+    expect(source.match(/onClear=\{clearLifecycleLog\}/g) ?? []).toHaveLength(2);
     expect(source).not.toContain("setTemplateUnusedText('')");
   });
 

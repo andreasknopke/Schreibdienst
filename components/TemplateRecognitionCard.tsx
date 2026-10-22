@@ -46,7 +46,7 @@ export default function TemplateRecognitionCard({
   onToggleOptionalSentence,
   onShowCenter,
   anchorIndex = null,
-}: TemplateRecognitionCardProps) {  const { name, fields, optionGroups, optionalSentences, unused, needsIntegration, content, fillMode } = recognition;
+}: TemplateRecognitionCardProps) {  const { name, fields, optionGroups, optionalSentences, needsIntegration, content, fillMode } = recognition;
   // Ein Standardwert versorgt das Feld auch ohne Ansage – es gilt nicht als offen.
   const openFields = fields.filter((field) => !field.filled && !field.defaultValue);
   const optionals = optionalSentences ?? [];
@@ -256,11 +256,8 @@ export default function TemplateRecognitionCard({
         </pre>
       )}
 
-      {unused && (
-        <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
-          Nicht eingebaut: {unused}
-        </p>
-      )}
+      {/* „Nicht eingebaut“ steht **nicht** hier: Es gibt genau eine Anzeige dafür
+          (`UnusedLogPanel`), sichtbar unabhängig von dieser Karte. */}
     </div>
   );
 }

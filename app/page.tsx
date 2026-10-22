@@ -37,6 +37,8 @@ import DocumentContradictionCheck from '@/components/DocumentContradictionCheck'
 import MultiBlockEditor from '@/components/MultiBlockEditor';
 import BracketHighlight from '@/components/BracketHighlight';
 import TemplateRecognitionCard from '@/components/TemplateRecognitionCard';
+import UnusedLogPanel from '@/components/UnusedLogPanel';
+import { getUnusedLocation, setUnusedLocation, type UnusedLogPosition } from '@/lib/unusedLogLocation';
 import FolderSelect from '@/components/FolderSelect';
 import MicrophoneSelector from '@/components/MicrophoneSelector';
 import DictionaryManager from '@/components/DictionaryManager';
@@ -2147,6 +2149,20 @@ export default function HomePage() {
   const [newTemplateOptionalSentences, setNewTemplateOptionalSentences] = useState<OptionalSentence[]>([]);
   const [creatingTemplate, setCreatingTemplate] = useState(false);
   const [templateUnusedText, setTemplateUnusedText] = useState('');
+  /**
+   * Wo das Protokoll **Nicht eingebaut** erscheint: zentral unter den Textfeldern
+   * oder seitlich in der Werkzeugleiste.
+   *
+   * Bewusst ein **eigener** Schlüssel neben dem der Baustein-Karte
+   * (`lib/unusedLogLocation.ts`): Der Arzt kann die Karte seitlich wollen und das
+   * Protokoll trotzdem zentral. Ein gemeinsamer Schlüssel würde beides immer
+   * zusammen bewegen.
+   */
+  const [unusedLocation, setUnusedLocationState] = useState<UnusedLogPosition>(() => getUnusedLocation());
+  /** Wechselt die Position und merkt sie sich für die nächste Sitzung. */
+  const toggleUnusedLocation = useCallback(() => {
+    setUnusedLocationState((current) => setUnusedLocation(current === 'center' ? 'side' : 'center'));
+  }, []);
   /**
    * Zähler laufender KI-Nachbearbeitungen (Werte-Einbau, Klammer-Einschübe).
    *
@@ -8514,33 +8530,6 @@ export default function HomePage() {
               </div>
           </div>
 
-        {templateUnusedText && mode === 'befund' && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-900/20">
-            <div className="mb-1 flex items-center justify-between gap-2">
-              <label className="block text-xs font-medium text-amber-800 dark:text-amber-200">
-                Nicht eingebaute Angaben
-              </label>
-              <button
-                type="button"
-                onClick={clearLifecycleLog}
-                className="shrink-0 text-xs text-amber-700 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-100"
-                title="Hinweis schließen"
-                aria-label="Hinweis schließen"
-              >
-                ✕
-              </button>
-            </div>
-            <textarea
-              className="textarea min-h-24 w-full resize-y border-amber-200 bg-white/80 text-sm text-amber-900 dark:border-amber-700 dark:bg-gray-900/60 dark:text-amber-100"
-              value={templateUnusedText}
-              readOnly
-            />
-            <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
-              Diese Angaben konnten nicht an der richtigen Stelle im Baustein untergebracht werden
-              und wurden daher nicht eingefügt.
-            </p>
-          </div>
-        )}
         {templateContradictions.length > 0 && (templateMode || activeTemplateContext || showMultiBausteinMode) && mode === 'befund' && (
           <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-800 dark:bg-blue-900/20">
             <label className="mb-1 block text-xs font-medium text-blue-800 dark:text-blue-200">
@@ -8649,33 +8638,6 @@ export default function HomePage() {
                   onSelectionChange={(editor) => handleRichTextSelectionChange('transcript', editor)}
                   onWordDoubleClick={(info) => handleRichTextWordDoubleClick('transcript', info)}
                 />
-                {templateUnusedText && (
-                  <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-900/20">
-                    <div className="mb-1 flex items-center justify-between gap-2">
-                      <label className="block text-xs font-medium text-amber-800 dark:text-amber-200">
-                        Nicht eingebaute Angaben
-                      </label>
-                      <button
-                        type="button"
-                        onClick={clearLifecycleLog}
-                        className="shrink-0 text-xs text-amber-700 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-100"
-                        title="Hinweis schließen"
-                        aria-label="Hinweis schließen"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                    <textarea
-                      className="textarea min-h-24 w-full resize-y border-amber-200 bg-white/80 text-sm text-amber-900 dark:border-amber-700 dark:bg-gray-900/60 dark:text-amber-100"
-                      value={templateUnusedText}
-                      readOnly
-                    />
-                    <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
-                      Diese Angaben konnten nicht an der richtigen Stelle im Baustein untergebracht werden
-                      und wurden daher nicht eingefügt.
-                    </p>
-                  </div>
-                )}
                 {templateContradictions.length > 0 && (templateMode || activeTemplateContext || showMultiBausteinMode) && (
                   <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-800 dark:bg-blue-900/20">
                     <label className="mb-1 block text-xs font-medium text-blue-800 dark:text-blue-200">
@@ -8712,6 +8674,23 @@ export default function HomePage() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* **Eine** Anzeige für „Nicht eingebaut“ — zentral unter den Textfeldern.
+
+          Bewusst **außerhalb** der Feld- und Modus-Zweige: Sie muss stehen, sobald
+          das Protokoll Inhalt hat — unabhängig davon, welches Feld aktiv ist und ob
+          gerade Befund oder Arztbrief offen ist. Angepinnt, damit ein langer Text
+          sie nicht wegschiebt. */}
+      {unusedLocation === 'center' && (
+        <div className="sticky bottom-0 z-20 mt-3">
+          <UnusedLogPanel
+            text={templateUnusedText}
+            position={unusedLocation}
+            onToggleLocation={toggleUnusedLocation}
+            onClear={clearLifecycleLog}
+          />
         </div>
       )}
 
@@ -8935,6 +8914,17 @@ export default function HomePage() {
             </div>
           }
         >
+          {/* **Eine** Anzeige für „Nicht eingebaut“ — seitliche Position. Die
+              zentrale Variante hängt unter den Textfeldern; eingehängt ist immer
+              nur eine von beiden. */}
+          {unusedLocation === 'side' && (
+            <UnusedLogPanel
+              text={templateUnusedText}
+              position={unusedLocation}
+              onToggleLocation={toggleUnusedLocation}
+              onClear={clearLifecycleLog}
+            />
+          )}
           {/* Der Füll-Modus (Werte ansagen) zeigt die Karte immer seitlich; die
               „gesetzte“ Baustein-Vorschau folgt dagegen der persistierten Position. */}
           {templateRecognition && (templateRecognition.fillMode || bausteinLocation === 'side') && (

@@ -365,17 +365,30 @@ Regeln:
       echte Klammern enthalten (Eingabefelder wie `(Schober)`), die dürfen nicht
       verändert werden. Deshalb werden die Einschübe aus der Auswahl gelesen
       (`selectedAnnotations`) und nicht aus dem Text geraten.
-    - **Drei Arten von Klammern** unterscheidet der Prompt: (a) die übergebenen
+    - **Vier Arten von Klammern** unterscheidet der Prompt: (a) die übergebenen
       Einschübe — die werden eingearbeitet, (b) **Eingabefelder in eckigen
       Klammern** (`[Wert]`, `[systolisch]`) — die werden **ersetzt**, wenn der
-      Einschub die Werte enthält, in der Reihenfolge des Auftretens, (c) alles
-      andere (Beschriftungen wie `DAS 28(CRP)`, Auswahlklammern
-      `[links/rechts]`) — bleibt zeichengenau stehen.
+      Einschub die Werte enthält, in der Reihenfolge des Auftretens, (c)
+      **Auswahlklammern mit Schrägstrich** (`[positiv/negativ]`) — genau eine
+      Option darf eingesetzt werden, wenn der Einschub direkt daneben steht und
+      eindeutig zu ihr gehört (`Memory test: [positiv/negativ] (Patient fiel
+      durch)` → `Memory test: negativ`); die Beschriftung bleibt stehen, und
+      `[[a/b]]`-Mehrfachauswahl wird **nicht** angefasst, (d) alles andere
+      (Beschriftungen wie `DAS 28(CRP)`, `(VAS)`) — bleibt zeichengenau stehen.
       Ohne (b) blieben bei Scores-Vorlagen die Felder stehen und die Werte
       hingen als Klammer dahinter: `Bei Aufnahme [Wert], vor Entlassung [Wert].
       (15/25)` statt `Bei Aufnahme 15, vor Entlassung 25.`
     - Die Sicherung (`lib/optionalAnnotationGuard.ts`) zählt Wörter in
       **Eingabefeldern** nicht als Inhaltsverlust — sie sind zum Ersetzen da.
+      Bei einer **aufgelösten Auswahlklammer** gilt sie enger statt lockerer: Es
+      darf **kein** anderes Wort fehlen, die Beschriftung muss stehen, und die
+      Längenquote wird gegen den Text gemessen, den es nach der Auflösung geben
+      **soll**. Entschuldigt wird außerdem nur die Angabe **unmittelbar** hinter
+      der Klammer (kein Satzende, keine weitere Klammer dazwischen) — eine
+      Auflösung darf den Verlust anderer Angaben nicht verdecken.
+    - Eine **Mehrfachauswahl** (`[[morgens/abends/nachts]]`) löst weder der
+      deterministische Pfad noch die Einarbeitung auf: Dort können mehrere
+      Optionen zugleich zutreffen, das ist keine Entscheidung.
       Ebenso vergleicht sie Angaben **an Satzzeichen getrennt**: `15/25` muss
       als `15` und `25` gefunden werden, sonst verwirft sie jedes korrekte
       Ergebnis. Zahlen einer Angabe müssen immer im Ergebnis stehen.

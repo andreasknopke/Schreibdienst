@@ -66,11 +66,13 @@ describe('Pre-Prompt für die Einarbeitung', () => {
   });
 
   it('schützt Beschriftungen und Auswahlklammern weiterhin', () => {
-    // Der Schutz bleibt — nur eben für die richtigen Dinge.
+    // Der Schutz bleibt — nur eben für die richtigen Dinge. Auswahlklammern
+    // dürfen inzwischen aufgelöst werden (Ticket 07), sind aber weiterhin im
+    // Prompt benannt: die einfache als auflösbar, die doppelte als tabu.
     expect(prompt).toMatch(/ALLES ANDERE BLEIBT ZEICHENGENAU STEHEN/);
     expect(prompt).toContain('DAS 28(CRP)');
     expect(prompt).toContain('[links/rechts]');
-    expect(prompt).toContain('[[morgens/abends]]');
+    expect(prompt).toContain('[[morgens/abends/nachts]]');
   });
 
   it('verbietet, Werte inhaltlich zu verändern', () => {

@@ -28,3 +28,30 @@ Vorlage sind sie **Eingabefelder**, im eingesetzten Text hinter einem Satz sind 
 - [ ] Tests: wörtliches Optionswort löst auf; „Patient fiel durch" bleibt zunächst als Klammerfassung
       stehen und wird nach der Einarbeitung zu „negativ"; eine misslungene Einarbeitung lässt die
       Klammer stehen.
+
+## Umsetzung (22.10.2026)
+
+**Der deterministische Pfad brauchte keine Änderung.** `stripOptionPrefix` vergleicht schon exakte
+Optionswörter, `[[a/b]]` und `(CRP)` werden davon nicht berührt. Kriterien 1, 3 und 4 waren im
+Erkennungspfad bereits erfüllt; die Arbeit lag in Prompt und Sicherung.
+
+**Prompt:** Eine Auswahlklammer darf aufgelöst werden, wenn der Einschub direkt daneben steht und
+eindeutig zu genau einer Option gehört. Beschriftung bleibt, `[[a/b]]` bleibt tabu. Damit gibt es
+vier Klammerarten statt drei (`docs/FORMATIERUNGSREGELN.md` nachgezogen).
+
+**Sicherung:** Ein fehlender Angabentext wird nur entschuldigt, wenn eine **Einfachauswahl**
+unmittelbar davor aufgelöst wurde (kein Satzende, keine weitere Klammer dazwischen) und genau eine
+ihrer Optionen im Ergebnis steht. Die Längenquote wird gegen den Text gemessen, den es nach der
+Auflösung geben **soll**.
+
+**Zwei Fehler der ersten Fassung** (von der Prüfung gefunden, beide behoben):
+
+1. **Global statt pro Angabe.** Eine aufgelöste Klammer schaltete die Prüfung für *alle* Angaben ab —
+   in `„Memory test: [positiv/negativ] (Patient fiel durch) VAS (7/10)"` verschwand `7/10` unbemerkt.
+2. **Mehrfachauswahl wurde aufgelöst.** `[[morgens/abends/nachts]]` ist keine Entscheidung, die eine
+   Angabe treffen kann; sie wird jetzt weder im Prompt noch in der Sicherung angefasst.
+
+**Nicht prüfbar, bewusst:** Ob die Zuordnung „eindeutig" war, kann die Sicherung nicht beurteilen —
+das ist eine Aufgabe des Modells. Sie prüft stattdessen die Folgen: genau eine Option, direkt hinter
+der Angabe, Beschriftung erhalten, kein anderer Inhaltsverlust.
+

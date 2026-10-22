@@ -13,7 +13,7 @@
  */
 
 import { looksLikeRawJson } from '@/lib/adaptTextGuard';
-import { parseTemplatePlaceholders } from '@/lib/templateVoiceCommand';
+import { parseTemplateOptionBrackets, parseTemplatePlaceholders } from '@/lib/templateVoiceCommand';
 import { isSimilarWord, normalizeWord } from '@/lib/wordSimilarity';
 
 export interface AnnotationVerification {
@@ -101,7 +101,9 @@ function requiredAnnotationTokens(annotation: string): string[] {
  *
  * Bewusst über den echten Parser statt über ein eigenes Muster: Damit gelten
  * Optionsklammern (`[links/rechts]`, `[[a/b]]`) weiterhin als Inhalt, denn deren
- * Begriffe dürfen nicht verschwinden.
+ * Begriffe dürfen nicht verschwinden. Nur wenn eine Option **tatsächlich**
+ * eingesetzt wurde, tritt sie an ihre Stelle — siehe
+ * {@link findSelectionResolution}.
  */
 function placeholderWords(original: string): Set<string> {
   const result = new Set<string>();
@@ -112,6 +114,138 @@ function placeholderWords(original: string): Set<string> {
     }
   }
   return result;
+}
+
+/**
+ * Eine **Auswahlklammer**, die das Modell wirklich aufgelöst hat.
+ *
+ * Zugeordnet wird sie der **Angabe**, die direkt dahinter steht — nur dann darf
+ * die Angabe wörtlich fehlen. Eine aufgelöste Klammer entschuldigt also **nicht**
+ * beliebig viele Angaben, sondern genau die ihre.
+ */
+interface ResolvedSelection {
+  /** Start der Klammer im Original. */
+  start: number;
+  /** Ende der Klammer im Original. */
+  end: number;
+  /** Die eingesetzte Option (wie im Ergebnis geschrieben). */
+  chosen: string;
+  /** Alle Begriffe der Klammer — versorgt oder ersetzt, nicht verloren. */
+  optionWords: string[];
+  /** Beschriftung vor der Klammer („Memory test“) — sie muss stehen bleiben. */
+  labelWords: string[];
+}
+
+/**
+ * Findet **Auswahlklammern**, die das Modell wirklich aufgelöst hat.
+ *
+ * Wozu: Eine Angabe kann nicht wörtlich im Ergebnis stehen, weil sie in einer
+ * Auswahlklammer aufgegangen ist:
+ *
+ *     „Memory test: [positiv/negativ] (Patient fiel durch)“  →  „Memory test: negativ“
+ *
+ * Ohne diesen Fall verwürfe der Prüfer genau das gewünschte Ergebnis („Patient
+ * fiel durch“ fehlt ja wörtlich).
+ *
+ * Die Bedingungen sind bewusst **eng**, damit nichts an Inhaltsschutz verloren
+ * geht:
+ *
+ * - Die Klammer muss im Original **vorhanden** sein.
+ * - Sie muss eine **Einfachauswahl** sein. `[[a/b]]` verlangt mehrere
+ *   zutreffende Optionen — das ist keine Entscheidung, die eine Angabe treffen
+ *   könnte.
+ * - Sie darf im Ergebnis **nicht mehr stehen** (sonst wurde nichts aufgelöst).
+ * - Genau **eine** ihrer Optionen muss im Ergebnis stehen. Stehen zwei oder
+ *   keine, ist die Auflösung nicht nachvollziehbar.
+ */
+function findResolvedSelections(original: string, adapted: string): ResolvedSelection[] {
+  const brackets = parseTemplateOptionBrackets(original);
+  if (brackets.length === 0) return [];
+
+  const openKeys = new Set(
+    parseTemplateOptionBrackets(adapted).map((bracket) =>
+      bracket.options.map((option) => option.name).join('|'),
+    ),
+  );
+  const adaptedWords = words(adapted);
+  const resolved: ResolvedSelection[] = [];
+
+  for (const bracket of brackets) {
+    // Mehrfachauswahl bleibt Sache des Arztes, nicht des Modells.
+    if (bracket.multiple) continue;
+
+    const key = bracket.options.map((option) => option.name).join('|');
+    if (openKeys.has(key)) continue; // steht noch im Text → nicht aufgelöst
+
+    // Genau eine Option muss im Ergebnis stehen. Tolerant gegenüber Beugung,
+    // damit „Allergie“ ↔ „Allergien“ nicht fälschlich abgelehnt wird.
+    const present = bracket.options.filter((option) => {
+      const name = normalizeWord(option.name);
+      return name.length > 0 && containsWord(adaptedWords, name);
+    });
+    if (present.length !== 1) continue;
+
+    resolved.push({
+      start: bracket.start,
+      end: bracket.end,
+      chosen: present[0].raw,
+      optionWords: bracket.options.map((option) => normalizeWord(option.name)),
+      labelWords: bracket.label ? words(bracket.label) : [],
+    });
+  }
+
+  return resolved;
+}
+
+/**
+ * Wo die Angabe im Original als Klammer steht (`(seit 3 Tagen)`); `-1`, wenn sie
+ * nicht wörtlich gefunden wird. Dann gilt sie **nicht** als entschuldigt — im
+ * Zweifel lieber nichts ändern.
+ */
+function annotationStart(original: string, annotation: string): number {
+  return original.indexOf(`(${annotation.trim()})`);
+}
+
+/**
+ * `true`, wenn die Klammer **unmittelbar** vor der Angabe steht.
+ *
+ * Prüfbare Näherung für „der Einschub steht direkt daneben“: zwischen
+ * Klammer-Ende und Angabe liegt **kein** Satzende und **keine weitere Klammer**.
+ *
+ * Beides ist nötig: Über einen Satzpunkt hinweg gehört die Angabe zu einer
+ * anderen Aussage, und eine dazwischenliegende Klammer heißt, dass es bereits
+ * eine andere Angabe gibt — die zweite darf sich nicht auf dieselbe Auflösung
+ * berufen. Sonst könnte eine aufgelöste Klammer den Verlust beliebig vieler
+ * Angaben verdecken.
+ */
+function inSameSentence(original: string, bracketEnd: number, annotationAt: number): boolean {
+  if (annotationAt < bracketEnd) return false;
+  const between = original.slice(bracketEnd, annotationAt);
+  return !/[.!?\n()]/.test(between);
+}
+
+/**
+ * Der Text, gegen den die Länge gemessen werden darf.
+ *
+ * Durch eine Auflösung wird der Text **legitim** kürzer: Aus
+ * `[positiv/negativ]` wird `negativ`, und die Angabe dahinter verschwindet. Ohne
+ * diese Korrektur verwürfe die Längenquote genau das richtige Ergebnis — mit
+ * einer unveränderten Quote bliebe der Schutz aber scharf.
+ */
+function baselineAfterResolution(
+  original: string,
+  annotations: string[],
+  resolved: ResolvedSelection[],
+): string {
+  // Von hinten nach vorn ersetzen, damit die Positionen gültig bleiben.
+  let text = original;
+  for (const selection of [...resolved].sort((a, b) => b.start - a.start)) {
+    text = text.slice(0, selection.start) + selection.chosen + text.slice(selection.end);
+  }
+  for (const annotation of annotations) {
+    text = text.replace(`(${annotation.trim()})`, '');
+  }
+  return text;
 }
 
 /**
@@ -146,28 +280,84 @@ export function verifyIntegratedAnnotations(
   }
 
   const resultWords = words(result);
+  // Wurde eine Auswahlklammer wirklich aufgelöst, tritt ihr Begriff an die Stelle
+  // der Angabe dahinter („Patient fiel durch“ → „negativ“).
+  const resolved = findResolvedSelections(original, result);
 
   // 1) Jede Angabe muss inhaltlich erhalten sein. Wortweise, damit eine
   //    Umformulierung („auf Penicillin“ → „Penicillin“) nicht fälschlich
   //    durchfällt, ein echter Verlust aber schon.
+  //
+  //    **Ausnahme, eng gefasst:** Nur eine Klammer, die *im selben Satz direkt
+  //    hinter dieser Angabe* steht und dort aufgelöst wurde, entschuldigt diese
+  //    eine Angabe. Eine aufgelöste Klammer entschuldigt also nicht beliebig
+  //    viele Angaben — sonst könnte eine Auflösung den Verlust anderer Angaben
+  //    verdecken.
   for (const annotation of annotations) {
     const missing = requiredAnnotationTokens(annotation).filter(
       (token) => !containsWord(resultWords, token),
     );
-    if (missing.length > 0) {
+    if (missing.length === 0) continue;
+
+    const at = annotationStart(original, annotation);
+    const excused = at >= 0
+      && resolved.some((selection) => inSameSentence(original, selection.end, at));
+    if (!excused) {
       return { ok: false, reason: `Angabe „${annotation}“ fehlt im Ergebnis` };
     }
   }
 
   // 2) Kein Wort des Originaltextes darf in größerem Umfang verschwinden.
   //    Ausgenommen sind Wörter, die zur Angabe gehören (sie stehen im Original
-  //    in der Klammer und nach dem Einbau im Satz) und Wörter aus
-  //    **Eingabefeldern** (`[Wert]`) — die sind zum Ersetzen da.
+  //    in der Klammer und nach dem Einbau im Satz), Wörter aus
+  //    **Eingabefeldern** (`[Wert]`) — die sind zum Ersetzen da — und die
+  //    Begriffe einer **aufgelösten** Auswahlklammer, die durch die Auswahl
+  //    ersetzt wurden.
   const annotationWords = annotations.flatMap((annotation) => requiredAnnotationTokens(annotation));
   const fields = placeholderWords(original);
+  const resolvedWords = resolved.flatMap((selection) => selection.optionWords);
   const missingOriginal = significantWords(original).filter(
-    (word) => !containsWord(resultWords, word) && !annotationWords.includes(word) && !fields.has(word),
+    (word) =>
+      !containsWord(resultWords, word)
+      && !annotationWords.includes(word)
+      && !fields.has(word)
+      && !resolvedWords.includes(word),
   );
+
+  if (resolved.length > 0) {
+    /**
+     * **Enger Fall:** Eine aufgelöste Auswahlklammer verkürzt den Text legitim —
+     * aus „[positiv/negativ] (Patient fiel durch)“ wird „negativ“. Der
+     * Inhalts-Schutz wird deshalb **strenger**: Es darf **kein** anderes Wort
+     * fehlen, und die Beschriftung der Klammer muss stehen.
+     *
+     * Die Längenquote wird gegen den Text gemessen, den es nach der Auflösung
+     * geben **soll** — nicht gegen das Original. Sonst verwürfe sie genau das
+     * richtige Ergebnis; ganz ohne Quote könnte das Modell den Rest aber
+     * eindampfen.
+     */
+    if (missingOriginal.length > 0) {
+      return {
+        ok: false,
+        reason: `Neben der Auswahl fehlen Wörter (${missingOriginal.length})`,
+      };
+    }
+    const labelWords = resolved.flatMap((selection) => selection.labelWords);
+    const missingLabel = labelWords.filter((word) => !containsWord(resultWords, word));
+    if (missingLabel.length > 0) {
+      return { ok: false, reason: 'Beschriftung der Auswahl fehlt im Ergebnis' };
+    }
+    const baseline = baselineAfterResolution(original, annotations, resolved);
+    const resolvedRatio = baseline.length > 0 ? result.length / baseline.length : 1;
+    if (resolvedRatio < minLengthRatio) {
+      return {
+        ok: false,
+        reason: `Ergebnis ist zu kurz (${Math.round(resolvedRatio * 100)} % der erwarteten Länge)`,
+      };
+    }
+    return { ok: true };
+  }
+
   if (missingOriginal.length > maxMissingWords) {
     return {
       ok: false,

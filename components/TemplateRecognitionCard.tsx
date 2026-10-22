@@ -29,6 +29,14 @@ interface TemplateRecognitionCardProps {
    * nur bei der „gesetzten“ Seiten-Vorschau angezeigt, nicht im Füll-Modus.
    */
   onShowCenter?: () => void;
+  /**
+   * Hinweis, dass die Leerlaufzeit abgelaufen ist („abgelaufen — nächste
+   * Äußerung setzt ein“). `null` = kein Hinweis.
+   *
+   * Der Text kommt vom Aufrufer, damit die Karte keinen Zeitgeber braucht: Sie
+   * zeigt nur an, was die Seite bereits festgestellt hat.
+   */
+  idleNotice?: string | null;
 }
 
 /**
@@ -46,6 +54,7 @@ export default function TemplateRecognitionCard({
   onToggleOptionalSentence,
   onShowCenter,
   anchorIndex = null,
+  idleNotice = null,
 }: TemplateRecognitionCardProps) {  const { name, fields, optionGroups, optionalSentences, needsIntegration, content, fillMode } = recognition;
   // Ein Standardwert versorgt das Feld auch ohne Ansage – es gilt nicht als offen.
   const openFields = fields.filter((field) => !field.filled && !field.defaultValue);
@@ -146,13 +155,22 @@ export default function TemplateRecognitionCard({
 
       {fillMode && (
         <div className="mb-2 space-y-1.5">
-          <p className="text-xs text-blue-700 dark:text-blue-300">
-            {openFields.length > 0
-              ? 'Bitte die Werte nacheinander ansagen – „fertig“ setzt den Baustein ein.'
-              : optionals.length > 0
-                ? 'Bitte die Schlagwörter ansagen – „fertig“ setzt den Baustein ein.'
-                : '„fertig“ setzt den Baustein ein.'}
-          </p>
+          {idleNotice ? (
+            <p
+              className="rounded bg-amber-100 px-2 py-1 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+              role="status"
+            >
+              ⏳ {idleNotice}
+            </p>
+          ) : (
+            <p className="text-xs text-blue-700 dark:text-blue-300">
+              {openFields.length > 0
+                ? 'Bitte die Werte nacheinander ansagen – „fertig“ setzt den Baustein ein.'
+                : optionals.length > 0
+                  ? 'Bitte die Schlagwörter ansagen – „fertig“ setzt den Baustein ein.'
+                  : '„fertig“ setzt den Baustein ein.'}
+            </p>
+          )}
           {/* Sichtbarer Ausweg: dieselbe Wirkung wie „fertig“ sagen. */}
           <button
             type="button"

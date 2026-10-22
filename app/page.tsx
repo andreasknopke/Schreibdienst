@@ -88,7 +88,8 @@ import {
   setBausteinLocation,
   type BausteinLocation,
 } from '@/lib/bausteinPreviewLocation';
-import { type TemplateFillSession } from '@/lib/templateFillSession';
+import { FILL_IDLE_TIMEOUT_MS, type TemplateFillSession } from '@/lib/templateFillSession';
+import { FILL_IDLE_NOTICE, fillIdleRemainingMs } from '@/lib/fillIdleDisplay';
 import {
   appendLog,
   decide,
@@ -2215,6 +2216,10 @@ export default function HomePage() {
     activeOptionalSelectionsRef.current = state.selections;
     setActiveOptionalSelections(state.selections);
     setActiveAnchor(state.anchor);
+    // Zeitpunkt der letzten **wertenden** Äußerung — Grundlage für die
+    // Leerlauf-Anzeige. Eine Nummer genügt: Der Anzeige-Zeitgeber braucht nur zu
+    // wissen, wann er neu ansetzen muss.
+    setFillSessionLastValueAt(state.fillSession?.lastValueAt ?? null);
     // **Nicht eingebaut** ist die Anzeige des Protokolls — eine Sicht, keine
     // zweite Wahrheit. Geleert wird nur über `clearLifecycleLog`.
     //
@@ -2301,6 +2306,46 @@ export default function HomePage() {
    * Äußerung ohne Schlagwort. Die Wahrheit steht im Lebenszyklus-Zustand.
    */
   const [activeAnchor, setActiveAnchor] = useState<number | null>(null);
+  /**
+   * Zeitpunkt der letzten wertenden Äußerung im Füll-Modus (`null` = keiner).
+   * Nur für die **Anzeige** des Leerlaufs.
+   */
+  const [fillSessionLastValueAt, setFillSessionLastValueAt] = useState<number | null>(null);
+  /**
+   * `true`, sobald die Leerlaufzeit abgelaufen ist — **nur Anzeige**.
+   *
+   * Der Zustandswechsel bleibt faul: Erst die nächste Äußerung setzt den
+   * Baustein ein. Dieser Schalter wird von einem Zeitgeber gesetzt und ändert
+   * weder Text noch Modus.
+   */
+  const [fillIdleExpired, setFillIdleExpired] = useState(false);
+  /**
+   * **Anzeige**-Zeitgeber für den Leerlauf.
+   *
+   * Er setzt ausschließlich `fillIdleExpired` — er schreibt keinen Text und
+   * beendet den Füll-Modus nicht. Der Zustandswechsel bleibt faul und passiert
+   * erst bei der nächsten Äußerung (siehe `lib/bausteinLifecycle.ts`). Ohne
+   * diesen Zeitgeber sähe die Karte unverändert „aktiv“ aus, obwohl der Modus
+   * beim nächsten Wort endet.
+   */
+  useEffect(() => {
+    if (fillSessionLastValueAt === null) {
+      setFillIdleExpired(false);
+      return;
+    }
+    const remaining = fillIdleRemainingMs(
+      fillSessionLastValueAt,
+      Date.now(),
+      FILL_IDLE_TIMEOUT_MS,
+    );
+    if (remaining <= 0) {
+      setFillIdleExpired(true);
+      return;
+    }
+    setFillIdleExpired(false);
+    const timer = window.setTimeout(() => setFillIdleExpired(true), remaining);
+    return () => window.clearTimeout(timer);
+  }, [fillSessionLastValueAt]);
   // Aktueller Vorlagenstand für den Vorlagen-Sprachbefehl im VAD-Commit (siehe
   // lib/templateVoiceCommand.ts). Als Ref, damit der Commit-Callback nicht bei
   // jeder Vorlagenänderung neu erzeugt werden muss.
@@ -8961,6 +9006,14 @@ export default function HomePage() {
                   templateRecognition.fillMode ? undefined : toggleActiveOptionalSentence
                 }
                 anchorIndex={templateRecognition.fillMode ? null : activeAnchor}
+                idleNotice={
+                  // Nur Anzeige: Der Zustandswechsel passiert erst bei der
+                  // nächsten Äußerung (siehe `lib/bausteinLifecycle.ts`).
+                  // Maßgeblich ist der Zeitgeber, nicht ein `Date.now()` beim
+                  // Rendern — sonst hinge die Anzeige an einem Zustand, der
+                  // nichts bewirkt.
+                  templateRecognition.fillMode && fillIdleExpired ? FILL_IDLE_NOTICE : null
+                }
                 onShowCenter={
                   templateRecognition.fillMode
                     ? undefined

@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { query, execute, getPoolForRequest } from './db';
-import { getEntriesForUserGroupsWithRequest } from './groupDictionaryDb';
+import { getEntriesForUserGroupsWithRequest, type GroupDictionaryEntry } from './groupDictionaryDb';
 import { getEntryPhoneticWarning } from './phoneticMatch';
 
 export interface DictionaryEntry {
@@ -490,8 +490,12 @@ export async function removeEntryWithRequest(
   }
 }
 
-// Load dictionary with Request context
-export async function loadDictionaryWithRequest(request: NextRequest, username: string): Promise<{ entries: DictionaryEntry[] }> {
+// Load dictionary with Request context.
+// Lädt nur — die Vorrang-Regel (private > group > standard) lebt in lib/dictionaryMerge.ts.
+export async function loadDictionaryWithRequest(
+  request: NextRequest,
+  username: string
+): Promise<{ private: DictionaryEntry[]; group: GroupDictionaryEntry[] }> {
   const [groupEntries, privateEntries] = await Promise.all([
     getEntriesForUserGroupsWithRequest(request, username).catch(error => {
       console.error('[Dictionary] Group entries load error:', error);
@@ -500,32 +504,10 @@ export async function loadDictionaryWithRequest(request: NextRequest, username: 
     getEntriesWithRequest(request, username),
   ]);
 
-  const entries: DictionaryEntry[] = [];
-  const seen = new Set<string>();
-
-  for (const entry of privateEntries) {
-    seen.add(entry.wrong.toLowerCase());
-    entries.push({ ...entry, scope: 'private' });
-  }
-
-  for (const entry of groupEntries) {
-    const key = entry.wrong.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    entries.push({
-      wrong: entry.wrong,
-      correct: entry.correct,
-      addedAt: entry.addedAt,
-      useInPrompt: entry.useInPrompt,
-      matchStem: entry.matchStem,
-      phoneticMinSimilarity: entry.phoneticMinSimilarity,
-      scope: 'group',
-      groupId: entry.groupId,
-      groupName: entry.groupName,
-    });
-  }
-
-  return { entries };
+  return {
+    private: privateEntries.map((entry) => ({ ...entry, scope: 'private' as const })),
+    group: groupEntries,
+  };
 }
 
 /**

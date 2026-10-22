@@ -14,7 +14,7 @@ import { ChangeIndicator, ChangeWarningBanner } from '@/components/ChangeIndicat
 import { applyDeleteCommands, applyFormattingControlWords, applyAbbreviations, applyOnlineDictationControlWords, applyOnlineUtteranceToText, combineFormattedText, fixConcatenatedPunkt, preprocessTranscription, type OnlineUtteranceApplicationDebugStep } from '@/lib/textFormatting';
 import { looksLikeRawJson } from '@/lib/adaptTextGuard';
 import { buildPhoneticIndex, applyPhoneticCorrections, applyPhoneticCorrectionsDetailed, areWordsPhoneticallySimilar, type PhoneticReplacementOperation } from '@/lib/phoneticMatch';
-import { mergeWithStandardDictionary } from '@/lib/standardDictionary';
+import { mergeDictionary, type MergedDictionaryEntry } from '@/lib/dictionaryMerge';
 import CustomActionButtons from '@/components/CustomActionButtons';
 import CustomActionsManager from '@/components/CustomActionsManager';
 import ManualCorrectionSuggestion from '@/components/ManualCorrectionSuggestion';
@@ -2960,22 +2960,24 @@ export default function HomePage() {
   
   // Gemergte Einträge (User + Standard-Wörterbuch) – inkl. Quellinformation
   // (User vs. Standard) für die Doppelklick-Popup-Logik.
-  const mergedEntriesRef = useRef<{ wrong: string; correct: string; source: 'standard' | 'private' | 'group' }[]>([]);
+  const mergedEntriesRef = useRef<MergedDictionaryEntry[]>([]);
   
   // Phonetischen Index neu aufbauen wenn sich Wörterbuch ändert
   useEffect(() => {
-    const userCount = dictionaryEntries.length;
-    const merged = mergeWithStandardDictionary(dictionaryEntries, standardDictEntries.length > 0 ? standardDictEntries : undefined);
-    // Quelle pro Eintrag ableiten: User-Einträge stehen vorne, Standard hinten
-    const tagged = merged.map((entry, idx) => ({
-      wrong: entry.wrong,
-      correct: entry.correct,
-      source: (idx < userCount ? 'private' : 'standard') as 'standard' | 'private' | 'group',
-    }));
-    mergedEntriesRef.current = tagged;
+    const merged = mergeDictionary({
+      private: dictionaryEntries,
+      group: [],
+      standard: standardDictEntries,
+      dictionarySet,
+    });
+    mergedEntriesRef.current = merged;
     phoneticIndexRef.current = buildPhoneticIndex(merged);
-    console.log('[Phonetic] Index built with', tagged.length, 'entries (', dictionaryEntries.length, 'user +', tagged.length - dictionaryEntries.length, 'standard)');
-  }, [dictionaryEntries, standardDictEntries]);
+    console.log(
+      '[Phonetic] Index built with', merged.length, 'entries (',
+      dictionaryEntries.length, 'user +',
+      merged.filter((entry) => entry.source === 'standard').length, 'standard)'
+    );
+  }, [dictionaryEntries, standardDictEntries, dictionarySet]);
 
   const applyDictionaryToText = useCallback((text: string): string => {
     if (!text) return text;

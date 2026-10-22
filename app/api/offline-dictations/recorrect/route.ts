@@ -13,13 +13,14 @@ import {
   initCorrectionLogTableWithRequest,
 } from '@/lib/correctionLogDb';
 import { getRuntimeConfigWithRequest } from '@/lib/configDb';
-import { loadDictionaryWithRequest, DictionaryEntry } from '@/lib/dictionaryDb';
+import { loadDictionaryWithRequest } from '@/lib/dictionaryDb';
 import { addLlmPromptLog, updateLlmPromptLog } from '@/lib/llmPromptLog';
 import { formatGroupPromptInsertSection, getPromptInsertsForUserGroupsWithRequest } from '@/lib/groupDictionaryDb';
 import { calculateChangeScore } from '@/lib/changeScore';
 import { preprocessTranscriptionDetailed, removeMarkdownFormatting } from '@/lib/textFormatting';
 import { applyLLMPhoneticGuard, buildProtectedWordsFromOperations } from '@/lib/phoneticMatch';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
+import { mergeDictionary, type MergedDictionaryEntry } from '@/lib/dictionaryMerge';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
 import { enforceAbbreviations } from '@/lib/abbreviationGuard';
 import { mergeTranscriptionsWithMarkers, createMergePrompt, stripNovelWordsFromMergeOutput, restoreMissingMedicalCodes, TranscriptionResult, MergeContext } from '@/lib/doublePrecision';
@@ -353,7 +354,7 @@ async function correctText(
   username: string,
   patientName?: string,
   patientDob?: string,
-  dictionaryEntries?: DictionaryEntry[],
+  dictionaryEntries?: MergedDictionaryEntry[],
   protectedWords?: Set<string>,
   disabledAbbreviationIds?: Set<string>,
   customAbbreviationReplacements?: Record<string, string>
@@ -597,16 +598,22 @@ export async function POST(req: NextRequest) {
     const doublePrecisionLog = [...logs].reverse().find(l => l.correction_type === 'doublePrecision');
     const doublePrecisionMetadata = (doublePrecisionLog?.metadata ?? {}) as CorrectionLogMetadata;
     
-    // Load dictionary
-    const dictionary = dictation.username 
-      ? await loadDictionaryWithRequest(req, dictation.username) 
-      : { entries: [] };
-    const dictionaryEntries = dictionary.entries;
-    console.log(`[ReCorrect] Dictionary loaded: ${dictionaryEntries.length} entries for user "${dictation.username || '(none)'}"`);
-    
-    // Load standard dictionary from DB
+    // Load dictionaries and resolve them through the one precedence rule.
+    const dictionary = dictation.username
+      ? await loadDictionaryWithRequest(req, dictation.username)
+      : { private: [], group: [] };
     const standardEntries = await getStandardDictEntries(req);
-    console.log(`[ReCorrect] Standard dictionary loaded: ${standardEntries.length} entries`);
+    const dictionaryEntries = mergeDictionary({
+      private: dictionary.private,
+      group: dictionary.group,
+      standard: standardEntries,
+      dictionarySet: 'medical',
+    });
+    console.log(
+      `[ReCorrect] Dictionary loaded: private=${dictionary.private.length}, ` +
+      `group=${dictionary.group.length}, standard=${standardEntries.length}, ` +
+      `merged=${dictionaryEntries.length} for user "${dictation.username || '(none)'}"`
+    );
 
     // Benutzereinstellungen laden: deaktivierte Abkürzungen + Custom-Overrides.
     // Ohne diese würden bei der Nachkorrektur ALLE Abkürzungen angewendet.
@@ -659,7 +666,6 @@ export async function POST(req: NextRequest) {
         const preprocessedResult1 = preprocessTranscriptionDetailed(
           parsed.text1,
           dictionaryEntries,
-          standardEntries,
           { targetUsername: dictation.username },
           disabledAbbreviationIds,
           customFormattings
@@ -692,7 +698,6 @@ export async function POST(req: NextRequest) {
         const preprocessedResult2 = preprocessTranscriptionDetailed(
           parsed.text2,
           dictionaryEntries,
-          standardEntries,
           { targetUsername: dictation.username },
           disabledAbbreviationIds,
           customFormattings
@@ -771,7 +776,6 @@ export async function POST(req: NextRequest) {
     const preprocessingResult = preprocessTranscriptionDetailed(
       textForCorrection,
       dictionaryEntries,
-      standardEntries,
       { targetUsername: dictation.username },
       disabledAbbreviationIds,
       customFormattings

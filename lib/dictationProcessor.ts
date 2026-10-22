@@ -17,7 +17,7 @@ import {
   logDoublePrecisionCorrectionWithRequest,
 } from '@/lib/correctionLogDb';
 import { getRuntimeConfigWithRequest, getWhisperOfflineModelPath, getEffectiveOfflineService, getEffectiveDoublePrecisionService } from '@/lib/configDb';
-import { loadDictionaryWithRequest, DictionaryEntry } from '@/lib/dictionaryDb';
+import { loadDictionaryWithRequest } from '@/lib/dictionaryDb';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
 import { formatGroupPromptInsertSection, getPromptInsertsForUserGroupsWithRequest } from '@/lib/groupDictionaryDb';
 import { calculateChangeScore } from '@/lib/changeScore';
@@ -27,6 +27,7 @@ import { enforceAbbreviations } from '@/lib/abbreviationGuard';
 import { compressAudioForSpeech } from '@/lib/audioCompression';
 import { mergeTranscriptionsWithMarkers, createMergePrompt, stripNovelWordsFromMergeOutput, restoreMissingMedicalCodes, TranscriptionResult, MergeContext } from '@/lib/doublePrecision';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
+import { mergeDictionary, type MergedDictionaryEntry } from '@/lib/dictionaryMerge';
 import { DICTATION_PROCESSOR_PROMPT } from '@/prompts/worker/dictation-processor-prompt';
 import { DICTATION_PROCESSOR_CHUNK_PROMPT } from '@/prompts/worker/dictation-processor-chunk-prompt';
 import { getEffectivePrompt } from '@/lib/promptOverrides';
@@ -149,9 +150,16 @@ export async function processDictation(request: NextRequest, dictationId: number
     const segments = transcriptionResult.segments;
     
     // Load dictionaries for deterministic preprocessing before the LLM step.
-    const dictionary = dictation.username ? await loadDictionaryWithRequest(request, dictation.username) : { entries: [] };
-    const dictionaryEntries = dictionary.entries;
+    const dictionary = dictation.username
+      ? await loadDictionaryWithRequest(request, dictation.username)
+      : { private: [], group: [] };
     const standardDictionaryEntries = await getStandardDictEntries(request);
+    const dictionaryEntries = mergeDictionary({
+      private: dictionary.private,
+      group: dictionary.group,
+      standard: standardDictionaryEntries,
+      dictionarySet,
+    });
     
     // Load user's disabled abbreviation and custom formatting preferences
     let disabledAbbreviationIds: Set<string> | undefined;
@@ -182,8 +190,7 @@ export async function processDictation(request: NextRequest, dictationId: number
     const preprocessingResult = preprocessTranscriptionDetailed(
       rawTranscript,
       dictionaryEntries,
-      standardDictionaryEntries,
-      { targetUsername: dictation.username, dictionarySet },
+      { targetUsername: dictation.username },
       disabledAbbreviationIds,
       customFormattings
     );
@@ -512,14 +519,22 @@ async function transcribeAudio(
   // Lade Wörterbuch für initial_prompt bei WhisperX und für Double Precision Merge
   // Nur Einträge mit useInPrompt=true werden verwendet
   let initialPrompt: string | undefined;
-  let dictionaryEntries: DictionaryEntry[] = [];
+  let dictionaryEntries: MergedDictionaryEntry[] = [];
   if (username) {
     try {
-      const dictionary = await loadDictionaryWithRequest(request, username);
-      dictionaryEntries = dictionary.entries;
+      const [dictionary, standardEntries] = await Promise.all([
+        loadDictionaryWithRequest(request, username),
+        getStandardDictEntries(request),
+      ]);
+      dictionaryEntries = mergeDictionary({
+        private: dictionary.private,
+        group: dictionary.group,
+        standard: standardEntries,
+        dictionarySet,
+      });
       // Extrahiere einzigartige korrekte Wörter nur von Einträgen mit useInPrompt=true
       const correctWords = new Set<string>();
-      for (const entry of dictionary.entries) {
+      for (const entry of dictionaryEntries) {
         if (entry.correct && entry.useInPrompt) {
           correctWords.add(entry.correct);
         }
@@ -592,12 +607,10 @@ async function transcribeAudio(
       const primaryProviderLabel = getPrimaryProviderLabel(primaryResult.provider);
       const secondaryProviderLabel = getSecondaryProviderLabel(secondProvider);
       const errorMessage = secondaryError instanceof Error ? secondaryError.message : String(secondaryError);
-      const standardDictionaryEntries = await getStandardDictEntries(request);
       const preprocessedPrimary = preprocessTranscriptionDetailed(
         primaryResult.text,
         dictionaryEntries,
-        standardDictionaryEntries,
-        { targetUsername: username, dictionarySet },
+        { targetUsername: username },
         disabledAbbreviationIds,
         customFormattings
       );
@@ -672,11 +685,9 @@ async function transcribeAudio(
       result2.provider = `whisperx (${dpWhisperModel})`;
     }
 
-    const standardDictionaryEntries = await getStandardDictEntries(request);
     const preprocessedResult1 = preprocessTranscriptionDetailed(
       result1.text,
       dictionaryEntries,
-      standardDictionaryEntries,
       { targetUsername: username },
       disabledAbbreviationIds,
       customFormattings
@@ -709,7 +720,6 @@ async function transcribeAudio(
     const preprocessedResult2 = preprocessTranscriptionDetailed(
       result2.text,
       dictionaryEntries,
-      standardDictionaryEntries,
       { targetUsername: username },
       disabledAbbreviationIds,
       customFormattings
@@ -794,7 +804,7 @@ async function correctText(
   username: string, 
   patientName?: string, 
   patientDob?: string,
-  dictionaryEntries?: DictionaryEntry[],
+  dictionaryEntries?: MergedDictionaryEntry[],
   protectedWords?: Set<string>,
   disabledAbbreviationIds?: Set<string>,
   customAbbreviationReplacements?: Record<string, string>

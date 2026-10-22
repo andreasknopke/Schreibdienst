@@ -235,34 +235,5 @@ export const STANDARD_DICTIONARY: StandardDictionaryEntry[] = [
   { wrong: 'T1 Wichtung', correct: 'T1-Wichtung' },
 ];
 
-/**
- * Merged Standard-Wörterbuch mit Benutzer-Einträgen.
- * Benutzer-Einträge haben Vorrang (überschreiben Standard bei gleichem "wrong").
- * 
- * @param userEntries - Benutzer-spezifische Wörterbuch-Einträge
- * @param dbStandardEntries - Optional: Standard-Einträge aus der Datenbank.
- *   Wenn angegeben, werden diese statt der hardcodierten Liste verwendet.
- */
-export function mergeWithStandardDictionary<T extends { wrong: string; correct: string }>(
-  userEntries: T[],
-  dbStandardEntries?: { wrong: string; correct: string }[]
-): (T | StandardDictionaryEntry)[] {
-  const standardOnly = getStandardOnlyEntries(userEntries, dbStandardEntries);
-
-  return [...userEntries, ...standardOnly];
-}
-
-export function getStandardOnlyEntries<T extends { wrong: string }>(
-  userEntries: T[],
-  dbStandardEntries?: { wrong: string; correct: string }[]
-): StandardDictionaryEntry[] {
-  const standardSource = dbStandardEntries ?? STANDARD_DICTIONARY;
-
-  const userWrongWords = new Set(
-    userEntries.map(e => e.wrong.toLowerCase())
-  );
-
-  return standardSource.filter(
-    e => !userWrongWords.has(e.wrong.toLowerCase())
-  );
-}
+// Zusammenführung mit Benutzer-/Gruppen-Einträgen: lib/dictionaryMerge.ts
+// (eine Vorrang-Regel für alle Aufrufer). STANDARD_DICTIONARY ist reine Seed-Quelle.

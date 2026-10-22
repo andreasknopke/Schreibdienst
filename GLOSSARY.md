@@ -44,5 +44,33 @@ Der Zustand nach dem Aufruf einer Vorlage: Das Programm sammelt Schlagwörter un
 _Avoid_: Sammelmodus, Wartemodus
 
 **Aktiver Baustein**:
-Ein bereits eingesetzter Baustein, in den weitere Ansagen einfließen sollen. Wird in der grünen Box angezeigt.
-_Avoid_: Offener Baustein, Kontext
+Der Baustein, den der Arzt gerade führt — gleich ob er noch Werte sammelt (Füll-Modus) oder schon im Text steht. Er ist der einzige Besitzer des Lebenszyklus: Es gibt immer höchstens einen, und alles, was der Arzt als Nächstes sagt, gehört zu ihm. Wird in der grünen Box angezeigt.
+_Avoid_: Offener Baustein, Kontext, Füll-Modus (das ist eine Phase des aktiven Bausteins, nicht sein Nachbar)
+
+**Bedienart**:
+Wie der Arzt eine Vorlage führt. **Sprachgeführt**: möglichst ohne Maus, alles per Sprachbefehl. **Mausgeführt**: Vorlage wählen, Sätze anklicken, Baustein schließen. Dazwischen ist beides gemischt erlaubt — die Bedienart beschreibt die Absicht, nicht eine Sperre.
+_Avoid_: Modus, Betriebsmodus, Eingabemodus
+
+**Klammerfassung**:
+Der Zwischenstand, in dem eine Äußerung wortgetreu in runden Klammern hinter ihrem Satz steht (`Memory test = [positiv/negativ] (Patient fiel durch)`). Sie ist sichtbar, weil sie zugleich die Markierung für die **Einarbeitung** ist. Ersetzt den früheren Weg, Klammern schon beim Erkennen deterministisch zu füllen.
+_Avoid_: Klammer-Einschub, Annotation, Rohfassung
+
+**Einarbeitung**:
+Der zweite, asynchrone Schritt: Ein Modell arbeitet die **Klammerfassung** grammatisch in ihren Satz ein oder in die dort stehenden **Eingabefelder**. Gelingt es nicht verlustfrei, bleibt die Klammer stehen — Lesbarkeit ist wichtiger als Form.
+_Avoid_: Nachbearbeitung, Anpassung, Integration
+
+**Eingabefeld**:
+Ein Platzhalter in der Vorlage, der durch einen angesagten Wert ersetzt wird: `[Wert]`, `[puls=72]`, `Schober: (Schober)`. Es ist **kein** Satz und **keine** Auswahl.
+_Avoid_: Feld, Variable, Platzhalter
+
+**Auswahlklammer**:
+Eine Klammer mit Schrägstrich, aus der genau eine (`[links/rechts]`) oder mehrere (`[[morgens/abends]]`) Optionen zutreffen. Sie beschreibt eine Auswahl, keinen Wert.
+_Avoid_: Optionsklammer, Mehrfachauswahl
+
+**Anker**:
+Der **Satz**, auf den sich die nächste Äußerung ohne **Schlagwort** bezieht. Er entsteht durch jede Auswahl — per Klick **oder** per Sprache, denn Auswahl ist Auswahl. Ein **Schlagwort** in der Äußerung schlägt den Anker immer. Er gilt für **eine** Äußerung und endet mit ihr, mit der nächsten Auswahl oder mit dem Schließen des Bausteins.
+_Avoid_: aktiver Satz, letzter Satz, Fokus
+
+**Nicht eingebaut**:
+Das Protokoll der Sitzung: Angaben, die nirgends untergebracht wurden, und **Einarbeitungen**, die abgelehnt wurden. Es ist ein Protokoll, keine Warnung — es verschwindet nicht von selbst, weil ein abgelehnter Einarbeitungsversuch sonst spurlos bliebe.
+_Avoid_: Rest, Verlust, Fehlerliste

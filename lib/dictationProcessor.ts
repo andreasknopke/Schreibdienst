@@ -22,8 +22,7 @@ import { getUserSettingsWithRequest } from '@/lib/usersDb';
 import { formatGroupPromptInsertSection, getPromptInsertsForUserGroupsWithRequest } from '@/lib/groupDictionaryDb';
 import { calculateChangeScore } from '@/lib/changeScore';
 import { preprocessTranscriptionDetailed, removeMarkdownFormatting } from '@/lib/textFormatting';
-import { applyLLMPhoneticGuard, PHONETIC_DEBUG_LOGGING, buildProtectedWordsFromOperations } from '@/lib/phoneticMatch';
-import { enforceAbbreviations } from '@/lib/abbreviationGuard';
+import { buildProtectedWordsFromOperations } from '@/lib/phoneticMatch';
 import { compressAudioForSpeech } from '@/lib/audioCompression';
 import { mergeTranscriptionsWithMarkers, createMergePrompt, stripNovelWordsFromMergeOutput, restoreMissingMedicalCodes, TranscriptionResult, MergeContext } from '@/lib/doublePrecision';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
@@ -32,12 +31,7 @@ import { DICTATION_PROCESSOR_PROMPT } from '@/prompts/worker/dictation-processor
 import { DICTATION_PROCESSOR_CHUNK_PROMPT } from '@/prompts/worker/dictation-processor-chunk-prompt';
 import { getEffectivePrompt } from '@/lib/promptOverrides';
 import { chat, resolveConfig } from '@/lib/llmClient';
-import {
-  correctInChunks,
-  splitTextIntoChunks,
-  splitTextIntoChunksByCharLimit,
-  CLOUD_LLM_MAX_CHARS,
-} from '@/lib/textStructure';
+import { correctDictation } from '@/lib/korrektur';
 
 // Worker state - avoid concurrent processing
 let isProcessing = false;
@@ -796,192 +790,31 @@ async function transcribeAudio(
 
 }
 
-// Correct text using LLM
-// Optimiert für MedGamma-27B (4K quantisiert)
+// Correct text using LLM — delegiert an das tiefe Korrektur-Modul.
 async function correctText(
-  request: NextRequest, 
-  text: string, 
-  username: string, 
-  patientName?: string, 
+  request: NextRequest,
+  text: string,
+  username: string,
+  patientName?: string,
   patientDob?: string,
   dictionaryEntries?: MergedDictionaryEntry[],
   protectedWords?: Set<string>,
   disabledAbbreviationIds?: Set<string>,
   customAbbreviationReplacements?: Record<string, string>
 ): Promise<string> {
-  const llmConfig = await getLLMConfig(request);
-  
-  // Extract doctor name from username (remove trailing numbers)
-  const doctorName = extractDoctorName(username);
-  
-  // Load runtime config to get custom prompt addition
-  const runtimeConfig = await getRuntimeConfigWithRequest(request);
-  const promptAddition = runtimeConfig.llmPromptAddition?.trim();
-  const groupPromptInsertSection = username
-    ? formatGroupPromptInsertSection(await getPromptInsertsForUserGroupsWithRequest(request, username))
-    : '';
-  
-  // Wörterbuch wird NIEMALS an das LLM gesendet – phonetisches Matching übernimmt die Korrektur
-  // (applyLLMPhoneticGuard am Ende von correctText)
-  
-  // Build context section for patient and doctor names
-  let contextPromptSection = '';
-  const contextParts: string[] = [];
-  // Ensure patientName and patientDob are strings before calling .trim()
-  const patientNameStr = typeof patientName === 'string' ? patientName : '';
-  const patientDobStr = typeof patientDob === 'string' ? patientDob : '';
-  if (patientNameStr && patientNameStr.trim()) {
-    contextParts.push(`Patient: ${patientNameStr}`);
-  }
-  if (patientDobStr && patientDobStr.trim()) {
-    contextParts.push(`Geb.: ${patientDobStr}`);
-  }
-  if (doctorName) {
-    contextParts.push(`Arzt: Dr. ${doctorName}`);
-  }
-  if (contextParts.length > 0) {
-    contextPromptSection = `
-
-DIKTAT-KONTEXT:
-${contextParts.join(', ')}
-Korrigiere phonetisch ähnliche Namen zu diesen korrekten Schreibweisen.`;
-    console.log(`[Worker] Context added to LLM prompt: ${contextParts.join(', ')}`);
-  }
-  
-  // Combine all prompt additions
-  // Combine all prompt additions (Wörterbuch wird NIEMALS mitgesendet – phonetisches Matching reicht)
-  const promptSuffix = (contextPromptSection + groupPromptInsertSection + (promptAddition ? `\n\n=== OVERRULE - DIESE ANWEISUNGEN HABEN VORRANG ===\n${promptAddition}` : '')).trim();
-  
-  // Full system prompt for OpenAI or single-chunk processing
-  const systemPrompt = `${DICTATION_PROCESSOR_PROMPT}${promptSuffix ? `
-${promptSuffix}` : ''}`;
-
-  // Simplified prompt for chunk processing
-  const chunkSystemPrompt = `${DICTATION_PROCESSOR_CHUNK_PROMPT}${promptSuffix ? `\n${promptSuffix}` : ''}`;
-
-  let result: string;
-  
-  // For LM Studio: Use chunked processing for longer texts unless API-Mode is enabled
-  const shouldUseChunking = llmConfig.provider === 'lmstudio' && !runtimeConfig.lmStudioUseApiMode;
-  
-  if (shouldUseChunking) {
-    const chunks = splitTextIntoChunks(text, LM_STUDIO_MAX_SENTENCES);
-    
-    if (chunks.length > 1) {
-      console.log(`[Worker] LM Studio: Processing ${chunks.length} chunks of max ${LM_STUDIO_MAX_SENTENCES} sentences`);
-      
-      result = await correctInChunks(text, {
-        maxSentences: LM_STUDIO_MAX_SENTENCES,
-        dedupeAdjacentSentences: true,
-        correctChunk: async (chunk) => {
-          const chunkResult = await callLLM(llmConfig, [
-            { role: 'system', content: chunkSystemPrompt },
-            { role: 'user', content: `<<<DIKTAT_START>>>${chunk}<<<DIKTAT_ENDE>>>` }
-          ]);
-          const cleanedChunk = cleanLLMOutput(chunkResult);
-          if (!cleanedChunk.trim()) {
-            return null;
-          }
-          return cleanedChunk;
-        },
-      });
-    } else {
-      // Single chunk
-      result = await callLLM(llmConfig, [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: `<<<DIKTAT_START>>>${text}<<<DIKTAT_ENDE>>>` }
-      ]);
-    }
-  } else {
-    // OpenAI or Mistral: Check if text needs chunking to avoid timeouts
-    const needsCloudChunking = text.length > CLOUD_LLM_MAX_CHARS;
-    
-    if (needsCloudChunking) {
-      const chunks = splitTextIntoChunksByCharLimit(text, CLOUD_LLM_MAX_CHARS);
-      console.log(`[Worker] Cloud LLM (${llmConfig.provider}): Text too long (${text.length} chars), splitting into ${chunks.length} chunks of max ${CLOUD_LLM_MAX_CHARS} chars`);
-      
-      result = await correctInChunks(text, {
-        maxChars: CLOUD_LLM_MAX_CHARS,
-        dedupeAdjacentSentences: true,
-        correctChunk: async (chunk) => {
-          const chunkResult = await callLLM(llmConfig, [
-            { role: 'system', content: chunkSystemPrompt },
-            { role: 'user', content: `<<<DIKTAT_START>>>${chunk}<<<DIKTAT_ENDE>>>` }
-          ]);
-          const cleanedChunk = cleanLLMOutput(chunkResult);
-          if (!cleanedChunk.trim()) {
-            return null;
-          }
-          return cleanedChunk;
-        },
-      });
-    } else {
-      // Text fits in a single request
-      result = await callLLM(llmConfig, [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: `<<<DIKTAT_START>>>${text}<<<DIKTAT_ENDE>>>` }
-      ]);
-    }
-  }
-  
-  // Use robust cleanup function for final result
-  let cleaned = cleanLLMOutput(result);
-  
-  // Remove any Markdown formatting that the LLM may have added despite instructions
-  cleaned = removeMarkdownFormatting(cleaned);
-
-  // DEBUG: Log LLM input/output for medication-like words (großgeschrieben, >5 Zeichen)
-  // Aktiviert via PHONETIC_DEBUG_LOGGING in lib/phoneticMatch.ts
-  const MEDICATION_PATTERN = /\b[A-Z][a-zäöüß]{4,}\b/g;
-  const suspiciousOriginal = new Set(text.match(MEDICATION_PATTERN) ?? []);
-  const suspiciousCleaned = new Set(cleaned.match(MEDICATION_PATTERN) ?? []);
-  const allSuspicious = new Set([...suspiciousOriginal, ...suspiciousCleaned]);
-  if (PHONETIC_DEBUG_LOGGING && allSuspicious.size > 0) {
-    console.log(`[Worker DEBUG correctText] LLM input (text, ${text.length} chars): ${text.substring(0, 200)}${text.length > 200 ? '...' : ''}`);
-    console.log(`[Worker DEBUG correctText] LLM output (cleaned, ${cleaned.length} chars): ${cleaned.substring(0, 200)}${cleaned.length > 200 ? '...' : ''}`);
-    for (const w of allSuspicious) {
-      const inInput = text.includes(w);
-      const inOutput = cleaned.includes(w);
-      const status = inInput && inOutput ? 'KEPT' : inInput && !inOutput ? 'DROPPED' : !inInput && inOutput ? 'ADDED' : 'NOT_PRESENT';
-      console.log(`[Worker DEBUG correctText] suspicious-word "${w}": ${status} (input contains=${inInput}, output contains=${inOutput})`);
-    }
-  }
-
-  const phoneticGuardResult = applyLLMPhoneticGuard(text, cleaned, protectedWords);
-  if (phoneticGuardResult.rejectedWordReplacements > 0) {
-    console.log(
-      `[Worker] LLM phonetic guard rejected ${phoneticGuardResult.rejectedWordReplacements} ` +
-      `word replacements in ${phoneticGuardResult.revertedChunks} chunks ` +
-      `(checked: ${phoneticGuardResult.checkedWordReplacements})`
-    );
-  }
-
-  // Deterministische, modellunabhängige Durchsetzung der Abkürzungen NACH dem LLM.
-  // Verankert am Input (text enthält die bereits angewendeten Abkürzungen).
-  const abbreviationGuardResult = enforceAbbreviations(
-    text,
-    phoneticGuardResult.text,
+  return correctDictation(request, text, {
+    username,
+    patientName,
+    patientDob,
+    basePrompt: DICTATION_PROCESSOR_PROMPT,
+    chunkPrompt: DICTATION_PROCESSOR_CHUNK_PROMPT,
+    maxSentences: LM_STUDIO_MAX_SENTENCES,
+    dedupeAdjacentSentences: true,
+    protectedWords,
     disabledAbbreviationIds,
     customAbbreviationReplacements,
-  );
-  if (abbreviationGuardResult.restoredAbbreviations > 0 || abbreviationGuardResult.restoredSpokenForms > 0) {
-    console.log(
-      `[Worker] Abbreviation guard: ${abbreviationGuardResult.restoredAbbreviations} Kürzel wiederhergestellt, ` +
-      `${abbreviationGuardResult.restoredSpokenForms} gesprochene Form(en) wiederhergestellt (modellunabhängig)`
-    );
-  }
-
-  // DEBUG: After guard, check which suspicious words are present
-  if (PHONETIC_DEBUG_LOGGING && allSuspicious.size > 0) {
-    for (const w of allSuspicious) {
-      const inFinal = phoneticGuardResult.text.includes(w);
-      console.log(`[Worker DEBUG correctText] AFTER-GUARD suspicious-word "${w}": ${inFinal ? 'RESTORED' : 'STILL_MISSING'}`);
-    }
-  }
-
-  // Note: Dictionary corrections are already applied in preprocessTranscription()
-  // No need for cleanupText here anymore
-  return abbreviationGuardResult.text;
+    phoneticNameHint: true,
+  });
 }
 
 // LLM helper
@@ -989,82 +822,5 @@ async function getLLMConfig(request: NextRequest) {
   return resolveConfig(request);
 }
 
-// Function to clean LLM output from prompt artifacts
-function cleanLLMOutput(text: string): string {
-  if (!text) return '';
-  
-  // Ensure text is a string
-  const textStr = typeof text === 'string' ? text : String(text);
-  
-  let cleaned = textStr
-    // Remove marker tags
-    .replace(/<<<DIKTAT_START>>>/g, '')
-    .replace(/<<<DIKTAT_ENDE>>>/g, '')
-    .replace(/<<<DIKTAT>>>/g, '')
-    .replace(/<<<BEREITS_KORRIGIERT>>>/g, '')
-    .replace(/<<<ENDE_KORRIGIERT>>>/g, '')
-    .trim();
-  
-  // Remove complete LLM meta-sentences that explain what it's doing
-  // These are full sentences the LLM adds instead of just returning the corrected text
-  cleaned = cleaned
-    // Match entire meta-sentences about no errors/no corrections needed
-    .replace(/^\s*Der (diktierte )?Text enthält keine Fehler[^.]*\.\s*/gi, '')
-    .replace(/^\s*Es wurden keine Fehler gefunden[^.]*\.\s*/gi, '')
-    .replace(/^\s*Der Text ist bereits korrekt[^.]*\.\s*/gi, '')
-    .replace(/^\s*Keine Korrekturen (sind )?erforderlich[^.]*\.\s*/gi, '')
-    .replace(/^\s*Der Text (wurde |wird )?unverändert zurückgegeben[^.]*\.\s*/gi, '')
-    .replace(/^\s*Hier ist der unveränderte Text[^.]*\.\s*/gi, '')
-    .replace(/^\s*Der Text muss nicht korrigiert werden[^.]*\.\s*/gi, '')
-    .replace(/^\s*Es gibt keine Fehler[^.]*\.\s*/gi, '')
-    .replace(/^\s*Der Text braucht keine Korrektur[^.]*\.\s*/gi, '');
-  
-  // Remove prefix patterns followed by colon (with optional content after colon)
-  cleaned = cleaned
-    .replace(/^\s*Der korrigierte Text lautet:?\s*/i, '')
-    .replace(/^\s*Der korrigierte Text:?\s*/i, '')
-    .replace(/^\s*Hier ist der korrigierte Text:?\s*/i, '')
-    .replace(/^\s*Hier ist die Korrektur:?\s*/i, '')
-    .replace(/^\s*Korrigierte[r]? Text:?\s*/i, '')
-    .replace(/^\s*Korrektur:?\s*/i, '')
-    .replace(/^\s*Korrigiere den folgenden diktierten Text:?\s*/i, '')
-    .replace(/^\s*Output:?\s*/i, '')
-    .replace(/^\s*Input:?\s*/i, '')
-    .replace(/^\s*Ergebnis:?\s*/i, '')
-    .replace(/^\s*Antwort:?\s*/i, '')
-    .replace(/^\s*\*\*Korrigierter Text:?\*\*\s*/i, '')
-    .replace(/^\s*\*\*Korrektur:?\*\*\s*/i, '')
-    .replace(/korrigieren Sie bitte den Text entsprechend der vorgegebenen Regeln und geben Sie das Ergebnis zurück\.?\s*/gi, '')
-    // Remove example text that might leak from system prompt
-    .replace(/Der Patient äh klagt über Kopfschmerzen Punkt Er hat auch Fieber Komma etwa 38 Grad Punkt Neuer Absatz Die Diagnose lautet lösche das letzte Wort ergibt/g, '')
-    .replace(/Der Patient klagt über Kopfschmerzen\. Er hat auch Fieber, etwa 38 Grad\.\s*\n?\s*Die Diagnose (ergibt|lautet)/g, '')
-    .trim();
-  
-  // Remove surrounding quotes if the LLM wrapped the text in quotes
-  if ((cleaned.startsWith('"') && cleaned.endsWith('"')) || 
-      (cleaned.startsWith('„') && cleaned.endsWith('"'))) {
-    cleaned = cleaned.slice(1, -1).trim();
-  }
-  
-  return cleaned;
-}
-
 // Split text into chunks of sentences for smaller models (LM Studio)
 const LM_STUDIO_MAX_SENTENCES = 25;
-
-async function callLLM(
-  config: Awaited<ReturnType<typeof resolveConfig>>,
-  messages: { role: string; content: string }[],
-  options: { jsonMode?: boolean } = {}
-): Promise<string> {
-  // Timeout: 5 Minuten für sehr lange Texte, 2 Minuten für normale.
-  const totalInputChars = messages.reduce((sum, m) => sum + m.content.length, 0);
-  const timeoutMs = totalInputChars > 20000 ? 300000 : 120000;
-  const { content } = await chat(
-    config,
-    messages as { role: 'system' | 'user' | 'assistant'; content: string }[],
-    { temperature: 0.1, jsonMode: options.jsonMode, timeoutMs },
-  );
-  return content;
-}
-

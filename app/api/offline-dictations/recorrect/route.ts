@@ -14,19 +14,16 @@ import {
 } from '@/lib/correctionLogDb';
 import { getRuntimeConfigWithRequest } from '@/lib/configDb';
 import { loadDictionaryWithRequest } from '@/lib/dictionaryDb';
-import { addLlmPromptLog, updateLlmPromptLog } from '@/lib/llmPromptLog';
-import { formatGroupPromptInsertSection, getPromptInsertsForUserGroupsWithRequest } from '@/lib/groupDictionaryDb';
 import { calculateChangeScore } from '@/lib/changeScore';
 import { preprocessTranscriptionDetailed, removeMarkdownFormatting } from '@/lib/textFormatting';
-import { applyLLMPhoneticGuard, buildProtectedWordsFromOperations } from '@/lib/phoneticMatch';
+import { buildProtectedWordsFromOperations } from '@/lib/phoneticMatch';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { mergeDictionary, type MergedDictionaryEntry } from '@/lib/dictionaryMerge';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
-import { enforceAbbreviations } from '@/lib/abbreviationGuard';
 import { mergeTranscriptionsWithMarkers, createMergePrompt, stripNovelWordsFromMergeOutput, restoreMissingMedicalCodes, TranscriptionResult, MergeContext } from '@/lib/doublePrecision';
 import { RECORRECT_BASE_PROMPT } from '@/prompts/offline/recorrect-system-prompt';
-import { getEffectivePrompt } from '@/lib/promptOverrides';
-import { correctInChunks, splitTextIntoChunksByCharLimit, CLOUD_LLM_MAX_CHARS } from '@/lib/textStructure';
+import { chat, resolveConfig } from '@/lib/llmClient';
+import { correctDictation } from '@/lib/korrektur';
 
 export const runtime = 'nodejs';
 export const maxDuration = 120; // 2 minutes max
@@ -34,9 +31,6 @@ export const maxDuration = 120; // 2 minutes max
 interface CorrectionLogMetadata {
   rawInputsLogged?: boolean;
 }
-
-// LM-Studio Max Token Limit (aus Umgebungsvariable oder Standard 10000)
-const LM_STUDIO_MAX_TOKENS = parseInt(process.env.LLM_STUDIO_TOKEN || '10000', 10);
 
 /**
  * Parse Double Precision log to extract both transcriptions
@@ -186,112 +180,28 @@ async function doublePrecisionMerge(
   let modelName: string;
   let modelProvider: string;
   
-  if (llmProvider === 'openai') {
-    const apiKey = process.env.OPENAI_API_KEY;
-    if (!apiKey) throw new Error('OPENAI_API_KEY not configured');
-    
-    modelName = runtimeConfig.openaiModel || 'gpt-4o-mini';
-    modelProvider = 'openai';
+  const llmConfig = await resolveConfig(request);
+  modelName = llmConfig.model;
+  modelProvider = llmConfig.provider;
 
-    const logId = addLlmPromptLog('recorrect/double-precision', username || 'unknown', modelProvider, modelName, mergePrompt, 'Erstelle den finalen Text.');
-    
-    const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com').replace(/\/+$/, '');
-    const res = await fetch(`${baseUrl}/v1/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: modelName,
-        messages: [
-          { role: 'system', content: mergePrompt },
-          { role: 'user', content: 'Erstelle den finalen Text.' }
-        ],
+  try {
+    const { content } = await chat(
+      llmConfig,
+      [
+        { role: 'system', content: mergePrompt },
+        { role: 'user', content: 'Erstelle den finalen Text.' },
+      ],
+      {
         temperature: 0.1,
-      }),
-    });
-    
-    if (!res.ok) throw new Error(`OpenAI API error: ${res.status}`);
-    const data = await res.json();
-    const content = data.choices?.[0]?.message?.content;
+        meta: { endpoint: 'recorrect/double-precision', username: username || 'unknown' },
+      },
+    );
     finalText = (typeof content === 'string' ? content.trim() : (content ? String(content) : '')) || result1.text;
-    updateLlmPromptLog(logId, finalText, 0, 'success');
-  } else if (llmProvider === 'mistral') {
-    const apiKey = process.env.MISTRAL_API_KEY;
-    if (!apiKey) throw new Error('MISTRAL_API_KEY not configured');
-    
-    modelName = runtimeConfig.mistralModel || 'mistral-large-latest';
-    modelProvider = 'mistral';
-
-    const logId = addLlmPromptLog('recorrect/double-precision', username || 'unknown', modelProvider, modelName, mergePrompt, 'Erstelle den finalen Text.');
-    
-    const res = await fetch('https://api.mistral.ai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: modelName,
-        messages: [
-          { role: 'system', content: mergePrompt },
-          { role: 'user', content: 'Erstelle den finalen Text.' }
-        ],
-        temperature: 0.1,
-      }),
-    });
-    
-    if (!res.ok) throw new Error(`Mistral API error: ${res.status}`);
-    const data = await res.json();
-    const mistralContent = data.choices?.[0]?.message?.content;
-    finalText = (typeof mistralContent === 'string' ? mistralContent.trim() : (mistralContent ? String(mistralContent) : '')) || result1.text;
-    updateLlmPromptLog(logId, finalText, 0, 'success');
-  } else if (llmProvider === 'lmstudio') {
-    const lmStudioUrl = process.env.LLM_STUDIO_URL || 'http://localhost:1234';
-    // Use session override if available
-    modelName = runtimeConfig.lmStudioModelOverride || process.env.LLM_STUDIO_MODEL || 'local-model';
-    modelProvider = 'lmstudio';
-    
-    // LM Studio uses fixed max tokens
-    const temperature = 0.1;
-    const maxTokens = LM_STUDIO_MAX_TOKENS;
-
-    const logId = addLlmPromptLog('recorrect/double-precision', username || 'unknown', modelProvider, modelName, mergePrompt, 'Erstelle den finalen Text.');
-    
-    console.log(`[ReCorrect DoublePrecision] Using LM Studio: ${lmStudioUrl}, model: ${modelName}`);
-    
-    const res = await fetch(`${lmStudioUrl}/v1/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: modelName,
-        messages: [
-          { role: 'system', content: mergePrompt },
-          { role: 'user', content: 'Erstelle den finalen Text.' }
-        ],
-        temperature,
-        max_tokens: maxTokens,
-      }),
-    });
-    
-    if (!res.ok) {
-      const errorText = await res.text();
-      console.error(`[ReCorrect DoublePrecision] LM Studio error: ${res.status} - ${errorText.substring(0, 200)}`);
-      throw new Error(`LM Studio API error: ${res.status}`);
-    }
-    
-    const data = await res.json();
-    const lmContent = data.choices?.[0]?.message?.content;
-    finalText = (typeof lmContent === 'string' ? lmContent.trim() : (lmContent ? String(lmContent) : '')) || result1.text;
-    updateLlmPromptLog(logId, finalText, 0, 'success');
-  } else {
-    console.warn(`[ReCorrect DoublePrecision] Unknown LLM provider "${llmProvider}", using first transcription`);
-    modelName = 'fallback';
-    modelProvider = 'none';
+  } catch (mergeError: any) {
+    console.error(`[ReCorrect DoublePrecision] Merge LLM failed: ${mergeError.message}, falling back to first transcription`);
     finalText = result1.text;
   }
-  
+
   // Remove any Markdown formatting that the LLM may have added despite instructions
   finalText = removeMarkdownFormatting(finalText);
 
@@ -346,7 +256,7 @@ async function doublePrecisionMerge(
 }
 
 /**
- * Perform final LLM correction
+ * Perform final LLM correction — delegiert an das tiefe Korrektur-Modul.
  */
 async function correctText(
   request: NextRequest,
@@ -359,185 +269,18 @@ async function correctText(
   disabledAbbreviationIds?: Set<string>,
   customAbbreviationReplacements?: Record<string, string>
 ): Promise<string> {
-  const runtimeConfig = await getRuntimeConfigWithRequest(request);
-  const llmConfig = await getLLMConfig(request);
-  const doctorName = extractDoctorName(username);
-  const promptAddition = runtimeConfig.llmPromptAddition?.trim();
-  const groupPromptInsertSection = formatGroupPromptInsertSection(
-    await getPromptInsertsForUserGroupsWithRequest(request, username)
-  );
-  
-  // Wörterbuch wird NIEMALS an das LLM gesendet – phonetisches Matching übernimmt die Korrektur
-  // (applyLLMPhoneticGuard am Ende von correctText)
-  
-  // Build context section
-  let contextPromptSection = '';
-  const contextParts: string[] = [];
-  // Ensure patientName and patientDob are strings before calling .trim()
-  const patientNameStr = typeof patientName === 'string' ? patientName : '';
-  const patientDobStr = typeof patientDob === 'string' ? patientDob : '';
-  if (patientNameStr && patientNameStr.trim()) contextParts.push(`Patient: ${patientNameStr}`);
-  if (patientDobStr && patientDobStr.trim()) contextParts.push(`Geb.: ${patientDobStr}`);
-  if (doctorName) contextParts.push(`Arzt: Dr. ${doctorName}`);
-  if (contextParts.length > 0) {
-    contextPromptSection = `\n\nDIKTAT-KONTEXT:\n${contextParts.join(', ')}`;
-  }
-  
-  const effectiveRecorrect = await getEffectivePrompt(request, 'offline/recorrect-system-prompt', RECORRECT_BASE_PROMPT);
-  const systemPrompt = `${effectiveRecorrect.text}${contextPromptSection}${groupPromptInsertSection}${promptAddition ? `
-
-=== OVERRULE - DIESE ANWEISUNGEN HABEN VORRANG ===
-${promptAddition}` : ''}`;
-
-  // Helper to call a cloud LLM (OpenAI/Mistral) for a single chunk
-  async function callCloudLLM(prompt: string, chunkText: string): Promise<string> {
-    const chunkUserMessage = `<<<DIKTAT_START>>>\n${chunkText}\n<<<DIKTAT_ENDE>>>`;
-    let url = '';
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    
-    if (llmConfig.provider === 'openai') {
-      const apiKey = process.env.OPENAI_API_KEY;
-      if (!apiKey) return chunkText;
-      const openaiBaseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com').replace(/\/+$/, '');
-      url = `${openaiBaseUrl}/v1/chat/completions`;
-      headers['Authorization'] = `Bearer ${apiKey}`;
-    } else if (llmConfig.provider === 'mistral') {
-      const apiKey = process.env.MISTRAL_API_KEY;
-      if (!apiKey) return chunkText;
-      url = 'https://api.mistral.ai/v1/chat/completions';
-      headers['Authorization'] = `Bearer ${apiKey}`;
-    } else {
-      return chunkText;
-    }
-
-    const logId = addLlmPromptLog('recorrect/cloud', username || 'unknown', llmConfig.provider, llmConfig.model, prompt, chunkUserMessage);
-    
-    // Add timeout - 5 minutes for very long texts, 2 minutes for normal
-    const totalChars = prompt.length + chunkText.length;
-    const timeoutMs = totalChars > 20000 ? 300000 : 120000;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => {
-      controller.abort();
-      console.error(`[ReCorrect] Request TIMEOUT after ${timeoutMs / 1000}s for ${llmConfig.provider}`);
-    }, timeoutMs);
-    
-    const startTime = Date.now();
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model: llmConfig.model,
-          messages: [
-            { role: 'system', content: prompt },
-            { role: 'user', content: chunkUserMessage }
-          ],
-          temperature: 0.1,
-        }),
-        signal: controller.signal,
-      });
-      
-      clearTimeout(timeoutId);
-      const elapsed = Date.now() - startTime;
-      
-      if (res.ok) {
-        const data = await res.json();
-        const content = data.choices?.[0]?.message?.content;
-        const resultText = (typeof content === 'string' ? content.trim() : (content ? String(content) : '')) || chunkText;
-        updateLlmPromptLog(logId, resultText, elapsed, 'success');
-        return resultText;
-      }
-      updateLlmPromptLog(logId, '', elapsed, 'error', `HTTP ${res.status}`);
-      return chunkText;
-    } catch (error: any) {
-      clearTimeout(timeoutId);
-      updateLlmPromptLog(logId, '', Date.now() - startTime, 'error', error.message);
-      if (error.name === 'AbortError') {
-        throw new Error(`LLM request timeout after ${timeoutMs / 1000}s (provider: ${llmConfig.provider}, input: ${totalChars} chars)`);
-      }
-      throw error;
-    }
-  }
-  
-  let correctedText = text;
-  
-  if (llmConfig.provider === 'openai' || llmConfig.provider === 'mistral') {
-    // Check if text needs chunking
-    if (text.length > CLOUD_LLM_MAX_CHARS) {
-      const chunks = splitTextIntoChunksByCharLimit(text, CLOUD_LLM_MAX_CHARS);
-      console.log(`[ReCorrect] Cloud LLM (${llmConfig.provider}): Text too long (${text.length} chars), splitting into ${chunks.length} chunks of max ${CLOUD_LLM_MAX_CHARS} chars`);
-      
-      correctedText = await correctInChunks(text, {
-        maxChars: CLOUD_LLM_MAX_CHARS,
-        correctChunk: async (chunk) => await callCloudLLM(systemPrompt, chunk),
-      });
-    } else {
-      correctedText = await callCloudLLM(systemPrompt, text);
-    }
-  } else if (llmConfig.provider === 'lmstudio') {
-    const lmStudioUrl = process.env.LLM_STUDIO_URL || 'http://localhost:1234';
-    
-    // LM Studio uses fixed max tokens
-    const temperature = 0.1;
-    const maxTokens = LM_STUDIO_MAX_TOKENS;
-
-    const lmUserMessage = `<<<DIKTAT_START>>>\n${text}\n<<<DIKTAT_ENDE>>>`;
-    const logId = addLlmPromptLog('recorrect/lmstudio', username || 'unknown', 'lmstudio', llmConfig.model, systemPrompt, lmUserMessage);
-    
-    const startTime = Date.now();
-    const res = await fetch(`${lmStudioUrl}/v1/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: llmConfig.model,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: lmUserMessage }
-        ],
-        temperature,
-        max_tokens: maxTokens,
-      }),
-    });
-    
-    const elapsed = Date.now() - startTime;
-    
-    if (res.ok) {
-      const data = await res.json();
-      const lmCorrContent = data.choices?.[0]?.message?.content;
-      correctedText = (typeof lmCorrContent === 'string' ? lmCorrContent.trim() : (lmCorrContent ? String(lmCorrContent) : '')) || text;
-      updateLlmPromptLog(logId, correctedText, elapsed, 'success');
-    } else {
-      updateLlmPromptLog(logId, '', elapsed, 'error', `HTTP ${res.status}`);
-    }
-  }
-  
-  // Remove any Markdown formatting that the LLM may have added despite instructions
-  correctedText = removeMarkdownFormatting(correctedText);
-
-  const phoneticGuardResult = applyLLMPhoneticGuard(text, correctedText, protectedWords);
-  if (phoneticGuardResult.rejectedWordReplacements > 0) {
-    console.log(
-      `[ReCorrect] LLM phonetic guard rejected ${phoneticGuardResult.rejectedWordReplacements} ` +
-      `word replacements in ${phoneticGuardResult.revertedChunks} chunks ` +
-      `(checked: ${phoneticGuardResult.checkedWordReplacements})`
-    );
-  }
-
-  // Deterministische, modellunabhängige Durchsetzung der Abkürzungen NACH dem LLM.
-  const abbreviationGuardResult = enforceAbbreviations(
-    text,
-    phoneticGuardResult.text,
+  return correctDictation(request, text, {
+    username,
+    patientName,
+    patientDob,
+    basePrompt: RECORRECT_BASE_PROMPT,
+    overrideKey: 'offline/recorrect-system-prompt',
+    protectedWords,
     disabledAbbreviationIds,
     customAbbreviationReplacements,
-  );
-  if (abbreviationGuardResult.restoredAbbreviations > 0 || abbreviationGuardResult.restoredSpokenForms > 0) {
-    console.log(
-      `[ReCorrect] Abbreviation guard: ${abbreviationGuardResult.restoredAbbreviations} Kürzel wiederhergestellt, ` +
-      `${abbreviationGuardResult.restoredSpokenForms} gesprochene Form(en) wiederhergestellt (modellunabhängig)`
-    );
-  }
-  
-  return abbreviationGuardResult.text;
+    phoneticNameHint: false,
+    logEndpoint: 'recorrect',
+  });
 }
 
 /**

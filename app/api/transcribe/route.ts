@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRuntimeConfigWithRequest, getEffectiveOnlineService } from '@/lib/configDb';
-import { getEntriesWithRequest, type DictionaryEntry } from '@/lib/dictionaryDb';
+import { getEntriesWithRequest } from '@/lib/dictionaryDb';
 import { normalizeAudioForWhisper } from '@/lib/audioCompression';
 import { countWords, logOnlineUsageEventWithRequest } from '@/lib/onlineUsageDb';
-import { mergeWithStandardDictionary } from '@/lib/standardDictionary';
+import { mergeDictionary, type MergedDictionaryEntry } from '@/lib/dictionaryMerge';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { loadGroupDictionaryForUser } from '@/lib/groupDictionaryDb';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
@@ -32,33 +32,16 @@ function estimateAudioDurationSeconds(file: Blob, filename: string, explicitDura
   return 0;
 }
 
-// Extrahiere eindeutige korrekte Wörter aus dem Wörterbuch für initial_prompt
-// Nur Einträge mit useInPrompt=true werden berücksichtigt
-function getUniqueCorrectWords(dictionary: { entries: DictionaryEntry[] }): string {
-  if (!dictionary?.entries || dictionary.entries.length === 0) return '';
-  
-  // Sammle alle korrekten Wörter von Einträgen mit useInPrompt=true
+// Extrahiere eindeutige korrekte Wörter aus dem Wörterbuch für initial_prompt.
+// Nur Einträge mit useInPrompt=true werden berücksichtigt.
+function getUniqueCorrectWords(entries: MergedDictionaryEntry[]): string {
   const uniqueWords = new Set<string>();
-  for (const entry of dictionary.entries) {
-    // Nur Einträge mit useInPrompt flag verwenden
+  for (const entry of entries) {
     if (entry.correct && entry.useInPrompt) {
-      // Füge das gesamte korrekte Wort/Phrase hinzu
       uniqueWords.add(entry.correct.trim());
     }
   }
-  
-  // Verbinde mit Komma für den initial_prompt
   return Array.from(uniqueWords).join(', ');
-}
-
-function toPromptDictionaryEntries(entries: Array<{ wrong: string; correct: string; addedAt?: string }>): DictionaryEntry[] {
-  const now = new Date().toISOString();
-  return entries.map((entry) => ({
-    wrong: entry.wrong,
-    correct: entry.correct,
-    addedAt: entry.addedAt || now,
-    useInPrompt: true,
-  }));
 }
 
 
@@ -211,51 +194,26 @@ export async function POST(request: NextRequest) {
     let initialPrompt: string | undefined;
     if (username) {
       try {
-        let activeEntries: Array<{ wrong: string; correct: string; addedAt?: string }> = [];
+        const [privateDictionaryEntries, standardDictionaryEntries, groupDictionary] = await Promise.all([
+          getEntriesWithRequest(request, username),
+          getStandardDictEntries(request),
+          loadGroupDictionaryForUser(request, username),
+        ]);
 
-        if (dictionarySet === 'medical') {
-          // Medical: alle drei Quellen zusammenführen
-          const privateDictionaryEntries = await getEntriesWithRequest(request, username);
-          const standardDictionaryEntries = await getStandardDictEntries(request);
-          const groupDictionary = await loadGroupDictionaryForUser(request, username);
+        const activeEntries = mergeDictionary({
+          private: privateDictionaryEntries,
+          group: groupDictionary.entries,
+          standard: standardDictionaryEntries,
+          dictionarySet,
+        });
 
-          // Erst Standard + Privat mergen (das beachtet die Override-Semantik)
-          const mergedWithStandard = mergeWithStandardDictionary(
-            privateDictionaryEntries,
-            standardDictionaryEntries
-          );
+        console.log(
+          `[Dictionary] Set=${dictionarySet} loaded: standard=${standardDictionaryEntries.length}, ` +
+          `group=${groupDictionary.entries.length}, private=${privateDictionaryEntries.length}, ` +
+          `merged=${activeEntries.length} unique entries`
+        );
 
-          // Dann die Abteilungs-Einträge zufügen (privat hat Vorrang)
-          const unique = new Map<string, { wrong: string; correct: string; addedAt?: string }>();
-          for (const entry of mergedWithStandard) {
-            unique.set(entry.wrong.toLowerCase(), {
-              wrong: entry.wrong,
-              correct: entry.correct,
-              addedAt: 'addedAt' in entry ? entry.addedAt : undefined,
-            });
-          }
-          for (const entry of groupDictionary.entries) {
-            const key = entry.wrong.toLowerCase();
-            if (!unique.has(key)) {
-              unique.set(key, {
-                wrong: entry.wrong,
-                correct: entry.correct,
-                addedAt: entry.addedAt,
-              });
-            }
-          }
-          activeEntries = Array.from(unique.values());
-
-          console.log(
-            `[Dictionary] Set=medical loaded: standard=${standardDictionaryEntries.length}, ` +
-            `group=${groupDictionary.entries.length}, private=${privateDictionaryEntries.length}, ` +
-            `merged=${activeEntries.length} unique entries`
-          );
-        } else {
-          console.log(`[Dictionary] Set=alltag: no dictionary entries used for initial_prompt`);
-        }
-
-        const allWords = getUniqueCorrectWords({ entries: toPromptDictionaryEntries(activeEntries) });
+        const allWords = getUniqueCorrectWords(activeEntries);
         if (allWords) {
           // Begrenze auf die ersten MAX_PROMPT_WORDS Begriffe
           const wordList = allWords.split(', ');

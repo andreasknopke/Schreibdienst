@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { loadDictionaryWithRequest } from '@/lib/dictionaryDb';
+import { loadDictionaryWithRequest, type DictionaryEntry } from '@/lib/dictionaryDb';
 import { getRuntimeConfigWithRequest } from '@/lib/configDb';
-import { formatGroupPromptInsertSection, getPromptInsertsForUserGroupsWithRequest, loadGroupDictionaryForUser } from '@/lib/groupDictionaryDb';
+import { formatGroupPromptInsertSection, getPromptInsertsForUserGroupsWithRequest, type GroupDictionaryEntry } from '@/lib/groupDictionaryDb';
 import { calculateChangeScore } from '@/lib/changeScore';
 import { preprocessTranscriptionDetailed, removeMarkdownFormatting } from '@/lib/textFormatting';
 import { enforceAbbreviations } from '@/lib/abbreviationGuard';
-import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
+import { getStandardDictEntries, type StandardDictEntry } from '@/lib/standardDictionaryDb';
+import { mergeDictionary } from '@/lib/dictionaryMerge';
 import { CHUNK_SYSTEM_PROMPT } from '@/prompts/correct/chunk-system-prompt';
 import { SYSTEM_PROMPT } from '@/prompts/correct/system-prompt';
 import { BEFUND_SYSTEM_PROMPT } from '@/prompts/correct/befund-system-prompt';
@@ -341,50 +342,25 @@ export async function POST(req: NextRequest) {
     console.log(`[Correct] dictionarySet=${dictionarySet} (raw=${dictionarySetRaw ?? '<none>'})`);
     console.log(`[Correct] Mode: ${befundFields ? 'befund-fields' : suggestBeurteilung ? 'suggest-beurteilung' : 'standard-text'}`);
 
-    // Wir laden zunächst alle Quellen, dann entscheiden wir anhand von dictionarySet,
-    // welche Einträge tatsächlich an die Vorverarbeitung und das LLM weitergegeben werden.
-    let privateEntries: any[] = [];
-    let standardEntries: any[] = [];
-    let groupEntries: any[] = [];
+    // Alle Quellen laden; die Vorrang-Regel entscheidet lib/dictionaryMerge.ts.
+    let privateEntries: DictionaryEntry[] = [];
+    let groupEntries: GroupDictionaryEntry[] = [];
+    let standardEntries: StandardDictEntry[] = [];
 
-    if (dictionarySet === 'medical' && username) {
-      const [privateDict, stdEntries, groupDict] = await Promise.all([
+    if (username) {
+      const [dictionary, stdEntries] = await Promise.all([
         loadDictionaryWithRequest(req, username).catch((e) => {
           console.warn('[Correct] loadDictionaryWithRequest failed:', e?.message || e);
-          return { entries: [] };
+          return { private: [], group: [] };
         }),
         getStandardDictEntries(req).catch((e) => {
           console.warn('[Correct] getStandardDictEntries failed:', e?.message || e);
           return [];
         }),
-        loadGroupDictionaryForUser(req, username).catch((e) => {
-          console.warn('[Correct] loadGroupDictionaryForUser failed:', e?.message || e);
-          return { entries: [] };
-        }),
       ]);
-      privateEntries = privateDict.entries;
+      privateEntries = dictionary.private;
+      groupEntries = dictionary.group;
       standardEntries = stdEntries;
-      groupEntries = groupDict.entries;
-    } else if (dictionarySet === 'alltag' && username) {
-      // Trotzdem laden, um die Anzahl im Log zu zeigen – aber nicht anwenden.
-      const [privateDict, stdEntries, groupDict] = await Promise.all([
-        loadDictionaryWithRequest(req, username).catch(() => ({ entries: [] })),
-        getStandardDictEntries(req).catch(() => []),
-        loadGroupDictionaryForUser(req, username).catch(() => ({ entries: [] })),
-      ]);
-      privateEntries = privateDict.entries;
-      standardEntries = stdEntries;
-      groupEntries = groupDict.entries;
-    } else if (username) {
-      // Fallback: kein dictionarySet, aber User vorhanden — wie 'medical' behandeln
-      const [privateDict, stdEntries, groupDict] = await Promise.all([
-        loadDictionaryWithRequest(req, username).catch(() => ({ entries: [] })),
-        getStandardDictEntries(req).catch(() => []),
-        loadGroupDictionaryForUser(req, username).catch(() => ({ entries: [] })),
-      ]);
-      privateEntries = privateDict.entries;
-      standardEntries = stdEntries;
-      groupEntries = groupDict.entries;
     }
 
     console.log(
@@ -393,36 +369,15 @@ export async function POST(req: NextRequest) {
     );
 
     // Aktiv-Liste: welche Einträge werden tatsächlich angewendet?
-    let activeEntries: any[] = [];
-    if (dictionarySet === 'medical') {
-      // Reihenfolge der Priorität (höchste zuerst, gewinnt bei Duplikaten):
-      // private > group > standard
-      const uniqueByKey = new Map<string, any>();
-      for (const entry of standardEntries) {
-        const key = String(entry.wrong).toLowerCase();
-        uniqueByKey.set(key, { ...entry, _source: 'standard' });
-      }
-      for (const entry of groupEntries) {
-        const key = String(entry.wrong).toLowerCase();
-        if (!uniqueByKey.has(key)) {
-          uniqueByKey.set(key, { ...entry, _source: 'group' });
-        }
-      }
-      for (const entry of privateEntries) {
-        const key = String(entry.wrong).toLowerCase();
-        uniqueByKey.set(key, { ...entry, _source: 'private' });
-      }
-      activeEntries = Array.from(uniqueByKey.values());
-      console.log(
-        `[Correct] Active entries (medical): ${activeEntries.length} unique ` +
-        `(private wins over group wins over standard)`
-      );
-    } else {
-      console.log(`[Correct] Active entries (alltag): 0 — alle Wörterbücher sind aus`);
-    }
-
-    // Aufteilen in private+group (für LLM-Prompt) und alle (für deterministische Vorverarbeitung)
-    const dictionaryEntries = activeEntries; // wird in der Vorverarbeitung verwendet
+    const activeEntries = mergeDictionary({
+      private: privateEntries,
+      group: groupEntries,
+      standard: standardEntries,
+      dictionarySet,
+    });
+    console.log(
+      `[Correct] Active entries (${dictionarySet}): ${activeEntries.length} unique`
+    );
 
     // Load user's custom formatting overrides + deaktivierte Abkürzungen
     let customFormattings: { controlWords?: Record<string, string> } | undefined;
@@ -463,9 +418,8 @@ export async function POST(req: NextRequest) {
     // AND applies user dictionary corrections deterministically (saves tokens & more reliable)
     const preprocess = (raw: string | undefined): string | undefined => {
       if (!raw) return raw;
-      if (dictionarySet !== 'medical') return raw;
       const before = raw;
-      const detailed = preprocessTranscriptionDetailed(raw, activeEntries, [], { targetUsername: username }, disabledAbbreviationIds, customFormattings);
+      const detailed = preprocessTranscriptionDetailed(raw, activeEntries, { targetUsername: username }, disabledAbbreviationIds, customFormattings);
       if (detailed.operations.length > 0) {
         console.log(
           `[Correct] Preprocess applied ${detailed.operations.length} dictionary ` +
@@ -629,7 +583,7 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
         beurteilung: hasBeurteilung ? (befundFields.beurteilung?.length || 0) : -1
       };
       console.log(`[Input] Methodik: ${hasMethodik ? inputLengths.methodik + ' chars' : 'nicht geändert'}, Befund: ${hasBefund ? inputLengths.befund + ' chars' : 'nicht geändert'}, Beurteilung: ${hasBeurteilung ? inputLengths.beurteilung + ' chars' : 'nicht geändert'}`);
-      console.log(`[User] ${username || 'anonymous'}${dictionaryEntries.length > 0 ? ` (dictionary: ${dictionaryEntries.length} entries applied)` : ''}`);
+      console.log(`[User] ${username || 'anonymous'}${activeEntries.length > 0 ? ` (dictionary: ${activeEntries.length} entries applied)` : ''}`);
 
       try {
         // For LM Studio: Process each field individually with chunking for long texts
@@ -852,7 +806,7 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
     const startTime = Date.now();
     const mode = previousCorrectedText ? 'incremental' : 'single';
     console.log(`[Input] Mode: ${mode}, Text: ${preprocessedText.length} chars${previousCorrectedText ? `, Previous: ${previousCorrectedText.length} chars` : ''}`);
-    console.log(`[User] ${username || 'anonymous'}${dictionaryEntries.length > 0 ? ` (dictionary: ${dictionaryEntries.length} entries applied)` : ''}`);
+    console.log(`[User] ${username || 'anonymous'}${activeEntries.length > 0 ? ` (dictionary: ${activeEntries.length} entries applied)` : ''}`);
 
     try {
       // Check if we should use chunked processing for LM Studio

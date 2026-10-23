@@ -5,6 +5,7 @@ import { removeStandardDictEntry, increaseStandardDictPhoneticMinSimilarity } fr
 import { getUserGroupIds, upsertDictionaryGroupEntryWithRequest } from '@/lib/groupDictionaryDb';
 import { authenticateUserWithRequest } from '@/lib/usersDb';
 import { parseBasicAuth } from '@/lib/apiHelpers';
+import { mergeDictionary } from '@/lib/dictionaryMerge';
 
 interface AuthResult {
   username: string;
@@ -52,9 +53,17 @@ export async function GET(request: NextRequest) {
     const username = (auth.canViewAllDictations && targetUser) ? targetUser : auth.username;
 
     const scope = searchParams.get('scope');
-    const entries = scope === 'private'
-      ? await getEntriesWithRequest(request, username)
-      : (await loadDictionaryWithRequest(request, username)).entries;
+    let entries;
+    if (scope === 'private') {
+      entries = await getEntriesWithRequest(request, username);
+    } else {
+      const dictionary = await loadDictionaryWithRequest(request, username);
+      entries = mergeDictionary({
+        private: dictionary.private,
+        group: dictionary.group,
+        dictionarySet: 'medical',
+      });
+    }
     return NextResponse.json({ entries });
   } catch (error) {
     console.error('[Dictionary GET] Error:', error);

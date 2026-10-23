@@ -18,6 +18,9 @@ wird transkribiert, per LLM korrigiert und zu Arztbriefen/Befunden formatiert.
   Widersprüche (Bestandteile zerlegen, dann kategorienweise prüfen).
 - **Wörterbuch / Dictionary**: Fachbegriff-Listen (Alltag/Medical, Gruppen-, Standard-),
   die als Prompt-Inserts in die Korrektur einfließen.
+- **Wörterbuch-Vorrang**: die eine Regel, die entscheidet, welcher Eintrag gilt, wenn
+  dieselbe Fehlschreibung in mehreren Quellen steht — `private > group > standard`.
+  Sie gehört dem Modul `lib/dictionaryMerge.ts`, nicht den Aufrufern.
 - **Provider**: der LLM-Anbieter — `openai`, `lmstudio` (lokal) oder `mistral`.
 
 ## LLM-Zugriff (Nahtstelle)
@@ -85,6 +88,24 @@ Es ist jetzt in einem tiefen Modul gebündelt:
 
 Tests: `__tests__/textStructure.test.ts` (table-driven mit Fake-`correctChunk`:
 `\n\n`-Positionen bleiben über Chunk-Fugen erhalten; Fehlerpfad `null`/Wurf → Original-Chunk).
+
+## Wörterbuch-Zusammenführung (Nahtstelle)
+
+Die Vorrang-Regel lag viermal kopiert und divergent vor (`correct`-Route, `transcribe`-Route,
+`loadDictionaryWithRequest`, `applyDictionaryCorrectionsDetailed`), mit zwei unterschiedlichen
+Ergebnissen für Gruppe vs. Standard. Sie ist jetzt in einem tiefen Modul gebündelt:
+
+- [`lib/dictionaryMerge.ts`](lib/dictionaryMerge.ts):
+  - `mergeDictionary({ private, group, standard, dictionarySet })` — der einzige Aufruf.
+    Liefert `MergedDictionaryEntry[]` in der Reihenfolge private → group → standard; jeder
+    Eintrag trägt seine echte Herkunft in `source`. Schlüssel ist `wrong.trim().toLowerCase()`;
+    innerhalb einer Quelle gewinnt der erste Eintrag (mit `console.warn`), über Quellen
+    hinweg die höhere Priorität. `dictionarySet: 'alltag'` liefert `[]`.
+  - `loadDictionaryWithRequest` lädt nur noch (`{ private, group }`) und entscheidet nichts.
+  - `preprocessTranscriptionDetailed` / `applyDictionaryCorrectionsDetailed` bekommen fertig
+    gemergte Einträge und wenden die Regel nicht erneut an.
+
+Tests: [`__tests__/dictionaryMerge.test.ts`](__tests__/dictionaryMerge.test.ts).
 
 ## Hinweise
 

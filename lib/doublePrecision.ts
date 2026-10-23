@@ -8,6 +8,7 @@
 import { diffWordsWithSpace } from 'diff';
 import { colognePhonetic, levenshtein, PHONETIC_DEBUG_LOGGING } from './phoneticMatch';
 import { DictionaryEntry } from './dictionaryDb';
+import type { MergedDictionaryEntry } from './dictionaryMerge';
 
 export interface TranscriptionResult {
   text: string;
@@ -283,7 +284,7 @@ export function mergeTranscriptionsWithMarkers(
  * Zusätzliche Kontextinformationen für den Merge-Prompt
  */
 export interface MergeContext {
-  dictionaryEntries?: DictionaryEntry[];
+  dictionaryEntries?: MergedDictionaryEntry[];
   patientName?: string;
   patientDob?: string;
   doctorName?: string;

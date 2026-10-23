@@ -10,6 +10,7 @@ import { DELETE_PATTERNS } from '../formattings/delete-patterns';
 import { NUMBER_WORDS } from '../formattings/number-words';
 import { ONLINE_COMMAND_PATTERNS, OnlineCommandMatch, OnlineCommandType } from '../formattings/online-commands';
 import { ABBREVIATIONS } from '../formattings/abbreviations';
+import type { DictionarySource, MergedDictionaryEntry } from './dictionaryMerge';
 
 // Dictionary entry interface (compatible with dictionaryDb.ts)
 export interface DictionaryEntry {
@@ -46,47 +47,34 @@ export interface PreprocessTranscriptionResult {
 
 export interface PreprocessTranscriptionOptions {
   targetUsername?: string;
-  dictionarySet?: 'alltag' | 'medical';
 }
-
-type DictionarySource = 'standard' | 'private' | 'group';
 
 type AnnotatedDictionaryEntry = DictionaryEntry & {
   source: DictionarySource;
   targetUsername?: string;
 };
 
-export function applyDictionaryCorrections(text: string, entries: DictionaryEntry[], standardEntries?: { wrong: string; correct: string; phoneticMinSimilarity?: number }[]): string {
-  return applyDictionaryCorrectionsDetailed(text, entries, standardEntries).text;
+export function applyDictionaryCorrections(text: string, entries: MergedDictionaryEntry[]): string {
+  return applyDictionaryCorrectionsDetailed(text, entries).text;
 }
 
+/**
+ * `entries` sind bereits zusammengeführt (lib/dictionaryMerge.ts) und tragen ihre
+ * Herkunft in `source`. Die Vorrang-Regel wird hier nicht erneut angewendet.
+ */
 export function applyDictionaryCorrectionsDetailed(
   text: string,
-  entries: DictionaryEntry[],
-  standardEntries?: { wrong: string; correct: string; phoneticMinSimilarity?: number }[],
+  entries: MergedDictionaryEntry[],
   options?: PreprocessTranscriptionOptions
 ): PreprocessTranscriptionResult {
   if (!text) {
     return { text, operations: [] };
   }
 
-  const annotatedUserEntries: AnnotatedDictionaryEntry[] = (entries ?? []).map((entry) => ({
+  const mergedEntries: AnnotatedDictionaryEntry[] = (entries ?? []).map((entry) => ({
     ...entry,
-    source: entry.scope === 'group' ? 'group' : 'private',
-    targetUsername: entry.scope === 'group' ? undefined : options?.targetUsername,
+    targetUsername: entry.source === 'group' ? undefined : options?.targetUsername,
   }));
-  const annotatedStandardEntries: AnnotatedDictionaryEntry[] = (standardEntries ?? []).map((entry) => ({
-    ...entry,
-    source: 'standard',
-  }));
-
-  // Merge mit Standard-Wörterbuch (aus DB wenn vorhanden, sonst hardcodiert)
-  // Typisiert lokal, damit source/targetUsername der annotierten Einträge erhalten bleiben.
-  const userWrongWords = new Set(annotatedUserEntries.map((entry) => entry.wrong.toLowerCase()));
-  const mergedEntries: AnnotatedDictionaryEntry[] = [
-    ...annotatedUserEntries,
-    ...annotatedStandardEntries.filter((entry) => !userWrongWords.has(entry.wrong.toLowerCase())),
-  ];
   let result = text;
   let replacementCount = 0;
   let stemReplacementCount = 0;
@@ -987,14 +975,13 @@ export function fixConcatenatedPunkt(
  * @param text - Raw transcription text
  * @param dictionaryEntries - Optional dictionary entries for user-specific corrections
  */
-export function preprocessTranscription(text: string, dictionaryEntries?: DictionaryEntry[], standardEntries?: { wrong: string; correct: string; phoneticMinSimilarity?: number }[]): string {
-  return preprocessTranscriptionDetailed(text, dictionaryEntries, standardEntries).text;
+export function preprocessTranscription(text: string, dictionaryEntries?: MergedDictionaryEntry[]): string {
+  return preprocessTranscriptionDetailed(text, dictionaryEntries).text;
 }
 
 export function preprocessTranscriptionDetailed(
   text: string,
-  dictionaryEntries?: DictionaryEntry[],
-  standardEntries?: { wrong: string; correct: string; phoneticMinSimilarity?: number }[],
+  dictionaryEntries?: MergedDictionaryEntry[],
   options?: PreprocessTranscriptionOptions,
   disabledAbbreviationIds?: Set<string>,
   customFormattings?: { controlWords?: Record<string, string>; abbreviations?: Record<string, string> }
@@ -1014,13 +1001,9 @@ export function preprocessTranscriptionDetailed(
   // Läuft NACH den control words (die standalone "Punkt" behandeln) und VOR
   // den dictionary corrections (die den abgetrennten Stamm phonetisch korrigieren).
   const hasDictionaryEntries = (dictionaryEntries?.length ?? 0) > 0;
-  const hasStandardEntries = (standardEntries?.length ?? 0) > 0;
-  if (hasDictionaryEntries || hasStandardEntries) {
+  if (hasDictionaryEntries) {
     const allCorrectWords = new Set<string>();
     for (const e of (dictionaryEntries ?? [])) {
-      allCorrectWords.add(e.correct.toLowerCase());
-    }
-    for (const e of (standardEntries ?? [])) {
       allCorrectWords.add(e.correct.toLowerCase());
     }
     const punktResult = fixConcatenatedPunkt(result, allCorrectWords);
@@ -1034,8 +1017,8 @@ export function preprocessTranscriptionDetailed(
   }
   
   // Step 3: Apply dictionary corrections (if entries provided, logs automatically if any applied)
-  if (hasDictionaryEntries || hasStandardEntries) {
-    const dictionaryResult = applyDictionaryCorrectionsDetailed(result, dictionaryEntries ?? [], standardEntries, options);
+  if (hasDictionaryEntries) {
+    const dictionaryResult = applyDictionaryCorrectionsDetailed(result, dictionaryEntries ?? [], options);
     result = dictionaryResult.text;
     operations.push(...dictionaryResult.operations);
   }

@@ -97,4 +97,21 @@ describe('Der eingesetzte Text behält seine Baustein-Identität', () => {
     expect(page).toContain('endsWithInsert');
     expect(page).toContain('createFreitextBlock(field, fieldText, formats)');
   });
+
+  /**
+   * Fehlerbild (23.10.2026): Genau bei der **ersten** Vorlage griff der
+   * Freitext-Rückfall. Sie ist die einzige, die durch den Textstrom geht — und
+   * wenn sie Klammer-Einschübe enthält, steht nach der Einarbeitung die
+   * **fertige** Fassung im Feld, während `lastVoiceTemplateInsertRef` noch die
+   * **Klammer-Fassung** führte. Der Vergleich schlug fehl, der Baustein wurde
+   * wieder zum Freitext.
+   */
+  it('führt die gemerkte Blockfassung nach der Einarbeitung nach', () => {
+    const write = page.slice(
+      page.indexOf('const writeBlockIntoField = useCallback('),
+      page.indexOf('writeBlockIntoFieldRef.current = writeBlockIntoField'),
+    );
+    expect(write).toContain('lastVoiceTemplateInsertRef.current');
+    expect(write).toContain('block: text');
+  });
 });

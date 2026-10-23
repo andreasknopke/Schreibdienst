@@ -4853,6 +4853,22 @@ export default function HomePage() {
       replaceTextAtEndOrInsertDelta(job.field, nextText, getIncrementalTranscript(currentFieldText, nextText));
       syncTextRun(stateKey, nextText);
     }
+
+    /**
+     * **Gemerkte Blockfassung nachführen.** `lastVoiceTemplateInsertRef` hält
+     * fest, welcher Text zuletzt als Baustein eingesetzt wurde — gebraucht für
+     * den Dopplungs-Schutz und dafür, beim Wechsel in den Block-Modus den
+     * eingesetzten Teil als **Baustein-Block** zu erkennen.
+     *
+     * Nach einer Einarbeitung steht im Feld die **fertige** Fassung, gemerkt war
+     * die **Klammer-Fassung**. Ohne diese Zeile schlug der Vergleich fehl und der
+     * Baustein wurde wieder zum Freitext — sichtbar nur bei der ersten Vorlage,
+     * weil nur sie durch den Textstrom geht (gemeldet 23.10.2026).
+     */
+    const lastInsert = lastVoiceTemplateInsertRef.current;
+    if (lastInsert && lastInsert.block.trim() === job.block.trim()) {
+      lastVoiceTemplateInsertRef.current = { id: lastInsert.id, block: text };
+    }
   }, [
     getFieldRichTextFormats,
     getRichTextStateKey,

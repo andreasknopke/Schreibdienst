@@ -3,6 +3,7 @@
 import type { EditorBlock } from '@/lib/editorBlocks';
 import type { RichTextFormatRange, RichTextSelection } from '@/lib/richTextFormatting';
 import RichTextDictationEditor from '@/components/RichTextDictationEditor';
+import { canEditBaustein } from '@/lib/blockActivation';
 import { type RefObject } from 'react';
 
 interface MultiBlockEditorProps {
@@ -37,10 +38,11 @@ interface MultiBlockEditorProps {
    */
   integrationBlockId?: string | null;
   /**
-   * Schaltet die Einarbeitung für diesen Block wieder ein.
+   * „Baustein bearbeiten“ (Stern-Button über dem Textfeld).
    *
-   * Ohne diesen Weg kommt der Arzt nach einem Klick in einen Freitext-Block
-   * nicht zurück in den Baustein — er müsste ihn neu einsetzen.
+   * Schaltet die KI-Einarbeitung für diesen Block ein. Ein Klick ins Textfeld
+   * diktiert dagegen normal, deshalb braucht es diesen eigenen Weg zurück in
+   * den Baustein.
    */
   onEnableIntegration?: (blockId: string) => void;
 }
@@ -106,14 +108,14 @@ export default function MultiBlockEditor({
         const isActive = block.id === activeBlockId;
         const integrating = block.id === integrationBlockId;
         /**
-         * Darf dieser Block per KI eingearbeitet werden? Dann zeigt er
-         * dauerhaft den Schalter — **auch inaktiv**.
+         * Darf dieser Block per Stern „bearbeitet“ (= per KI eingearbeitet)
+         * werden? Der Stern steht an **jedem** Baustein-Block, auch inaktiv.
          *
-         * Vorher hing der Schalter an `isActive || integrating`: Sobald der Arzt
-         * in einen anderen Block klickte, verschwand er und war nur durch
-         * erneutes Einsetzen der Vorlage wiederzubekommen (gemeldet 23.10.2026).
+         * Ein Klick ins Textfeld diktiert dagegen immer normal
+         * (`lib/blockActivation.ts`) — auch bei einem längst abgeschlossenen
+         * Baustein (gemeldet 23.10.2026).
          */
-        const canIntegrate = block.type === 'baustein';
+        const canEdit = canEditBaustein(block);
         const isFirst = index === 0;
         const isLast = index === blocks.length - 1;
 
@@ -257,79 +259,89 @@ export default function MultiBlockEditor({
               className="relative min-w-0 flex-1 pl-2"
               onClick={() => { if (!isActive) onBlockActivate(block.id); }}
             >
-              {/* KI-Einarbeitung sichtbar machen: Diktat landet dann nicht im
-                  Feld, sondern geht an das Modell. Ohne diesen Hinweis sieht der
-                  Arzt nur, dass sein Text umgeschrieben wird.
+              {/* „Baustein bearbeiten“: großer Stern-Button, der rechts über dem
+                  Textfeld schwebt. Ein Klick ins Textfeld diktiert dagegen
+                  normal — der Stern ist der **einzige** Weg in die
+                  KI-Einarbeitung (`handleBlockIntegration`).
 
-                  Der Schalter steht an **jedem** Baustein-Block, auch inaktiv:
-                  Sonst wäre er nach einem Klick in einen anderen Block nicht mehr
-                  erreichbar (gemeldet 23.10.2026). Inaktive Blöcke zeigen ihn
-                  dezent, damit die Anzeige nicht lauter wird als der Text. */}
-              {canIntegrate && (
-                <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
-                  {integrating ? (
-                    <span
-                      className="rounded bg-blue-100 px-1.5 py-0.5 font-medium text-blue-800 dark:bg-blue-900/40 dark:text-blue-200"
-                      role="status"
-                    >
-                      ✨ KI-Einarbeitung aktiv — Diktat wird in diesen Baustein
-                      eingearbeitet
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        // Der Klick auf den Schalter aktiviert den Block bereits
-                        // mit — das Blubbern zum Container würde dasselbe ein
-                        // zweites Mal auslösen.
-                        event.stopPropagation();
-                        onEnableIntegration?.(block.id);
-                      }}
-                      className={`rounded border px-1.5 py-0.5 transition-colors ${
-                        isActive
-                          ? 'border-blue-300 text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:text-blue-300 dark:hover:bg-blue-900/30'
-                          : 'border-gray-300 text-gray-500 hover:bg-gray-50 hover:text-blue-700 dark:border-gray-600 dark:text-gray-400 dark:hover:text-blue-300'
-                      }`}
-                      title="Diktat wieder per KI in diesen Baustein einarbeiten"
-                    >
-                      ✨ KI-Einarbeitung einschalten
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {isActive ? (
-                <>
-                  <RichTextDictationEditor
-                    editorRef={editorRef}
-                    value={block.currentText}
-                    formats={block.formatRanges}
-                    selection={selection}
-                    className={className}
-                    onChange={(value, editor, formats) => onChange(value, editor, formats)}
-                    onFocus={onFocus}
-                    onBlur={onBlur}
-                    onSelectionChange={onSelectionChange}
-                    onWordDoubleClick={onWordDoubleClick}
-                    placeholder={placeholder}
-                    readOnly={isProcessing}
-                  />
-                  {showPersistentCaret && !focused && caretPosition.visible && (
-                    <div
-                      className="pointer-events-none absolute w-0.5 rounded-full bg-blue-500/80"
-                      style={{ top: caretPosition.top, left: caretPosition.left, height: caretPosition.height }}
-                    />
-                  )}
-                </>
-              ) : (
-                <div
-                  className={`max-h-[60vh] overflow-y-auto whitespace-pre-wrap py-2 font-mono text-sm leading-relaxed ${
-                    block.currentText ? 'text-gray-700 dark:text-gray-300' : 'italic text-gray-400 dark:text-gray-600'
+                  Er steht an jedem Baustein-Block, auch inaktiv: Sonst wäre er
+                  nach einem Klick in einen anderen Block nicht mehr erreichbar
+                  (gemeldet 23.10.2026). Inaktive Blöcke zeigen ihn dezenter,
+                  damit die Anzeige nicht lauter wird als der Text. */}
+              {canEdit && !integrating && (
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    // Der Klick auf den Stern aktiviert den Block bereits mit —
+                    // das Blubbern zum Container würde denselben Wechsel ein
+                    // zweites Mal auslösen.
+                    event.stopPropagation();
+                    onEnableIntegration?.(block.id);
+                  }}
+                  className={`absolute right-1 top-1 z-10 flex h-8 w-8 items-center justify-center rounded-full border text-lg leading-none shadow-sm transition-colors ${
+                    isActive
+                      ? 'border-amber-300 bg-amber-50 text-amber-600 hover:bg-amber-100 dark:border-amber-600 dark:bg-amber-900/40 dark:text-amber-300 dark:hover:bg-amber-900/60'
+                      : 'border-gray-200 bg-white/90 text-gray-400 hover:border-amber-300 hover:text-amber-600 dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-500 dark:hover:text-amber-300'
                   }`}
+                  title="Baustein bearbeiten – Diktat wird per KI in diesen Baustein eingearbeitet"
+                  aria-label={`Baustein bearbeiten: ${block.name}`}
                 >
-                  {block.currentText || '(leer)'}
+                  <span aria-hidden="true">⭐</span>
+                </button>
+              )}
+
+              {/* Läuft die Einarbeitung, tritt ein Hinweis an die Stelle des
+                  Sterns. Ohne diesen Hinweis sieht der Arzt nur, dass sein Text
+                  umgeschrieben wird. */}
+              {integrating && (
+                <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+                  <span
+                    className="rounded bg-blue-100 px-1.5 py-0.5 font-medium text-blue-800 dark:bg-blue-900/40 dark:text-blue-200"
+                    role="status"
+                  >
+                    ✨ KI-Einarbeitung aktiv — Diktat wird in diesen Baustein
+                    eingearbeitet
+                  </span>
                 </div>
               )}
+
+              {/* Rechts Platz lassen, damit der Stern nicht über dem Text
+                  liegt. Nur `padding-right`: Die Linke/obere Kante bleibt der
+                  Ursprung, auf den sich die Caret-Anzeige bezieht. */}
+              <div className={canEdit ? 'pr-10' : undefined}>
+                {isActive ? (
+                  <>
+                    <RichTextDictationEditor
+                      editorRef={editorRef}
+                      value={block.currentText}
+                      formats={block.formatRanges}
+                      selection={selection}
+                      className={className}
+                      onChange={(value, editor, formats) => onChange(value, editor, formats)}
+                      onFocus={onFocus}
+                      onBlur={onBlur}
+                      onSelectionChange={onSelectionChange}
+                      onWordDoubleClick={onWordDoubleClick}
+                      placeholder={placeholder}
+                      readOnly={isProcessing}
+                    />
+                    {showPersistentCaret && !focused && caretPosition.visible && (
+                      <div
+                        className="pointer-events-none absolute w-0.5 rounded-full bg-blue-500/80"
+                        style={{ top: caretPosition.top, left: caretPosition.left, height: caretPosition.height }}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <div
+                    className={`max-h-[60vh] overflow-y-auto whitespace-pre-wrap py-2 font-mono text-sm leading-relaxed ${
+                      block.currentText ? 'text-gray-700 dark:text-gray-300' : 'italic text-gray-400 dark:text-gray-600'
+                    }`}
+                  >
+                    {block.currentText || '(leer)'}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         );

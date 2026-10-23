@@ -1,20 +1,16 @@
 /**
- * Was passiert, wenn der Arzt in einen Block klickt? (gemeldet 23.10.2026)
+ * Wie kommt der Arzt in einen Block? (gemeldet 23.10.2026)
  *
- * Fehlerbild: Zwei Vorlagen eingesetzt. Danach in den Block der ersten Vorlage
- * geklickt und diktieren wollen — der Text lief wieder in die
- * LLM-Einarbeitung statt frei ins Feld. Bei der zuletzt eingesetzten Vorlage
- * war es umgekehrt: Dort *will* man ergänzen.
+ * Es gibt **zwei** Wege, und sie bedeuten seit dieser Änderung
+ * Unterschiedliches:
  *
- * Ursache: Der Klick setzte nur `activeBlockId`. Der Lebenszyklus zeigte
- * weiterhin auf den zuletzt eingesetzten Baustein, und `autoIntegrate` blieb an.
- * Der nächste Diktat-Stopp ging deshalb an `applyTemplateChanges`.
- *
- * Deshalb entscheidet jetzt der **angeklickte Block**, in welchem Modus
- * diktiert wird:
- *
- * - **Baustein-Block** → Einarbeitung in *diesen* Baustein (ergänzen).
- * - **Freitext-Block** → freies Diktat, keine Einarbeitung.
+ * - **Klick ins Textfeld** → normales Diktat. Auch ein abgeschlossener
+ *   („fertiger“) Baustein ist danach wieder Text, den man frei ergänzen kann.
+ *   Vorher schaltete der Klick die KI-Einarbeitung ein — der Baustein begann
+ *   also wieder im Modus „Baustein bearbeiten“, obwohl der Arzt nur diktieren
+ *   wollte.
+ * - **Stern-Button rechts über dem Textfeld** → „Baustein bearbeiten“: Das
+ *   Diktat wird per LLM in *diesen* Baustein eingearbeitet.
  *
  * Ohne Baustein-Bezug (`templateId` fehlt) bleibt es freies Diktat: Ein Block,
  * der keine Vorlage kennt, kann nicht eingearbeitet werden.
@@ -29,11 +25,27 @@ export interface ActivatableBlock {
   templateId?: number;
 }
 
-/** Bestimmt den Diktat-Modus für den angeklickten Block. */
-export function blockActivation(block: ActivatableBlock | undefined): BlockActivation {
-  if (!block) return { kind: 'freitext' };
+/**
+ * Wie der Arzt den Block betreten hat.
+ *
+ * - `diktat` – Klick ins Textfeld (Default): immer freies Diktat.
+ * - `bearbeiten` – Stern-Button: KI-Einarbeitung in den Baustein.
+ */
+export type BlockIntent = 'diktat' | 'bearbeiten';
+
+/** Bestimmt den Diktat-Modus für den Block, den der Arzt betritt. */
+export function blockActivation(
+  block: ActivatableBlock | undefined,
+  intent: BlockIntent = 'diktat',
+): BlockActivation {
+  if (!block || intent !== 'bearbeiten') return { kind: 'freitext' };
   if (block.type === 'baustein' && typeof block.templateId === 'number') {
     return { kind: 'integrate', templateId: block.templateId };
   }
   return { kind: 'freitext' };
+}
+
+/** Bietet dieser Block den Stern-Button „Baustein bearbeiten“ an? */
+export function canEditBaustein(block: ActivatableBlock | undefined): boolean {
+  return blockActivation(block, 'bearbeiten').kind === 'integrate';
 }

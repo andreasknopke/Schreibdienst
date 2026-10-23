@@ -3365,26 +3365,49 @@ export default function HomePage() {
   openEmptyFreetextBlockRef.current = openEmptyFreetextBlock;
 
   /**
-   * Klick in einen Block: Aktivieren **und** den Diktat-Modus setzen.
-   *
-   * Vorher setzte der Klick nur `activeBlockId`. Der Lebenszyklus zeigte
-   * weiterhin auf den zuletzt eingesetzten Baustein, `autoIntegrate` blieb an —
-   * Diktat im Block einer **früheren** Vorlage landete deshalb in deren
-   * LLM-Einarbeitung statt im Feld (gemeldet 23.10.2026).
-   *
-   * Jetzt entscheidet der angeklickte Block (`lib/blockActivation.ts`):
-   * Baustein-Block → in **diesen** Baustein ergänzen, Freitext-Block → frei
-   * diktieren.
+   * Aktiviert einen Block und gibt ihn zurück – gemeinsamer Anfang der beiden
+   * Wege in einen Block (Klick ins Textfeld, Stern-Button).
    */
-  const handleBlockActivate = useCallback((field: BefundField, blockId: string) => {    activeBlockIdRef.current = blockId;
+  const focusEditorBlock = useCallback((field: BefundField, blockId: string) => {
+    activeBlockIdRef.current = blockId;
     setActiveBlockId(blockId);
     activeFieldRef.current = field;
     setActiveField(field);
-
-    const block = (editorBlocksByFieldRef.current[field] ?? []).find(
+    return (editorBlocksByFieldRef.current[field] ?? []).find(
       (candidate) => candidate.id === blockId,
     );
-    const activation = blockActivation(block);
+  }, []);
+
+  /**
+   * Klick ins Textfeld: Block aktivieren und **frei diktieren**.
+   *
+   * Der Klick setzt bewusst *keine* KI-Einarbeitung mehr. Vorher begann jeder
+   * Baustein-Block beim Anklicken im Modus „Baustein bearbeiten“ — auch ein
+   * längst mit „fertig“ abgeschlossener (gemeldet 23.10.2026). Wer den Baustein
+   * weiter bearbeiten will, nutzt den Stern-Button über dem Textfeld
+   * (`handleBlockIntegration`).
+   */
+  const handleBlockActivate = useCallback((field: BefundField, blockId: string) => {
+    // Klick auf den Block, der gerade bearbeitet wird (z. B. auf seine linke
+    // Leiste): Der Modus bleibt an. Sonst würde ein Klick in den laufenden
+    // Baustein die Einarbeitung beenden.
+    const staysInIntegration =
+      autoIntegrateTemplateAudioRef.current && activeBlockIdRef.current === blockId;
+
+    focusEditorBlock(field, blockId);
+    if (staysInIntegration) return;
+    closeBaustein();
+  }, [closeBaustein, focusEditorBlock]);
+
+  /**
+   * Stern-Button über dem Textfeld: „Baustein bearbeiten“.
+   *
+   * Das nächste Diktat wird per LLM in **diesen** Baustein eingearbeitet.
+   * Ohne Vorlagenbezug (`templateId` fehlt) bleibt es beim freien Diktat.
+   */
+  const handleBlockIntegration = useCallback((field: BefundField, blockId: string) => {
+    const block = focusEditorBlock(field, blockId);
+    const activation = blockActivation(block, 'bearbeiten');
 
     if (activation.kind === 'integrate') {
       const template = templatesRef.current.find(
@@ -3418,7 +3441,7 @@ export default function HomePage() {
     }
 
     closeBaustein();
-  }, [closeBaustein, optionalSentenceInfos]);
+  }, [closeBaustein, focusEditorBlock, optionalSentenceInfos]);
 
   /**
    * Öffnet einen Baustein als **neuen EditorBlock** im Multi-Baustein-Modus –
@@ -8785,7 +8808,7 @@ export default function HomePage() {
                     placeholder="Methodik..."
                     onBlockActivate={(blockId) => handleBlockActivate('methodik', blockId)}
                     integrationBlockId={integrationBlockId}
-                    onEnableIntegration={(blockId) => handleBlockActivate('methodik', blockId)}
+                    onEnableIntegration={(blockId) => handleBlockIntegration('methodik', blockId)}
                     onDeleteBlock={(blockId) => handleDeleteBlock('methodik', blockId)}
                     onReorderBlocks={(blockIds) => handleReorderBlocks('methodik', blockIds)}
                     onChange={(value, editor, formats) => {
@@ -8867,7 +8890,7 @@ export default function HomePage() {
                     placeholder="Befund..."
                     onBlockActivate={(blockId) => handleBlockActivate('befund', blockId)}
                     integrationBlockId={integrationBlockId}
-                    onEnableIntegration={(blockId) => handleBlockActivate('befund', blockId)}
+                    onEnableIntegration={(blockId) => handleBlockIntegration('befund', blockId)}
                     onDeleteBlock={(blockId) => handleDeleteBlock('befund', blockId)}
                     onReorderBlocks={(blockIds) => handleReorderBlocks('befund', blockIds)}
                     onChange={(value, editor, formats) => {
@@ -8963,7 +8986,7 @@ export default function HomePage() {
                     placeholder="Zusammenfassung..."
                     onBlockActivate={(blockId) => handleBlockActivate('beurteilung', blockId)}
                     integrationBlockId={integrationBlockId}
-                    onEnableIntegration={(blockId) => handleBlockActivate('beurteilung', blockId)}
+                    onEnableIntegration={(blockId) => handleBlockIntegration('beurteilung', blockId)}
                     onDeleteBlock={(blockId) => handleDeleteBlock('beurteilung', blockId)}
                     onReorderBlocks={(blockIds) => handleReorderBlocks('beurteilung', blockIds)}
                     onChange={(value, editor, formats) => {
@@ -9098,7 +9121,7 @@ export default function HomePage() {
                   placeholder="Text erscheint hier..."
                   onBlockActivate={(blockId) => handleBlockActivate('befund', blockId)}
                     integrationBlockId={integrationBlockId}
-                    onEnableIntegration={(blockId) => handleBlockActivate('befund', blockId)}
+                    onEnableIntegration={(blockId) => handleBlockIntegration('befund', blockId)}
                   onDeleteBlock={(blockId) => handleDeleteBlock('befund', blockId)}
                   onReorderBlocks={(blockIds) => handleReorderBlocks('befund', blockIds)}
                   onChange={(value, editor, formats) => {

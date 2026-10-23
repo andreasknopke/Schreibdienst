@@ -37,6 +37,11 @@ export interface ToolsPanelSection {
 
 interface RightToolsPanelProps {
   children: ReactNode;
+  /**
+   * Fest am unteren Rand der Leiste. Der Inhalt darüber scrollt, dieser
+   * Bereich bleibt immer sichtbar (z. B. der KI-Assistent).
+   */
+  pinned?: ReactNode;
   /** Abschnitte für die eingeklappte Icon-Leiste. */
   sections: ToolsPanelSection[];
 }
@@ -46,7 +51,7 @@ interface RightToolsPanelProps {
  * Klick auf den Griff klappt ein/aus, Ziehen stellt die Breite ein — analog
  * zur linken Navigation, nur mit dem Griff an der linken Kante.
  */
-export default function RightToolsPanel({ children, sections }: RightToolsPanelProps) {
+export default function RightToolsPanel({ children, pinned, sections }: RightToolsPanelProps) {
   // Werte erst nach dem Mount laden und nur in den Interaktions-Handlern
   // zurückschreiben, damit kein Effekt die gespeicherten Werte überschreibt.
   const [collapsed, setCollapsed] = useState(false);
@@ -215,8 +220,11 @@ export default function RightToolsPanel({ children, sections }: RightToolsPanelP
     <div
       style={{ width: collapsed ? COLLAPSED_WIDTH : width }}
       // `--admin-console-h` wird von der Admin-Konsole gesetzt (0, wenn sie
-      // fehlt), damit die Leiste nicht unter ihr durchrutscht.
-      className={`relative h-[calc(100vh_-_10rem_-_var(--admin-console-h,0px))] ${dragging ? '' : 'transition-[width] duration-200'}`}
+      // fehlt), damit die Leiste nicht unter ihr durchrutscht. Die Höhe ist so
+      // gewählt, dass der angepinnte KI-Assistent unten fast bündig mit dem
+      // sichtbaren Bereich (Exportieren-Leiste) abschließt – 7.5rem sind
+      // Header, Footer und etwas Luft.
+      className={`relative h-[calc(100vh_-_7.5rem_-_var(--admin-console-h,0px))] ${dragging ? '' : 'transition-[width] duration-200'}`}
     >
       {/* Griffleiste: Klick klappt ein/aus, Ziehen stellt die Breite ein. */}
       <div
@@ -304,8 +312,12 @@ export default function RightToolsPanel({ children, sections }: RightToolsPanelP
           ))}
         </div>
       ) : (
-        <div className="flex max-h-full flex-col gap-4 overflow-y-auto">
-          {children}
+        <div className="flex h-full min-h-0 flex-col gap-4">
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+            {children}
+          </div>
+          {/* Angepinnter Abschnitt: bleibt beim Scrollen am unteren Rand. */}
+          {pinned && <div className="shrink-0">{pinned}</div>}
         </div>
       )}
     </div>

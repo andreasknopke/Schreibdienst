@@ -8,7 +8,7 @@ import {
   splitTemplateValues,
   parseTemplateVoiceCommand,
   templateVoiceBlockText,
-  isTemplateBlockAtTail,
+  isTemplateBlockPresent,
   type VoiceTemplate,
 } from '@/lib/templateVoiceCommand';
 
@@ -173,6 +173,82 @@ describe('parseTemplateVoiceCommand', () => {
     const result = parseTemplateVoiceCommand('Vorlage Blutdruck Kontrolle 120 zu 80', templates);
     expect(result!.templateId).toBe(4);
     expect(result!.filledContent).toBe('RR-Kontrolle: 120/80 mmHg.');
+  });
+
+  /**
+   * Vorlagenname mit Bindestrich und als ein Wort gesprochen.
+   *
+   * Fehlerbild (23.10.2026): Der Arzt sagte „Vorlage MEM-Test" bzw. „Vorlage
+   * Memtest" — beides erkannte das Programm nicht, obwohl die Vorlage „MEM-Test"
+   * heißt.
+   *
+   * Ursache: Die Äußerung wurde nur an Leerzeichen zerlegt. „MEM-Test" ergab
+   * damit **ein** Vergleichswort `"mem test"` (mit Leerzeichen!), das nie gleich
+   * dem Namens-Token `"mem"` sein konnte. „Memtest" wiederum ist ein Wort, der
+   * Name hat aber zwei Tokens.
+   */
+  describe('Bindestrich und zusammengezogen gesprochen', () => {
+    const memTest = { id: 9, name: 'MEM-Test', content: 'Punkte gesamt: [Wert]' };
+    const memOnly = { id: 10, name: 'MEM', content: 'Kurztest.' };
+
+    it('erkennt den Bindestrich-Namen', () => {
+      expect(parseTemplateVoiceCommand('Vorlage MEM-Test', [memTest])!.templateId).toBe(9);
+    });
+
+    it('erkennt den zusammengezogen gesprochenen Namen', () => {
+      // „Memtest" — zwei Namens-Tokens in einem Wort.
+      expect(parseTemplateVoiceCommand('Vorlage Memtest', [memTest])!.templateId).toBe(9);
+    });
+
+    it('erkennt die getrennt gesprochene Form', () => {
+      expect(parseTemplateVoiceCommand('Vorlage MEM Test', [memTest])!.templateId).toBe(9);
+    });
+
+    it('nimmt bei mehreren Treffern den spezifischeren Namen', () => {
+      // „MEM-Test" schlägt „MEM", weil es mehr Tokens hat.
+      const result = parseTemplateVoiceCommand('Vorlage MEM-Test 7', [memOnly, memTest]);
+      expect(result!.templateId).toBe(9);
+    });
+
+    it('übernimmt die Werte hinter dem zusammengezogenen Namen', () => {
+      const result = parseTemplateVoiceCommand('Vorlage Memtest 7', [memTest]);
+      expect(result!.values).toEqual({ wert: '7' });
+    });
+
+    it('erkennt den Namen auch mitten in einer längeren Äußerung', () => {
+      const result = parseTemplateVoiceCommand(
+        'Sehr geehrte Kollegen, Vorlage MEM-Test 7 und der Patient ist stabil',
+        [memTest],
+      );
+      expect(result!.before).toBe('Sehr geehrte Kollegen,');
+      expect(result!.values).toEqual({ wert: '7' });
+    });
+
+    it('verwechselt einen anderen Namen nicht mit dem Bindestrich-Namen', () => {
+      // Bewusst exakt: Ein Fehltreffer würde die falsche Vorlage einsetzen.
+      expect(parseTemplateVoiceCommand('Vorlage Memo', [memTest])).toBeNull();
+      expect(parseTemplateVoiceCommand('Vorlage Tests', [memTest])).toBeNull();
+    });
+
+    it('erkennt die Äußerung aus dem Bericht, dreimal genannt', () => {
+      // Der Arzt nannte die Vorlage dreimal hintereinander; die erste Nennung
+      // muss greifen. Ob der Rest als Wert taugt, ist eine eigene Frage — hier
+      // zählt, dass die Vorlage überhaupt gefunden wird.
+      const result = parseTemplateVoiceCommand(
+        'Vorlage MEM-Test Vorlage Memtest Vorlage MEM-Test.',
+        [memTest],
+      );
+      expect(result!.templateId).toBe(9);
+    });
+
+    it('erkennt beide Schreibweisen eines Bindestrich-Namens unabhängig von der Vorlagen-Schreibweise', () => {
+      // Die Vorlage darf „MEM-Test“ heißen, auch wenn der Arzt „Memtest“ sagt —
+      // und umgekehrt.
+      const ohneBindestrich = { id: 11, name: 'MEMtest', content: 'Punkte gesamt: [Wert]' };
+      expect(parseTemplateVoiceCommand('Vorlage MEM-Test', [ohneBindestrich])!.templateId).toBe(11);
+      expect(parseTemplateVoiceCommand('Vorlage Memtest', [memTest])!.templateId).toBe(9);
+      expect(parseTemplateVoiceCommand('Vorlage MEM-Test', [memTest])!.templateId).toBe(9);
+    });
   });
 
   it('behält Text vor dem Befehl und hängt Überschuss hinten an', () => {
@@ -385,13 +461,37 @@ describe('parseTemplateVoiceCommand', () => {
     expect(result!.filledContent).toBe('Puls 88/min.');
   });
 
+  /**
+   * „Briefvorlage“ ist das Aufrufwort für eine Vorlage mit **Abschnitten**.
+   * Technisch ein Alias — es gelten dieselben Regeln wie bei „Vorlage“.
+   */
+  it('behandelt "Briefvorlage" als Trigger', () => {
+    const result = parseTemplateVoiceCommand('Briefvorlage Puls 88', templates);
+    expect(result!.templateId).toBe(2);
+    expect(result!.filledContent).toBe('Puls 88/min.');
+  });
+
+  it('erkennt "Briefvorlage" ohne Werte (reiner Aufruf)', () => {
+    const result = parseTemplateVoiceCommand('Briefvorlage Blutdruck', templates);
+    expect(result!.templateId).toBe(1);
+    expect(result!.rawValueText).toBe('');
+  });
+
+  it('ist bei "briefvorlage" tolerant gegenüber der Schreibweise', () => {
+    expect(parseTemplateVoiceCommand('briefvorlage blutdruck 120 zu 80', templates)!.templateId).toBe(1);
+  });
+
+  it('reagiert NICHT auf "Briefvorlage" ohne bekannten Namen', () => {
+    expect(parseTemplateVoiceCommand('Briefvorlage unbekannt', templates)).toBeNull();
+  });
+
   it('gibt null bei leerer Eingabe oder ohne Vorlagen', () => {
     expect(parseTemplateVoiceCommand('', templates)).toBeNull();
     expect(parseTemplateVoiceCommand('Vorlage Blutdruck 120 zu 80', [])).toBeNull();
   });
 });
 
-describe('templateVoiceBlockText / isTemplateBlockAtTail', () => {
+describe('templateVoiceBlockText / isTemplateBlockPresent', () => {
   it('fügt Prosa, Baustein und Prosa ohne überflüssige Trenner zusammen', () => {
     const result = parseTemplateVoiceCommand(
       'Vor dem Befund, Vorlage Puls 88, danach noch etwas',
@@ -400,19 +500,28 @@ describe('templateVoiceBlockText / isTemplateBlockAtTail', () => {
     expect(templateVoiceBlockText(result)).toBe('Vor dem Befund, Puls 88/min. danach noch etwas');
   });
 
-  it('erkennt denselben Block am Ende (auch mit Rand-Leerraum)', () => {
+  /**
+   * Die Regel des Dopplungs-Schutzes ist „auffindbar“, nicht „am Ende“.
+   *
+   * Grund (ADR 0003): Bei einer Briefvorlage stehen die gewählten Sätze an ihren
+   * Abschnitten, also **mitten** im Text. Ein „am Ende“-Vergleich träfe dort nie
+   * zu, und die erneute Nennung würde die ganze Vorlage ein zweites Mal einsetzen.
+   */
+  it('erkennt denselben Block an beliebiger Stelle (auch mit Rand-Leerraum)', () => {
     const block = 'Schober: 5 cm\nOtt: 10 cm';
-    expect(isTemplateBlockAtTail(`Befund.\n${block}`, block)).toBe(true);
-    expect(isTemplateBlockAtTail(`Befund.\n${block}  \n`, ` ${block} `)).toBe(true);
-    expect(isTemplateBlockAtTail(`Befund.\n${block}\nNachtrag.`, block)).toBe(false);
-    expect(isTemplateBlockAtTail('', block)).toBe(false);
-    expect(isTemplateBlockAtTail('Befund.', '')).toBe(false);
+    expect(isTemplateBlockPresent(`Befund.\n${block}`, block)).toBe(true);
+    expect(isTemplateBlockPresent(`Befund.\n${block}  \n`, ` ${block} `)).toBe(true);
+    // Der entscheidende Fall: Text **hinter** dem Block (Abschnitts-Einsetzen).
+    expect(isTemplateBlockPresent(`Befund.\n${block}\nNachtrag.`, block)).toBe(true);
+    expect(isTemplateBlockPresent('', block)).toBe(false);
+    expect(isTemplateBlockPresent('Befund.', '')).toBe(false);
+    expect(isTemplateBlockPresent('Befund.', block)).toBe(false);
   });
 
   it('verhindert, dass eine erneut genannte Vorlage die Werte doppelt einsetzt', () => {
     // Regression: Nach dem Füll-Modus blieb nur die Optionsklammer offen. Der
     // Arzt nannte die Vorlage erneut – die ganze Vorlage landete ein zweites Mal
-    // im Feld. Der Block stand bereits am Ende und darf nicht erneut angehängt
+    // im Feld. Der Block steht bereits im Text und darf nicht erneut angehängt
     // werden.
     const wirbelsaeule: VoiceTemplate = {
       id: 12,
@@ -422,6 +531,6 @@ describe('templateVoiceBlockText / isTemplateBlockAtTail', () => {
     const repeat = parseTemplateVoiceCommand('Vorlage Wirbelsäule Schober 5 Ott 10', [wirbelsaeule])!;
     const block = templateVoiceBlockText(repeat);
     const existing = `Befund.\n${block}`;
-    expect(isTemplateBlockAtTail(existing, templateVoiceBlockText(repeat))).toBe(true);
+    expect(isTemplateBlockPresent(existing, templateVoiceBlockText(repeat))).toBe(true);
   });
 });

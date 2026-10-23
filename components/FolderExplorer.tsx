@@ -16,6 +16,11 @@ interface FolderExplorerProps {
   onSelectFolder: (folderId: number | null) => void;
   /** Aktuell ausgewählter Ordner (null = Alle) */
   selectedFolderId: number | null;
+  /**
+   * Ordner anlegen erlauben (Default `true`). In der Werkzeugleiste ist das
+   * aus: Ordner werden in der zentralen Ansicht „Vorlagen bearbeiten“ angelegt.
+   */
+  allowCreate?: boolean;
   /** Neuen Ordner anlegen */
   onCreateFolder: (name: string, parentId: number | null) => Promise<void>;
   /** Ordner umbenennen */
@@ -42,6 +47,7 @@ export default function FolderExplorer({
   folders,
   onSelectFolder,
   selectedFolderId,
+  allowCreate = true,
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
@@ -250,16 +256,18 @@ export default function FolderExplorer({
 
           {/* Actions */}
           <div className="flex items-center gap-0.5 shrink-0">
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                // Ordner aufklappen, damit der Eingabebereich sichtbar wird
-                setExpanded((prev) => new Set(prev).add(folder.id));
-                setCreating({ parentId: folder.id });
-              }}
-              className="px-0.5 text-gray-400 hover:text-green-600 text-[10px]"
-              title="Unterordner anlegen"
-            >+</button>
+            {allowCreate && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  // Ordner aufklappen, damit der Eingabebereich sichtbar wird
+                  setExpanded((prev) => new Set(prev).add(folder.id));
+                  setCreating({ parentId: folder.id });
+                }}
+                className="px-0.5 text-gray-400 hover:text-green-600 text-[10px]"
+                title="Unterordner anlegen"
+              >+</button>
+            )}
             <div className="flex items-center gap-0.5 opacity-0 hover:opacity-100 transition-opacity">
               <button
                 onClick={(e) => {
@@ -383,7 +391,7 @@ export default function FolderExplorer({
       )}
 
       {/* "+ Neuer Ordner" Button (nur wenn nicht bereits am Erstellen) */}
-      {creating === null && (
+      {allowCreate && creating === null && (
         <button
           onClick={() => setCreating({ parentId: null })}
           className="w-full mt-0.5 px-1 py-0.5 text-[10px] text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 text-left transition-colors"

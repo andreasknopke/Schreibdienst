@@ -2,6 +2,7 @@
 
 import { jsPDF } from 'jspdf';
 import { buildRichTextSegments, type RichTextFormatRange } from '@/lib/richTextFormatting';
+import { isSectionMarkerLine } from '@/lib/templateSections';
 
 /**
  * Erzeugt das Dokument direkt als PDF-Datei im Browser und lädt sie herunter.
@@ -84,8 +85,7 @@ function formatsForLine(
 
 /** Überschrift im Stil von `ensureSections` / dem .docx-Export. */
 function isHeadingLine(line: string): string | null {
-  const match = line.match(/^([A-ZÄÖÜ][\wÄÖÜäöüß ]{2,}):\s*$/);
-  return match ? match[1] : null;
+  return isSectionMarkerLine(line);
 }
 
 export function exportPdf(

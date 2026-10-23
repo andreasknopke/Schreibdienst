@@ -39,6 +39,14 @@ import { isSimilarWord } from '@/lib/wordSimilarity';
 import { remapRichTextRangesByContent } from '@/lib/richTextFormatting';
 import { trimHorizontalWhitespace } from '@/lib/textStructure';
 import {
+  applyOptionalUtterance,
+  buildOptionalSentenceBlocks,
+  insertOptionalSentenceBlocks,
+  optionalSentenceInfos,
+  type OptionalSentence,
+  type OptionalSelectionMap,
+} from '@/lib/templateOptionalSentences';
+import {
   convertTemplateMarkdownBold,
   fillTemplateContent,
   parseTemplateOptionBrackets,
@@ -61,19 +69,129 @@ import {
  */
 export const FILL_IDLE_TIMEOUT_MS = 30_000;
 
-/** Ab so vielen Wörtern ohne Ziffer gilt eine Äußerung als Themenwechsel. */
-const PROSE_WORD_THRESHOLD = 3;
+/**
+ * Wörter, die allein gesprochen **keinen** Beitrag sind: Sie halten den
+ * Füll-Modus offen, statt ihn zu beenden. Kurz gehalten und auf echte
+ * Füllwörter/Flusen beschränkt – ein fälschlich als Diktat gewertetes „ähm“
+ * wäre harmlos, ein dadurch beendeter Füll-Modus dagegen teuer.
+ */
+const FILLER_WORDS = new Set([
+  'ähm', 'äh', 'öhm', 'hm', 'hmm', 'mmm',
+  'ja', 'jawohl', 'nein', 'ok', 'okay', 'gut', 'genau', 'korrekt', 'richtig',
+  'ach', 'achso', 'so', 'also', 'halt', 'eben', 'na', 'naja', 'quasi',
+  'und', 'oder', 'beziehungsweise', 'bzw',
+]);
+
+/**
+ * Höchstens so viele Wörter, damit eine Äußerung als **reiner** Befehl gilt.
+ * „fertig“ und „ja fertig“ beenden den Modus, „die Therapie ist fertig geplant“
+ * nicht – sonst würde ein Wort im Fließtext die Sitzung abräumen und die
+ * Äußerung verloren gehen.
+ */
+const COMMAND_MAX_WORDS = 3;
 
 /** Ansagen, die den Füll-Modus sofort verwerfen (Baustein wird trotzdem gesetzt). */
 const ABORT_PATTERN = /\b(?:abbrechen|abbruch|vergiss\s+die\s+vorlage|stop)\b/i;
 
-/** Ansagen, die den Füll-Modus sofort abschließen. */
-const FINISH_PATTERN = /\b(?:fertig|einfügen|einfuegen|passt|übernehmen|uebernehmen)\b/i;
+/**
+ * Ansagen, die den Füll-Modus sofort abschließen.
+ *
+ * Bewusst **Unicode-Grenzen** statt `\b`: `\b` prüft ASCII-Wortzeichen, und
+ * „übernehmen“ beginnt mit „ü“ – dort gibt es nach einem Leerzeichen keine
+ * ASCII-Wortgrenze, das Wort wurde also nie erkannt.
+ */
+const FINISH_PATTERN = /(?<![\p{L}\p{N}])(?:fertig|einfügen|einfuegen|passt|übernehmen|uebernehmen)(?![\p{L}\p{N}])/iu;
+
+/** Zerlegt eine Äußerung in kleingeschriebene Wörter ohne Satzzeichen. */
+function spokenWords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/** `true`, wenn die Äußerung ausschließlich aus Füllwörtern besteht. */
+function isFillerOnly(text: string): boolean {
+  const list = spokenWords(text);
+  return list.length > 0 && list.every((word) => FILLER_WORDS.has(word));
+}
+
+/**
+ * `true`, wenn die Äußerung den Befehl nennt **und nur ihn** (kurz genug).
+ * Damit zählt das Wort im Fließtext nicht als Befehl.
+ */
+function isStandaloneCommand(text: string, pattern: RegExp): boolean {
+  if (!pattern.test(text)) return false;
+  return spokenWords(text).length <= COMMAND_MAX_WORDS;
+}
+
+/**
+ * `true`, wenn der Text ein eigenständiger Abschluss- oder Abbruch-Befehl ist.
+ *
+ * Wird der Auswertung der optionalen Sätze übergeben, damit „Trauma fertig“
+ * das Wort „fertig“ **nicht** zu einer Zusatzangabe am Traumasatz macht
+ * („… Trauma. (fertig)“), sondern als Befehl erkannt wird.
+ */
+function isFillCommand(text: string): boolean {
+  return isStandaloneCommand(text, FINISH_PATTERN) || isStandaloneCommand(text, ABORT_PATTERN);
+}
+
+/**
+ * Erkennt einen **eigenständigen** Abschluss- oder Abbruch-Befehl.
+ *
+ * Wird gebraucht, damit der Arzt einen Baustein auch dann sauber verlassen kann,
+ * wenn gerade **kein** Füll-Modus läuft (typisch: Baustein per Klick geöffnet
+ * oder Füll-Modus schon durch Aufnahme-Stopp beendet). Ohne das landete „fertig“
+ * als Fließtext im Befund und die Vorschau blieb stehen.
+ *
+ * Bewusst dieselben Regeln wie im Füll-Modus (`isStandaloneCommand`): Nur eine
+ * kurze Äußerung, die **ausschließlich** aus dem Befehl besteht, zählt. „Die
+ * Therapie ist fertig geplant“ bleibt Diktat.
+ */
+export function parseBausteinCloseCommand(text: string): 'finish' | 'abort' | null {
+  if (isStandaloneCommand(text, ABORT_PATTERN)) return 'abort';
+  if (isStandaloneCommand(text, FINISH_PATTERN)) return 'finish';
+  return null;
+}
+
+/**
+ * Setzt Ergebnis und Anzeige-Sicht einer Sitzung neu zusammen, nachdem sich die
+ * Auswahl der optionalen Sätze geändert hat.
+ *
+ * `prose` ersetzt den Fließtext nur, wenn er übergeben wird — ohne Angabe bleibt
+ * der bisherige bestehen (sonst würde eine weitere Ansage ihn löschen).
+ */
+function withSelections(
+  session: TemplateFillSession,
+  selections: OptionalSelectionMap,
+  prose?: string,
+): TemplateFillSession {
+  const trailingProse = prose ?? session.trailingProse;
+  return {
+    ...session,
+    selectedOptionals: selections,
+    trailingProse,
+    result: recomputeFillResult(session.template, session.values, trailingProse, selections),
+  };
+}
 
 export interface TemplateFillSession {
   template: VoiceTemplate;
   /** Zugeordnete Werte (Schlüssel wie in `values`: `name`, `name#2`, …). */
   values: Record<string, string>;
+  /**
+   * Optionale Sätze der Vorlage (aus `template.optionalSentences`), in
+   * Listenreihenfolge. Leer, wenn die Vorlage keine definiert.
+   */
+  optionalSentences: OptionalSentence[];
+  /**
+   * Ausgewählte optionale Sätze: Index in `optionalSentences` → Auswahl. Fehlt
+   * ein Index, ist der Punkt offen. Eine neue Ansage zum selben Punkt
+   * **überschreibt** die Auswahl – der Arzt kann sich so korrigieren („Trauma“
+   * … „kein Trauma“ wandert von ✓ nach ✗).
+   */
+  selectedOptionals: OptionalSelectionMap;
   /** Kanonische Parser-Sicht auf `values` (Anzeige + Einsetzen). */
   result: TemplateVoiceCommandResult;
   /** Angaben, die nirgends hingepasst haben (für „Nicht eingebaut“). */
@@ -89,6 +207,13 @@ export interface TemplateFillSession {
   lastValueAt: number;
   /** Startzeitpunkt (für Anzeige/Log). */
   startedAt: number;
+  /**
+   * `true`, wenn die **Startäußerung** schon alles enthielt: Schlagwörter und
+   * einen Abschluss-Befehl („Vorlage Anamnese Trauma fertig“) oder Fließtext,
+   * der den Modus beendet. Der Aufrufer setzt den Baustein dann sofort ein,
+   * statt auf ein weiteres „fertig“ zu warten.
+   */
+  finished: boolean;
 }
 
 export type TemplateFillOutcome =
@@ -96,6 +221,11 @@ export type TemplateFillOutcome =
   | { kind: 'collect'; session: TemplateFillSession }
   /** Alle Felder versorgt – Baustein kann eingesetzt werden. */
   | { kind: 'complete'; session: TemplateFillSession }
+  /**
+   * Fließtext im selben Atemzug wie die Schlagwörter: Der Baustein wird mit der
+   * neuen Auswahl **und** dem übrigen Text als Fließtext eingesetzt.
+   */
+  | { kind: 'absorb'; session: TemplateFillSession }
   /** Äußerung gehört nicht zum Baustein – Modus verlassen, Text normal verarbeiten. */
   | { kind: 'leave'; session: TemplateFillSession }
   /** „abbrechen“ – Modus beenden und den bisherigen Stand einsetzen. */
@@ -187,12 +317,20 @@ export function recomputeFillResult(
   template: VoiceTemplate,
   values: Record<string, string>,
   trailingProse = '',
+  selectedOptionals: OptionalSelectionMap = {},
 ): TemplateVoiceCommandResult {
+  const optionalItems = template.optionalSentences ?? [];
   const markdown = convertTemplateMarkdownBold(template.content, template.formatRanges ?? []);
   const placeholders = parseTemplatePlaceholders(markdown.text, { duplicates: true });
   // Nur horizontale Ränder trimmen, damit bewusst definierte leere Zeilen am
   // Vorlagenanfang beim Einsetzen erhalten bleiben.
-  const filledContent = trimHorizontalWhitespace(fillTemplateContent(markdown.text, values));
+  const baseContent = trimHorizontalWhitespace(fillTemplateContent(markdown.text, values));
+  // Die gewählten optionalen Sätze werden ans Vorlagenende gehängt. Das
+  // verschiebt keine Format-Bereiche.
+  const filledContent = insertOptionalSentenceBlocks(
+    baseContent,
+    buildOptionalSentenceBlocks(optionalItems, selectedOptionals),
+  );
   const formatRanges = markdown.ranges.length > 0
     ? remapRichTextRangesByContent(markdown.text, filledContent, markdown.ranges)
     : [];
@@ -242,6 +380,7 @@ export function recomputeFillResult(
     values,
     fields,
     optionGroups,
+    optionalSentences: optionalSentenceInfos(optionalItems, selectedOptionals),
   };
 }
 
@@ -340,48 +479,96 @@ export function startFillSession(
   now: number,
 ): TemplateFillSession | null {
   const entries = fieldEntries(template);
-  if (entries.length === 0) return null;
+  const optionalItems = template.optionalSentences ?? [];
+  // Auch eine Vorlage mit **nur** optionalen Sätzen startet den Füll-Modus: Der
+  // Arzt soll die Schlagwörter ansagen können (Checkliste) und mit „fertig“
+  // abschließen. Pflichtfelder sind optional.
+  if (entries.length === 0 && optionalItems.length === 0) return null;
 
   const text = rawValueText.trim();
   const values: Record<string, string> = {};
   let unusedText = '';
   let trailingProse = '';
+  let finished = false;
+  const selectedOptionals: OptionalSelectionMap = {};
 
   if (text) {
-    const resolved = resolveUtteranceValues(template, entries, {}, text);
+    const resolved = entries.length > 0
+      ? resolveUtteranceValues(template, entries, {}, text)
+      : { added: {} as Record<string, string>, unused: '' };
     Object.assign(values, resolved.added);
     unusedText = resolved.unused;
-    // Fließtext im selben Atemzug wie der Name („Vorlage Wirbelsäule, und der
-    // Patient ist stabil“) gehört hinter den Baustein – sonst ginge er verloren.
-    if (
+
+    // **Alle** Schlagwörter der Startäußerung übernehmen: Schnell gesprochen kann
+    // sie mehrere enthalten („Vorlage Anamnese Trauma, keine Allergien“). Zuvor
+    // wurde nur der spezifischste Treffer gesehen – der Rest verschwand.
+    const applied = applyOptionalUtterance(optionalItems, selectedOptionals, text, {
+      isCommand: isFillCommand,
+    });
+    Object.assign(selectedOptionals, applied.selections);
+
+    // Was **nach** den Schlagwörtern übrig bleibt, entscheidet über den Rest:
+    // Abschluss-Befehl → sofort einsetzen; Fließtext → hinter den Baustein.
+    const rest = applied.matches.length > 0 ? applied.remainder : text;
+    if (rest && isStandaloneCommand(rest, FINISH_PATTERN)) {
+      finished = true;
+    } else if (applied.matches.length > 0 && applied.remainder && !isFillerOnly(applied.remainder)) {
+      // Schlagwörter **und** Diktat in einem Atemzug: Der Text gehört in den Befund.
+      trailingProse = applied.remainder;
+      finished = true;
+    } else if (
       Object.keys(resolved.added).length === 0 &&
       !resolved.unused &&
-      !/\d/.test(text) &&
-      text.split(/\s+/).filter(Boolean).length >= PROSE_WORD_THRESHOLD
+      applied.matches.length === 0 &&
+      !isFillerOnly(rest)
     ) {
-      trailingProse = text;
+      // Fließtext im selben Atemzug wie der Name („Vorlage Wirbelsäule, und der
+      // Patient ist stabil“) gehört hinter den Baustein – sonst ginge er verloren.
+      trailingProse = rest;
     }
   }
 
   return {
     template,
     values,
-    result: recomputeFillResult(template, values, trailingProse),
+    optionalSentences: optionalItems,
+    selectedOptionals,
+    result: recomputeFillResult(template, values, trailingProse, selectedOptionals),
     unusedText,
     trailingProse,
     spoken: text,
     lastValueAt: now,
     startedAt: now,
+    finished,
   };
 }
 
 /**
  * Wendet eine Äußerung auf eine laufende Füll-Sitzung an.
  *
- * - Beitragende Äußerung → `collect` (oder `complete`, wenn alles versorgt ist).
- * - Zusammenhängender Text ohne Ziffer („und dann klagt der Patient …“) →
- *   `leave`: der Arzt ist thematisch weiter.
- * - Kurzes Füllwort ohne Beitrag („ähm“) → verworfen, der Stand bleibt.
+ * Die Einordnung ist eine Prioritätsleiter:
+ *
+ * 1. **Schlagwörter** optionaler Sätze → Auswahl. Schnell gesprochen kann eine
+ *    Äußerung **mehrere** enthalten; alle werden übernommen. Was danach übrig
+ *    bleibt, entscheidet über den Rest:
+ *    - ein Abschluss-/Abbruch-Befehl („fertig“) → `complete`/`abort`
+ *    - nichts oder nur Füllwörter → `collect`, die Sitzung bleibt offen
+ *    - echter Text → `absorb`: Baustein einsetzen, der Text geht als Fließtext mit
+ * 2. **Reiner Befehl** (kurz, nur der Befehl): `abbrechen` → `abort`,
+ *    `fertig` → `complete`.
+ * 3. **Feldwert** → Zuordnung (ggf. `complete`, wenn alles versorgt ist).
+ * 4. **Füllwort** („ähm“, „ja“) → verworfen, Sitzung bleibt offen.
+ * 5. **Alles Übrige** → `leave`: Diktat. Der Baustein wird mit dem bisherigen
+ *    Stand eingesetzt, die Äußerung läuft normal weiter.
+ *
+ * Punkt 5 ist der **Default**: Der Normalfall Diktat wird nicht mehr aus der
+ * Form der Äußerung erraten (früher: „mindestens drei Wörter und keine
+ * Ziffer“), sondern ist das, was übrig bleibt.
+ *
+ * **Warum die Schlagwörter vor den Befehlen stehen:** Sonst gälte schon ein
+ * kurzes „Trauma fertig“ (zwei Wörter) als reiner Abschluss-Befehl und die
+ * Auswahl „Trauma“ ginge verloren. Geprüft wird der Befehl deshalb auf dem
+ * **Rest**, nachdem die Schlagwörter herausgenommen sind.
  */
 export function applyFillUtterance(
   session: TemplateFillSession,
@@ -391,8 +578,36 @@ export function applyFillUtterance(
   const text = utterance.trim();
   if (!text) return { kind: 'collect', session };
 
-  if (ABORT_PATTERN.test(text)) return { kind: 'abort', session };
-  if (FINISH_PATTERN.test(text)) return { kind: 'complete', session };
+  // Schlagwörter zuerst: Eine Äußerung kann mehrere enthalten (schnell gesprochen
+  // ohne Pausen). Alle Treffer sowie der übrige Text kommen aus einer Quelle.
+  const applied = applyOptionalUtterance(session.optionalSentences, session.selectedOptionals, text, {
+    isCommand: isFillCommand,
+  });
+  if (applied.matches.length > 0) {
+    const next = (prose?: string): TemplateFillSession => ({
+      ...withSelections(session, applied.selections, prose),
+      spoken: session.spoken ? `${session.spoken} ${text}` : text,
+      lastValueAt: now,
+    });
+    const remainder = applied.remainder;
+
+    if (remainder && isStandaloneCommand(remainder, ABORT_PATTERN)) {
+      return { kind: 'abort', session: next() };
+    }
+    if (remainder && isStandaloneCommand(remainder, FINISH_PATTERN)) {
+      return { kind: 'complete', session: next() };
+    }
+    // Nur Schlagwörter (oder Füllwörter daneben): Sitzung bleibt offen – für
+    // optionale Sätze gibt es kein „alles versorgt“, das sie beenden würde.
+    if (!remainder || isFillerOnly(remainder)) {
+      return { kind: 'collect', session: next() };
+    }
+    // Schlagwörter **und** Diktat in einem Atemzug: der Rest wird Fließtext.
+    return { kind: 'absorb', session: next(remainder) };
+  }
+
+  if (isStandaloneCommand(text, ABORT_PATTERN)) return { kind: 'abort', session };
+  if (isStandaloneCommand(text, FINISH_PATTERN)) return { kind: 'complete', session };
 
   const entries = fieldEntries(session.template);
   const { added, unused } = resolveUtteranceValues(
@@ -404,7 +619,12 @@ export function applyFillUtterance(
 
   if (Object.keys(added).length > 0) {
     const values = { ...session.values, ...added };
-    const result = recomputeFillResult(session.template, values, session.trailingProse);
+    const result = recomputeFillResult(
+      session.template,
+      values,
+      session.trailingProse,
+      session.selectedOptionals,
+    );
     const next: TemplateFillSession = {
       ...session,
       values,
@@ -413,7 +633,9 @@ export function applyFillUtterance(
       spoken: session.spoken ? `${session.spoken} ${text}` : text,
       lastValueAt: now,
     };
-    return isFillComplete(result)
+    // Mit optionalen Sätzen endet die Sitzung nie von selbst: Der Arzt arbeitet
+    // die Checkliste durch und schließt mit „fertig“/Leerlauf/Stopp ab.
+    return session.optionalSentences.length === 0 && isFillComplete(result)
       ? { kind: 'complete', session: next }
       : { kind: 'collect', session: next };
   }
@@ -422,11 +644,13 @@ export function applyFillUtterance(
     ? { ...session, unusedText: [session.unusedText, unused].filter(Boolean).join(' ') }
     : session;
 
-  // Zusammenhängender Text ohne Ziffer → Themenwechsel.
-  if (!/\d/.test(text) && text.split(/\s+/).filter(Boolean).length >= PROSE_WORD_THRESHOLD) {
-    return { kind: 'leave', session: withUnused };
-  }
-
-  // Füllwort/Kurzkommentar ohne Beitrag – nicht übernehmen.
-  return { kind: 'collect', session: withUnused };
+  // Alles, was kein Befehl, kein Schlagwort und kein Feldwert war, ist **Diktat**
+  // – es sei denn, es besteht nur aus Füllwörtern.
+  //
+  // Vorher war es umgekehrt: Diktat musste sich über „mindestens drei Wörter
+  // und keine Ziffer“ aus der Verschluckung befreien. Dadurch gingen kurze
+  // („Reizlos“) und ziffernhaltige Sätze („Der Patient hat 3 Kinder“) still
+  // verloren. Diktat ist der Normalfall und darf nicht der Ausnahmezweig sein.
+  if (isFillerOnly(text)) return { kind: 'collect', session: withUnused };
+  return { kind: 'leave', session: withUnused };
 }

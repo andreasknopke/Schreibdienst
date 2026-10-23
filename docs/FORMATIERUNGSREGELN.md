@@ -83,7 +83,15 @@ ein. Fundort: `lib/templateVoiceCommand.ts`, verdrahtet im VAD-Commit
 | `Vorlage Blutdruck systolisch 120 diastolisch 80` | benannte Zuordnung zu `[systolisch]` / `[diastolisch]` |
 | `Vorlage Puls` | Standardwert `[puls=72]` → `Puls 72/min.` |
 | `Vorlage Wirbelsäule` … *Pause* … `Schober 5` `Ott 10` | **Füll-Modus**: Karte zeigt die offenen Felder, Baustein kommt erst am Ende |
+| `Vorlage Anamnese` … *Pause* … `Trauma` … `Keine Allergien` … `fertig` | **Optionale Sätze**: Karte zeigt die Schlagwörter als Checkliste, die gewählten Sätze werden als Block ans Feldende angehängt |
+| `Briefvorlage Standardbefund 120 zu 80` | **Briefvorlage** (Vorlage mit Abschnitten) — identisch zu `Vorlage …` |
 | `Vorlage Standardbefund 120 zu 80` | Vorlage **ohne** Felder → Werte per LLM einbauen |
+
+**Aufrufwort:** `Vorlage`, `Briefvorlage`, `Textbaustein` und `Baustein` sind gleichwertig — ein
+Aufruf hängt nicht davon ab, ob Abschnitte gepflegt sind. „Briefvorlage“ ist der eigene Name für
+die Vorlage mit **Abschnitten** (`GLOSSARY.md`), im Erkennungsmuster aber ein Alias (identische
+Regeln, gleiche Fehlauslöse-Sicherheit). Die Reihenfolge der Wörter im Muster spielt keine Rolle:
+In „Briefvorlage“ liegt vor „vorlage“ keine Wortgrenze, das kürzere Muster kann dort nicht greifen.
 
 **Klammersystem (EIN System, vier Bedeutungen):**
 
@@ -104,26 +112,80 @@ den Text rutschen.
 `{…}` wird **nicht** mehr verwendet (der frühere Wiederholungs-Absatzmarker ist
 im Multi-Baustein-Modus abgeschafft, der Code dazu ist tot).
 
+**Optionale Sätze** sind **kein** Klammersystem-Element. Sie liegen in einer
+eigenen Spalte (`templates.optional_sentences`) und werden im Baustein-Editor
+gepflegt — die Klammer-Bedeutungen bleiben deshalb vier.
+
 Regeln:
 
 - **Trigger**: `Vorlage` / `Textbaustein` / `Baustein`.
 - Der Befehl greift **nur**, wenn direkt danach ein **bekannter** Vorlagenname
   folgt (längster Treffer gewinnt). Sonst bleibt die Äußerung normaler Diktattext
   – schützt vor Fehlauslösungen wie „in der Vorlage steht …“.
-- **Füll-Modus (wenn Felder offen sind):** Nennt der Arzt nur den Namen und macht
-  eine Pause (die die VAD-Äußerung beendet), wird der Baustein **noch nicht**
-  eingesetzt. Stattdessen zeigt die Werkzeugleiste eine Karte mit den erwarteten
-  Feldern, der Arzt sagt die Werte nacheinander an, und der Baustein wird erst
-  eingesetzt, wenn alle Felder versorgt sind. Details:
+- **Füll-Modus (wenn Werte oder Schlagwörter zu sammeln sind):** Nennt der Arzt
+  nur den Namen und macht eine Pause (die die VAD-Äußerung beendet), wird der
+  Baustein **noch nicht** eingesetzt. Stattdessen zeigt die Werkzeugleiste eine
+  Karte mit den erwarteten Feldern und Schlagwörtern, der Arzt sagt sie
+  nacheinander an, und der Baustein wird eingesetzt, sobald nichts mehr zu
+  sammeln ist. Details:
   - **Benannte Ansage** („Schober 5“, auch verhört „Schuber 5“) ordnet über den
     Parser zu und darf ein bereits gefülltes Feld **überschreiben** (Korrektur).
   - **Ansage ohne Namen** („10“) füllt **der Reihe nach** das nächste offene
     Feld – umgesetzt über eine reduzierte Vorlage, damit nichts an einem
     bereits gefüllten Feld hängen bleibt.
-  - **Ende** bei: alle Felder versorgt · `fertig` / `einfügen` · `abbrechen` ·
-    30 s ohne neuen Wert · Themenwechsel (zusammenhängender Text ohne Ziffer) ·
-    Aufnahme-Stopp · Schließen der Karte. Danach wird der Baustein mit dem
-    bisherigen Stand eingesetzt, offene Felder bleiben sichtbar stehen.
+  - **Einordnung der Folgeäußerungen** (Prioritätsleiter, damit die drei Wege
+    nach dem Aufruf eindeutig sind):
+    1. **Reiner Befehl** (kurz, höchstens drei Wörter): `abbrechen`/`stop` →
+       abbrechen, `fertig`/`einfügen`/`passt`/`übernehmen` → einsetzen.
+    2. **Schlagwort** eines optionalen Satzes → Satz aufnehmen.
+    3. **Feldwert** → zuordnen.
+    4. **Füllwort** („ähm“, „ja“, „okay“, „genau“, „ach so“, „und“ …) →
+       verworfen, die Sitzung bleibt offen.
+    5. **Alles Übrige → Diktat** (`leave`): Der Baustein wird mit dem bisherigen
+       Stand eingesetzt, die Äußerung läuft normal weiter.
+    Der **Default ist Diktat** – er wird nicht mehr aus der Form geraten.
+    Früher galt „mindestens drei Wörter und keine Ziffer“ als Diktat; dadurch
+    gingen kurze („Reizlos“) und ziffernhaltige Sätze („Der Patient hat 3
+    Kinder“) still verloren. Ebenso zählt ein Abschluss-Wort nur als Befehl,
+    wenn die Äußerung **nur** daraus besteht – „Die Therapie ist fertig geplant“
+    beendet den Modus also nicht mehr.
+  - **Ende** bei: alle Pflichtfelder versorgt (nur wenn die Vorlage **keine**
+    optionalen Sätze hat) · reiner Abschluss-Befehl · reiner Abbruch-Befehl ·
+    30 s ohne neuen Wert · Aufnahme-Stopp · Schließen der Karte · Diktat
+    („Themenwechsel“). Danach wird der Baustein mit dem bisherigen Stand
+    eingesetzt, offene Felder bleiben sichtbar stehen.
+  - **„fertig“ schließt den Baustein:** Beim Abschluss durch einen Befehl
+    („fertig“, „einfügen“, „passt“, „übernehmen“) wird der Baustein eingesetzt
+    und danach **geschlossen** – aktiver Baustein, Vorschau (zentral **und** in
+    der Werkzeugleiste) und die Auswahl optionaler Sätze verschwinden. Weitere
+    Diktat-Runden gehen wieder normal in den Text. Bei `absorb`/`leave` (Diktat
+    in derselben Ansage) sowie beim Aufnahme-Stopp bleibt er dagegen offen,
+    weil noch Angaben fehlen können.
+  - **Neuer Freitext-Block nach „fertig“:** Direkt hinter dem abgeschlossenen
+    Baustein wird ein **leerer Freitext-Block** geöffnet und aktiv
+    (`openEmptyFreetextBlock` in `app/page.tsx`). Ohne ihn bliebe der
+    Baustein-Block aktiv und weiteres Diktat liefe per LLM in die Vorlage.
+    - **Auch im reinen Textstrom** (erste Vorlage in ein leeres Feld): Dann wird
+      der Block-Modus eingeschaltet, der vorhandene Feldtext als Freitext-Block
+      übernommen und dahinter der leere Block geöffnet. Vorher passierte hier
+      gar nichts — nach dem ersten „fertig“ fehlte der Block.
+    - Der Aufruf läuft **verzögert** (`setTimeout 0`): Er passiert mitten im
+      Commit-Durchlauf, der Text des Bausteins steht erst danach im Feld.
+    - Ist der aktive Block bereits ein leerer Freitext-Block, wird nichts
+      angelegt (keine Block-Kette bei mehrfachem „fertig“).
+  - **Diktat in einen Freitext-Block wird angehängt:** Im Commit-Durchlauf wird
+    nur das **Delta** des Durchlaufs an den Blocktext gehängt
+    (`appendVoiceBlock`). Früher wurde der Blockinhalt durch den gesamten
+    Sitzungstext ersetzt — jeder weitere Satz überschrieb damit den vorigen.
+  - **Verlassen ohne laufenden Füll-Modus:** „fertig“/„abbrechen“ wirken auch
+    bei einem per Klick geöffneten Baustein oder nachdem der Füll-Modus schon
+    per Aufnahme-Stopp beendet wurde (`parseBausteinCloseCommand`). Vorher
+    landete „fertig“ als Fließtext im Befund und die Vorschau blieb stehen.
+    Zusätzlich gibt es in der grünen Box und in der Baustein-Karte einen
+    sichtbaren Knopf **„✓ Fertig“** – derselbe Weg, ohne Sprechen.
+  - **Befehlserkennung ist Unicode-fest:** `\b` prüft ASCII-Wortzeichen, und
+    „übernehmen“ beginnt mit „ü“ – mit `\b` wurde das Wort nie erkannt. Die
+    Muster nutzen deshalb `(?<![\p{L}\p{N}])…(?![\p{L}\p{N}])` mit `u`-Flag.
   - **Fortsetzen:** Nennt der Arzt denselben Baustein während des Füll-Modus
     erneut („Vorlage Wirbelsäule … weitere Werte“), laufen die Werte in
     **dieselbe** Sitzung – der Baustein wird nicht doppelt eingesetzt.
@@ -141,8 +203,240 @@ Regeln:
     vollständig sind) laufen weiterhin sofort ein.
   - Im Füll-Modus wird während der Ansage **kein** Text an die Ziel-App
     übertragen (Live-Injektion pausiert), und es läuft **kein** LLM.
+  - **Klammer-Einschübe werden auch nach „fertig“ eingearbeitet:** Endet der
+    Füll-Modus per Befehl (nicht per Aufnahme-Stopp), wird der Baustein ins
+    Feld geschrieben und die KI-Einarbeitung aus dem **Commit-Pfad** angestoßen
+    (`drainVadCommitQueue`). Fehlt dieser Anstoß, bleibt der zurückgehaltene
+    Baustein ganz aus dem Feld (Fehler 19.10.2026). Zusätzlich hat
+    `finalizeTemplateFillSession` ein Sicherheitsnetz: Ist keine Sitzung mehr
+    offen, werden trotzdem offene Einarbeitungs-Aufträge abgearbeitet.
+  - **Anzeige mehrfacher Felder:** Mehrfach vorkommende Feldnamen (`[Wert]` in
+    jeder Zeile) werden in der Karte zu **einer** Zeile zusammengefasst
+    (`Wert (10×)`). Erledigt ist die Zeile erst, wenn alle Vorkommen versorgt
+    sind; vorher steht rechts „x von N ausgefüllt“. Ohne die Bündelung
+    verdrängten zehn gleichnamige Zeilen die übrige Checkliste.
   - Vorlagen mit Feldern *und* Optionsklammern sind hier nicht vorgesehen;
     nicht genannte Optionsklammern bleiben sichtbar stehen.
+- **Optionale Sätze (Checkliste):** Eine Vorlage kann zusätzlich *optionale
+  Sätze* mit je einem **Schlagwort** tragen. Nennt der Arzt beim Aufruf nur den
+  Namen und pausiert, zeigt die Karte die Schlagwörter als Checkliste; jedes
+  angesagte Schlagwort nimmt seinen Satz auf. Gewählte Sätze werden **hinten**
+  an den Baustein angehängt (durch Leerzeile getrennt), in Reihenfolge der
+  Liste. Fundort: `lib/templateOptionalSentences.ts`, Editor
+  `components/OptionalSentencesEditor.tsx`, Anzeige
+  `components/OptionalSentenceList.tsx`.
+  - **Ausdrückliche Schlagwörter:** Der Auslöser ist eine Angabe des Autors und
+    wird **nicht** aus dem Satz geraten — deshalb deterministisch, ohne LLM.
+    Die Karte zeigt genau die Schlagwörter, die im Editor stehen.
+  - **Varianten:** Ein Eintrag kann weitere Sprechweisen mit eigenem Satz
+    tragen — typisch für Verneinungen: „Allergien“ → „Allergien sind bekannt.“,
+    Variante „keine Allergien“ → „Allergien werden verneint.“ Bei einem Treffer
+    gewinnt der **spezifischere** Auslöser (mehr Wörter).
+  - **Verneinung markieren:** Eine Variante lässt sich im Editor mit der
+    Checkbox „Verneinung“ kennzeichnen (Schlüssel `negated`). Nur diese Angabe
+    des Autors bewirkt etwas — es wird nichts aus dem Wortlaut abgeleitet. Der
+    Satz darf dabei **leer** bleiben; dann ist die Verneinung eine reine
+    Markierung (✗ ohne Text im Befund).
+  - **Checklisten-Anzeige:** Jeder Punkt hat ein Kästchen — leer = offen,
+    ✓ = bejaht, ✗ = verneint. Hat ein Punkt eine markierte Verneinung, steht
+    deren Auslöser ohne Schlagwort in Klammern **vor** dem Schlagwort
+    (`(kein) Trauma`); Varianten-Auslöser stehen ohne Schlagwort in Klammern
+    **dahinter** (`Schmerzen (unterleib)`). Die markierte Verneinung wird dabei
+    **nur vorne** gezeigt, nicht zusätzlich hinten. Wurde eine Variante
+    angesagt, zeigt das Kästchen ihre **Nummer** statt des Hakens — daran sieht
+    der Arzt, dass genau diese Sprechweise verstanden wurde (die Nummer bleibt
+    die Position in der Variantenliste). Umsetzung:
+    `components/OptionalSentenceList.tsx` (dieselbe Liste für Karte und
+    Editor-Vorschau).
+  - **Live-Vorschau:** Der Editor zeigt unter den Eingaben dieselbe Liste wie
+    die Karte beim Diktieren — so sieht der Autor sein Ergebnis sofort.
+  - **Keine Abschnitts-Zuordnung (entfernt):** Frühere Versionen konnten einen
+    optionalen Satz einem benannten Abschnitt der Vorlage zuordnen
+    (`section` am Satz). Das ist **entfallen**: Die gewählten Sätze werden als
+    **ein Block ans Feldende** gehängt. Die Gliederung übernimmt das
+    Block-System des Editors (mehrere Blöcke nebeneinander). Marker-Zeilen
+    (`Anamnese:`) werden nur noch beim Export/der Formatierung als Gliederung
+    erkannt (`lib/templateSections.ts`), nicht mehr für optionale Sätze.
+    Fundort: `buildOptionalSentenceBlocks` / `insertOptionalSentenceBlocks` in
+    `lib/templateOptionalSentences.ts` (hängen nur noch an).
+    - **Dopplungs-Schutz „auffindbar“ statt „am Ende“:** Bei einer Briefvorlage
+      stehen die Sätze mitten im Text. Der Schutz fragt deshalb, ob der Block
+      **irgendwo** steht (`isTemplateBlockPresent`) — sonst setzte eine erneute
+      Nennung die ganze Vorlage ein zweites Mal ein.
+    - **Nachträgliche Auswahl wird zeilenweise nachgezogen
+      (`patchOptionalSentenceLines`):** Nur die betroffenen Punkte werden
+      angefasst. Eine neue Zusatzangabe hängt an der **vorhandenen** Zeile (auch
+      wenn die KI dort bereits Werte eingearbeitet hat). Neu gewählte Sätze
+      werden nur eingesetzt, wenn ihre Zeile nicht schon dasteht; abgewählte
+      werden entfernt, eine andere Sprechweise ersetzt die Zeile. Früher wurde
+      der ganze Block neu gebaut und der alte gesucht — nach einer
+      KI-Einarbeitung war er nicht mehr auffindbar und der Block stand
+      **doppelt** im Text (Fehler 19.10.2026).
+    - **Sprach-Pfad hängt nur an (`appendOnly`):** Wird die Auswahl durch eine
+      **Ansage** geändert, wird keine Zeile entfernt oder ersetzt — die
+      Ziel-App beim Direkt-Diktat kann Text nicht zurücknehmen. Eine andere
+      Sprechweise kommt dann ergänzend dazu. Beim **Klick** darf der Text
+      dagegen normal bearbeitet werden.
+    - **Klammer-Angaben werden auch im Klick-Pfad eingearbeitet:** Neue
+      Zusatzangaben laufen über denselben Endpunkt wie beim Sprachbefehl
+      (`/api/templates/integrate-annotations`, `force`-Auftrag). Nach Erfolg
+      wird die Angabe aus der Auswahl genommen, damit sie nicht erneut als
+      Klammer erscheint.
+    - **Grenze:** Führender Leerraum macht eine Zeile zum Nicht-Marker (dieselbe
+      Regel wie beim PDF-/Word-Export). Beim Einlesen von PDFs kann Einrückung
+      vorkommen — dann muss diese Grenze bewusst geöffnet werden.
+  - **Öffnen per Klick oder Sprache:** Beide Wege verhalten sich gleich. Wird
+    ein Baustein in der Werkzeugleiste **angeklickt**, zeigt die grüne Box
+    „🧩 Aktiver Baustein“ die Schlagwörter als Checkliste. Ein Klick auf eine
+    Zeile **schaltet weiter** durch die Sprechweisen des Punkts — offen →
+    Schlagwort → Variante 1 → Variante 2 … → offen. So ist auch die markierte
+    Verneinung per Klick erreichbar (✗); ein Klick muss dafür nicht ausdrücken,
+    welche Sprechweise gemeint ist, **die Reihenfolge ist die Aussage**. Wird
+    eine Sprechweise **gesagt**, wird sie genauso deterministisch zugeordnet
+    (inkl. Verneinung und Varianten) — es läuft **nicht** durch die
+    KI-Einarbeitung. Beim **Klick** wird der Text normal bearbeitet (Zeile
+    ersetzen/entfernen); per **Sprache** wird ausschließlich **angehängt**.
+    Fundort:
+    `app/page.tsx` (`applyActiveOptionalSelections`,
+    `toggleActiveOptionalSentence`), Anzeige
+    `components/OptionalSentenceList.tsx`, Reihenfolge der Klick-Zustände
+    `optionalClickOptions` in `lib/templateOptionalSentences.ts`.
+  - **Sprachbefehl bei nicht-leerem Feld = eigener Block:** Lautet der Befehl
+    „Vorlage …“, während im Zielfeld schon Text steht, wird die Vorlage nicht in
+    den Text gemischt, sondern als **eigener EditorBlock** angehängt; der
+    vorhandene Text bleibt als Freitext-Block davor (Multi-Baustein-Modus).
+    Ist das Feld leer, wird sie wie bisher einfach eingesetzt. Die
+    **LLM-Einarbeitung** (Werte ohne Eingabefelder, Klammer-Angaben) läuft auch
+    in diesem Block: Die Aufträge tragen `asBlock`/`blockId` und schreiben ihr
+    Ergebnis per `writeBlockIntoField` in `editorBlocksByField` zurück. Fundort:
+    `commitVoiceTemplate` (`appendAsBlock`) und `openBausteinAsBlock`
+    (`keepExistingText`, gibt die Block-ID zurück) in `app/page.tsx`.
+  - **Schnelles Diktieren (mehrere Schlagwörter in einer Äußerung):** Der Arzt
+    muss zwischen den Schlagwörtern **nicht** pausieren. Enthält eine Äußerung
+    mehrere Sprechweisen, werden **alle** ausgewertet — spezifischste zuerst
+    („keine Allergien“ vor „Allergien“), jedes Wort nur einmal verwendet, in
+    Ansage-Reihenfolge gesetzt (spätere Nennung gewinnt).
+    Was danach übrig bleibt, entscheidet: ein Abschluss-/Abbruch-Befehl
+    („… fertig“) schließt sofort ab · nichts bleibt → der Modus läuft weiter ·
+    Text **vor** dem ersten Schlagwort → der Baustein wird eingesetzt und der
+    Rest geht als Fließtext mit. Ein `„Trauma fertig“` ist damit **kein** reiner
+    Abschluss-Befehl mehr, sondern setzt „Trauma“ und schließt ab. Umsetzung:
+    `applyOptionalUtterance` (ein Ergebnis aus Treffern, Auswahl und Rest) in
+    `lib/templateOptionalSentences.ts`.
+  - **Zusatzangabe hinter einem Schlagwort:** Was der Arzt **hinter** einem
+    Schlagwort sagt, bleibt bei diesem Punkt und wird dort an den Satz gehängt —
+    nicht gesammelt am Ende:
+    `„Trauma seit 3 Tagen, keine Allergien, Schlafstörungen seit 3 Wochen“` →
+    `… Trauma. (seit 3 Tagen)` · `Allergien werden verneint.` ·
+    `Es bestehen Schlafstörungen. (seit 3 Wochen)`.
+    **Vorangestellte Angaben** ebenso: Steht zwischen zwei Schlagwörtern ein
+    Komma, gehört der Text **davor** zum vorangehenden Satz und der Text
+    **dahinter** zum folgenden — `„kein Trauma, gutes Erscheinungsbild“` ergibt
+    `Der Patient hat kein Trauma.` **und** `Der Patient hat ein
+    Erscheinungsbild. (gutes)`. Ohne Komma ist es nicht entscheidbar; dann bleibt
+    der Text beim vorangehenden Satz. Text **vor** dem ersten Schlagwort wird nie
+    zur Angabe (sonst würde Fließtext wie „und der Patient ist stabil“ zur
+    Klammer).
+    Die Klammer ist Absicht: Sie macht den Einschub erkennbar (für den Arzt beim
+    Nachlesen und für die spätere KI-Integration). Wortlaut und Reihenfolge der
+    Angabe bleiben unverändert; nur die Trenn-Satzzeichen (Komma) fallen weg.
+    Eine Angabe **beendet** den Füll-Modus nicht — der Arzt kann weiterreden.
+    Ein Befehl am Ende („Trauma **fertig**“) wird davon **nicht** erfasst, er
+    schließt wie gewohnt ab. Umsetzung: `OptionalSelection.annotation`
+    + `applyOptionalUtterance` (`splitTrailingCommand`, `splitAtLastSeparator`) in
+    `lib/templateOptionalSentences.ts`, Aufbau in `buildOptionalSentenceBlocks`.
+  - **Nachträgliche Einarbeitung der Einschübe (KI):** Nach dem Einsetzen läuft
+    ein zweiter, **asynchroner** Schritt: Ein Modell arbeitet die Klammer-Einschübe
+    grammatisch in ihre Sätze ein (`„Patient ist allergisch. (auf Penicillin)“` →
+    `„Patient ist auf Penicillin allergisch.“`). Geht es nicht sauber, bleibt die
+    Klammer stehen oder wird zu einem eigenen Satz — der Text ist wichtiger als
+    die Form. Modell: dieselbe Auswahl wie „Frag die lokale KI…“
+    (`customActionLlmProvider` in den System-Einstellungen → „Aktionen (KI)“).
+    Prompt: `prompts/templates/optional-annotations.ts`, admin-editierbar unter
+    „Textbausteine“. Route: `POST /api/templates/integrate-annotations`.
+    - **Im Zweifel nichts ändern:** Die Route antwortet immer mit HTTP 200 und
+      dem **unveränderten** Text (`changed: false`), wenn das Modell nicht
+      erreichbar ist, am Token-Limit abbrach oder das Ergebnis auffällig ist.
+      Geprüft wird in `lib/optionalAnnotationGuard.ts`: fehlt eine Angabe, fehlt
+      ein ganzer Satz oder ist das Ergebnis stark verkürzt, wird es verworfen.
+      Der Einschub steht dann sichtbar in Klammern — das ist die vorgesehene
+      Rückfallform, **kein** Fehler für den Arzt.
+    - Nur die **übergebenen** Klammern werden angefasst: Die Vorlage darf selbst
+      echte Klammern enthalten (Eingabefelder wie `(Schober)`), die dürfen nicht
+      verändert werden. Deshalb werden die Einschübe aus der Auswahl gelesen
+      (`selectedAnnotations`) und nicht aus dem Text geraten.
+    - **Vier Arten von Klammern** unterscheidet der Prompt: (a) die übergebenen
+      Einschübe — die werden eingearbeitet, (b) **Eingabefelder in eckigen
+      Klammern** (`[Wert]`, `[systolisch]`) — die werden **ersetzt**, wenn der
+      Einschub die Werte enthält, in der Reihenfolge des Auftretens, (c)
+      **Auswahlklammern mit Schrägstrich** (`[positiv/negativ]`) — genau eine
+      Option darf eingesetzt werden, wenn der Einschub direkt daneben steht und
+      eindeutig zu ihr gehört (`Memory test: [positiv/negativ] (Patient fiel
+      durch)` → `Memory test: negativ`); die Beschriftung bleibt stehen, und
+      `[[a/b]]`-Mehrfachauswahl wird **nicht** angefasst, (d) alles andere
+      (Beschriftungen wie `DAS 28(CRP)`, `(VAS)`) — bleibt zeichengenau stehen.
+      Ohne (b) blieben bei Scores-Vorlagen die Felder stehen und die Werte
+      hingen als Klammer dahinter: `Bei Aufnahme [Wert], vor Entlassung [Wert].
+      (15/25)` statt `Bei Aufnahme 15, vor Entlassung 25.`
+    - Die Sicherung (`lib/optionalAnnotationGuard.ts`) zählt Wörter in
+      **Eingabefeldern** nicht als Inhaltsverlust — sie sind zum Ersetzen da.
+      Bei einer **aufgelösten Auswahlklammer** gilt sie enger statt lockerer: Es
+      darf **kein** anderes Wort fehlen, die Beschriftung muss stehen, und die
+      Längenquote wird gegen den Text gemessen, den es nach der Auflösung geben
+      **soll**. Entschuldigt wird außerdem nur die Angabe **unmittelbar** hinter
+      der Klammer (kein Satzende, keine weitere Klammer dazwischen) — eine
+      Auflösung darf den Verlust anderer Angaben nicht verdecken.
+    - Eine **Mehrfachauswahl** (`[[morgens/abends/nachts]]`) löst weder der
+      deterministische Pfad noch die Einarbeitung auf: Dort können mehrere
+      Optionen zugleich zutreffen, das ist keine Entscheidung.
+      Ebenso vergleicht sie Angaben **an Satzzeichen getrennt**: `15/25` muss
+      als `15` und `25` gefunden werden, sonst verwirft sie jedes korrekte
+      Ergebnis. Zahlen einer Angabe müssen immer im Ergebnis stehen.
+    - Läuft nur im Plain-Pfad (nicht im Baustein-/Multi-Block-Modus), damit nicht
+      zwei Stellen in dasselbe Feld schreiben.
+    - **Sichtbarer Arbeitshinweis:** Während der Nachbearbeitung zeigt die
+      Diktat-Kopfzeile „⟳ KI arbeitet…“. Der Baustein steht in dieser Zeit schon
+      im Feld und wird danach ersetzt — ohne den Hinweis wirkt die kurze Pause
+      wie ein Fehler. Der Hinweis deckt auch den Werte-Einbau ab
+      (`llmPostProcessing`-Zähler, damit beide Auftragsarten gleichzeitig laufen
+      können).
+    - **Anzeige wartet auf die Einarbeitung:** Ein Baustein mit Klammer-Einschüben
+      erscheint **erst nach** der Einarbeitung im Feld — sonst blitzte die
+      Klammer-Fassung kurz auf und würde eine Sekunde später ersetzt, was wie ein
+      Fehler wirkt. Der **Textlauf** ist währenddessen schon fortgeschrieben
+      (nachfolgendes Diktat kann also nicht vor den Baustein geraten); nur die
+      Darstellung wartet. Solange läuft der Hinweis „⟳ KI arbeitet…“.
+    - **Direkt-Diktat:** Aus demselben Grund wird auch die Übertragung an die
+      Ziel-App zurückgehalten und erst nach der Einarbeitung **einmal** gesendet —
+      mit der eingearbeiteten Fassung, sonst mit der Klammer-Fassung. Der
+      Injektor kann Text nur anhängen; würde die Klammer-Fassung zuerst gesendet,
+      stünde sie in der Ziel-App endgültig. Wird die Einarbeitung übersprungen
+      (aktiver Baustein), geht die Klammer-Fassung sofort raus. Der Baustein
+      wird in **jedem** Ausgang genau einmal geschrieben und gesendet — es geht
+      nie Text verloren (`writeDeferredBlock`).
+  - **Toleranz:** Wie bei Feldnamen (eine Editier-Operation) **plus Wortstamm**
+    — „Belastungsschmerzen“ trifft „Belastungsschmerz“, „Trama“ trifft „Trauma“.
+  - **Bei mehreren möglichen Auslösern gewinnt der spezifischste** — in dieser
+    Reihenfolge: **Wortzahl** („keine Allergien“ vor „Allergien“), dann
+    **Trefferqualität** (exakt vor Wortstamm/Verhörer), dann **Länge**, dann die
+    Listenreihenfolge. Die Qualität ist entscheidend, wenn ein Grundwort und
+    seine Beugung beide eingetragen sind: Bei der Ansage „Schmerzen“ passen
+    „Schmerz“ *und* „Schmerzen“ (Wortstamm), gesetzt wird aber der **exakt**
+    passende Satz. Ohne dieses Kriterium entschied allein die Listenreihenfolge —
+    dann gewann der zuerst eingetragene, meist kürzere und allgemeinere Eintrag
+    (stiller Falschtreffer).
+  - **Abschluss:** Optionale Sätze lösen **nie** selbst einen Abschluss aus (es
+    gibt kein „alles versorgt“). Eine Vorlage mit optionalen Sätzen endet über
+    einen reinen Abschluss-Befehl (`fertig` …) / einen reinen Abbruch-Befehl /
+    Leerlauf (30 s) / Aufnahme-Stopp / Schließen der Karte / **Diktat**. Auch
+    wenn alle Pflichtfelder gefüllt sind, bleibt die Sitzung offen, solange
+    Sätze verfügbar sind. Ausnahme: Ein Abschluss-Befehl **im selben Atemzug**
+    wie die Schlagwörter („… Trauma fertig“) schließt sofort ab; das gilt auch
+    schon für die Startäußerung („Vorlage Anamnese Trauma fertig“).
+  - Eine erneute Nennung desselben Schlagworts (oder einer Variante)
+    **überschreibt** die Wahl — der Arzt kann seine Auswahl korrigieren
+    („Trauma“ … „kein Trauma“ wandert von ✓ nach ✗ und zurück).
+  - Geteilte (Abteilungs-)Bausteine tragen derzeit **keine** optionalen Sätze.
 - **Optionsklammern werden deterministisch aufgelöst** (nach denselben Regeln wie
   der Options-Modus der Baustein-Anpassung):
   - `[links/rechts]` → nur bei **genau einer** passenden Option, sonst unverändert.
@@ -310,6 +604,7 @@ Whisper-Output
 | `formattings/online-commands.ts` | Befehlsmuster für Live/VAD-Pfad |
 | `lib/templateVoiceCommand.ts` | Vorlagen-Sprachbefehl: Felder, Werte, Optionen (deterministisch) |
 | `lib/templateFillSession.ts` | Füll-Modus: Werte über mehrere Äußerungen einsammeln (deterministisch) |
+| `lib/templateOptionalSentences.ts` | Optionale Sätze: Schlagwort/Varianten prüfen, erkennen, anhängen (deterministisch) |
 | `lib/wordSimilarity.ts` | Toleranter Wortvergleich für verhörte Beschriftungen (1 Editier-Operation) |
 | `lib/adaptTextGuard.ts` | Absicherung der LLM-Antwort (JSON-Rettung, Vorlagen-Echos entfernen) |
 | `prompts/correct/system-prompt.ts` | Zahlen, Einheiten, Fachbegriffe (Einzelfeld) |

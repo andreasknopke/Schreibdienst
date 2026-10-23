@@ -2,6 +2,11 @@ import { NextRequest } from 'next/server';
 import { query, execute, getPoolForRequest } from './db';
 import { normalizeRichTextRanges, type RichTextFormatRange } from './richTextFormatting';
 import { trimHorizontalWhitespace } from './textStructure';
+import {
+  parseOptionalSentences,
+  serializeOptionalSentences,
+  type OptionalSentence,
+} from './templateOptionalSentences';
 import { getEntriesForUserTemplateGroupsWithRequest, getUserTemplateGroupIds, upsertTemplateGroupEntryWithRequest } from './templateGroupDb';
 
 export interface Template {
@@ -20,6 +25,11 @@ export interface Template {
   username?: string;
   /** Ordner-ID für Ordner-Struktur */
   folderId?: number | null;
+  /**
+   * Optionale Sätze mit Schlagwörtern (Checkliste beim Aufruf per
+   * Sprachbefehl). Leer, wenn die Vorlage keine definiert.
+   */
+  optionalSentences?: OptionalSentence[];
   /** Ob dieser private Baustein auch in Gruppen geteilt ist */
   isShared?: boolean;
   /** Username des Erstellers (bei Gruppen-Templates) */
@@ -35,6 +45,7 @@ interface DbTemplate {
   content: string;
   field: 'methodik' | 'befund' | 'beurteilung';
   format_ranges?: string | null;
+  optional_sentences?: string | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -63,7 +74,7 @@ function serializeFormatRanges(content: string, ranges: RichTextFormatRange[]): 
 export async function getTemplates(username: string): Promise<Template[]> {
   try {
     const templates = await query<DbTemplate>(
-      'SELECT id, name, content, field, created_at, updated_at FROM templates WHERE username = ? ORDER BY name ASC',
+      'SELECT id, name, content, field, format_ranges, optional_sentences, created_at, updated_at FROM templates WHERE username = ? ORDER BY name ASC',
       [username]
     );
     
@@ -73,6 +84,7 @@ export async function getTemplates(username: string): Promise<Template[]> {
       content: t.content,
       field: t.field || 'befund',
       formatRanges: parseFormatRanges(t.content, t.format_ranges),
+      optionalSentences: parseOptionalSentences(t.optional_sentences),
       createdAt: t.created_at?.toISOString() || new Date().toISOString(),
       updatedAt: t.updated_at?.toISOString() || new Date().toISOString()
     }));
@@ -87,7 +99,7 @@ export async function getTemplatesWithRequest(request: NextRequest, username: st
   try {
     const pool = await getPoolForRequest(request);
     const [rows] = await pool.query<any[]>(
-      'SELECT id, name, content, field, format_ranges, folder_id, created_at, updated_at FROM templates WHERE username = ? ORDER BY name ASC',
+      'SELECT id, name, content, field, format_ranges, optional_sentences, folder_id, created_at, updated_at FROM templates WHERE username = ? ORDER BY name ASC',
       [username]
     );
     
@@ -97,6 +109,7 @@ export async function getTemplatesWithRequest(request: NextRequest, username: st
       content: t.content,
       field: t.field || 'befund',
       formatRanges: parseFormatRanges(t.content, t.format_ranges),
+      optionalSentences: parseOptionalSentences(t.optional_sentences),
       createdAt: t.created_at?.toISOString() || new Date().toISOString(),
       updatedAt: t.updated_at?.toISOString() || new Date().toISOString(),
       scope: 'private' as const,
@@ -177,6 +190,7 @@ export async function addTemplateWithRequest(
   formatRanges: RichTextFormatRange[] = [],
   groupIds: boolean | number[] = false,
   folderId: number | null = null,
+  optionalSentences: unknown = null,
 ): Promise<{ success: boolean; error?: string; id?: number }> {
   if (!name?.trim() || !content?.trim()) {
     return { success: false, error: 'Name und Inhalt müssen ausgefüllt sein' };
@@ -201,8 +215,16 @@ export async function addTemplateWithRequest(
     }
     
     const [result] = await pool.execute<any>(
-      'INSERT INTO templates (username, name, content, field, format_ranges, folder_id) VALUES (?, ?, ?, ?, ?, ?)',
-      [username.toLowerCase(), nameTrimmed, contentTrimmed, field, serializeFormatRanges(contentTrimmed, formatRanges), folderId]
+      'INSERT INTO templates (username, name, content, field, format_ranges, folder_id, optional_sentences) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [
+        username.toLowerCase(),
+        nameTrimmed,
+        contentTrimmed,
+        field,
+        serializeFormatRanges(contentTrimmed, formatRanges),
+        folderId,
+        serializeOptionalSentences(optionalSentences),
+      ]
     );
     
     console.log('[Templates] Added template for', username, ':', nameTrimmed);
@@ -240,6 +262,7 @@ export async function updateTemplateWithRequest(
   field: 'methodik' | 'befund' | 'beurteilung' = 'befund',
   formatRanges: RichTextFormatRange[] = [],
   folderId: number | null = null,
+  optionalSentences: unknown = null,
 ): Promise<{ success: boolean; error?: string }> {
   if (!name?.trim() || !content?.trim()) {
     return { success: false, error: 'Name und Inhalt müssen ausgefüllt sein' };
@@ -271,8 +294,8 @@ export async function updateTemplateWithRequest(
     }
     
     await pool.execute(
-      'UPDATE templates SET name = ?, content = ?, field = ?, format_ranges = ?, folder_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-      [name.trim(), contentTrimmed, field, serializeFormatRanges(contentTrimmed, formatRanges), folderId, id]
+      'UPDATE templates SET name = ?, content = ?, field = ?, format_ranges = ?, folder_id = ?, optional_sentences = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [name.trim(), contentTrimmed, field, serializeFormatRanges(contentTrimmed, formatRanges), folderId, serializeOptionalSentences(optionalSentences), id]
     );
     
     console.log('[Templates] Updated template', id, 'for', username);
@@ -321,16 +344,21 @@ export async function ensureTemplatesTable(request: NextRequest): Promise<void> 
         content TEXT NOT NULL,
         field ENUM('methodik', 'befund', 'beurteilung') DEFAULT 'befund',
         format_ranges TEXT NULL,
+        optional_sentences TEXT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         UNIQUE KEY unique_user_template (username, name)
       )
     `);
-    try {
-      await pool.execute('ALTER TABLE templates ADD COLUMN format_ranges TEXT NULL');
-    } catch (alterError: any) {
-      if (!String(alterError?.message || '').includes('Duplicate column')) {
-        throw alterError;
+    // Nachrüsten bestehender Tabellen (CREATE TABLE IF NOT EXISTS ergänzt keine
+    // Spalten) – für beide optionalen Zusatzspalten.
+    for (const column of ['format_ranges', 'optional_sentences']) {
+      try {
+        await pool.execute(`ALTER TABLE templates ADD COLUMN ${column} TEXT NULL`);
+      } catch (alterError: any) {
+        if (!String(alterError?.message || '').includes('Duplicate column')) {
+          throw alterError;
+        }
       }
     }
     console.log('[Templates] Table ensured');

@@ -62,6 +62,13 @@
 import { remapRichTextRangesByContent, type RichTextFormatRange } from '@/lib/richTextFormatting';
 import { trimHorizontalWhitespace } from '@/lib/textStructure';
 import { isSimilarWord, normalizeWord } from '@/lib/wordSimilarity';
+import {
+  optionalSentenceInfos,
+  type OptionalSentence,
+  type TemplateOptionalInfo,
+} from '@/lib/templateOptionalSentences';
+
+export type { OptionalSentence, TemplateOptionalInfo };
 
 /** Vorlage, wie sie für die Erkennung benötigt wird (Teilmenge von `Template`). */
 export interface VoiceTemplate {
@@ -70,6 +77,13 @@ export interface VoiceTemplate {
   content: string;
   /** Fett/Kursiv/Unterstrichen-Bereiche des Bausteins (relativ zu `content`). */
   formatRanges?: RichTextFormatRange[];
+  /**
+   * Optionale Sätze mit Schlagwörtern (siehe `lib/templateOptionalSentences`).
+   * Wird die Vorlage nur mit Namen aufgerufen, beginnt der Füll-Modus und zeigt
+   * die Schlagwörter als Checkliste; gewählte Sätze kommen ans Ende ihres
+   * Abschnitts (ohne Abschnitt ans Vorlagenende).
+   */
+  optionalSentences?: OptionalSentence[];
 }
 
 export interface TemplatePlaceholder {
@@ -173,6 +187,82 @@ export interface TemplateVoiceCommandResult {
   fields: TemplateVoiceFieldInfo[];
   /** Optionsklammern der Vorlage, inkl. Auflösungsstatus (Anzeige). */
   optionGroups: TemplateVoiceOptionGroupInfo[];
+  /**
+   * Optionale Sätze der Vorlage inkl. Auswahlstatus (Anzeige). Leer, wenn die
+   * Vorlage keine definiert.
+   */
+  optionalSentences: TemplateOptionalInfo[];
+}
+
+/**
+ * Anzeige-Daten eines geöffneten Bausteins: welche Felder und Optionsklammern
+ * erwartet wurden und was davon gefüllt ist, plus optionale Sätze und der
+ * Vorschau-Text. Bewusst nur die Anzeige-relevanten Teile – die Vorschau soll
+ * den Diktattext nicht anfassen können.
+ *
+ * Ursprünglich in `components/TemplateRecognitionCard.tsx` definiert und dorthin
+ * exportiert; hier liegt er, damit auch `buildTemplateRecognition` (lib) ihn
+ * liefern kann, ohne eine Komponente zu importieren.
+ */
+export interface TemplateRecognition {
+  name: string;
+  fields: TemplateVoiceFieldInfo[];
+  optionGroups: TemplateVoiceOptionGroupInfo[];
+  /** Optionale Sätze als Checkliste (leer, wenn die Vorlage keine definiert). */
+  optionalSentences?: TemplateOptionalInfo[];
+  unused: string;
+  needsIntegration: boolean;
+  /** Der Baustein mit den eingesetzten Werten; offene Felder stehen sichtbar als `[Name]`. */
+  content: string;
+  /** `true`, solange der Füll-Modus läuft (Werte werden noch eingesammelt). */
+  fillMode?: boolean;
+}
+
+/**
+ * Baut die Anzeige-Sicht eines Bausteins **ohne angesagte Werte** – alle Felder
+ * und Optionsklammern offen, Standardwerte sichtbar. Das ist der Klick-Pfad:
+ * Ein Baustein aus der Palette hat noch keine Werte, zeigt in der Vorschau aber
+ * dieselbe Feld-/Options-Checkliste wie ein per Sprachbefehl erkannter.
+ *
+ * Der Sprach-Pfad erzeugt seine (gefüllte) Sicht weiterhin direkt in
+ * `parseTemplateVoiceCommand`, weil dort Werte und Optionsauflösung einfließen.
+ */
+export function buildTemplateRecognition(
+  template: Pick<VoiceTemplate, 'name' | 'content' | 'formatRanges' | 'optionalSentences'>,
+  content: string = template.content,
+): TemplateRecognition {
+  const markdown = convertTemplateMarkdownBold(template.content, template.formatRanges ?? []);
+
+  const occurrences = parseTemplatePlaceholders(markdown.text, { duplicates: true });
+  const fields: TemplateVoiceFieldInfo[] = occurrences.map((occurrence) => ({
+    key: placeholderValueKey(occurrence),
+    label: occurrence.occurrence > 1
+      ? `${occurrence.rawName} (${occurrence.occurrence}. Vorkommen)`
+      : occurrence.rawName,
+    filled: false,
+    value: undefined,
+    defaultValue: occurrence.defaultValue?.trim() ? occurrence.defaultValue.trim() : undefined,
+    position: occurrence.start,
+  }));
+
+  const optionGroups: TemplateVoiceOptionGroupInfo[] = parseTemplateOptionBrackets(markdown.text)
+    .map((bracket) => ({
+      options: bracket.options.map((option) => option.raw),
+      multiple: bracket.multiple,
+      open: true,
+      label: bracket.label,
+      position: bracket.start,
+    }));
+
+  return {
+    name: template.name,
+    fields,
+    optionGroups,
+    optionalSentences: optionalSentenceInfos(template.optionalSentences ?? []),
+    unused: '',
+    needsIntegration: false,
+    content,
+  };
 }
 
 /**
@@ -286,8 +376,20 @@ function collectFieldSpans(content: string): FieldSpan[] {
   return nonOverlapping;
 }
 
-/** Triggerwörter, die einen Vorlagen-Aufruf einleiten. */
-const TRIGGER_SOURCE = '\\b(?:vorlage|textbaustein|baustein)\\b';
+/**
+ * Triggerwörter, die einen Baustein-Aufruf einleiten.
+ *
+ * „Briefvorlage“ ist das Aufrufwort für eine Vorlage mit **Abschnitten**
+ * (`GLOSSARY.md`); im Erkennungsmuster ein Alias. Die Unterscheidung hat hier
+ * bewusst keine Wirkung: Ein Aufruf soll nicht davon abhängen, ob der Autor die
+ * Abschnitte schon gepflegt hat.
+ *
+ * Die Reihenfolge in der Alternation ist **egal** (gegengeprüft): In
+ * „Briefvorlage“ liegt vor „vorlage“ keine Wortgrenze, das kürzere Muster kann
+ * dort also nicht greifen — und der Ausdruck probiert an jeder Position alle
+ * Alternativen durch.
+ */
+const TRIGGER_SOURCE = '\\b(?:briefvorlage|vorlage|textbaustein|baustein)\\b';
 
 /** Wörter, die zwei Werte trennen ("120 zu 80", "10 bis 20"). */
 const CONNECTOR_WORD_SOURCE = '\\b(?:zu|und|bis|durch|auf|plus|sowie|gegen)\\b';
@@ -935,34 +1037,133 @@ function findFuzzyNameInText(rawName: string, text: string): { start: number; le
   return null;
 }
 
+/** Höchstens so viele gesprochene Wörter werden zu einem Namens-Token zusammengezogen. */
+const MAX_JOIN_WORDS = 4;
+
+/** Ein Wort der Äußerung mit seiner Fundstelle im Originaltext. */
+interface SpokenWord {
+  word: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Zerlegt die Äußerung in Vergleichs-Wörter.
+ *
+ * Getrennt wird an **allem**, was kein Buchstabe und keine Ziffer ist — nicht nur
+ * an Leerzeichen. Grund: `normalizeName("MEM-Test")` ergibt `"mem test"`, also
+ * *ein* Wort mit Leerzeichen darin. Verglichen mit dem Namens-Token `"mem"`
+ * passte das nie, und der Arzt konnte eine Vorlage mit Bindestrich im Namen nicht
+ * aufrufen (gemeldet 23.10.2026).
+ */
+function spokenWordsOf(text: string): SpokenWord[] {
+  const words: SpokenWord[] = [];
+  for (const match of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+    const word = normalizeName(match[0]);
+    if (!word) continue;
+    const start = match.index ?? 0;
+    words.push({ word, start, end: start + match[0].length });
+  }
+  return words;
+}
+
+/**
+ * Versucht, ab `start` die Namens-Tokens in den gesprochenen Wörtern zu finden.
+ *
+ * Drei Schreibweisen zählen, und zwar in **beiden** Richtungen:
+ *
+ * - **Getrennt:** „MEM Test“ → `mem` + `test`.
+ * - **Name zusammengezogen:** Vorlage „MEMtest“, gesprochen „MEM Test“.
+ * - **Gesprochen zusammengezogen:** „Memtest“, obwohl der Name zwei Tokens hat.
+ *
+ * Bewusst **exakt**: Ein Vorlagenname entscheidet, welcher Text eingesetzt wird.
+ * Ein Fehltreffer (eine Editier-Operation daneben) würde die falsche Vorlage
+ * einfügen — schlimmer als „nicht erkannt“.
+ */
+function matchNameTokens(
+  words: SpokenWord[],
+  start: number,
+  nameTokens: string[],
+): { next: number; last: SpokenWord } | null {
+  let spoken = start;
+  let index = 0;
+  let last: SpokenWord | null = null;
+
+  while (index < nameTokens.length) {
+    if (spoken >= words.length) return null;
+    const word = words[spoken].word;
+
+    if (word === nameTokens[index]) {
+      last = words[spoken];
+      spoken += 1;
+      index += 1;
+      continue;
+    }
+
+    // Fall 1: Mehrere Namens-Tokens stecken in EINEM gesprochenen Wort
+    // („Memtest“ bei Name „MEM-Test“).
+    let joinedName = '';
+    let nameSplit = -1;
+    for (let k = index; k < nameTokens.length; k += 1) {
+      joinedName += nameTokens[k];
+      if (joinedName.length > word.length) break;
+      if (joinedName === word) {
+        nameSplit = k + 1;
+        break;
+      }
+    }
+    if (nameSplit > 0) {
+      last = words[spoken];
+      spoken += 1;
+      index = nameSplit;
+      continue;
+    }
+
+    // Fall 2: EIN Namens-Token steckt in mehreren gesprochenen Wörtern
+    // („MEM Test“ bei Name „MEMtest“). Höchstens `MAX_JOIN_WORDS` Wörter
+    // zusammenziehen, damit kein langer Satz versehentlich als Name gilt.
+    let joinedSpoken = '';
+    let spokenSplit = -1;
+    for (let k = spoken; k < Math.min(words.length, spoken + MAX_JOIN_WORDS); k += 1) {
+      joinedSpoken += words[k].word;
+      if (joinedSpoken.length > nameTokens[index].length) break;
+      if (joinedSpoken === nameTokens[index]) {
+        spokenSplit = k;
+        break;
+      }
+    }
+    if (spokenSplit >= 0) {
+      last = words[spokenSplit];
+      spoken = spokenSplit + 1;
+      index += 1;
+      continue;
+    }
+
+    return null;
+  }
+
+  return last ? { next: spoken, last } : null;
+}
+
 /** Findet den längsten Vorlagennamen, der am Anfang von `text` steht. */
 function matchTemplateByPrefix(
   text: string,
   templates: VoiceTemplate[],
 ): { template: VoiceTemplate; tokenCount: number; valueStart: number } | null {
-  const words = [...text.matchAll(/\S+/g)].map((m) => ({
-    word: normalizeName(m[0]),
-    start: m.index ?? 0,
-    end: (m.index ?? 0) + m[0].length,
-  }));
+  const words = spokenWordsOf(text);
 
   let best: { template: VoiceTemplate; tokenCount: number; valueStart: number } | null = null;
 
   for (const template of templates) {
     const tokens = nameTokens(template.name);
-    if (tokens.length === 0 || tokens.length > words.length) continue;
+    if (tokens.length === 0) continue;
 
-    let matchesAll = true;
-    for (let i = 0; i < tokens.length; i++) {
-      if (words[i].word !== tokens[i]) {
-        matchesAll = false;
-        break;
-      }
-    }
-    if (!matchesAll) continue;
+    const match = matchNameTokens(words, 0, tokens);
+    if (!match) continue;
 
+    // Mehr Tokens = spezifischerer Name („MEM Test Kurzform“ schlägt „MEM“).
     if (!best || tokens.length > best.tokenCount) {
-      best = { template, tokenCount: tokens.length, valueStart: words[tokens.length - 1].end };
+      best = { template, tokenCount: tokens.length, valueStart: match.last.end };
     }
   }
 
@@ -1134,6 +1335,9 @@ export function parseTemplateVoiceCommand(
     values,
     fields,
     optionGroups,
+    // Beim reinen Aufruf („Vorlage Anamnese“) ist noch kein Satz gewählt – die
+    // Auswahl passiert im Füll-Modus.
+    optionalSentences: optionalSentenceInfos(match.template.optionalSentences ?? []),
   };
 }
 
@@ -1154,14 +1358,22 @@ export function templateVoiceBlockText(command: TemplateVoiceCommandResult): str
 }
 
 /**
- * `true`, wenn genau dieser Bausteinblock bereits am **Ende** von `existing`
- * steht.
+ * `true`, wenn genau dieser Bausteinblock **irgendwo** in `existing` steht.
  *
- * Dient als Dopplungs-Schutz: Nennt der Arzt denselben Baustein erneut, nachdem
- * er schon eingesetzt wurde (z. B. um eine offene Optionsklammer nachzutragen),
+ * Der Dopplungs-Schutz: Nennt der Arzt denselben Baustein erneut, nachdem er
+ * schon eingesetzt wurde (z. B. um eine offene Optionsklammer nachzutragen),
  * darf die ganze Vorlage nicht ein zweites Mal im Text landen.
+ *
+ * „Auffindbar“ statt „am Ende“: Bei einer **Briefvorlage** stehen die gewählten
+ * Sätze an ihren Abschnitten, also mitten im Text — ein „am Ende“-Vergleich
+ * träfe dort nie zu (siehe `docs/adr/0003-saetze-ans-abschnittsende.md`). Die
+ * frühere Regel `isTemplateBlockAtTail` ist darin enthalten und entfallen.
+ *
+ * Gesucht wird der Block als Ganzes. Findet ihn das nicht (etwa weil der Text
+ * inzwischen normalisiert wurde), greift in `app/page.tsx`
+ * `findInsertedTemplateBlock` mit wortweisem Vergleich.
  */
-export function isTemplateBlockAtTail(existing: string, block: string): boolean {
+export function isTemplateBlockPresent(existing: string, block: string): boolean {
   if (!existing || !block.trim()) return false;
-  return existing.replace(/\s+$/, '').endsWith(block.trim());
+  return existing.includes(block.trim());
 }

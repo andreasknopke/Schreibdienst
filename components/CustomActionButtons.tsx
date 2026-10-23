@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from './AuthProvider';
 import Spinner from './Spinner';
 
@@ -33,6 +33,23 @@ interface CustomActionButtonsProps {
    * Verwalten-Dialog mit vorbelegtem Prompt.
    */
   onSavePrompt?: (draft: { prompt: string; targetField: CustomAction['targetField'] }) => void;
+  /**
+   * Gespeicherte Aktions-Buttons anzeigen (Default `true`). Im Bereich
+   * „KI-Assistent“ der Werkzeugleiste stehen nur die freie Eingabe und die
+   * gespeicherten Aktionen im Bereich „Funktion“ – dort `false` setzen.
+   */
+  showActions?: boolean;
+  /**
+   * Freie Anfrage („Frag die lokale KI…“) anzeigen (Default `true`).
+   * Der Bereich „Funktion“ zeigt nur die gespeicherten Aktionen.
+   */
+  showAskInput?: boolean;
+  /**
+   * Freie Anfrage als mehrzeiliges Chat-Feld darstellen (WhatsApp-artig,
+   * Enter sendet, Shift+Enter macht einen Umbruch). Statt der einzeiligen
+   * Eingabe mit Pfeil-Knopf.
+   */
+  askComposer?: boolean;
 }
 
 export default function CustomActionButtons({
@@ -44,7 +61,10 @@ export default function CustomActionButtons({
   onManageClick,
   layout = 'vertical',
   scope = 'panel',
-  onSavePrompt
+  onSavePrompt,
+  showActions = true,
+  showAskInput = true,
+  askComposer = false
 }: CustomActionButtonsProps) {
   const { getAuthHeader, getDbTokenHeader, username } = useAuth();
   const [actions, setActions] = useState<CustomAction[]>([]);
@@ -57,6 +77,17 @@ export default function CustomActionButtons({
   const [asking, setAsking] = useState(false);
   /** Prompt der letzten freien Anfrage – Basis für „Aktion für später speichern?“ */
   const [saveOffer, setSaveOffer] = useState<string | null>(null);
+  const askTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Chatfeld wächst mit dem Inhalt mit (bis zu einer Obergrenze), damit auch
+  // längere Anweisungen Platz haben, ohne die Werkzeugleiste zu sprengen.
+  useEffect(() => {
+    if (!askComposer) return;
+    const element = askTextareaRef.current;
+    if (!element) return;
+    element.style.height = 'auto';
+    element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
+  }, [askText, askComposer]);
 
   const fetchActions = useCallback(async () => {
     if (!username) return;
@@ -251,7 +282,7 @@ export default function CustomActionButtons({
     <>
       <div className={isHorizontal ? 'flex items-center gap-1 flex-wrap' : 'flex flex-col gap-1'}>
         {/* Action buttons */}
-        {!loading && relevantActions.map(action => (
+        {showActions && !loading && relevantActions.map(action => (
           <button
             key={action.id}
             onClick={() => executeAction(action)}
@@ -278,7 +309,7 @@ export default function CustomActionButtons({
         ))}
         
         {/* Loading state */}
-        {loading && !isFieldScope && (
+        {showActions && loading && !isFieldScope && (
           <div className={`flex items-center justify-center ${isHorizontal ? '' : 'py-2'}`}>
             <Spinner size={14} />
           </div>
@@ -286,51 +317,87 @@ export default function CustomActionButtons({
 
         {/* Freie Anfrage an die KI – wird nicht gespeichert und wirkt immer auf
             das gerade aktive Feld. Das Zahnrad daneben ist der Verwalten-Knopf. */}
-        {!isFieldScope && (
+        {showAskInput && !isFieldScope && (
           <form
-            className="flex items-center gap-1.5"
+            className={
+              askComposer
+                ? 'flex items-end gap-1.5 rounded-2xl border border-gray-200 bg-gray-50 p-1.5 transition-colors dark:border-gray-700 dark:bg-gray-800'
+                : 'flex items-center gap-1.5'
+            }
             onSubmit={(event) => {
               event.preventDefault();
               void askAi();
             }}
           >
-            <input
-              type="text"
-              value={askText}
-              onChange={(event) => setAskText(event.target.value)}
-              placeholder="Frag die lokale KI…"
-              aria-label="Anweisung an die lokale KI"
-              className="input min-w-0 flex-1 px-2 py-1 text-xs"
-              disabled={disabled || asking}
-            />
+            {askComposer ? (
+              <textarea
+                ref={askTextareaRef}
+                rows={1}
+                value={askText}
+                onChange={(event) => setAskText(event.target.value)}
+                onKeyDown={(event) => {
+                  // Wie im Chat: Enter sendet, Shift+Enter erzeugt einen Umbruch.
+                  if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault();
+                    void askAi();
+                  }
+                }}
+                placeholder="Frag die lokale KI…"
+                aria-label="Anweisung an die lokale KI"
+                className="max-h-40 min-h-[36px] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-2 py-1.5 text-sm leading-relaxed outline-none placeholder:text-gray-400 dark:placeholder:text-gray-500"
+                disabled={disabled || asking}
+              />
+            ) : (
+              <input
+                type="text"
+                value={askText}
+                onChange={(event) => setAskText(event.target.value)}
+                placeholder="Frag die lokale KI…"
+                aria-label="Anweisung an die lokale KI"
+                className="input min-w-0 flex-1 px-2 py-1 text-xs"
+                disabled={disabled || asking}
+              />
+            )}
             <button
               type="submit"
               disabled={disabled || asking || !askText.trim()}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 transition-colors hover:bg-gray-50 hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-200"
-              title="Anweisung ausführen"
+              className={
+                askComposer
+                  ? 'flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[rgb(var(--primary-600))] text-white shadow-sm transition-colors hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40'
+                  : 'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 transition-colors hover:bg-gray-50 hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-200'
+              }
+              title={askComposer ? 'Anweisung ausführen (Enter)' : 'Anweisung ausführen'}
               aria-label="Anweisung ausführen"
             >
               {asking ? (
                 <Spinner size={13} />
               ) : (
                 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <line x1="5" y1="12" x2="19" y2="12" />
-                  <polyline points="12 5 19 12 12 19" />
+                  {askComposer ? (
+                    <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z" />
+                  ) : (
+                    <>
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                      <polyline points="12 5 19 12 12 19" />
+                    </>
+                  )}
                 </svg>
               )}
             </button>
-            <button
-              type="button"
-              onClick={onManageClick}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 transition-colors hover:bg-gray-50 hover:text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-200"
-              title="Aktionen verwalten"
-              aria-label="Aktionen verwalten"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="3" />
-                <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
-              </svg>
-            </button>
+            {showActions && !askComposer && (
+              <button
+                type="button"
+                onClick={onManageClick}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 transition-colors hover:bg-gray-50 hover:text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-200"
+                title="Aktionen verwalten"
+                aria-label="Aktionen verwalten"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+                </svg>
+              </button>
+            )}
           </form>
         )}
 

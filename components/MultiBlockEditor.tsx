@@ -20,10 +20,6 @@ interface MultiBlockEditorProps {
   showPersistentCaret: boolean;
   caretPosition: { top: number; left: number; height: number; visible: boolean };
   placeholder: string;
-  contradictionMode?: 'wortgetreu' | 'optionen';
-  onContradictionModeChange?: (mode: 'wortgetreu' | 'optionen') => void;
-  checkContradictions?: boolean;
-  onCheckContradictionsChange?: (checked: boolean) => void;
   onBlockActivate: (blockId: string) => void;
   onDeleteBlock: (blockId: string) => void;
   onReorderBlocks: (blockIds: string[]) => void;
@@ -32,10 +28,21 @@ interface MultiBlockEditorProps {
   onBlur: () => void;
   onSelectionChange: (editor: HTMLDivElement) => void;
   onWordDoubleClick: (info: { word: string; start: number; end: number; clientX: number; clientY: number }, editor: HTMLDivElement) => void;
-}
-
-function getBlockIcon(type: EditorBlock['type']): string {
-  return type === 'baustein' ? '📋' : '✏️';
+  /**
+   * Block, in dessen Baustein gerade **eingearbeitet** wird (`null` = keiner).
+   *
+   * Diktat landet dann nicht im Feld, sondern geht an das Modell. Ohne Anzeige
+   * sieht der Arzt nicht, warum sein Text umgeschrieben wird — gemeldet
+   * 23.10.2026.
+   */
+  integrationBlockId?: string | null;
+  /**
+   * Schaltet die Einarbeitung für diesen Block wieder ein.
+   *
+   * Ohne diesen Weg kommt der Arzt nach einem Klick in einen Freitext-Block
+   * nicht zurück in den Baustein — er müsste ihn neu einsetzen.
+   */
+  onEnableIntegration?: (blockId: string) => void;
 }
 
 export default function MultiBlockEditor({
@@ -52,10 +59,6 @@ export default function MultiBlockEditor({
   showPersistentCaret,
   caretPosition,
   placeholder,
-  contradictionMode,
-  onContradictionModeChange,
-  checkContradictions,
-  onCheckContradictionsChange,
   onBlockActivate,
   onDeleteBlock,
   onReorderBlocks,
@@ -64,6 +67,8 @@ export default function MultiBlockEditor({
   onBlur,
   onSelectionChange,
   onWordDoubleClick,
+  integrationBlockId = null,
+  onEnableIntegration,
 }: MultiBlockEditorProps) {
   // When only one freitext block exists: render the normal single editor
   const needsMultiBlock = blocks.length > 1 || blocks.some((b) => b.type === 'baustein');
@@ -96,9 +101,19 @@ export default function MultiBlockEditor({
   }
 
   return (
-    <div className="relative space-y-1">
+    <div className="relative">
       {blocks.map((block, index) => {
         const isActive = block.id === activeBlockId;
+        const integrating = block.id === integrationBlockId;
+        /**
+         * Darf dieser Block per KI eingearbeitet werden? Dann zeigt er
+         * dauerhaft den Schalter — **auch inaktiv**.
+         *
+         * Vorher hing der Schalter an `isActive || integrating`: Sobald der Arzt
+         * in einen anderen Block klickte, verschwand er und war nur durch
+         * erneutes Einsetzen der Vorlage wiederzubekommen (gemeldet 23.10.2026).
+         */
+        const canIntegrate = block.type === 'baustein';
         const isFirst = index === 0;
         const isLast = index === blocks.length - 1;
 
@@ -125,11 +140,33 @@ export default function MultiBlockEditor({
           } catch { /* silent */ }
         };
 
-        if (isActive) {
-          return (
+        const deleteBlock = (e: React.MouseEvent) => {
+          e.stopPropagation();
+          if (window.confirm(`"${block.name}" wirklich löschen?`)) {
+            onDeleteBlock(block.id);
+          }
+        };
+
+        return (
+          <div
+            key={block.id}
+            className={`group flex ${isLast ? '' : 'border-b border-gray-200 dark:border-gray-700/60'}`}
+          >
+            {/* Linke Block-Leiste: Auswahl + Block-Aktionen. Aktiv = grün,
+                inaktiv = dezent (Aktionen erst beim Hover). */}
             <div
-              key={block.id}
-              className="group rounded-md border border-blue-300 dark:border-blue-700 overflow-hidden"
+              className={`relative flex w-7 shrink-0 cursor-pointer flex-col items-center gap-1 py-1.5 transition-colors ${
+                isActive
+                  ? 'bg-emerald-500'
+                  : 'bg-transparent hover:bg-gray-100 dark:hover:bg-gray-800'
+              }`}
+              onClick={() => onBlockActivate(block.id)}
+              title={`"${block.name}" aktivieren`}
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData('text/plain', block.id);
+                e.dataTransfer.effectAllowed = 'move';
+              }}
               onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
               onDrop={(e) => {
                 e.preventDefault();
@@ -144,197 +181,159 @@ export default function MultiBlockEditor({
                 onReorderBlocks(ids);
               }}
             >
-              <div
-                className="flex items-center gap-1.5 px-2 py-1 bg-blue-50 dark:bg-blue-900/30 border-b border-blue-200 dark:border-blue-800 rounded-t-md cursor-grab active:cursor-grabbing"
-                draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.setData('text/plain', block.id);
-                  e.dataTransfer.effectAllowed = 'move';
-                }}
+              <span
+                className={`text-[10px] leading-none ${isActive ? 'text-emerald-100' : 'text-gray-400'} cursor-grab active:cursor-grabbing`}
+                aria-hidden="true"
               >
-                <span className="text-xs leading-none">{getBlockIcon(block.type)}</span>
-                {block.type === 'baustein' && (
-                  <>
-                    <div className="flex rounded border border-emerald-300 dark:border-emerald-700 overflow-hidden shrink-0">
-                      <button
-                        type="button"
-                        draggable={false}
-                        className={`px-1 py-0.5 text-[9px] transition-colors ${
-                          (contradictionMode ?? 'wortgetreu') === 'wortgetreu'
-                            ? 'bg-emerald-600 text-white'
-                            : 'text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-800/40'
-                        }`}
-                        onClick={() => onContradictionModeChange?.('wortgetreu')}
-                        title="Diktierten Text möglichst genau übernehmen"
-                      >
-                        wortgetreu
-                      </button>
-                      <button
-                        type="button"
-                        draggable={false}
-                        className={`px-1 py-0.5 text-[9px] transition-colors ${
-                          contradictionMode === 'optionen'
-                            ? 'bg-emerald-600 text-white'
-                            : 'text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-800/40'
-                        }`}
-                        onClick={() => onContradictionModeChange?.('optionen')}
-                        title="Nur aus [Optionen] im Baustein auswählen"
-                      >
-                        optionen
-                      </button>
-                    </div>
-                    <label draggable={false} className="flex items-center gap-0.5 text-[9px] text-emerald-600 dark:text-emerald-400 cursor-pointer select-none shrink-0">
-                      <input
-                        type="checkbox"
-                        checked={!!checkContradictions}
-                        onChange={(e) => onCheckContradictionsChange?.(e.target.checked)}
-                        className="rounded border-emerald-300 text-emerald-600 focus:ring-emerald-500 dark:border-emerald-700 w-2.5 h-2.5"
-                      />
-                      Widerspruchsprüfung
-                    </label>
-                  </>
-                )}
-                <span className="text-[11px] font-medium text-blue-700 dark:text-blue-300 truncate flex-1">
-                  {block.name}
-                </span>
-                <span className="text-[10px] text-blue-500 dark:text-blue-400 bg-blue-100 dark:bg-blue-800/50 px-1.5 py-0.5 rounded-full">
-                  aktiv
-                </span>
+                ⋮⋮
+              </span>
+              <div
+                className={`flex flex-col items-center gap-1 ${isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'} transition-opacity`}
+              >
                 <button
+                  type="button"
                   onClick={moveUp}
                   disabled={isFirst}
                   draggable={false}
-                  className="opacity-0 group-hover:opacity-100 px-0.5 text-blue-400 hover:text-blue-600 dark:hover:text-blue-300 transition-opacity text-xs leading-none shrink-0 disabled:opacity-0 disabled:pointer-events-none"
+                  className={`text-[10px] leading-none ${
+                    isActive
+                      ? 'text-emerald-50 hover:text-white'
+                      : 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'
+                  } disabled:pointer-events-none disabled:opacity-30`}
                   title="Nach oben verschieben"
+                  aria-label="Nach oben verschieben"
                 >
                   ▲
                 </button>
                 <button
+                  type="button"
                   onClick={moveDown}
                   disabled={isLast}
                   draggable={false}
-                  className="opacity-0 group-hover:opacity-100 px-0.5 text-blue-400 hover:text-blue-600 dark:hover:text-blue-300 transition-opacity text-xs leading-none shrink-0 disabled:opacity-0 disabled:pointer-events-none"
+                  className={`text-[10px] leading-none ${
+                    isActive
+                      ? 'text-emerald-50 hover:text-white'
+                      : 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'
+                  } disabled:pointer-events-none disabled:opacity-30`}
                   title="Nach unten verschieben"
+                  aria-label="Nach unten verschieben"
                 >
                   ▼
                 </button>
                 <button
+                  type="button"
                   onClick={copyBlock}
                   draggable={false}
-                  className="px-1 text-blue-400 hover:text-blue-600 dark:hover:text-blue-300 text-[10px] leading-none shrink-0"
+                  className={`text-[10px] leading-none ${
+                    isActive
+                      ? 'text-emerald-50 hover:text-white'
+                      : 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'
+                  }`}
                   title="Blocktext kopieren"
+                  aria-label="Blocktext kopieren"
                 >
                   📋
                 </button>
                 <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (window.confirm(`"${block.name}" wirklich löschen?`)) {
-                      onDeleteBlock(block.id);
-                    }
-                  }}
+                  type="button"
+                  onClick={deleteBlock}
                   draggable={false}
-                  className="opacity-0 group-hover:opacity-100 text-blue-400 hover:text-red-500 dark:hover:text-red-400 transition-opacity text-sm leading-none shrink-0"
+                  className={`text-xs leading-none ${
+                    isActive
+                      ? 'text-emerald-50 hover:text-white'
+                      : 'text-gray-500 hover:text-red-500 dark:hover:text-red-400'
+                  }`}
                   title="Block löschen"
+                  aria-label="Block löschen"
                 >
                   ×
                 </button>
               </div>
-              <RichTextDictationEditor
-                editorRef={editorRef}
-                value={block.currentText}
-                formats={block.formatRanges}
-                selection={selection}
-                className={className}
-                onChange={(value, editor, formats) => onChange(value, editor, formats)}
-                onFocus={onFocus}
-                onBlur={onBlur}
-                onSelectionChange={onSelectionChange}
-                onWordDoubleClick={onWordDoubleClick}
-                placeholder={placeholder}
-                readOnly={isProcessing}
-              />
             </div>
-          );
-        }
 
-        // Inactive block: thin border, whole block clickable + draggable
-        return (
-          <div
-            key={block.id}
-            className="group rounded-md border border-gray-300 dark:border-gray-600 opacity-70 hover:opacity-100 transition-opacity cursor-pointer"
-            onClick={() => onBlockActivate(block.id)}
-            title={`"${block.name}" aktivieren`}
-            draggable
-            onDragStart={(e) => {
-              e.dataTransfer.setData('text/plain', block.id);
-              e.dataTransfer.effectAllowed = 'move';
-            }}
-            onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
-            onDrop={(e) => {
-              e.preventDefault();
-              const draggedId = e.dataTransfer.getData('text/plain');
-              if (!draggedId || draggedId === block.id) return;
-              const ids = blocks.map((b) => b.id);
-              const fromIdx = ids.indexOf(draggedId);
-              const toIdx = ids.indexOf(block.id);
-              if (fromIdx === -1 || toIdx === -1) return;
-              ids.splice(fromIdx, 1);
-              ids.splice(toIdx, 0, draggedId);
-              onReorderBlocks(ids);
-            }}
-          >
-            <div className="flex items-center justify-between px-2 py-0.5">
-              <div className="flex items-center gap-1 min-w-0">
-                <span className="text-[10px] leading-none shrink-0">{getBlockIcon(block.type)}</span>
-                <span className="text-[10px] text-gray-400 dark:text-gray-500 truncate">{block.name}</span>
-              </div>
-              <div className="flex items-center gap-0.5 shrink-0">
-                <button
-                  onClick={(e) => { e.stopPropagation(); moveUp(e); }}
-                  disabled={isFirst}
-                  draggable={false}
-                  className="px-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-[10px] leading-none disabled:opacity-30 disabled:pointer-events-none"
-                  title="Nach oben verschieben"
-                >▲</button>
-                <button
-                  onClick={(e) => { e.stopPropagation(); moveDown(e); }}
-                  disabled={isLast}
-                  draggable={false}
-                  className="px-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-[10px] leading-none disabled:opacity-30 disabled:pointer-events-none"
-                  title="Nach unten verschieben"
-                >▼</button>
-                <button
-                  onClick={(e) => { e.stopPropagation(); copyBlock(e); }}
-                  draggable={false}
-                  className="px-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-[10px] leading-none"
-                  title="Blocktext kopieren"
-                >📋</button>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (window.confirm(`"${block.name}" wirklich löschen?`)) {
-                      onDeleteBlock(block.id);
-                    }
-                  }}
-                  draggable={false}
-                  className="px-0.5 text-gray-400 hover:text-red-500 dark:hover:text-red-400 text-[10px] leading-none"
-                  title="Block löschen"
-                >×</button>
-              </div>
-            </div>
-            <div className="px-2 pb-1.5 text-sm text-gray-400 dark:text-gray-600 font-mono whitespace-pre-wrap line-clamp-2 pointer-events-none">
-              {block.currentText || '(leer)'}
+            {/* Blockinhalt: aktiv = Editor, inaktiv = Lesetext (ein Dokument).
+                Ein Klick auf den Lesetext aktiviert den Block – wie die Leiste links. */}
+            <div
+              className="relative min-w-0 flex-1 pl-2"
+              onClick={() => { if (!isActive) onBlockActivate(block.id); }}
+            >
+              {/* KI-Einarbeitung sichtbar machen: Diktat landet dann nicht im
+                  Feld, sondern geht an das Modell. Ohne diesen Hinweis sieht der
+                  Arzt nur, dass sein Text umgeschrieben wird.
+
+                  Der Schalter steht an **jedem** Baustein-Block, auch inaktiv:
+                  Sonst wäre er nach einem Klick in einen anderen Block nicht mehr
+                  erreichbar (gemeldet 23.10.2026). Inaktive Blöcke zeigen ihn
+                  dezent, damit die Anzeige nicht lauter wird als der Text. */}
+              {canIntegrate && (
+                <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+                  {integrating ? (
+                    <span
+                      className="rounded bg-blue-100 px-1.5 py-0.5 font-medium text-blue-800 dark:bg-blue-900/40 dark:text-blue-200"
+                      role="status"
+                    >
+                      ✨ KI-Einarbeitung aktiv — Diktat wird in diesen Baustein
+                      eingearbeitet
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        // Der Klick auf den Schalter aktiviert den Block bereits
+                        // mit — das Blubbern zum Container würde dasselbe ein
+                        // zweites Mal auslösen.
+                        event.stopPropagation();
+                        onEnableIntegration?.(block.id);
+                      }}
+                      className={`rounded border px-1.5 py-0.5 transition-colors ${
+                        isActive
+                          ? 'border-blue-300 text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:text-blue-300 dark:hover:bg-blue-900/30'
+                          : 'border-gray-300 text-gray-500 hover:bg-gray-50 hover:text-blue-700 dark:border-gray-600 dark:text-gray-400 dark:hover:text-blue-300'
+                      }`}
+                      title="Diktat wieder per KI in diesen Baustein einarbeiten"
+                    >
+                      ✨ KI-Einarbeitung einschalten
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {isActive ? (
+                <>
+                  <RichTextDictationEditor
+                    editorRef={editorRef}
+                    value={block.currentText}
+                    formats={block.formatRanges}
+                    selection={selection}
+                    className={className}
+                    onChange={(value, editor, formats) => onChange(value, editor, formats)}
+                    onFocus={onFocus}
+                    onBlur={onBlur}
+                    onSelectionChange={onSelectionChange}
+                    onWordDoubleClick={onWordDoubleClick}
+                    placeholder={placeholder}
+                    readOnly={isProcessing}
+                  />
+                  {showPersistentCaret && !focused && caretPosition.visible && (
+                    <div
+                      className="pointer-events-none absolute w-0.5 rounded-full bg-blue-500/80"
+                      style={{ top: caretPosition.top, left: caretPosition.left, height: caretPosition.height }}
+                    />
+                  )}
+                </>
+              ) : (
+                <div
+                  className={`max-h-[60vh] overflow-y-auto whitespace-pre-wrap py-2 font-mono text-sm leading-relaxed ${
+                    block.currentText ? 'text-gray-700 dark:text-gray-300' : 'italic text-gray-400 dark:text-gray-600'
+                  }`}
+                >
+                  {block.currentText || '(leer)'}
+                </div>
+              )}
             </div>
           </div>
         );
       })}
-      {showPersistentCaret && !focused && caretPosition.visible && (
-        <div
-          className="pointer-events-none absolute w-0.5 rounded-full bg-blue-500/80"
-          style={{ top: caretPosition.top, left: caretPosition.left, height: caretPosition.height }}
-        />
-      )}
     </div>
   );
 }

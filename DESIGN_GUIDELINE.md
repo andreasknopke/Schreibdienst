@@ -168,6 +168,27 @@ Die Hülle liegt in `components/ClientLayout.tsx`:
   `--admin-console-h` setzt die `AdminConsole` per `ResizeObserver`.
   **Regel:** Neue Vollflächen in der Mitte MÜSSEN diesen Ausdruck verwenden, sonst
   rutschen Inhalte unter die Konsole oder den Footer.
+- **Angepinnte Blöcke im Diktat** kleben in einer Kette untereinander:
+
+  | Block | Position | z-index |
+  |---|---|---|
+  | Mikrofon-/Aufnahme-Box | `sticky top-0`, setzt `--mic-pin-h` | `z-40` |
+  | „🧩 Aktiver Baustein“ | `sticky top: var(--mic-pin-h)`, setzt `--active-template-pin-h` | `z-30` |
+  | Diktat-Zeile (Befund/Arztbrief) | `sticky top: calc(var(--mic-pin-h) + var(--active-template-pin-h))` | `z-30` |
+
+  Beide Höhen schreibt ein `ResizeObserver` als CSS-Variablen auf
+  `document.documentElement`; fehlt ein Block, wird seine Variable auf `0px`
+  gesetzt. **Regel:** Kommt ein weiterer angepinnter Block hinzu, hinten in die
+  Kette einreihen und die `top`-Werte der nachfolgenden Blöcke um die neue
+  Variable erweitern — sonst überdecken sich die Blöcke. Die angepinnten
+  Wrapper brauchen außerdem den Seitenhintergrund (`bg-[rgb(var(--bg))]`) plus
+  `-mx-3 px-3`, damit durchscrollender Text nicht an den Rändern sichtbar wird.
+- **Diktat-Felder scrollen intern, sie wachsen nicht:** Die Editor-Klassen
+  (`app/page.tsx`, `dictationEditorHeight` / `smallFieldHeightClass`) setzen
+  `h-[max(10rem,calc(100vh_-_…))]` bzw. `max-h-[45vh]`; `overflow: auto` kommt
+  aus `RichTextDictationEditor`. **Regel:** Neue Textfelder im Diktat MÜSSEN
+  eine Obergrenze (`max-h-…` oder feste Höhe) bekommen — sonst wächst die Seite
+  und die angepinnten Zeilen sowie die Exportieren-Leiste laufen aus dem Bild.
 - Die Seitenleiste (`components/SidebarNav.tsx`) ist **EIN** Scrollbereich
   (Wrapper mit `overflow-y-auto`), der die Navigation und den unteren Block
   (Hilfe / Updates / Einstellungen, `sticky bottom-0 mt-auto`) enthält.
@@ -433,6 +454,23 @@ angemeldeten Nutzer und wirkt es dauerhaft, gehört es hierhin.
   (`pointer-events-none opacity-60`).
 - Keine Exportfunktionen – die haben in der Exportieren-Leiste zu stehen.
 
+**Aufbau (von oben nach unten):**
+
+| Abschnitt | ID | Inhalt |
+|---|---|---|
+| 🛠️ Funktion | `FUNCTIONS_PANEL_SECTION_ID` | benutzerdefinierte Aktions-Buttons, Rechtschreibkorrektur, Widerspruchsprüfung |
+| 📁 Vorlagen | `TEMPLATES_PANEL_SECTION_ID` | Bausteine + Komplexbriefe (siehe unten) |
+| ✨ KI-Assistent | `KI_PANEL_SECTION_ID` | freie Anfrage als Chat-Feld |
+
+- Der **KI-Assistent ist angepinnt**: `RightToolsPanel` bekommt ihn über die
+  Prop `pinned` und rendert ihn außerhalb des scrollenden Bereichs am unteren
+  Rand. Beim Scrollen der übrigen Abschnitte bleibt er sichtbar.
+- Die freie Anfrage ist **nicht** mehr Teil des Funktions-Abschnitts:
+  `CustomActionButtons` wird dort mit `showAskInput={false}` eingebunden, im
+  KI-Assistenten mit `showActions={false}` + `askComposer`.
+- Ein optionaler, zeitkritischer Abschnitt (erkannter Baustein) steht ganz
+  oben in `children` und wird bei Bedarf hervorgehoben (`highlight`).
+
 #### Vorlagen-Bereich der Werkzeugleiste (`TemplatesToolbarPanel`)
 
 Der Abschnitt „📁 Vorlagen“ besteht aus zwei Abschnitten, die **immer sichtbar**
@@ -443,16 +481,15 @@ sind (kein Einklappen, keine Umschalt-Buttons):
 | Bausteine | `📋` | einfache Bausteine (persönlich `📋` / Abteilung `🏢`) | in das aktuelle Feld einfügen |
 | Komplexbrief | `🧩` | Komplexbriefe mit Baustein-Anzahl | lädt den Komplexbrief (öffnet den Mehr-Baustein-Modus) |
 
-- Ein gemeinsames Suchfeld über beiden Listen filtert Bausteine (Name/Inhalt)
-  und Komplexbriefe (Name).
-- Die Abschnitts-Köpfe (`📋 Bausteine`, `🧩 Komplexbrief` mit Anzahl) sind
-  **reine Beschriftungen**, keine Knöpfe.
-
-**Ordner-Auswahl (Bausteine)**
-
-- Die Ordnerstruktur liegt hinter einem kompakten Dropdown: `🗂️ {Auswahl} ▾`.
-  Standard ist zugeklappt (`Alle Bausteine`), damit der Baum keinen Platz in der
-  Werkzeugleiste frisst. Ein Klick klappt den Baum darunter auf.
+- **Kopfzeile:** „📁 Vorlagen“ und das Suchfeld stehen in **einer** Zeile
+  (Titel links, Suche rechts). Das Panel rendert die Überschrift selbst –
+  `app/page.tsx` setzt KEINE eigene `<h3>` darüber.
+- **Keine Zähler-Überschrift:** Die frühere Zeile `📋 Bausteine 12` ist entfernt;
+  sie kostete nur Platz.
+- **Eigener Scrollbereich:** Die Baustein-Liste ist auf `max-h-[8.5rem]`
+  begrenzt (ca. vier Zeilen) und scrollt dann **intern**
+  (`overflow-y-auto`). Dadurch entsteht keine Scrollleiste für die gesamte
+  Werkzeugleiste. Neue Listen in diesem Panel folgen demselben Muster.
 - Beschriftung: `Alle Bausteine` (kein Filter) bzw. der Ordnerpfad
   (`Gruppe / Ordner / Unterordner`). Bei aktivem Filter erscheint ein `✕` zum
   Aufheben. Eine Auswahl im Baum schließt das Dropdown wieder.
@@ -464,8 +501,10 @@ sind (kein Einklappen, keine Umschalt-Buttons):
   Bäume sind über `treeId` getrennt – Ordner dürfen NICHT zwischen ihnen
   verschoben werden.
 - Anlegen/Umbenennen/Löschen laufen über `FolderExplorer`
-  (`components/FolderExplorer.tsx`); Ordner in Gruppenbäumen werden mit
-  `groupId` angelegt.
+  (`components/FolderExplorer.tsx`). **In der Werkzeugleiste werden KEINE
+  Ordner angelegt** – dort wird `allowCreate={false}` gesetzt; Anlegen gehört in
+  die zentrale Ansicht „Vorlagen bearbeiten“. Umbenennen/Löschen sind dort
+  weiterhin möglich.
 - Verschieben per Drag & Drop: Bausteine/Komplexbriefe senden
   `text/x-template` = `{ templateId, scope }`, Ordner `text/x-folder` =
   `{ folderId, treeId }`. Beim Ablegen auf „Ohne Ordner“ kommt `folderId = -1`
@@ -582,8 +621,8 @@ Aktion (`components/CustomActionsManager.tsx`, Spalte `custom_actions.target_fie
 
 | `targetField` | Ort | Verhalten |
 |---|---|---|
-| `current` | rechte Werkzeugleiste | wirkt auf das gerade aktive Feld |
-| `all` | rechte Werkzeugleiste | bekommt alle drei Feldtexte zusammen |
+| `current` | Abschnitt „🛠️ Funktion“ | wirkt auf das gerade aktive Feld |
+| `all` | Abschnitt „🛠️ Funktion“ | bekommt alle drei Feldtexte zusammen |
 | `methodik` \| `befund` \| `beurteilung` | **Kopf des jeweiligen Diktatfeldes** | liest und schreibt **ausschließlich** dieses Feld |
 
 **Regeln**
@@ -605,11 +644,17 @@ Aktion (`components/CustomActionsManager.tsx`, Spalte `custom_actions.target_fie
   (`ensureUtf8mb4()` in `lib/customActionsDb.ts` rüstet das nach).
 #### Freie Anfrage: „Frag die lokale KI…“
 
-Über den gespeicherten Knöpfen steht in der Werkzeugleiste eine einzeilige
-Eingabe (`<form>` → Enter oder Pfeil-Knopf), daneben das Zahnrad als
-Verwalten-Knopf. Damit lässt sich die KI einmalig befragen, **ohne** vorher eine
-Aktion anzulegen.
+Die freie Anfrage steht im **angepinnten Abschnitt „✨ KI-Assistent“** unten
+rechts. Sie ist als mehrzeiliges Chat-Feld umgesetzt (`askComposer`):
 
+- Das `textarea` wächst mit dem Inhalt bis `160 px` (`max-h-40`) und scrollt
+  danach intern. **Enter sendet**, **Shift+Enter** erzeugt einen Umbruch.
+- Der runde Senden-Knopf nutzt `--primary-600`; solange das Feld leer ist, ist
+  er deaktiviert. Umrahmt wird das Feld von einem `rounded-2xl`-Container, der
+  bei Fokus blau aufleuchtet.
+- Die gespeicherten Aktionen stehen im Abschnitt „Funktion“; das frühere
+  Zahnrad neben der Eingabe entfällt im Chat-Feld. Das Verwalten-Zahnrad sitzt
+  in der Kopfzeile des Funktions-Abschnitts.
 - Die Anfrage wirkt **immer auf das gerade aktive Feld** (`getText()` der
   Werkzeugleiste) und wird **nicht** gespeichert.
 - Sie nutzt denselben Endpunkt wie gespeicherte Aktionen
@@ -697,10 +742,13 @@ Zusatzinhalte gehören in `children` des `CentralViewHeader`:
 ### 13.2 Knopf in der rechten Werkzeugleiste
 
 1. Abschnitts-ID als Konstante anlegen (`app/page.tsx`, Muster
-   `KI_PANEL_SECTION_ID`).
+   `KI_PANEL_SECTION_ID` / `FUNCTIONS_PANEL_SECTION_ID`).
 2. Eintrag in `sections` von `RightToolsPanel` ergänzen (Icon + Label für die
-   eingeklappte Leiste).
-3. Karte mit dieser ID rendern:
+   eingeklappte Leiste). Die Reihenfolge dort ist: erkannter Baustein (falls
+   vorhanden), Funktion, Vorlagen, KI-Assistent.
+3. Karte mit dieser ID rendern. Für einen dauerhaft sichtbaren Abschnitt wie
+   den KI-Assistenten die `pinned`-Prop von `RightToolsPanel` verwenden, statt
+   die Karte in `children` zu legen:
 
 ```tsx
 <div id={MEINE_ID} className="card">

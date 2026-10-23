@@ -2,12 +2,14 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useAuth } from './AuthProvider';
 import TemplateRichTextEditor from './TemplateRichTextEditor';
+import OptionalSentencesEditor from './OptionalSentencesEditor';
 import BracketHighlight from './BracketHighlight';
 import FolderSelect from './FolderSelect';
 import { normalizeRichTextRanges, type RichTextFormatRange } from '@/lib/richTextFormatting';
 import { templatesListUrl } from '@/lib/templateScope';
 import { SHOW_COMPLEX_TEMPLATES } from '@/lib/templateScope';
 import { buildFolderTreeFromFlat, buildFolderCopyPlan, type FolderTreeNode } from '@/lib/complexBriefFolders';
+import type { OptionalSentence } from '@/lib/templateOptionalSentences';
 
 /** Schlüssel der Gruppe „Ohne Ordner“ im Klapp-Zustand. */
 const ORPHAN_GROUP_KEY = -1;
@@ -30,6 +32,8 @@ interface Template {
   folderId?: number | null;
   /** Nur bei geteilten Bausteinen: wer hat ihn in die Gruppe gelegt. */
   addedBy?: string;
+  /** Optionale Sätze mit Schlagwörtern (Checkliste beim Sprachbefehl). */
+  optionalSentences?: OptionalSentence[];
 }
 
 /** Komplexbrief (mehrere Bausteine in fester Reihenfolge). */
@@ -75,6 +79,13 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
   const [pendingFolderDelete, setPendingFolderDelete] = useState<
     { id: number; name: string; templateCount: number } | null
   >(null);
+  /**
+   * Anlegen eines neuen Ordners (Inline-Eingabe in der Baumzeile).
+   * `parentId === null` = oberste Ebene, sonst Unterordner dieses Ordners.
+   * `null` = gerade kein Anlegen.
+   */
+  const [creatingFolder, setCreatingFolder] = useState<{ parentId: number | null } | null>(null);
+  const [newFolderName, setNewFolderName] = useState('');
   const [folderBusy, setFolderBusy] = useState(false);
   /**
    * Anlegen-Formular in der Verwaltungsansicht ein-/ausblenden.
@@ -96,6 +107,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
   const [adding, setAdding] = useState(false);
   const [selectedGroupIds, setSelectedGroupIds] = useState<Set<number>>(new Set());
   const [folderId, setFolderId] = useState<number | null>(null);
+  const [optionalSentences, setOptionalSentences] = useState<OptionalSentence[]>([]);
   const [editFolderId, setEditFolderId] = useState<number | null>(null);
   
   // User-Gruppen (für Gruppenauswahl)
@@ -109,6 +121,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
   const [editContent, setEditContent] = useState('');
   const [editContentFormats, setEditContentFormats] = useState<RichTextFormatRange[]>([]);
   const [editField, setEditField] = useState<'methodik' | 'befund' | 'beurteilung'>('befund');
+  const [editOptionalSentences, setEditOptionalSentences] = useState<OptionalSentence[]>([]);
 
   const fetchTemplates = async () => {
     try {
@@ -214,6 +227,55 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     } catch {
       // Ordner sind optional – die Verwaltung funktioniert auch ohne Baum.
     }
+  };
+
+  /**
+   * Legt einen neuen Ordner an — auf oberster Ebene (`parentId === null`) oder
+   * als Unterordner. Gleiche Route wie in der Werkzeugleiste
+   * (`POST /api/templates/folders`), damit beide Ansichten dasselbe können.
+   *
+   * Nach dem Anlegen wird der Eltern-Ordner aufgeklappt: Ein neuer Unterordner
+   * wäre sonst unsichtbar und der Eindruck entstünde, es sei nichts passiert.
+   */
+  const handleCreateFolder = async (parentId: number | null) => {
+    const name = newFolderName.trim();
+    if (!name) {
+      setCreatingFolder(null);
+      setNewFolderName('');
+      return;
+    }
+    setFolderBusy(true);
+    try {
+      const response = await fetch('/api/templates/folders', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': getAuthHeader(),
+          ...getDbTokenHeader()
+        },
+        body: JSON.stringify({ name, parentId, groupId: null }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        setError(data.error || 'Ordner konnte nicht angelegt werden');
+        return;
+      }
+      setCreatingFolder(null);
+      setNewFolderName('');
+      if (parentId !== null) {
+        setCollapsedFolders((prev) => {
+          const next = new Set(prev);
+          next.delete(parentId);
+          return next;
+        });
+      }
+      await fetchFolders();
+      // Andere Ansichten (Werkzeugleiste) aktualisieren.
+      window.dispatchEvent(new CustomEvent('templates-changed'));
+    } catch {
+      setError('Ordner konnte nicht angelegt werden');
+    }
+    setFolderBusy(false);
   };
 
   /** Ordner umbenennen (Inline-Eingabe in der Baumzeile). */
@@ -331,6 +393,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
           folderId,
           formatRanges: normalizeRichTextRanges(contentFormats, content.length),
           groupIds: selectedGroupIds.size > 0 ? Array.from(selectedGroupIds) : false,
+          optionalSentences,
         })
       });
 
@@ -354,6 +417,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
         setField('befund');
         setFolderId(null);
         setSelectedGroupIds(new Set());
+        setOptionalSentences([]);
         // In der Verwaltungsansicht schließt sich das Formular, damit der Baum
         // (mit dem neuen Baustein) wieder sichtbar ist.
         setShowCreateForm(false);
@@ -378,6 +442,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     setField('befund');
     setFolderId(null);
     setSelectedGroupIds(new Set());
+    setOptionalSentences([]);
     setError('');
   };
 
@@ -390,6 +455,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     setEditContentFormats(template.formatRanges ?? []);
     setEditField(template.field);
     setEditFolderId(template.folderId ?? null);
+    setEditOptionalSentences(template.optionalSentences ?? []);
   };
 
   const handleCancelEdit = () => {
@@ -401,6 +467,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
     setEditContentFormats([]);
     setEditField('befund');
     setEditFolderId(null);
+    setEditOptionalSentences([]);
   };
 
   const handleSaveEdit = async () => {
@@ -433,6 +500,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
           folderId: editFolderId,
           groupIds: editSelectedGroupIds.size > 0 ? Array.from(editSelectedGroupIds) : false,
           formatRanges: normalizeRichTextRanges(editContentFormats, editContent.length),
+          optionalSentences: editOptionalSentences,
         })
       });
 
@@ -876,6 +944,27 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
             <button
               type="button"
               onClick={() => {
+                setCreatingFolder({ parentId: key });
+                setNewFolderName('');
+                // Damit die neue Zeile sichtbar ist.
+                setCollapsedFolders((prev) => {
+                  const next = new Set(prev);
+                  next.delete(key);
+                  return next;
+                });
+              }}
+              className="rounded p-0.5 text-gray-400 hover:text-blue-600"
+              title="Unterordner anlegen"
+              aria-label={`Unterordner in ${name} anlegen`}
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M12 5v14" />
+                <path d="M5 12h14" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 setRenameFolderValue(name);
                 setRenamingFolderId(key);
               }}
@@ -903,6 +992,38 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
       </div>
     );
   };
+
+  /**
+   * Inline-Eingabe für einen neuen Ordner. Steht entweder am Ende des Baums
+   * (oberste Ebene) oder direkt unter dem Eltern-Ordner (`depth` = dessen
+   * Tiefe + 1). Enter legt an, Escape bricht ab, Verlassen übernimmt.
+   */
+  const renderFolderCreateRow = (parentId: number | null, depth: number) => (
+    <div
+      className="flex items-center gap-1.5 py-1"
+      style={{ paddingLeft: `${depth * 16 + 4}px` }}
+    >
+      <span className="w-3.5 shrink-0" aria-hidden="true" />
+      <span className="shrink-0" aria-hidden="true">📁</span>
+      <input
+        type="text"
+        value={newFolderName}
+        onChange={(e) => setNewFolderName(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') void handleCreateFolder(parentId);
+          if (e.key === 'Escape') {
+            setCreatingFolder(null);
+            setNewFolderName('');
+          }
+        }}
+        onBlur={() => void handleCreateFolder(parentId)}
+        className="min-w-0 flex-1 rounded border border-blue-400 bg-white px-1 py-0 text-sm outline-none dark:bg-gray-800"
+        placeholder="Ordnername…"
+        aria-label="Name des neuen Ordners"
+        autoFocus
+      />
+    </div>
+  );
 
   /** Ein Baustein als Blatt des Baums – ziehbar, um ihn in Ordner zu sortieren. */
   const renderTemplateLeaf = (template: Template, depth: number) => (
@@ -1017,6 +1138,7 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
             {folder.children.map((child) => renderFolderNode(child, depth + 1))}
             {ownComplex.map((ct) => renderComplexLeaf(ct, depth + 1))}
             {own.map((t) => renderTemplateLeaf(t, depth + 1))}
+            {creatingFolder?.parentId === folder.id && renderFolderCreateRow(folder.id, depth + 1)}
           </div>
         )}
       </div>
@@ -1317,9 +1439,17 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
           setContentFormats(formats);
         }}
         placeholder="Textbaustein-Inhalt..."
-        className="w-full px-3 py-2 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 bg-white flex-1 min-h-0 overflow-y-auto"
+        className="w-full px-3 py-2 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 bg-white flex-1 min-h-[160px] overflow-y-auto"
         disabled={adding}
       />
+
+      <div className="min-h-0">
+        <OptionalSentencesEditor
+          value={optionalSentences}
+          onChange={setOptionalSentences}
+          disabled={adding}
+        />
+      </div>
 
       <div className="flex gap-2 flex-shrink-0">
         <button
@@ -1371,25 +1501,45 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
               {SHOW_COMPLEX_TEMPLATES && complexTemplates.length > 0 && ` · Komplexbriefe (${complexTemplates.length})`}
             </h3>
             {editingId === null && !showCreateForm && (
-              <button
-                id="tm-new-template"
-                type="button"
-                onClick={() => {
-                  setShowCreateForm(true);
-                  setError('');
-                  setSuccess('');
-                }}
-                className="ml-auto shrink-0 rounded-lg border border-gray-300 px-2 py-1 text-xs text-gray-600 transition-colors hover:bg-gray-100 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
-                title="Neuen Textbaustein anlegen"
-              >
-                ＋ Neuer Baustein
-              </button>
+              <>
+                <button
+                  id="tm-new-folder"
+                  type="button"
+                  onClick={() => {
+                    setCreatingFolder({ parentId: null });
+                    setNewFolderName('');
+                    setError('');
+                    setSuccess('');
+                  }}
+                  disabled={folderBusy}
+                  className="ml-auto shrink-0 rounded-lg border border-gray-300 px-2 py-1 text-xs text-gray-600 transition-colors hover:bg-gray-100 disabled:opacity-50 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
+                  title="Neuen Ordner auf oberster Ebene anlegen"
+                >
+                  ＋ Neuer Ordner
+                </button>
+                <button
+                  id="tm-new-template"
+                  type="button"
+                  onClick={() => {
+                    setShowCreateForm(true);
+                    setError('');
+                    setSuccess('');
+                  }}
+                  className="shrink-0 rounded-lg border border-gray-300 px-2 py-1 text-xs text-gray-600 transition-colors hover:bg-gray-100 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
+                  title="Neuen Textbaustein anlegen"
+                >
+                  ＋ Neuer Baustein
+                </button>
+              </>
             )}
           </div>
 
         {showCreateForm ? (
           renderCreateForm()
-        ) : templates.length === 0 && complexTemplates.length === 0 ? (
+        ) : templates.length === 0 && complexTemplates.length === 0 && folders.length === 0 && creatingFolder === null ? (
+          /* Wirklich nichts vorhanden: Hinweis statt leerem Baum. Sobald Ordner
+             existieren oder einer angelegt wird, zeigt der Baum sie – sonst
+             wäre ein leerer Ordner unsichtbar und die Eingabe verschwunden. */
           <p className="text-sm text-gray-500 italic">
             Noch keine Textbausteine vorhanden – mit „＋ Neuer Baustein“ anlegen.
           </p>
@@ -1430,8 +1580,14 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
                       setEditContent(value);
                       setEditContentFormats(formats);
                     }}
-                    className="w-full px-2 py-1 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 bg-white flex-1 min-h-0 overflow-y-auto"
+                    className="w-full px-2 py-1 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 bg-white flex-1 min-h-[160px] overflow-y-auto"
                   />
+                  <div className="min-h-0">
+                    <OptionalSentencesEditor
+                      value={editOptionalSentences}
+                      onChange={setEditOptionalSentences}
+                    />
+                  </div>
                   {template.scope === 'group' ? (
                     <div className="flex items-center gap-2 text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 px-2 py-1 rounded flex-shrink-0">
                       <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -1479,6 +1635,9 @@ export default function TemplatesManager({ mode = 'create', apiFetch, editTempla
             {/* Klassischer Baum: Ordner (auf-/zuklappbar) mit Bausteinen und
                 Komplexbriefen als Blätter, am Ende die Elemente ohne Ordner. */}
             {folders.map((folder) => renderFolderNode(folder, 0))}
+
+            {/* Neuer Ordner auf oberster Ebene (Inline-Eingabe). */}
+            {creatingFolder?.parentId === null && renderFolderCreateRow(null, 0)}
 
             {(orphanTemplates.length > 0 || orphanComplexTemplates.length > 0) && (
               <div>

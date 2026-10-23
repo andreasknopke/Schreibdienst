@@ -403,24 +403,25 @@ export default function TemplatesToolbarPanel({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <input
-        type="text"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        placeholder="🔍  Suchen…"
-        aria-label={
-          SHOW_COMPLEX_TEMPLATES ? 'Bausteine und Komplexbriefe durchsuchen' : 'Bausteine durchsuchen'
-        }
-        className="input px-2 py-1 text-xs"
-      />
-
-      {/* ── Bausteine ── */}
-      <div className={sectionLabelClass}>
-        <span aria-hidden="true">📋</span>
-        <span className="flex-1">Bausteine</span>
-        <span className="shrink-0">{templates.length}</span>
+      {/* Kopfzeile: Titel und Suche nebeneinander – spart eine ganze Zeile. */}
+      <div className="flex items-center gap-2">
+        <h3 className="flex shrink-0 items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100">
+          <span aria-hidden="true">📁</span>
+          Vorlagen
+        </h3>
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="🔍  Suchen…"
+          aria-label={
+            SHOW_COMPLEX_TEMPLATES ? 'Bausteine und Komplexbriefe durchsuchen' : 'Bausteine durchsuchen'
+          }
+          className="input min-w-0 flex-1 px-2 py-1 text-xs"
+        />
       </div>
 
+      {/* ── Bausteine ── */}
       <div className="flex flex-col gap-1.5 pl-1">
         <div className="flex items-center gap-1">
           <button
@@ -551,6 +552,8 @@ export default function TemplatesToolbarPanel({
               folders={personalFolders}
               selectedFolderId={selectedFolderId}
               onSelectFolder={handleSelectFolder}
+              /* Ordner werden ausschließlich in „Vorlagen bearbeiten“ angelegt. */
+              allowCreate={false}
               onCreateFolder={handleCreateFolder}
               onRenameFolder={handleRenameFolder}
               onDeleteFolder={handleDeleteFolder}
@@ -577,6 +580,7 @@ export default function TemplatesToolbarPanel({
                     folders={group.folders}
                     selectedFolderId={selectedFolderId}
                     onSelectFolder={handleSelectFolder}
+                    allowCreate={false}
                     onCreateFolder={(name, parentId) => handleCreateFolder(name, parentId, group.groupId)}
                     onRenameFolder={handleRenameFolder}
                     onDeleteFolder={handleDeleteFolder}
@@ -601,7 +605,9 @@ export default function TemplatesToolbarPanel({
           </div>
         )}
 
-        <div className="flex flex-col gap-1">
+        {/* Eigener Scrollbereich: ab etwa vier Bausteinen scrollt die Liste
+            selbst – nicht die gesamte Werkzeugleiste. */}
+        <div className="flex max-h-[8.5rem] flex-col gap-1 overflow-y-auto pr-0.5">
           {visibleTemplates.length === 0 ? (
             <p className="px-1 py-1 text-xs text-gray-400">
               {search.trim()

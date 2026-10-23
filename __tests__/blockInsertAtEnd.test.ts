@@ -221,8 +221,12 @@ describe('Leerer Freitext-Block nach „fertig“', () => {
     expect(helper).toContain('createFreitextBlock(\n          targetField,\n          existingText,');
     expect(helper).toContain('showMultiBausteinModeRef.current = true;');
     expect(helper).toContain('setShowMultiBausteinMode(true);');
-    // Ohne Text gibt es nichts zu übernehmen.
-    expect(helper).toContain('if (!existingText.trim()) return;');
+    // Ohne Text gibt es nichts zu übernehmen — die Entscheidung liegt jetzt in
+    // `lib/emptyBlockAfterInsert.ts` (dort auch der Fall „Text noch
+    // zurückgehalten“, der hier früher stillschweigend nichts tat).
+    expect(helper).toContain('decideEmptyBlock({');
+    expect(helper).toContain("if (decision === 'skip') return;");
+    expect(helper).toContain("if (decision === 'wait') {");
   });
 
   it('läuft verzögert, damit der Text des abgeschlossenen Bausteins schon im Feld steht', () => {

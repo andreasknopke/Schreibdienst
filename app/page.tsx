@@ -90,6 +90,7 @@ import {
 } from '@/lib/bausteinPreviewLocation';
 import { FILL_IDLE_TIMEOUT_MS, type TemplateFillSession } from '@/lib/templateFillSession';
 import { FILL_IDLE_NOTICE, fillIdleRemainingMs } from '@/lib/fillIdleDisplay';
+import { decideEmptyBlock } from '@/lib/emptyBlockAfterInsert';
 import {
   appendLog,
   decide,
@@ -2450,6 +2451,16 @@ export default function HomePage() {
    */
   const deferredBlocksRef = useRef<Set<string>>(new Set());
   /**
+   * Felder, in denen ein leerer Freitext-Block **noch** fehlt, weil sein Text
+   * bis zum Ende der Einarbeitung zurückgehalten wurde.
+   *
+   * `openEmptyFreetextBlock` kann in diesem Zustand nichts anlegen (das Feld ist
+   * leer). Statt den Wunsch zu verlieren, wird er hier vorgemerkt und nach dem
+   * Schreiben des Blocks nachgeholt — sonst entstünde der Block nie (gemeldet
+   * 23.10.2026).
+   */
+  const pendingEmptyBlockFieldsRef = useRef<Set<BefundField>>(new Set());
+  /**
    * Der Vorlagen-Sprachbefehl fügt einen **kompletten Baustein** ein, keinen
    * gesprochenen Satz. Deshalb darf er nicht durch die Diktat-Nachbearbeitung
    * laufen (die Zeilenumbrüche normalisiert) – und die Formate des Bausteins
@@ -3085,11 +3096,24 @@ export default function HomePage() {
         return;
       }
 
+      // Entscheidung steht in `lib/emptyBlockAfterInsert.ts` (Begruendung dort).
+      const existingText = textValueRefs.current[fieldToStateKey(targetField)];
+      const deferredPending = !existingText.trim() && deferredBlocksRef.current.size > 0;
+      const decision = decideEmptyBlock({
+        multiBlock: showMultiBausteinModeRef.current,
+        fieldText: existingText,
+        deferredPending,
+      });
+      if (decision === 'wait') {
+        // Wird nach dem Schreiben des zurueckgehaltenen Blocks erneut versucht.
+        pendingEmptyBlockFieldsRef.current.add(targetField);
+        return;
+      }
+      if (decision === 'skip') return;
+
       if (!showMultiBausteinModeRef.current) {
         // Reiner Textstrom → in den Block-Modus wechseln. Der vorhandene Text
         // bleibt als eigener Freitext-Block erhalten.
-        const existingText = textValueRefs.current[fieldToStateKey(targetField)];
-        if (!existingText.trim()) return;
         const existingBlock = createFreitextBlock(
           targetField,
           existingText,
@@ -3142,6 +3166,13 @@ export default function HomePage() {
       setFieldTextWithFormats(targetField, '', []);
     }, 0);
   }, [getFieldRichTextFormats, setFieldTextWithFormats]);
+  /**
+   * Ref auf den Öffner: `releaseDeferredInject` liegt weiter unten und muss den
+   * nachgeholten Block anstoßen können, ohne dass die Callback-Kette zirkulär
+   * wird.
+   */
+  const openEmptyFreetextBlockRef = useRef<((field?: BefundField) => void) | null>(null);
+  openEmptyFreetextBlockRef.current = openEmptyFreetextBlock;
 
   /**
    * Öffnet einen Baustein als **neuen EditorBlock** im Multi-Baustein-Modus –
@@ -4597,6 +4628,17 @@ export default function HomePage() {
   const releaseDeferredInject = useCallback((block: string, text?: string) => {
     if (!deferredBlocksRef.current.delete(block.trim())) return;
     queueLiveInject(text ?? block);
+    /**
+     * Der zurückgehaltene Block steht jetzt im Feld. War ein leerer
+     * Freitext-Block vorgemerkt („fertig“ während der Einarbeitung), kann er
+     * jetzt angelegt werden — vorher war das Feld leer und der Wunsch wäre
+     * verloren gegangen.
+     */
+    if (pendingEmptyBlockFieldsRef.current.size > 0) {
+      const fields = [...pendingEmptyBlockFieldsRef.current];
+      pendingEmptyBlockFieldsRef.current.clear();
+      for (const field of fields) openEmptyFreetextBlockRef.current?.(field);
+    }
   }, [queueLiveInject]);
 
   /**

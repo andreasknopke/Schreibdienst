@@ -69,7 +69,7 @@ describe('Anzeige im Editor', () => {
     // Nutzerwunsch: groß, schwebend, rechts über dem Textfeld — nicht als
     // unauffälliger Text-Schalter darüber.
     expect(editor).toContain('absolute right-1 top-1');
-    expect(editor).toContain('<span aria-hidden="true">⭐</span>');
+    expect(editor).toContain('<span aria-hidden="true">✨</span>');
     // Platz für den Stern, damit er nicht über dem Text liegt.
     expect(editor).toContain('className="pr-10"');
   });

@@ -94,7 +94,7 @@ function AiEditToggle({
         aria-label={`${active ? 'Bearbeiten beenden' : 'Bearbeiten'}: ${blockName}`}
         aria-pressed={active}
       >
-        <span aria-hidden="true">⭐</span>
+        <span aria-hidden="true">✨</span>
       </button>
       {active && (
         <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">

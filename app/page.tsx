@@ -91,6 +91,7 @@ import {
 import { FILL_IDLE_TIMEOUT_MS, type TemplateFillSession } from '@/lib/templateFillSession';
 import { FILL_IDLE_NOTICE, fillIdleRemainingMs } from '@/lib/fillIdleDisplay';
 import { decideEmptyBlock } from '@/lib/emptyBlockAfterInsert';
+import { blockActivation } from '@/lib/blockActivation';
 import {
   appendLog,
   decide,
@@ -3173,6 +3174,62 @@ export default function HomePage() {
    */
   const openEmptyFreetextBlockRef = useRef<((field?: BefundField) => void) | null>(null);
   openEmptyFreetextBlockRef.current = openEmptyFreetextBlock;
+
+  /**
+   * Klick in einen Block: Aktivieren **und** den Diktat-Modus setzen.
+   *
+   * Vorher setzte der Klick nur `activeBlockId`. Der Lebenszyklus zeigte
+   * weiterhin auf den zuletzt eingesetzten Baustein, `autoIntegrate` blieb an —
+   * Diktat im Block einer **früheren** Vorlage landete deshalb in deren
+   * LLM-Einarbeitung statt im Feld (gemeldet 23.10.2026).
+   *
+   * Jetzt entscheidet der angeklickte Block (`lib/blockActivation.ts`):
+   * Baustein-Block → in **diesen** Baustein ergänzen, Freitext-Block → frei
+   * diktieren.
+   */
+  const handleBlockActivate = useCallback((field: BefundField, blockId: string) => {    activeBlockIdRef.current = blockId;
+    setActiveBlockId(blockId);
+    activeFieldRef.current = field;
+    setActiveField(field);
+
+    const block = (editorBlocksByFieldRef.current[field] ?? []).find(
+      (candidate) => candidate.id === blockId,
+    );
+    const activation = blockActivation(block);
+
+    if (activation.kind === 'integrate') {
+      const template = templatesRef.current.find(
+        (candidate) => candidate.id === activation.templateId,
+      );
+      if (!template) {
+        // Block kennt die Vorlage, die Liste sie nicht (mehr): frei diktieren
+        // ist besser als in eine unbekannte Vorlage einzuarbeiten.
+        closeBaustein();
+        return;
+      }
+      // Dieselbe Sicht wie beim Einsatz aufbauen; der Blockinhalt ist der
+      // aktuelle Stand (nicht der Vorlagentext).
+      const updated: Template = {
+        ...template,
+        content: block?.currentText ?? template.content,
+        formatRanges: block?.formatRanges ?? template.formatRanges,
+      };
+      activeTemplateContextRef.current = updated;
+      setActiveTemplateContext(updated);
+      autoIntegrateTemplateAudioRef.current = true;
+      setAutoIntegrateTemplateAudio(true);
+      setTemplateRecognition({
+        ...buildTemplateRecognition(updated, updated.content),
+        optionalSentences: optionalSentenceInfos(
+          updated.optionalSentences ?? [],
+          activeOptionalSelectionsRef.current,
+        ),
+      });
+      return;
+    }
+
+    closeBaustein();
+  }, [closeBaustein, optionalSentenceInfos]);
 
   /**
    * Öffnet einen Baustein als **neuen EditorBlock** im Multi-Baustein-Modus –
@@ -7617,6 +7674,17 @@ export default function HomePage() {
    * die beiden Anzeigen nicht wieder unabhängig voneinander erscheinen können —
    * genau das war der gemeldete Fehler vom 22.10.2026.
    */
+  /**
+   * Welcher Block gerade per KI eingearbeitet wird — für die Anzeige im Editor.
+   *
+   * Der Baustein ist aktiv und die Einarbeitung an: Dann landet Diktat nicht im
+   * Feld, sondern geht an das Modell. Der Arzt muss das sehen, sonst wirkt sein
+   * Diktat „verschluckt“.
+   */
+  const integrationBlockId = autoIntegrateTemplateAudio && activeTemplateContext
+    ? activeBlockId
+    : null;
+
   const bausteinAnzeigeOrt = bausteinAnzeige({
     hasActiveBaustein: Boolean(activeTemplateContext),
     hasRecognition: Boolean(templateRecognition),
@@ -8470,7 +8538,9 @@ export default function HomePage() {
                     caretPosition={caretOverlays.methodik}
 
                     placeholder="Methodik..."
-                    onBlockActivate={(blockId) => setActiveBlockId(blockId)}
+                    onBlockActivate={(blockId) => handleBlockActivate('methodik', blockId)}
+                    integrationBlockId={integrationBlockId}
+                    onEnableIntegration={(blockId) => handleBlockActivate('methodik', blockId)}
                     onDeleteBlock={(blockId) => handleDeleteBlock('methodik', blockId)}
                     onReorderBlocks={(blockIds) => handleReorderBlocks('methodik', blockIds)}
                     onChange={(value, editor, formats) => {
@@ -8550,7 +8620,9 @@ export default function HomePage() {
                     caretPosition={caretOverlays.befund}
 
                     placeholder="Befund..."
-                    onBlockActivate={(blockId) => setActiveBlockId(blockId)}
+                    onBlockActivate={(blockId) => handleBlockActivate('befund', blockId)}
+                    integrationBlockId={integrationBlockId}
+                    onEnableIntegration={(blockId) => handleBlockActivate('befund', blockId)}
                     onDeleteBlock={(blockId) => handleDeleteBlock('befund', blockId)}
                     onReorderBlocks={(blockIds) => handleReorderBlocks('befund', blockIds)}
                     onChange={(value, editor, formats) => {
@@ -8644,7 +8716,9 @@ export default function HomePage() {
                     caretPosition={caretOverlays.beurteilung}
 
                     placeholder="Zusammenfassung..."
-                    onBlockActivate={(blockId) => setActiveBlockId(blockId)}
+                    onBlockActivate={(blockId) => handleBlockActivate('beurteilung', blockId)}
+                    integrationBlockId={integrationBlockId}
+                    onEnableIntegration={(blockId) => handleBlockActivate('beurteilung', blockId)}
                     onDeleteBlock={(blockId) => handleDeleteBlock('beurteilung', blockId)}
                     onReorderBlocks={(blockIds) => handleReorderBlocks('beurteilung', blockIds)}
                     onChange={(value, editor, formats) => {
@@ -8777,7 +8851,9 @@ export default function HomePage() {
                   caretPosition={caretOverlays.transcript}
 
                   placeholder="Text erscheint hier..."
-                  onBlockActivate={(blockId) => setActiveBlockId(blockId)}
+                  onBlockActivate={(blockId) => handleBlockActivate('befund', blockId)}
+                    integrationBlockId={integrationBlockId}
+                    onEnableIntegration={(blockId) => handleBlockActivate('befund', blockId)}
                   onDeleteBlock={(blockId) => handleDeleteBlock('befund', blockId)}
                   onReorderBlocks={(blockIds) => handleReorderBlocks('befund', blockIds)}
                   onChange={(value, editor, formats) => {

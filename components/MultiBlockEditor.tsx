@@ -28,6 +28,21 @@ interface MultiBlockEditorProps {
   onBlur: () => void;
   onSelectionChange: (editor: HTMLDivElement) => void;
   onWordDoubleClick: (info: { word: string; start: number; end: number; clientX: number; clientY: number }, editor: HTMLDivElement) => void;
+  /**
+   * Block, in dessen Baustein gerade **eingearbeitet** wird (`null` = keiner).
+   *
+   * Diktat landet dann nicht im Feld, sondern geht an das Modell. Ohne Anzeige
+   * sieht der Arzt nicht, warum sein Text umgeschrieben wird — gemeldet
+   * 23.10.2026.
+   */
+  integrationBlockId?: string | null;
+  /**
+   * Schaltet die Einarbeitung für diesen Block wieder ein.
+   *
+   * Ohne diesen Weg kommt der Arzt nach einem Klick in einen Freitext-Block
+   * nicht zurück in den Baustein — er müsste ihn neu einsetzen.
+   */
+  onEnableIntegration?: (blockId: string) => void;
 }
 
 export default function MultiBlockEditor({
@@ -52,6 +67,8 @@ export default function MultiBlockEditor({
   onBlur,
   onSelectionChange,
   onWordDoubleClick,
+  integrationBlockId = null,
+  onEnableIntegration,
 }: MultiBlockEditorProps) {
   // When only one freitext block exists: render the normal single editor
   const needsMultiBlock = blocks.length > 1 || blocks.some((b) => b.type === 'baustein');
@@ -87,6 +104,7 @@ export default function MultiBlockEditor({
     <div className="relative">
       {blocks.map((block, index) => {
         const isActive = block.id === activeBlockId;
+        const integrating = block.id === integrationBlockId;
         const isFirst = index === 0;
         const isLast = index === blocks.length - 1;
 
@@ -230,6 +248,32 @@ export default function MultiBlockEditor({
               className="relative min-w-0 flex-1 pl-2"
               onClick={() => { if (!isActive) onBlockActivate(block.id); }}
             >
+              {/* KI-Einarbeitung sichtbar machen: Diktat landet dann nicht im
+                  Feld, sondern geht an das Modell. Ohne diesen Hinweis sieht der
+                  Arzt nur, dass sein Text umgeschrieben wird. */}
+              {block.type === 'baustein' && (isActive || integrating) && (
+                <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+                  {integrating ? (
+                    <span
+                      className="rounded bg-blue-100 px-1.5 py-0.5 font-medium text-blue-800 dark:bg-blue-900/40 dark:text-blue-200"
+                      role="status"
+                    >
+                      ✨ KI-Einarbeitung aktiv — Diktat wird in diesen Baustein
+                      eingearbeitet
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onEnableIntegration?.(block.id)}
+                      className="rounded border border-blue-300 px-1.5 py-0.5 text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:text-blue-300 dark:hover:bg-blue-900/30"
+                      title="Diktat wieder per KI in diesen Baustein einarbeiten"
+                    >
+                      ✨ KI-Einarbeitung einschalten
+                    </button>
+                  )}
+                </div>
+              )}
+
               {isActive ? (
                 <>
                   <RichTextDictationEditor

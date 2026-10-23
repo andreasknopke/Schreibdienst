@@ -523,11 +523,24 @@ function applyClassification(
   }
 }
 
-/** Was ein Abschluss mit sich bringt: einarbeiten, schließen, leeres Feld öffnen. */
+/**
+ * Was ein Abschluss mit sich bringt.
+ *
+ * **Die Reihenfolge ist die Aussage: erst schließen, dann einarbeiten.**
+ *
+ * Solange der Baustein aktiv ist, hält `flushAnnotationIntegration` die
+ * Klammer-Einschübe bewusst zurück (der Baustein-Pfad würde sie überspringen).
+ * Stand das Einarbeiten vor dem Schließen, traf es den Baustein noch **aktiv**
+ * an: Die Aufträge wurden verworfen und erneut eingereiht, danach wurde
+ * geschlossen — und niemand stieß sie wieder an. Ergebnis: „(positiv)“ und
+ * „(negativ)“ blieben dauerhaft stehen (gemeldet 23.10.2026).
+ *
+ * Danach der leere Freitext-Block: Er würde sonst zum Ziel der Einarbeitung.
+ */
 function closeEffects(): LifecycleEffect[] {
   return [
-    { kind: 'integrate-annotations' },
     { kind: 'close-baustein' },
+    { kind: 'integrate-annotations' },
     { kind: 'open-empty-freetext' },
   ];
 }

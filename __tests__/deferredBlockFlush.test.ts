@@ -64,6 +64,28 @@ describe('Rückstand vor einem neuen Einsetzen aufholen', () => {
     expect(flush).not.toContain('for (const job of skipped) writeDeferredBlock');
   });
 
+  /**
+   * Fehlerbild (23.10.2026): Der Füll-Modus endete per Aufnahme-Stopp, der
+   * Baustein blieb aktiv („Auto-Einarbeiten“). Die Klammer-Einschübe galten
+   * dadurch als „Baustein-Pfad“, wurden verworfen und nie wieder angestoßen —
+   * „(positiv)“ und „(negativ)“ blieben dauerhaft im Befund stehen.
+   */
+  it('führt Aufträge aus, deren Block schon im Feld steht', () => {
+    const flush = page.slice(
+      page.indexOf('const flushAnnotationIntegration = useCallback('),
+      page.indexOf('const commitVoiceTemplate = useCallback('),
+    );
+    // Beim Einsetzen entsteht der Auftrag mit `settled` …
+    const commit = page.slice(
+      page.indexOf('const commitVoiceTemplate = useCallback('),
+      page.indexOf('const publishFillRecognition'),
+    );
+    expect(commit).toContain('settled: true');
+    // … und `settled` hebt die Zurückhaltung auf.
+    expect(flush).toContain('job.force || job.settled');
+    expect(flush).toContain('!job.force && !job.settled');
+  });
+
   it('hat ihn in den Abhängigkeiten von commitVoiceTemplate', () => {
     // Sonst würde eine veraltete Version aufgerufen. Die Liste steht (noch) in
     // einer Zeile, deshalb tolerant prüfen.

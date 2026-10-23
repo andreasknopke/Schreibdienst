@@ -163,8 +163,13 @@ describe('Client: zweiter Schritt nach dem Einsetzen', () => {
 
   it('stößt die Einarbeitung auch aus dem VAD-Pfad an', () => {
     // Die **Reihenfolge** legt die Wirkungsliste des Lebenszyklus fest; die
-    // Seitenkomponente führt sie nur aus. Deshalb wird beides geprüft: dass die
-    // Wirkung die Einarbeitung anstößt, und dass sie vor dem Schließen steht.
+    // Seitenkomponente führt sie nur aus. Geprüft wird beides: dass die Wirkung
+    // die Einarbeitung anstößt, und dass sie **nach** dem Schließen steht.
+    //
+    // Solange der Baustein aktiv ist, hält `flushAnnotationIntegration` die
+    // Klammer-Einschübe zurück. Stand das Einarbeiten davor, traf es den
+    // Baustein noch aktiv an, verwarf die Aufträge und niemand stieß sie wieder
+    // an — die Klammern blieben stehen (gemeldet 23.10.2026).
     expect(page).toContain("case 'integrate-annotations':");
     const executor = page.slice(
       page.indexOf('const applyLifecycleEffect = useCallback'),
@@ -183,7 +188,13 @@ describe('Client: zweiter Schritt nach dem Einsetzen', () => {
     const integrate = closeEffects.indexOf("kind: 'integrate-annotations'");
     const close = closeEffects.indexOf("kind: 'close-baustein'");
     expect(integrate).toBeGreaterThan(0);
-    expect(close).toBeGreaterThan(integrate);
+    expect(close).toBeGreaterThan(0);
+    // Schließen zuerst, dann einarbeiten.
+    expect(close).toBeLessThan(integrate);
+    // Und der leere Freitext-Block erst danach — sonst wäre er das Ziel der
+    // Einarbeitung.
+    const emptyBlock = closeEffects.indexOf("kind: 'open-empty-freetext'");
+    expect(emptyBlock).toBeGreaterThan(integrate);
   });
 
   it('schreibt das Feld im Commit-Zweig weiterhin vor dem Anstoß', () => {

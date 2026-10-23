@@ -2401,6 +2401,21 @@ export default function HomePage() {
      */
     force?: boolean;
     /**
+     * `true` = der Baustein steht **bereits im Feld** (der Auftrag entstand beim
+     * Einsetzen). Dann darf die Einarbeitung auch laufen, während der Baustein
+     * noch aktiv ist.
+     *
+     * Ohne dieses Kennzeichen wurde der Auftrag beim Aufnahme-Stopp verworfen:
+     * Der Füll-Modus endet, der Baustein bleibt aber aktiv („Auto-Einarbeiten“),
+     * also galt der Baustein-Pfad — die Klammern blieben dauerhaft stehen
+     * (gemeldet 23.10.2026).
+     *
+     * Anders als `force` ändert es **nicht** den Schreibweg: Der Block wird
+     * weiterhin über den Zurückhalte-Pfad geschrieben, damit die Anzeige nicht
+     * kurz die Klammer-Fassung zeigt.
+     */
+    settled?: boolean;
+    /**
      * Wird nach erfolgreicher Einarbeitung gerufen (Klick-Pfad): Die Angabe
      * steckt dann im Satz und darf beim nächsten Nachziehen nicht erneut als
      * Klammer angehängt werden.
@@ -4743,8 +4758,11 @@ export default function HomePage() {
       // Aufträge aus dem Klick-Pfad dürfen trotzdem laufen: Dort wurde der
       // Klammer-Einschub bereits in eine **bestehende Zeile** geschrieben; der
       // Baustein-Pfad würde sie nur überspringen und die Klammer stünde bleiben.
-      jobs = queued.filter((job) => job.force);
-      pendingAnnotationJobsRef.current = queued.filter((job) => !job.force);
+      // Aufträge, deren Block **schon im Feld steht**, dürfen ebenfalls laufen:
+      // Beim Aufnahme-Stopp endet der Füll-Modus, der Baustein bleibt aber aktiv
+      // — ohne dieses Kennzeichen würde die Einarbeitung dauerhaft verworfen.
+      jobs = queued.filter((job) => job.force || job.settled);
+      pendingAnnotationJobsRef.current = queued.filter((job) => !job.force && !job.settled);
       if (jobs.length === 0) {
         const grund = 'Baustein ist aktiv (Auto-Einarbeiten/Multi-Baustein)';
         appendAdminConsoleEntry(
@@ -4983,6 +5001,10 @@ export default function HomePage() {
         field: mode === 'befund' ? activeFieldRef.current : 'transcript',
         block: inserted,
         annotations,
+        // Der Baustein steht jetzt im Feld — die Einarbeitung darf laufen, auch
+        // wenn der Baustein noch aktiv ist (Füll-Modus endete per „fertig“ oder
+        // Aufnahme-Stopp).
+        settled: true,
       });
       // Live-Injektion zurückhalten: Der Injektor kann Text nur anhängen, die
       // Klammer-Fassung ließe sich in der Ziel-App nicht mehr korrigieren.
@@ -5216,10 +5238,11 @@ export default function HomePage() {
       openEmptyFreetextBlock(finishedField);
       return;
     }
-    // Noch zurückgehaltene Klammer-Einschübe zuerst ins Feld bringen, dann
-    // schließen – sonst bliebe der Baustein in der Warteschlange hängen.
-    void flushAnnotationIntegration();
+    // **Erst schließen, dann einarbeiten.** Solange der Baustein aktiv ist,
+    // hält `flushAnnotationIntegration` die Klammer-Einschübe zurück — sie
+    // würden also nie eingearbeitet (gemeldet 23.10.2026).
     closeBaustein();
+    void flushAnnotationIntegration();
     openEmptyFreetextBlock(finishedField);
   }, [
     closeBaustein,

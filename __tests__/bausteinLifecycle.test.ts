@@ -225,11 +225,13 @@ describe('decide — aktiver Baustein ohne Füll-Modus', () => {
     const { state, effects } = decide(withActiveAnamnese(), { text: 'Trauma fertig', now: T0 }, context());
     expect(state.selections[0]?.match).toBe('Trauma');
     expect(state.activeBaustein).toBeNull();
+    // **Schließen vor Einarbeiten:** Solange der Baustein aktiv ist, hält die
+    // Seitenkomponente die Klammer-Einschübe zurück — sie würden nie eingearbeitet.
     expect(kinds(effects)).toEqual([
       'show-preview',
       'apply-selection',
-      'integrate-annotations',
       'close-baustein',
+      'integrate-annotations',
       'open-empty-freetext',
     ]);
   });
@@ -239,8 +241,8 @@ describe('decide — aktiver Baustein ohne Füll-Modus', () => {
     expect(state.activeBaustein).toBeNull();
     expect(state.selections).toEqual({});
     expect(kinds(effects)).toEqual([
-      'integrate-annotations',
       'close-baustein',
+      'integrate-annotations',
       'open-empty-freetext',
     ]);
   });

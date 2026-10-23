@@ -1227,6 +1227,16 @@ export default function HomePage() {
   const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
   const activeBlockIdRef = useRef<string | null>(null);
   activeBlockIdRef.current = activeBlockId;
+  /**
+   * Block, den der Arzt über den **Stern** geöffnet hat („bearbeiten“).
+   *
+   * `null` = normaler Diktat-Modus. Gilt für Bausteine **und** reinen Freitext:
+   * „Ich habe den Befund diktiert, jetzt fällt mir noch etwas ein“ ist genau
+   * dieser Fall (Wunsch 23.10.2026).
+   */
+  const [aiEditingBlockId, setAiEditingBlockId] = useState<string | null>(null);
+  const aiEditingBlockIdRef = useRef<string | null>(null);
+  aiEditingBlockIdRef.current = aiEditingBlockId;
   const [showMultiBausteinMode, setShowMultiBausteinMode] = useState(false);
   const showMultiBausteinModeRef = useRef(false);
   showMultiBausteinModeRef.current = showMultiBausteinMode;
@@ -2957,6 +2967,29 @@ export default function HomePage() {
 
       setFieldTextWithFormats(template.field, nextText, nextFormats);
       setPendingCorrection(false);
+      /**
+       * **Block mitziehen.** Im Mehr-Baustein-Modus zeigt der Block seinen
+       * eigenen Text; der Feld-State ist nur die Arbeitskopie für Export und
+       * Korrektur. Ohne diese Nachführung bliebe die Einarbeitung im Block
+       * unsichtbar, obwohl sie im Feld steht — der Stern hätte dann keine
+       * sichtbare Wirkung (gemeldet 23.10.2026).
+       *
+       * Nur im laufenden Einarbeiten-Modus: Beim frischen Einsetzen einer
+       * Vorlage bestimmt `openBausteinAsBlock` den aktiven Block selbst.
+       */
+      const activeBlockId = activeBlockIdRef.current;
+      if (autoIntegrateTemplateAudioRef.current && showMultiBausteinModeRef.current && activeBlockId) {
+        const blockField = template.field;
+        editorBlocksByFieldRef.current = {
+          ...editorBlocksByFieldRef.current,
+          [blockField]: editorBlocksByFieldRef.current[blockField].map((block) =>
+            block.id === activeBlockId
+              ? { ...block, currentText: nextText, formatRanges: nextFormats }
+              : block,
+          ),
+        };
+        setEditorBlocksByField(editorBlocksByFieldRef.current);
+      }
       // Den aktiven Baustein-Kontext auf den bereits ausgefüllten Stand aktualisieren,
       // damit weitere Diktat-Runden inkrementell darauf aufbauen statt vorherige
       // Eintragungen zu überschreiben.
@@ -2975,20 +3008,29 @@ export default function HomePage() {
   applyTemplateChangesRef.current = applyTemplateChanges;
 
   /**
-   * Verarbeitet Diktat-Text im Multi-Baustein-Modus in den aktiven Block.
-   * - Freitext-Block: Text wird direkt angehängt.
-   * - Baustein-Block: Text wird via /api/templates/adapt in den Block eingearbeitet.
+   * Verarbeitet gesammeltes Diktat im aktiven Block.
+   *
+   * - **Freitext-Block, normaler Diktat-Modus:** Text wird direkt angehängt.
+   * - **„Bearbeiten“ (Stern):** Das Modell arbeitet die Äußerung in den
+   *   vorhandenen Text ein — im Mehr-Baustein-Modus in den Block, im reinen
+   *   Textstrom in das Feld. Damit funktioniert der Stern auch ohne Vorlage.
+   * - **Baustein-Block:** wie bisher per `/api/templates/adapt`.
    */
   const processBlockDictation = useCallback(async (spoken: string) => {
-    if (!showMultiBausteinModeRef.current || !activeBlockIdRef.current) return;
+    const blockId = activeBlockIdRef.current;
+    if (!blockId) return;
 
     const field = activeFieldRef.current;
-    const blockId = activeBlockIdRef.current;
-    const allBlocks = editorBlocksByFieldRef.current[field];
-    const activeBlock = allBlocks.find((b) => b.id === blockId);
-    if (!activeBlock) return;
+    const multiBlock = showMultiBausteinModeRef.current;
+    const aiEditing = aiEditingBlockIdRef.current === blockId;
+    const activeBlock = (editorBlocksByFieldRef.current[field] ?? []).find(
+      (candidate) => candidate.id === blockId,
+    );
+    // Im reinen Textstrom gibt es keinen Block-Pfad — außer der Arzt hat über
+    // den Stern „bearbeiten“ gewählt (ein einziger Freitext-Block = das Feld).
+    if (!activeBlock || (!multiBlock && !aiEditing)) return;
 
-    if (activeBlock.type === 'freitext') {
+    if (activeBlock.type === 'freitext' && !aiEditing) {
       // Freitext: Diktat direkt anhängen
       const newText = activeBlock.currentText
         ? activeBlock.currentText + ' ' + spoken
@@ -3002,14 +3044,49 @@ export default function HomePage() {
       return;
     }
 
-    // Baustein: LLM-Adaption aufrufen
-    const baseText = activeBlock.currentText || activeBlock.originalContent;
+    // Grundlage der Einarbeitung: im Block-Modus der Block, im Textstrom das
+    // Feld (beide tragen denselben Text, der Block ist aber der Suchanker).
+    const baseText = multiBlock
+      ? activeBlock.currentText || activeBlock.originalContent
+      : getTextForBefundField(field);
+    const baseFormats = multiBlock
+      ? activeBlock.formatRanges
+      : getFieldRichTextFormats(field);
+
+    /** Schreibt das Ergebnis dorthin, wo der Arzt es sieht. */
+    const writeResult = (nextText: string, nextFormats: RichTextFormatRange[]) => {
+      if (!multiBlock) {
+        setFieldTextWithFormats(field, nextText, nextFormats);
+        return;
+      }
+      // Der Block ist die Anzeige; der Feld-State führt den aktiven Block mit
+      // (Export und Korrektur lesen ihn).
+      editorBlocksByFieldRef.current = {
+        ...editorBlocksByFieldRef.current,
+        [field]: editorBlocksByFieldRef.current[field].map((b) =>
+          b.id === blockId ? { ...b, currentText: nextText, formatRanges: nextFormats } : b,
+        ),
+      };
+      setEditorBlocksByField(editorBlocksByFieldRef.current);
+      if (activeBlockIdRef.current === blockId) {
+        setFieldTextWithFormats(field, nextText, nextFormats);
+      }
+    };
+
     // Schutz gegen Rückkopplung (siehe applyTemplateChanges).
     if (looksLikeRawJson(baseText) || looksLikeRawJson(spoken)) {
       console.error('[BlockDictation] Text enthält technische Reste – Adaption übersprungen.');
-      setError('Der Baustein enthält technische Reste einer früheren KI-Antwort. Bitte neu laden.');
+      setError('Der Text enthält technische Reste einer früheren KI-Antwort. Bitte neu laden.');
       return;
     }
+
+    // Ohne Ausgangstext gibt es nichts einzuarbeiten — dann ist das Diktat der
+    // Text. (Spart den Modellaufruf und verhindert eine leere Vorlage.)
+    if (!baseText.trim()) {
+      writeResult(spoken, remapRichTextRanges(baseText, spoken, baseFormats));
+      return;
+    }
+
     try {
       const res = await fetch('/api/templates/adapt', {
         method: 'POST',
@@ -3024,7 +3101,7 @@ export default function HomePage() {
           field: activeBlock.field,
           username,
           contradictionMode: templateContradictionMode,
-          formatRanges: activeBlock.formatRanges,
+          formatRanges: baseFormats,
         }),
       });
 
@@ -3039,20 +3116,16 @@ export default function HomePage() {
         throw new Error('Die KI-Antwort enthielt technische Reste und wurde verworfen.');
       }
       const serverFormats = data.formatRanges as RichTextFormatRange[] | undefined;
-      const nextFormats = serverFormats ?? remapRichTextRanges(baseText, nextText, activeBlock.formatRanges);
+      const nextFormats = serverFormats ?? remapRichTextRanges(baseText, nextText, baseFormats);
 
-      setEditorBlocksByField((prev) => ({
-        ...prev,
-        [field]: prev[field].map((b) =>
-          b.id === blockId ? { ...b, currentText: nextText, formatRanges: nextFormats } : b,
-        ),
-      }));
+      writeResult(nextText, nextFormats);
+
       // Protokoll fortschreiben statt ersetzen — sonst gingen frühere Einträge
       // verloren, und der Arzt bekäme nur die letzte Zeile zu sehen.
       const blockUnused = String(data.unusedText || '').trim();
       if (blockUnused) {
         appendLifecycleLog({
-          bausteinName: activeTemplateContextRef.current?.name ?? field,
+          bausteinName: activeTemplateContextRef.current?.name ?? activeBlock.name ?? field,
           text: blockUnused,
         });
       }
@@ -3087,7 +3160,16 @@ export default function HomePage() {
       console.error('[BlockDictation] Error:', err);
       setError(err.message || 'Fehler bei Block-Diktat');
     }
-  }, [appendLifecycleLog, getAuthHeader, getDbTokenHeader, username, templateContradictionMode]);
+  }, [
+    appendLifecycleLog,
+    getAuthHeader,
+    getDbTokenHeader,
+    getFieldRichTextFormats,
+    getTextForBefundField,
+    setFieldTextWithFormats,
+    username,
+    templateContradictionMode,
+  ]);
   processBlockDictationRef.current = processBlockDictation;
 
   const applySelectedTemplate = useCallback(async (changesOverride?: string) => {
@@ -3192,6 +3274,10 @@ export default function HomePage() {
     // derselben Runde (React setzt den State erst beim nächsten Render).
     autoIntegrateTemplateAudioRef.current = false;
     setAutoIntegrateTemplateAudio(false);
+    // „Bearbeiten“ gehört zum Baustein: Ist er abgeschlossen, diktiert der
+    // nächste Klick wieder normal.
+    aiEditingBlockIdRef.current = null;
+    setAiEditingBlockId(null);
     // Vorschau: seitliche Karte in der Werkzeugleiste und zentrale Karte.
     setTemplateRecognition(null);
     // **Nicht eingebaut bleibt stehen** (ADR-0004): Schließen ist keine
@@ -3382,66 +3468,97 @@ export default function HomePage() {
    * Klick ins Textfeld: Block aktivieren und **frei diktieren**.
    *
    * Der Klick setzt bewusst *keine* KI-Einarbeitung mehr. Vorher begann jeder
-   * Baustein-Block beim Anklicken im Modus „Baustein bearbeiten“ — auch ein
-   * längst mit „fertig“ abgeschlossener (gemeldet 23.10.2026). Wer den Baustein
-   * weiter bearbeiten will, nutzt den Stern-Button über dem Textfeld
-   * (`handleBlockIntegration`).
+   * Baustein-Block beim Anklicken im Modus „bearbeiten“ — auch ein längst mit
+   * „fertig“ abgeschlossener (gemeldet 23.10.2026). Wer den Text weiter
+   * bearbeiten will, nutzt den Stern über dem Textfeld (`handleBlockIntegration`).
    */
   const handleBlockActivate = useCallback((field: BefundField, blockId: string) => {
     // Klick auf den Block, der gerade bearbeitet wird (z. B. auf seine linke
     // Leiste): Der Modus bleibt an. Sonst würde ein Klick in den laufenden
     // Baustein die Einarbeitung beenden.
     const staysInIntegration =
-      autoIntegrateTemplateAudioRef.current && activeBlockIdRef.current === blockId;
+      (autoIntegrateTemplateAudioRef.current || aiEditingBlockIdRef.current !== null)
+      && activeBlockIdRef.current === blockId;
 
     focusEditorBlock(field, blockId);
     if (staysInIntegration) return;
+    aiEditingBlockIdRef.current = null;
+    setAiEditingBlockId(null);
     closeBaustein();
   }, [closeBaustein, focusEditorBlock]);
 
   /**
-   * Stern-Button über dem Textfeld: „Baustein bearbeiten“.
+   * Stern-Button über dem Textfeld: **bearbeiten**.
    *
-   * Das nächste Diktat wird per LLM in **diesen** Baustein eingearbeitet.
-   * Ohne Vorlagenbezug (`templateId` fehlt) bleibt es beim freien Diktat.
+   * Das nächste Diktat wird per LLM in den vorhandenen Text eingearbeitet:
+   *
+   * - **Baustein-Block mit Vorlage** → bestehender Baustein-Pfad (Vorschau,
+   *   optionale Sätze, `applyTemplateChanges`).
+   * - **Freitext** (oder Baustein ohne Vorlagenbezug) → der Text des Blocks ist
+   *   die Grundlage; die Einarbeitung läuft über `processBlockDictation`.
    */
   const handleBlockIntegration = useCallback((field: BefundField, blockId: string) => {
     const block = focusEditorBlock(field, blockId);
     const activation = blockActivation(block, 'bearbeiten');
 
-    if (activation.kind === 'integrate') {
+    if (activation.kind === 'integrate' && typeof activation.templateId === 'number') {
       const template = templatesRef.current.find(
         (candidate) => candidate.id === activation.templateId,
       );
-      if (!template) {
-        // Block kennt die Vorlage, die Liste sie nicht (mehr): frei diktieren
-        // ist besser als in eine unbekannte Vorlage einzuarbeiten.
-        closeBaustein();
+      if (template) {
+        // Der Baustein-Pfad arbeitet selbst ein — ein zweiter Modus daneben
+        // würde dieselbe Äußerung doppelt einarbeiten.
+        aiEditingBlockIdRef.current = null;
+        setAiEditingBlockId(null);
+        // Dieselbe Sicht wie beim Einsatz aufbauen; der Blockinhalt ist der
+        // aktuelle Stand (nicht der Vorlagentext).
+        const updated: Template = {
+          ...template,
+          content: block?.currentText ?? template.content,
+          formatRanges: block?.formatRanges ?? template.formatRanges,
+        };
+        activeTemplateContextRef.current = updated;
+        setActiveTemplateContext(updated);
+        autoIntegrateTemplateAudioRef.current = true;
+        setAutoIntegrateTemplateAudio(true);
+        setTemplateRecognition({
+          ...buildTemplateRecognition(updated, updated.content),
+          optionalSentences: optionalSentenceInfos(
+            updated.optionalSentences ?? [],
+            activeOptionalSelectionsRef.current,
+          ),
+        });
         return;
       }
-      // Dieselbe Sicht wie beim Einsatz aufbauen; der Blockinhalt ist der
-      // aktuelle Stand (nicht der Vorlagentext).
-      const updated: Template = {
-        ...template,
-        content: block?.currentText ?? template.content,
-        formatRanges: block?.formatRanges ?? template.formatRanges,
-      };
-      activeTemplateContextRef.current = updated;
-      setActiveTemplateContext(updated);
-      autoIntegrateTemplateAudioRef.current = true;
-      setAutoIntegrateTemplateAudio(true);
-      setTemplateRecognition({
-        ...buildTemplateRecognition(updated, updated.content),
-        optionalSentences: optionalSentenceInfos(
-          updated.optionalSentences ?? [],
-          activeOptionalSelectionsRef.current,
-        ),
-      });
+      // Block kennt die Vorlage, die Liste sie nicht (mehr): mit dem Blocktext
+      // weiterarbeiten ist besser als in eine unbekannte Vorlage einzuarbeiten.
+    }
+
+    if (activation.kind === 'freitext') {
+      // Kein Block vorhanden — dann gibt es nichts, was bearbeitet werden könnte.
+      closeBaustein();
       return;
     }
 
+    // Freitext: Baustein-Kontext räumen, damit nicht der Baustein-Pfad greift.
     closeBaustein();
+    aiEditingBlockIdRef.current = blockId;
+    setAiEditingBlockId(blockId);
   }, [closeBaustein, focusEditorBlock, optionalSentenceInfos]);
+
+  /**
+   * Nimmt den Stern zurück: Der nächste Klick diktiert wieder normal.
+   *
+   * Deckt beide Wege ab — den Freitext-Modus und einen Baustein, dessen
+   * Einarbeitung der Stern eingeschaltet hat.
+   */
+  const handleBlockIntegrationEnd = useCallback((blockId: string) => {
+    aiEditingBlockIdRef.current = null;
+    setAiEditingBlockId(null);
+    if (autoIntegrateTemplateAudioRef.current && activeBlockIdRef.current === blockId) {
+      closeBaustein();
+    }
+  }, [closeBaustein]);
 
   /**
    * Öffnet einen Baustein als **neuen EditorBlock** im Multi-Baustein-Modus –
@@ -4291,6 +4408,17 @@ export default function HomePage() {
    * die Block-Liste für das Feld existiert, und setzt activeBlockId.
    */
   const handleFieldActivation = useCallback((field: BefundField, editor: HTMLDivElement) => {
+    // Feldwechsel beendet „bearbeiten“: Der Stern gilt für einen bestimmten
+    // Text. Ohne das würde Diktat im nächsten Feld weiter in den zuvor
+    // gewählten Block eingearbeitet.
+    const editingId = aiEditingBlockIdRef.current;
+    if (
+      editingId
+      && !(editorBlocksByFieldRef.current[field] ?? []).some((block) => block.id === editingId)
+    ) {
+      aiEditingBlockIdRef.current = null;
+      setAiEditingBlockId(null);
+    }
     setEditorBlocksByField((prev) => {
       const updated = ensureFieldHasBlocks(prev, field, getFieldTextValue(field), getFieldRichTextFormats(field));
       // activeBlockId auf den ersten Block setzen, wenn noch keiner aktiv ist
@@ -5887,7 +6015,12 @@ export default function HomePage() {
       const lastTwo = committed.slice(-2).join(' ');
       vadPromptContextRef.current = lastTwo.length > 200 ? lastTwo.slice(-200) : lastTwo;
 
-      if (autoIntegrateTemplateAudioRef.current && activeTemplateContextRef.current) {
+      if (aiEditingBlockIdRef.current && aiEditingBlockIdRef.current === activeBlockIdRef.current) {
+        // „Bearbeiten“ (Stern): Der gesprochene Text wird nur gesammelt und
+        // beim Stoppen per LLM in den vorhandenen Text eingearbeitet — genau wie
+        // bei einem aktiven Baustein, aber ohne Vorlage (Freitext).
+        templateAudioBufferRef.current = committed[0] || '';
+      } else if (autoIntegrateTemplateAudioRef.current && activeTemplateContextRef.current) {
         // Auto-Einarbeiten-Modus: Das Feld zeigt weiterhin den unveränderten Baustein.
         // Der gesprochene Text wird nur gesammelt und erst beim Stoppen der Aufnahme
         // über die LLM-Anpassung an die richtige Stelle im Baustein eingearbeitet.
@@ -5971,7 +6104,12 @@ export default function HomePage() {
 
     // Tentative nur aktualisieren/löschen, wenn keine Requests mehr in flight sind
     if (vadInFlightCountRef.current === 0 && vadPendingResultsRef.current.size === 0) {
-      if (autoIntegrateTemplateAudioRef.current && activeTemplateContextRef.current) {
+      const aiEditingNow = Boolean(
+        aiEditingBlockIdRef.current
+        && aiEditingBlockIdRef.current === activeBlockIdRef.current,
+      );
+
+      if (aiEditingNow || (autoIntegrateTemplateAudioRef.current && activeTemplateContextRef.current)) {
         // Gesprochenen Text als Vorschau anzeigen, solange noch diktiert wird.
         setTentativeText(templateAudioBufferRef.current);
       } else if (showMultiBausteinModeRef.current && activeBlockIdRef.current) {
@@ -5983,7 +6121,17 @@ export default function HomePage() {
 
       // Aufnahme wurde gestoppt und alle Utterances sind verarbeitet:
       // jetzt einmalig den gesammelten Text verarbeiten.
-      if (showMultiBausteinModeRef.current && activeBlockIdRef.current) {
+      if (aiEditingNow && pendingTemplateIntegrationRef.current && processBlockDictationRef.current) {
+        // Stern „bearbeiten“: Das gesammelte Diktat wird per LLM in den Text
+        // eingearbeitet — im Block (Mehr-Baustein-Modus) oder im Feld.
+        pendingTemplateIntegrationRef.current = false;
+        const spoken = templateAudioBufferRef.current.trim();
+        templateAudioBufferRef.current = '';
+        setTentativeText('');
+        if (spoken) {
+          void processBlockDictationRef.current(spoken);
+        }
+      } else if (showMultiBausteinModeRef.current && activeBlockIdRef.current) {
         // Multi-Baustein-Modus: Diktat in den aktiven Block einarbeiten.
         if (pendingTemplateIntegrationRef.current && processBlockDictationRef.current) {
           pendingTemplateIntegrationRef.current = false;
@@ -6703,8 +6851,14 @@ export default function HomePage() {
       // bereits diktierter Text gezählt werden, sonst würde er als „Änderung“ an die
       // LLM-Anpassung weitergegeben. Daher startet der Kontext-Buffer hier leer und
       // sammelt ausschließlich den gesprochenen Text.
+      //
+      // Dasselbe gilt für „bearbeiten“ (Stern): Auch dort ist der vorhandene Text die
+      // Vorlage, nicht die Änderung — sonst käme er beim Modell doppelt an.
       const autoIntegrateActive = autoIntegrateTemplateAudio && !!activeTemplateContext;
-      const existingVADText = autoIntegrateActive ? '' : startingFieldText.trim();
+      const aiEditingActive = Boolean(
+        aiEditingBlockIdRef.current && aiEditingBlockIdRef.current === activeBlockIdRef.current,
+      );
+      const existingVADText = autoIntegrateActive || aiEditingActive ? '' : startingFieldText.trim();
       // Ein noch zurückgehaltener Baustein gehört in dieses Feld. Erst aufholen,
       // dann den Textlauf daraus ableiten – sonst stünden Feld und Textlauf von
       // der ersten Äußerung an uneins (der Baustein fehlte im Textlauf, tauchte
@@ -6789,7 +6943,11 @@ export default function HomePage() {
       // **Nicht während eines Füll-Modus:** Dort sammelt die deterministische
       // Leiter die Werte bereits; derselbe Text zusätzlich an das Modell zu geben
       // würde sie ein zweites Mal einarbeiten.
-      if (autoIntegrateTemplateAudio && activeTemplateContext && !templateFillSessionRef.current) {
+      if (aiEditingBlockIdRef.current && aiEditingBlockIdRef.current === activeBlockIdRef.current) {
+        // Stern „bearbeiten“ (auch reiner Freitext): gesammeltes Diktat per LLM
+        // in den vorhandenen Text einarbeiten.
+        pendingTemplateIntegrationRef.current = true;
+      } else if (autoIntegrateTemplateAudio && activeTemplateContext && !templateFillSessionRef.current) {
         pendingTemplateIntegrationRef.current = true;
       } else if (showMultiBausteinMode && activeBlockId) {
         // Im Multi-Baustein-Modus vor dem Stoppen den aktuellen Block prüfen.
@@ -6840,7 +6998,25 @@ export default function HomePage() {
       }
 
       // Falls beim Stop keine Utterance mehr aussteht, kann direkt eingearbeitet werden.
+      const aiEditingOnStop = Boolean(
+        aiEditingBlockIdRef.current && aiEditingBlockIdRef.current === activeBlockIdRef.current,
+      );
       if (
+        pendingTemplateIntegrationRef.current &&
+        aiEditingOnStop &&
+        vadInFlightCountRef.current === 0 &&
+        vadPendingResultsRef.current.size === 0
+      ) {
+        // Stern „bearbeiten“: Das gesammelte Diktat wird per LLM in den
+        // vorhandenen Text eingearbeitet — im Block oder im Feld.
+        pendingTemplateIntegrationRef.current = false;
+        const spoken = templateAudioBufferRef.current.trim();
+        templateAudioBufferRef.current = '';
+        setTentativeText('');
+        if (spoken && processBlockDictationRef.current) {
+          await processBlockDictationRef.current(spoken);
+        }
+      } else if (
         pendingTemplateIntegrationRef.current &&
         autoIntegrateTemplateAudio &&
         activeTemplateContext &&
@@ -7917,13 +8093,16 @@ export default function HomePage() {
   /**
    * Welcher Block gerade per KI eingearbeitet wird — für die Anzeige im Editor.
    *
-   * Der Baustein ist aktiv und die Einarbeitung an: Dann landet Diktat nicht im
-   * Feld, sondern geht an das Modell. Der Arzt muss das sehen, sonst wirkt sein
-   * Diktat „verschluckt“.
+   * Zwei Wege führen dorthin: der Stern („bearbeiten“, auch für reinen Freitext)
+   * und ein aktiver Baustein mit eingeschalteter Einarbeitung. Das Diktat landet
+   * dann nicht im Feld, sondern geht an das Modell. Der Arzt muss das sehen,
+   * sonst wirkt sein Diktat „verschluckt“.
    */
-  const integrationBlockId = autoIntegrateTemplateAudio && activeTemplateContext
-    ? activeBlockId
-    : null;
+  const integrationBlockId = aiEditingBlockId && aiEditingBlockId === activeBlockId
+    ? aiEditingBlockId
+    : autoIntegrateTemplateAudio && activeTemplateContext && activeBlockId
+      ? activeBlockId
+      : null;
 
   const bausteinAnzeigeOrt = bausteinAnzeige({
     hasActiveBaustein: Boolean(activeTemplateContext),
@@ -8809,6 +8988,7 @@ export default function HomePage() {
                     onBlockActivate={(blockId) => handleBlockActivate('methodik', blockId)}
                     integrationBlockId={integrationBlockId}
                     onEnableIntegration={(blockId) => handleBlockIntegration('methodik', blockId)}
+                    onDisableIntegration={handleBlockIntegrationEnd}
                     onDeleteBlock={(blockId) => handleDeleteBlock('methodik', blockId)}
                     onReorderBlocks={(blockIds) => handleReorderBlocks('methodik', blockIds)}
                     onChange={(value, editor, formats) => {
@@ -8891,6 +9071,7 @@ export default function HomePage() {
                     onBlockActivate={(blockId) => handleBlockActivate('befund', blockId)}
                     integrationBlockId={integrationBlockId}
                     onEnableIntegration={(blockId) => handleBlockIntegration('befund', blockId)}
+                    onDisableIntegration={handleBlockIntegrationEnd}
                     onDeleteBlock={(blockId) => handleDeleteBlock('befund', blockId)}
                     onReorderBlocks={(blockIds) => handleReorderBlocks('befund', blockIds)}
                     onChange={(value, editor, formats) => {
@@ -8987,6 +9168,7 @@ export default function HomePage() {
                     onBlockActivate={(blockId) => handleBlockActivate('beurteilung', blockId)}
                     integrationBlockId={integrationBlockId}
                     onEnableIntegration={(blockId) => handleBlockIntegration('beurteilung', blockId)}
+                    onDisableIntegration={handleBlockIntegrationEnd}
                     onDeleteBlock={(blockId) => handleDeleteBlock('beurteilung', blockId)}
                     onReorderBlocks={(blockIds) => handleReorderBlocks('beurteilung', blockIds)}
                     onChange={(value, editor, formats) => {
@@ -9122,6 +9304,7 @@ export default function HomePage() {
                   onBlockActivate={(blockId) => handleBlockActivate('befund', blockId)}
                     integrationBlockId={integrationBlockId}
                     onEnableIntegration={(blockId) => handleBlockIntegration('befund', blockId)}
+                    onDisableIntegration={handleBlockIntegrationEnd}
                   onDeleteBlock={(blockId) => handleDeleteBlock('befund', blockId)}
                   onReorderBlocks={(blockIds) => handleReorderBlocks('befund', blockIds)}
                   onChange={(value, editor, formats) => {

@@ -9,15 +9,15 @@
  *   Vorher schaltete der Klick die KI-Einarbeitung ein — der Baustein begann
  *   also wieder im Modus „Baustein bearbeiten“, obwohl der Arzt nur diktieren
  *   wollte.
- * - **Stern-Button rechts über dem Textfeld** → „Baustein bearbeiten“: Das
- *   Diktat wird per LLM in *diesen* Baustein eingearbeitet.
- *
- * Ohne Baustein-Bezug (`templateId` fehlt) bleibt es freies Diktat: Ein Block,
- * der keine Vorlage kennt, kann nicht eingearbeitet werden.
+ * - **Stern-Button rechts über dem Textfeld** → „bearbeiten“: Das Diktat wird
+ *   per LLM in den vorhandenen Text eingearbeitet — bei einem Baustein in
+ *   diesen Baustein, bei reinem Freitext in diesen Text. Der Stern steht
+ *   deshalb an **jedem** Block (Wunsch 23.10.2026): „Ich diktiere einen
+ *   Befund, fällt mir später etwas ein“ ist genau der Freitext-Fall.
  */
 
 export type BlockActivation =
-  | { kind: 'integrate'; templateId: number }
+  | { kind: 'integrate'; templateId?: number }
   | { kind: 'freitext' };
 
 export interface ActivatableBlock {
@@ -29,7 +29,7 @@ export interface ActivatableBlock {
  * Wie der Arzt den Block betreten hat.
  *
  * - `diktat` – Klick ins Textfeld (Default): immer freies Diktat.
- * - `bearbeiten` – Stern-Button: KI-Einarbeitung in den Baustein.
+ * - `bearbeiten` – Stern-Button: KI-Einarbeitung in den vorhandenen Text.
  */
 export type BlockIntent = 'diktat' | 'bearbeiten';
 
@@ -39,13 +39,10 @@ export function blockActivation(
   intent: BlockIntent = 'diktat',
 ): BlockActivation {
   if (!block || intent !== 'bearbeiten') return { kind: 'freitext' };
+  // Ein Baustein-Block kennt seine Vorlage; Freitext bringt keine mit und wird
+  // anhand seines eigenen Textes eingearbeitet.
   if (block.type === 'baustein' && typeof block.templateId === 'number') {
     return { kind: 'integrate', templateId: block.templateId };
   }
-  return { kind: 'freitext' };
-}
-
-/** Bietet dieser Block den Stern-Button „Baustein bearbeiten“ an? */
-export function canEditBaustein(block: ActivatableBlock | undefined): boolean {
-  return blockActivation(block, 'bearbeiten').kind === 'integrate';
+  return { kind: 'integrate' };
 }

@@ -86,6 +86,21 @@ describe('Rückstand vor einem neuen Einsetzen aufholen', () => {
     expect(flush).toContain('!job.force && !job.settled');
   });
 
+  it('zieht nach der Einarbeitung den Textlauf nach', () => {
+    // **Regression 23.10.2026:** Die Einarbeitung schrieb nur den React-Zustand,
+    // nicht `committedUtterancesRef`. Danach beschrieb der Textlauf weiterhin die
+    // Klammer-Fassung, der Zustand die eingearbeitete — beide liefen auseinander,
+    // und die Anzeige hing davon ab, welcher Commit zuletzt dran war.
+    const write = page.slice(
+      page.indexOf('const writeBlockIntoField = useCallback('),
+      page.indexOf('writeBlockIntoFieldRef.current = writeBlockIntoField'),
+    );
+    expect(write).toContain('syncTextRun(stateKey, nextText)');
+    // Nur das Hauptfeld hat einen Textlauf.
+    expect(page).toContain("if (stateKey !== 'transcript') return;");
+    expect(page).toContain('committedUtterancesRef.current = nextText.trim() ? [nextText] : [];');
+  });
+
   it('hat ihn in den Abhängigkeiten von commitVoiceTemplate', () => {
     // Sonst würde eine veraltete Version aufgerufen. Die Liste steht (noch) in
     // einer Zeile, deshalb tolerant prüfen.

@@ -4600,6 +4600,24 @@ export default function HomePage() {
   }, [queueLiveInject]);
 
   /**
+   * Zieht den **Textlauf** auf den geschriebenen Feldinhalt nach.
+   *
+   * Zwei Quellen beschreiben dasselbe Feld: der React-Zustand (Anzeige) und
+   * `committedUtterancesRef` (Textlauf des Diktats). Die KI-Einarbeitung schrieb
+   * bisher nur den Zustand — der Textlauf behielt die **Klammer-Fassung**. Beide
+   * liefen auseinander, und der nächste Commit hielt den Feldinhalt für eine
+   * Abweichung. Genau diese Kopplung verlangt auch
+   * `applyActiveOptionalSelections` („Fehlerbild 19.10.2026“).
+   *
+   * Nur für das Hauptfeld: Methodik/Beurteilung haben keinen eigenen Textlauf.
+   */
+  const syncTextRun = useCallback((stateKey: string, nextText: string) => {
+    if (stateKey !== 'transcript') return;
+    committedUtterancesRef.current = nextText.trim() ? [nextText] : [];
+    setCommittedUtterances(committedUtterancesRef.current);
+  }, []);
+
+  /**
    * Ersetzt einen Textblock im Feld durch `text` — ohne Zurückhalten und ohne
    * Live-Injektion. Gemeinsame Textoperation für die KI-Einarbeitung:
    *
@@ -4657,6 +4675,7 @@ export default function HomePage() {
         nextText,
         remapRichTextRangesByContent(currentFieldText, nextText, getFieldRichTextFormats(job.field)),
       );
+      syncTextRun(stateKey, nextText);
     } else {
       // Formate des Bausteins (fett/kursiv) werden über `pendingTemplateInsertsRef`
       // angewandt — dort steht noch der **Klammer-Text** als Suchanker. Nach der
@@ -4668,6 +4687,7 @@ export default function HomePage() {
 
       const nextText = appendVoiceBlock(currentFieldText, text);
       replaceTextAtEndOrInsertDelta(job.field, nextText, getIncrementalTranscript(currentFieldText, nextText));
+      syncTextRun(stateKey, nextText);
     }
   }, [
     getFieldRichTextFormats,
@@ -4675,6 +4695,7 @@ export default function HomePage() {
     replaceTextAtEndOrInsertDelta,
     setFieldTextWithFormats,
     setEditorBlocksByField,
+    syncTextRun,
   ]);
   writeBlockIntoFieldRef.current = writeBlockIntoField;
 

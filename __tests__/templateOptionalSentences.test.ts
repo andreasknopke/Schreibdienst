@@ -540,6 +540,69 @@ describe('Auslöser: nur Füllwörter dürfen dazwischenstehen', () => {
 });
 
 /**
+ * Füllwörter zwischen zwei Ansagen sind **keine** Zusatzangabe.
+ *
+ * Fehlerbild (23.10.2026): „Kein Trauma und keine Allergie." setzte beide Sätze
+ * mit ✓/✗ in die Checkliste, hängte aber „(und)" an den Trauma-Satz. Diese
+ * Schein-Angabe stieß eine KI-Einarbeitung an, die den Text umschrieb — die
+ * gerade eingesetzten Sätze verschwanden wieder aus dem Befund.
+ */
+describe('Füllwort zwischen Ansagen ist keine Zusatzangabe', () => {
+  const anamnese: OptionalSentence[] = [
+    {
+      keyword: 'Trauma',
+      sentence: 'Patient negiert Trauma.',
+      variants: [{ match: 'kein Trauma', sentence: 'Patient negiert Trauma.', negated: true }],
+    },
+    {
+      keyword: 'Allergien',
+      sentence: 'Allergien sind bekannt.',
+      variants: [
+        { match: 'keine Allergien', sentence: 'Patient negiert Allergien.', negated: true },
+      ],
+    },
+  ];
+
+  it('hängt „und“ nicht als Angabe an', () => {
+    const result = applyOptionalUtterance(anamnese, {}, 'Kein Trauma und keine Allergie.');
+    expect(result.matches.map((match) => match.match)).toEqual(['kein Trauma', 'keine Allergien']);
+    expect(result.matches.map((match) => match.annotation)).toEqual([undefined, undefined]);
+    expect(result.selections[0].annotation).toBeUndefined();
+    expect(result.selections[1].annotation).toBeUndefined();
+  });
+
+  it('hängt auch „oder“ und „ähm“ nicht an', () => {
+    for (const filler of ['oder', 'ähm', 'und']) {
+      const result = applyOptionalUtterance(
+        anamnese,
+        {},
+        `Kein Trauma ${filler} keine Allergie.`,
+      );
+      expect(result.matches.map((match) => match.annotation)).toEqual([undefined, undefined]);
+    }
+  });
+
+  it('erkennt eine echte Angabe weiterhin', () => {
+    const result = applyOptionalUtterance(anamnese, {}, 'Kein Trauma seit drei Tagen.');
+    expect(result.matches[0].annotation).toBe('seit drei Tagen');
+  });
+
+  it('erkennt eine echte vorangestellte Angabe weiterhin', () => {
+    // „gutes“ steht hinter dem Komma und gehört zum **nächsten** Satz.
+    const brief: OptionalSentence[] = [
+      {
+        keyword: 'Trauma',
+        sentence: 'Der Patient hat ein Trauma.',
+        variants: [{ match: 'kein Trauma', sentence: 'Der Patient hat kein Trauma.', negated: true }],
+      },
+      { keyword: 'Erscheinungsbild', sentence: 'Der Patient hat ein Erscheinungsbild.' },
+    ];
+    const result = applyOptionalUtterance(brief, {}, 'kein trauma, gutes erscheinungsbild');
+    expect(result.matches.map((match) => match.annotation)).toEqual([undefined, 'gutes']);
+  });
+});
+
+/**
  * Mehrdeutigkeit durch **Beugung**.
  *
  * Stehen ein Grundwort und seine Beugung beide in der Liste („Schmerz“ und

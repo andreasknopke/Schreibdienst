@@ -383,6 +383,24 @@ function stripSeparators(value: string): string {
 }
 
 /**
+ * `true`, wenn der Text **nur** aus Füllwörtern besteht („und“, „ähm“).
+ *
+ * Solche Wörter dürfen zwischen den Teilen eines Auslösers stehen
+ * ({@link TRIGGER_GAP_WORDS}) — sie sind aber **keine Zusatzangabe**. Ohne diese
+ * Prüfung wurde aus „kein Trauma **und** keine Allergien“ die Angabe „(und)“ am
+ * Trauma-Satz. Die Angabe löste dann eine überflüssige KI-Einarbeitung aus, die
+ * den Text umschrieb und die gerade eingesetzten Sätze wieder verdrängte
+ * (gemeldet 23.10.2026).
+ */
+function isOnlyFiller(value: string): boolean {
+  const words = value
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+  return words.length > 0 && words.every((word) => isTriggerGapWord(word));
+}
+
+/**
  * Prüft und bereinigt eine rohe Liste (z. B. aus der Datenbank oder dem
  * Request-Body).
  *
@@ -842,7 +860,7 @@ export function applyOptionalUtterance(
         utterance.slice(from),
         options.isCommand,
       );
-      if (annotation) spans[i].annotation = annotation;
+      if (annotation && !isOnlyFiller(annotation)) spans[i].annotation = annotation;
       trailingCommand = command;
       continue;
     }
@@ -854,8 +872,10 @@ export function applyOptionalUtterance(
     const { before, after } = splitAtLastSeparator(
       preceding + utterance.slice(from, spans[i + 1].start),
     );
-    if (before) spans[i].annotation = before;
-    if (after) leading[i + 1] = after;
+    // Ein bloßes Füllwort zwischen zwei Auslösern ist **keine** Zusatzangabe —
+    // sonst entstand aus „kein Trauma und keine Allergien“ die Angabe „(und)“.
+    if (before && !isOnlyFiller(before)) spans[i].annotation = before;
+    if (after && !isOnlyFiller(after)) leading[i + 1] = after;
   }
 
   // Vorangestellte Angaben mit den nachgestellten desselben Satzes zusammenführen

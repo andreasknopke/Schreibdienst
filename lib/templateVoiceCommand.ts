@@ -1037,34 +1037,133 @@ function findFuzzyNameInText(rawName: string, text: string): { start: number; le
   return null;
 }
 
+/** Höchstens so viele gesprochene Wörter werden zu einem Namens-Token zusammengezogen. */
+const MAX_JOIN_WORDS = 4;
+
+/** Ein Wort der Äußerung mit seiner Fundstelle im Originaltext. */
+interface SpokenWord {
+  word: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Zerlegt die Äußerung in Vergleichs-Wörter.
+ *
+ * Getrennt wird an **allem**, was kein Buchstabe und keine Ziffer ist — nicht nur
+ * an Leerzeichen. Grund: `normalizeName("MEM-Test")` ergibt `"mem test"`, also
+ * *ein* Wort mit Leerzeichen darin. Verglichen mit dem Namens-Token `"mem"`
+ * passte das nie, und der Arzt konnte eine Vorlage mit Bindestrich im Namen nicht
+ * aufrufen (gemeldet 23.10.2026).
+ */
+function spokenWordsOf(text: string): SpokenWord[] {
+  const words: SpokenWord[] = [];
+  for (const match of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+    const word = normalizeName(match[0]);
+    if (!word) continue;
+    const start = match.index ?? 0;
+    words.push({ word, start, end: start + match[0].length });
+  }
+  return words;
+}
+
+/**
+ * Versucht, ab `start` die Namens-Tokens in den gesprochenen Wörtern zu finden.
+ *
+ * Drei Schreibweisen zählen, und zwar in **beiden** Richtungen:
+ *
+ * - **Getrennt:** „MEM Test“ → `mem` + `test`.
+ * - **Name zusammengezogen:** Vorlage „MEMtest“, gesprochen „MEM Test“.
+ * - **Gesprochen zusammengezogen:** „Memtest“, obwohl der Name zwei Tokens hat.
+ *
+ * Bewusst **exakt**: Ein Vorlagenname entscheidet, welcher Text eingesetzt wird.
+ * Ein Fehltreffer (eine Editier-Operation daneben) würde die falsche Vorlage
+ * einfügen — schlimmer als „nicht erkannt“.
+ */
+function matchNameTokens(
+  words: SpokenWord[],
+  start: number,
+  nameTokens: string[],
+): { next: number; last: SpokenWord } | null {
+  let spoken = start;
+  let index = 0;
+  let last: SpokenWord | null = null;
+
+  while (index < nameTokens.length) {
+    if (spoken >= words.length) return null;
+    const word = words[spoken].word;
+
+    if (word === nameTokens[index]) {
+      last = words[spoken];
+      spoken += 1;
+      index += 1;
+      continue;
+    }
+
+    // Fall 1: Mehrere Namens-Tokens stecken in EINEM gesprochenen Wort
+    // („Memtest“ bei Name „MEM-Test“).
+    let joinedName = '';
+    let nameSplit = -1;
+    for (let k = index; k < nameTokens.length; k += 1) {
+      joinedName += nameTokens[k];
+      if (joinedName.length > word.length) break;
+      if (joinedName === word) {
+        nameSplit = k + 1;
+        break;
+      }
+    }
+    if (nameSplit > 0) {
+      last = words[spoken];
+      spoken += 1;
+      index = nameSplit;
+      continue;
+    }
+
+    // Fall 2: EIN Namens-Token steckt in mehreren gesprochenen Wörtern
+    // („MEM Test“ bei Name „MEMtest“). Höchstens `MAX_JOIN_WORDS` Wörter
+    // zusammenziehen, damit kein langer Satz versehentlich als Name gilt.
+    let joinedSpoken = '';
+    let spokenSplit = -1;
+    for (let k = spoken; k < Math.min(words.length, spoken + MAX_JOIN_WORDS); k += 1) {
+      joinedSpoken += words[k].word;
+      if (joinedSpoken.length > nameTokens[index].length) break;
+      if (joinedSpoken === nameTokens[index]) {
+        spokenSplit = k;
+        break;
+      }
+    }
+    if (spokenSplit >= 0) {
+      last = words[spokenSplit];
+      spoken = spokenSplit + 1;
+      index += 1;
+      continue;
+    }
+
+    return null;
+  }
+
+  return last ? { next: spoken, last } : null;
+}
+
 /** Findet den längsten Vorlagennamen, der am Anfang von `text` steht. */
 function matchTemplateByPrefix(
   text: string,
   templates: VoiceTemplate[],
 ): { template: VoiceTemplate; tokenCount: number; valueStart: number } | null {
-  const words = [...text.matchAll(/\S+/g)].map((m) => ({
-    word: normalizeName(m[0]),
-    start: m.index ?? 0,
-    end: (m.index ?? 0) + m[0].length,
-  }));
+  const words = spokenWordsOf(text);
 
   let best: { template: VoiceTemplate; tokenCount: number; valueStart: number } | null = null;
 
   for (const template of templates) {
     const tokens = nameTokens(template.name);
-    if (tokens.length === 0 || tokens.length > words.length) continue;
+    if (tokens.length === 0) continue;
 
-    let matchesAll = true;
-    for (let i = 0; i < tokens.length; i++) {
-      if (words[i].word !== tokens[i]) {
-        matchesAll = false;
-        break;
-      }
-    }
-    if (!matchesAll) continue;
+    const match = matchNameTokens(words, 0, tokens);
+    if (!match) continue;
 
+    // Mehr Tokens = spezifischerer Name („MEM Test Kurzform“ schlägt „MEM“).
     if (!best || tokens.length > best.tokenCount) {
-      best = { template, tokenCount: tokens.length, valueStart: words[tokens.length - 1].end };
+      best = { template, tokenCount: tokens.length, valueStart: match.last.end };
     }
   }
 

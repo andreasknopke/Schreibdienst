@@ -175,6 +175,82 @@ describe('parseTemplateVoiceCommand', () => {
     expect(result!.filledContent).toBe('RR-Kontrolle: 120/80 mmHg.');
   });
 
+  /**
+   * Vorlagenname mit Bindestrich und als ein Wort gesprochen.
+   *
+   * Fehlerbild (23.10.2026): Der Arzt sagte „Vorlage MEM-Test" bzw. „Vorlage
+   * Memtest" — beides erkannte das Programm nicht, obwohl die Vorlage „MEM-Test"
+   * heißt.
+   *
+   * Ursache: Die Äußerung wurde nur an Leerzeichen zerlegt. „MEM-Test" ergab
+   * damit **ein** Vergleichswort `"mem test"` (mit Leerzeichen!), das nie gleich
+   * dem Namens-Token `"mem"` sein konnte. „Memtest" wiederum ist ein Wort, der
+   * Name hat aber zwei Tokens.
+   */
+  describe('Bindestrich und zusammengezogen gesprochen', () => {
+    const memTest = { id: 9, name: 'MEM-Test', content: 'Punkte gesamt: [Wert]' };
+    const memOnly = { id: 10, name: 'MEM', content: 'Kurztest.' };
+
+    it('erkennt den Bindestrich-Namen', () => {
+      expect(parseTemplateVoiceCommand('Vorlage MEM-Test', [memTest])!.templateId).toBe(9);
+    });
+
+    it('erkennt den zusammengezogen gesprochenen Namen', () => {
+      // „Memtest" — zwei Namens-Tokens in einem Wort.
+      expect(parseTemplateVoiceCommand('Vorlage Memtest', [memTest])!.templateId).toBe(9);
+    });
+
+    it('erkennt die getrennt gesprochene Form', () => {
+      expect(parseTemplateVoiceCommand('Vorlage MEM Test', [memTest])!.templateId).toBe(9);
+    });
+
+    it('nimmt bei mehreren Treffern den spezifischeren Namen', () => {
+      // „MEM-Test" schlägt „MEM", weil es mehr Tokens hat.
+      const result = parseTemplateVoiceCommand('Vorlage MEM-Test 7', [memOnly, memTest]);
+      expect(result!.templateId).toBe(9);
+    });
+
+    it('übernimmt die Werte hinter dem zusammengezogenen Namen', () => {
+      const result = parseTemplateVoiceCommand('Vorlage Memtest 7', [memTest]);
+      expect(result!.values).toEqual({ wert: '7' });
+    });
+
+    it('erkennt den Namen auch mitten in einer längeren Äußerung', () => {
+      const result = parseTemplateVoiceCommand(
+        'Sehr geehrte Kollegen, Vorlage MEM-Test 7 und der Patient ist stabil',
+        [memTest],
+      );
+      expect(result!.before).toBe('Sehr geehrte Kollegen,');
+      expect(result!.values).toEqual({ wert: '7' });
+    });
+
+    it('verwechselt einen anderen Namen nicht mit dem Bindestrich-Namen', () => {
+      // Bewusst exakt: Ein Fehltreffer würde die falsche Vorlage einsetzen.
+      expect(parseTemplateVoiceCommand('Vorlage Memo', [memTest])).toBeNull();
+      expect(parseTemplateVoiceCommand('Vorlage Tests', [memTest])).toBeNull();
+    });
+
+    it('erkennt die Äußerung aus dem Bericht, dreimal genannt', () => {
+      // Der Arzt nannte die Vorlage dreimal hintereinander; die erste Nennung
+      // muss greifen. Ob der Rest als Wert taugt, ist eine eigene Frage — hier
+      // zählt, dass die Vorlage überhaupt gefunden wird.
+      const result = parseTemplateVoiceCommand(
+        'Vorlage MEM-Test Vorlage Memtest Vorlage MEM-Test.',
+        [memTest],
+      );
+      expect(result!.templateId).toBe(9);
+    });
+
+    it('erkennt beide Schreibweisen eines Bindestrich-Namens unabhängig von der Vorlagen-Schreibweise', () => {
+      // Die Vorlage darf „MEM-Test“ heißen, auch wenn der Arzt „Memtest“ sagt —
+      // und umgekehrt.
+      const ohneBindestrich = { id: 11, name: 'MEMtest', content: 'Punkte gesamt: [Wert]' };
+      expect(parseTemplateVoiceCommand('Vorlage MEM-Test', [ohneBindestrich])!.templateId).toBe(11);
+      expect(parseTemplateVoiceCommand('Vorlage Memtest', [memTest])!.templateId).toBe(9);
+      expect(parseTemplateVoiceCommand('Vorlage MEM-Test', [memTest])!.templateId).toBe(9);
+    });
+  });
+
   it('behält Text vor dem Befehl und hängt Überschuss hinten an', () => {
     const result = parseTemplateVoiceCommand(
       'Sehr geehrte Kollegen, Vorlage Blutdruck 120 zu 80 und der Patient ist stabil',

@@ -70,3 +70,31 @@ describe('Verdrahtung: der vorgemerkte Block wird nachgeholt', () => {
     expect(release).toContain('openEmptyFreetextBlockRef.current?.(field)');
   });
 });
+
+describe('Der eingesetzte Text behält seine Baustein-Identität', () => {
+  const page = readFileSync(join(__dirname, '../app/page.tsx'), 'utf-8');
+
+  /**
+   * Fehlerbild (23.10.2026): Die erste Vorlage wurde im Textstrom eingesetzt.
+   * Beim Wechsel in den Block-Modus wurde der vorhandene Text pauschal ein
+   * **Freitext-Block** — der Baustein verlor seinen Vorlagenbezug, und der
+   * Schalter „KI-Einarbeitung einschalten“ erschien nie mehr.
+   */
+  it('teilt den Feldtext in „davor“ und „eingesetzter Baustein“', () => {
+    expect(page).toContain('const splitJustInsertedBaustein = useCallback(');
+    expect(page).toContain('createBausteinBlock(');
+  });
+
+  it('merkt sich den geschlossenen Baustein für diesen Wechsel', () => {
+    // Ohne diese Information ist beim Umschalten nicht mehr bekannt, welche
+    // Vorlage der Text gehört.
+    expect(page).toContain('lastClosedTemplateRef.current = activeTemplateContextRef.current');
+    expect(page).toContain('lastClosedTemplateRef.current = null');
+  });
+
+  it('fällt auf Freitext zurück, wenn der Blocktext nicht mehr passt', () => {
+    // Hat das Modell den Text umgeschrieben, wäre eine Zuordnung geraten.
+    expect(page).toContain('endsWithInsert');
+    expect(page).toContain('createFreitextBlock(field, fieldText, formats)');
+  });
+});

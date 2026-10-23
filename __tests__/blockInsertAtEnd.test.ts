@@ -218,7 +218,9 @@ describe('Leerer Freitext-Block nach „fertig“', () => {
     // trotzdem ein Block entstehen: vorhandener Text als Freitext-Block, dahinter
     // der leere Block. Vorher passierte hier gar nichts.
     expect(helper).toContain('if (!showMultiBausteinModeRef.current) {');
-    expect(helper).toContain('createFreitextBlock(\n          targetField,\n          existingText,');
+    // Der eingesetzte Text wird als **Baustein-Block** übernommen, damit er
+    // seinen Vorlagenbezug behält (`splitJustInsertedBaustein`).
+    expect(helper).toContain('splitJustInsertedBaustein(');
     expect(helper).toContain('showMultiBausteinModeRef.current = true;');
     expect(helper).toContain('setShowMultiBausteinMode(true);');
     // Ohne Text gibt es nichts zu übernehmen — die Entscheidung liegt jetzt in

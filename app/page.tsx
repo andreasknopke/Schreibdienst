@@ -2380,6 +2380,15 @@ export default function HomePage() {
    * noch einmal nennt – ein zweites Mal eingesetzt wird.
    */
   const lastVoiceTemplateInsertRef = useRef<{ id: number; block: string } | null>(null);
+  /**
+   * Der Baustein, der gerade geschlossen wurde — bis der leere Block entsteht.
+   *
+   * Wird beim Wechsel vom Textstrom in den Block-Modus gebraucht: Der eingesetzte
+   * Text soll als **Baustein-Block** entstehen und nicht als Freitext, sonst
+   * verliert er den Bezug zur Vorlage und die KI-Einarbeitung lässt sich nicht
+   * mehr einschalten (gemeldet 23.10.2026).
+   */
+  const lastClosedTemplateRef = useRef<Template | null>(null);
   const voiceTemplateProcessingRef = useRef(false);
   /**
    * Klammer-Einschübe („(seit 3 Tagen)“), die nach dem Einsetzen noch per LLM in
@@ -3084,6 +3093,52 @@ export default function HomePage() {
    * Feldtext wird als Freitext-Block übernommen, dahinter entsteht der leere
    * Block. Ohne das bekäme der Arzt nach dem ersten „fertig“ gar keinen Block.
    */
+  /**
+   * Zerlegt den Feldtext in „Text davor“ und „gerade eingesetzter Baustein“.
+   *
+   * Wird beim Wechsel vom Textstrom in den Block-Modus gebraucht: Der eingesetzte
+   * Text soll als **Baustein-Block** entstehen, nicht als Freitext — sonst
+   * verliert er den Bezug zur Vorlage, und die KI-Einarbeitung lässt sich später
+   * nicht mehr einschalten (gemeldet 23.10.2026).
+   *
+   * Erkannt wird der Baustein über den zuletzt eingesetzten Blocktext. Passt er
+   * nicht (z. B. vom Modell umgeschrieben), bleibt es beim bisherigen Verhalten:
+   * der ganze Text wird ein Freitext-Block. Lieber ein Freitext zu viel als ein
+   * falsch zugeordneter Baustein.
+   */
+  const splitJustInsertedBaustein = useCallback((
+    field: BefundField,
+    fieldText: string,
+    template: Template | null,
+    formats: RichTextFormatRange[],
+  ): { prefixBlock: EditorBlock | null; insertedBlock: EditorBlock } => {
+    const lastInsert = lastVoiceTemplateInsertRef.current;
+    const blockText = lastInsert?.block ?? '';
+    const endsWithInsert = Boolean(
+      template
+      && lastInsert
+      && template.id === lastInsert.id
+      && blockText.trim()
+      && fieldText.trimEnd().endsWith(blockText.trim()),
+    );
+
+    if (!endsWithInsert || !template) {
+      return { prefixBlock: null, insertedBlock: createFreitextBlock(field, fieldText, formats) };
+    }
+
+    const prefix = fieldText.slice(0, fieldText.trimEnd().length - blockText.trim().length);
+    return {
+      prefixBlock: prefix.trim() ? createFreitextBlock(field, prefix, formats) : null,
+      insertedBlock: createBausteinBlock(
+        field,
+        template.id,
+        template.name,
+        blockText.trim(),
+        formats,
+      ),
+    };
+  }, []);
+
   const openEmptyFreetextBlock = useCallback((field?: BefundField) => {
     const targetField = field ?? activeFieldRef.current;
     window.setTimeout(() => {
@@ -3113,17 +3168,26 @@ export default function HomePage() {
       if (decision === 'skip') return;
 
       if (!showMultiBausteinModeRef.current) {
-        // Reiner Textstrom → in den Block-Modus wechseln. Der vorhandene Text
-        // bleibt als eigener Freitext-Block erhalten.
-        const existingBlock = createFreitextBlock(
+        // Reiner Textstrom → in den Block-Modus wechseln.
+        //
+        // **Baustein-Identität erhalten:** Wurde der Text gerade als Baustein
+        // eingesetzt, wird der vordere Teil zum Freitext-Block und der Baustein
+        // zu einem **Baustein-Block**. Als reiner Freitext-Block verlöre er
+        // seinen Bezug zur Vorlage — danach ließe sich die KI-Einarbeitung
+        // nicht mehr einschalten (gemeldet 23.10.2026).
+        const split = splitJustInsertedBaustein(
           targetField,
           existingText,
+          lastClosedTemplateRef.current,
           getFieldRichTextFormats(targetField),
         );
         const emptyBlock = createFreitextBlock(targetField, '');
+        const nextBlocks = [split.prefixBlock, split.insertedBlock, emptyBlock].filter(
+          (block): block is EditorBlock => block !== null,
+        );
         editorBlocksByFieldRef.current = {
           ...editorBlocksByFieldRef.current,
-          [targetField]: [existingBlock, emptyBlock],
+          [targetField]: nextBlocks,
         };
         setEditorBlocksByField(editorBlocksByFieldRef.current);
         showMultiBausteinModeRef.current = true;
@@ -3131,6 +3195,7 @@ export default function HomePage() {
         activeBlockIdRef.current = emptyBlock.id;
         setActiveBlockId(emptyBlock.id);
         setFieldTextWithFormats(targetField, '', []);
+        lastClosedTemplateRef.current = null;
         return;
       }
 
@@ -5415,6 +5480,9 @@ export default function HomePage() {
       case 'close-baustein':
         // Noch offene Werte-Einarbeitungen (Baustein ohne Felder) jetzt abarbeiten.
         void flushVoiceTemplateJobs();
+        // Vor dem Schließen merken: Der Textstrom wird gleich zu Blöcken, und
+        // der eingesetzte Text soll seine Baustein-Identität behalten.
+        lastClosedTemplateRef.current = activeTemplateContextRef.current;
         closeBaustein();
         return;
       case 'open-empty-freetext':

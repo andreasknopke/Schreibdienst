@@ -146,6 +146,56 @@ describe('Prompt: Besitz der Klammern', () => {
   });
 });
 
+describe('verifyIntegratedAnnotations — mehrere gleiche Auswahlklammern', () => {
+  /**
+   * Fall aus der Praxis (23.10.2026): Ein Baustein mit **zwei** identischen
+   * Auswahlklammern. Beide werden aufgelöst, aber zu **verschiedenen** Optionen.
+   */
+  const ORIGINAL =
+    'Memtest Ergebnis: Erinnerungstest: [positiv/negativ] (war positiv) Bluttest: [positiv/negativ] (nicht bestanden)';
+  const ANNOTATIONS = ['war positiv', 'nicht bestanden'];
+
+  it('nimmt beide Auflösungen an, auch wenn beide Optionswörter im Ergebnis stehen', () => {
+    // **Regression:** Die Prüfung verlangte „genau eine“ Option. Steht dieselbe
+    // Klammer zweimal in der Vorlage und wird verschieden aufgelöst, stehen
+    // zwangsläufig beide Optionswörter im Text — ein korrektes Ergebnis wurde
+    // verworfen.
+    expect(
+      verifyIntegratedAnnotations(
+        ORIGINAL,
+        'Memtest Ergebnis: Erinnerungstest: positiv. Bluttest: negativ.',
+        ANNOTATIONS,
+      ).ok,
+    ).toBe(true);
+  });
+
+  it('nimmt auch die umgekehrte Zuordnung an', () => {
+    expect(
+      verifyIntegratedAnnotations(
+        ORIGINAL,
+        'Memtest Ergebnis: Erinnerungstest: negativ. Bluttest: positiv.',
+        ANNOTATIONS,
+      ).ok,
+    ).toBe(true);
+  });
+
+  it('verlangt weiterhin jede Beschriftung', () => {
+    // Die Beschriftung der zweiten Klammer darf nicht verschwinden, nur weil
+    // `optionLabelBefore` bei mehreren Klammern auch frühere Angaben mitliefert.
+    expect(
+      verifyIntegratedAnnotations(
+        ORIGINAL,
+        'Memtest Ergebnis: Erinnerungstest: positiv. negativ.',
+        ANNOTATIONS,
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('verwirft weiterhin, wenn eine Angabe fehlt und nichts aufgelöst wurde', () => {
+    expect(verifyIntegratedAnnotations(ORIGINAL, ORIGINAL, ['gibt es nicht']).ok).toBe(false);
+  });
+});
+
 describe('verifyIntegratedAnnotations — unverändertes Verhalten', () => {
   it('nimmt eine wörtlich eingearbeitete Angabe weiterhin an', () => {
     expect(

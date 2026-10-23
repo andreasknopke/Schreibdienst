@@ -155,9 +155,28 @@ interface ResolvedSelection {
  *   zutreffende Optionen — das ist keine Entscheidung, die eine Angabe treffen
  *   könnte.
  * - Sie darf im Ergebnis **nicht mehr stehen** (sonst wurde nichts aufgelöst).
- * - Genau **eine** ihrer Optionen muss im Ergebnis stehen. Stehen zwei oder
- *   keine, ist die Auflösung nicht nachvollziehbar.
+ * - Mindestens **eine** ihrer Optionen muss im Ergebnis stehen. Steht keine,
+ *   wurde nur gelöscht statt ausgewählt. Dass **beide** stehen können, ist
+ *   kein Fehler: Dieselbe Klammer kann mehrfach in der Vorlage stehen und an
+ *   verschiedenen Stellen verschieden aufgelöst werden.
  */
+/**
+ * Die Wörter der Beschriftung, die **unmittelbar** vor der Klammer steht.
+ *
+ * `optionLabelBefore` liefert alles bis zum letzten Doppelpunkt auf der Zeile.
+ * Bei mehreren Klammern stecken darin auch frühere Angaben und Klammern
+ * („… (war positiv) Bluttest“). Deren Wörter verschwinden durch die
+ * Einarbeitung und dürfen deshalb nicht verlangt werden — sonst verwirft der
+ * Prüfer ein korrektes Ergebnis.
+ *
+ * Deshalb zählt nur das Stück hinter dem letzten `:`, `)` oder `]`.
+ */
+function immediateLabelWords(label: string | undefined): string[] {
+  if (!label) return [];
+  const cut = Math.max(label.lastIndexOf(':'), label.lastIndexOf(')'), label.lastIndexOf(']'));
+  return words(cut >= 0 ? label.slice(cut + 1) : label);
+}
+
 function findResolvedSelections(original: string, adapted: string): ResolvedSelection[] {
   const brackets = parseTemplateOptionBrackets(original);
   if (brackets.length === 0) return [];
@@ -177,20 +196,27 @@ function findResolvedSelections(original: string, adapted: string): ResolvedSele
     const key = bracket.options.map((option) => option.name).join('|');
     if (openKeys.has(key)) continue; // steht noch im Text → nicht aufgelöst
 
-    // Genau eine Option muss im Ergebnis stehen. Tolerant gegenüber Beugung,
+    // Mindestens eine Option muss im Ergebnis stehen. Tolerant gegenüber Beugung,
     // damit „Allergie“ ↔ „Allergien“ nicht fälschlich abgelehnt wird.
+    //
+    // **Nicht** „genau eine“: Steht dieselbe Klammer mehrfach in der Vorlage
+    // („Erinnerungstest: [positiv/negativ] … Bluttest: [positiv/negativ]“) und
+    // wird sie an einer Stelle zu „positiv“, an der anderen zu „negativ“, dann
+    // stehen **beide** Optionswörter im Ergebnis. Eine Forderung nach genau
+    // einer Option verstieße hier gegen ein völlig korrektes Ergebnis —
+    // gemeldet am 23.10.2026.
     const present = bracket.options.filter((option) => {
       const name = normalizeWord(option.name);
       return name.length > 0 && containsWord(adaptedWords, name);
     });
-    if (present.length !== 1) continue;
+    if (present.length === 0) continue;
 
     resolved.push({
       start: bracket.start,
       end: bracket.end,
       chosen: present[0].raw,
       optionWords: bracket.options.map((option) => normalizeWord(option.name)),
-      labelWords: bracket.label ? words(bracket.label) : [],
+      labelWords: immediateLabelWords(bracket.label),
     });
   }
 

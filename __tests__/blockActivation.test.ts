@@ -54,7 +54,20 @@ describe('Anzeige der Einarbeitung im Block', () => {
 
   it('zeigt das nur an Baustein-Blöcken', () => {
     // Ein Freitext-Block kennt keine Vorlage, in die eingearbeitet werden könnte.
-    expect(editor).toContain("block.type === 'baustein'");
+    expect(editor).toContain("const canIntegrate = block.type === 'baustein';");
+  });
+
+  it('zeigt den Schalter an jedem Baustein-Block, nicht nur am aktiven', () => {
+    // **Regression 23.10.2026:** Der Schalter hing an `isActive || integrating`.
+    // Sobald der Arzt in einen anderen Block klickte, verschwand er und war nur
+    // durch erneutes Einsetzen der Vorlage wiederzubekommen.
+    expect(editor).toContain('{canIntegrate && (');
+    expect(editor).not.toContain("{block.type === 'baustein' && (isActive || integrating) && (");
+  });
+
+  it('macht den Schalter inaktiver Blöcke dezenter, nicht lauter als der Text', () => {
+    // Alle Blöcke gleich laut würde die Anzeige überladen.
+    expect(editor).toContain('text-gray-500');
   });
 });
 

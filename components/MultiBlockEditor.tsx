@@ -105,6 +105,15 @@ export default function MultiBlockEditor({
       {blocks.map((block, index) => {
         const isActive = block.id === activeBlockId;
         const integrating = block.id === integrationBlockId;
+        /**
+         * Darf dieser Block per KI eingearbeitet werden? Dann zeigt er
+         * dauerhaft den Schalter — **auch inaktiv**.
+         *
+         * Vorher hing der Schalter an `isActive || integrating`: Sobald der Arzt
+         * in einen anderen Block klickte, verschwand er und war nur durch
+         * erneutes Einsetzen der Vorlage wiederzubekommen (gemeldet 23.10.2026).
+         */
+        const canIntegrate = block.type === 'baustein';
         const isFirst = index === 0;
         const isLast = index === blocks.length - 1;
 
@@ -250,8 +259,13 @@ export default function MultiBlockEditor({
             >
               {/* KI-Einarbeitung sichtbar machen: Diktat landet dann nicht im
                   Feld, sondern geht an das Modell. Ohne diesen Hinweis sieht der
-                  Arzt nur, dass sein Text umgeschrieben wird. */}
-              {block.type === 'baustein' && (isActive || integrating) && (
+                  Arzt nur, dass sein Text umgeschrieben wird.
+
+                  Der Schalter steht an **jedem** Baustein-Block, auch inaktiv:
+                  Sonst wäre er nach einem Klick in einen anderen Block nicht mehr
+                  erreichbar (gemeldet 23.10.2026). Inaktive Blöcke zeigen ihn
+                  dezent, damit die Anzeige nicht lauter wird als der Text. */}
+              {canIntegrate && (
                 <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
                   {integrating ? (
                     <span
@@ -264,8 +278,18 @@ export default function MultiBlockEditor({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => onEnableIntegration?.(block.id)}
-                      className="rounded border border-blue-300 px-1.5 py-0.5 text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:text-blue-300 dark:hover:bg-blue-900/30"
+                      onClick={(event) => {
+                        // Der Klick auf den Schalter aktiviert den Block bereits
+                        // mit — das Blubbern zum Container würde dasselbe ein
+                        // zweites Mal auslösen.
+                        event.stopPropagation();
+                        onEnableIntegration?.(block.id);
+                      }}
+                      className={`rounded border px-1.5 py-0.5 transition-colors ${
+                        isActive
+                          ? 'border-blue-300 text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:text-blue-300 dark:hover:bg-blue-900/30'
+                          : 'border-gray-300 text-gray-500 hover:bg-gray-50 hover:text-blue-700 dark:border-gray-600 dark:text-gray-400 dark:hover:text-blue-300'
+                      }`}
                       title="Diktat wieder per KI in diesen Baustein einarbeiten"
                     >
                       ✨ KI-Einarbeitung einschalten

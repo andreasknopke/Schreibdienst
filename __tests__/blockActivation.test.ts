@@ -189,10 +189,33 @@ describe('Verdrahtung: Klick und Stern setzen den Modus', () => {
       page.indexOf('const openBausteinAsBlock'),
     );
     expect(handler).toContain("blockActivation(block, 'bearbeiten')");
-    expect(handler).toContain("activation.kind === 'integrate'");
-    expect(handler).toContain('setAutoIntegrateTemplateAudio(true)');
-    // Freitext ohne Vorlage läuft über den Block-/Feldtext.
     expect(handler).toContain('setAiEditingBlockId(blockId)');
+    expect(handler).toContain('aiEditingBlockIdRef.current = blockId;');
+  });
+
+  it('arbeitet auch bei Baustein-Blöcken am Blocktext', () => {
+    // Vorher nahm der Stern für Bausteine den offenen Baustein-Pfad
+    // (`applyTemplateChanges`) — im Vorlagen-Abschnitt kam dabei keine
+    // Einarbeitung zustande, die Äußerungen landeten als Fließtext im Block
+    // (gemeldet 26.10.2026). Jetzt gibt es genau einen Bearbeiten-Modus.
+    const handler = page.slice(
+      page.indexOf('const handleBlockIntegration = useCallback'),
+      page.indexOf('const openBausteinAsBlock'),
+    );
+    expect(handler).not.toContain('setAutoIntegrateTemplateAudio(true)');
+    expect(handler).not.toContain('setTemplateRecognition(');
+    expect(handler).toContain('closeBaustein()');
+  });
+
+  it('lässt einen bereits offenen Baustein unangetastet', () => {
+    // Der Füll-Modus arbeitet selbst ein; ein zweiter Modus daneben würde
+    // dieselbe Äußerung doppelt einarbeiten.
+    const handler = page.slice(
+      page.indexOf('const handleBlockIntegration = useCallback'),
+      page.indexOf('const openBausteinAsBlock'),
+    );
+    expect(handler).toContain('autoIntegrateTemplateAudioRef.current');
+    expect(handler).toContain('openTemplate.id');
   });
 
   it('schaltet ohne Text gar nichts ein', () => {
@@ -286,5 +309,62 @@ describe('Verdrahtung: Diktat in einen Block', () => {
     expect(closer).toContain('activeTemplateContextRef.current = null;');
     expect(closer).toContain('setActiveTemplateContext(null);');
     expect(closer).toContain('autoIntegrateTemplateAudioRef.current = false;');
+  });
+});
+
+/**
+ * Feld-State und aktiver Block (gemeldet 26.10.2026).
+ *
+ * Im Protokoll stand als „Eingabe“ der Text des **einen** Blocks, während der
+ * **andere** beschrieben wurde: Die Anzeige liest den Block, die Einarbeitung
+ * und der Textlauf lasen den Feld-State. Der Feld-State ist die Arbeitskopie des
+ * aktiven Blocks und muss beim Aktivieren mitgehen.
+ */
+describe('Feld-State folgt dem aktiven Block', () => {
+  const page = readFileSync(join(__dirname, '../app/page.tsx'), 'utf-8');
+  const focus = page.slice(
+    page.indexOf('const focusEditorBlock = useCallback'),
+    page.indexOf('const handleBlockActivate = useCallback'),
+  );
+
+  it('schreibt den Blocktext beim Aktivieren in den Feld-State', () => {
+    expect(focus).toContain('setFieldTextWithFormats(field, block.currentText, block.formatRanges)');
+  });
+
+  it('tut das nur im Mehr-Baustein-Modus und nur bei Unterschied', () => {
+    // Sonst würde jeder Klick den Feld-State (und den Caret) neu setzen.
+    expect(focus).toContain('showMultiBausteinModeRef.current');
+    expect(focus).toContain('block.currentText !== getFieldTextValue(field)');
+  });
+});
+
+/**
+ * „fertig“ im Bearbeiten-Modus (gemeldet 26.10.2026).
+ *
+ * Im Stern-Modus ist kein Baustein offen, an dem `decide` einen Schließbefehl
+ * erkennen könnte — das Wort landete im Block bzw. ging an das Modell.
+ */
+describe('Schließbefehl beendet „bearbeiten“', () => {
+  const page = readFileSync(join(__dirname, '../app/page.tsx'), 'utf-8');
+  const drain = page.slice(
+    page.indexOf('const drainVadCommitQueue = useCallback'),
+    page.indexOf('const utteranceNow = Date.now()'),
+  );
+
+  it('erkennt den Befehl vor der Einordnung und beendet den Modus', () => {
+    expect(drain).toContain('parseBausteinCloseCommand(entry.text)');
+    expect(drain).toContain('handleBlockIntegrationEnd(aiEditingBlockIdRef.current');
+  });
+
+  it('arbeitet das gesammelte Diktat vorher noch ein', () => {
+    // Sonst ginge verloren, was vor dem „fertig“ in derselben Aufnahme gesagt
+    // wurde — im Bearbeiten-Modus ist der Text nur gesammelt.
+    expect(drain).toContain('templateAudioBufferRef.current.trim()');
+    expect(drain).toContain('processBlockDictationRef.current(bufferedForClose)');
+  });
+
+  it('behandelt den Befehl nicht als Diktat', () => {
+    // `continue` überspringt den Textpfad — sonst stünde „Fertig.“ im Block.
+    expect(drain).toContain('continue;');
   });
 });

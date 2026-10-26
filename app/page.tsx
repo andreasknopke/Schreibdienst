@@ -90,7 +90,7 @@ import {
   setBausteinLocation,
   type BausteinLocation,
 } from '@/lib/bausteinPreviewLocation';
-import { FILL_IDLE_TIMEOUT_MS, type TemplateFillSession } from '@/lib/templateFillSession';
+import { FILL_IDLE_TIMEOUT_MS, parseBausteinCloseCommand, type TemplateFillSession } from '@/lib/templateFillSession';
 import { FILL_IDLE_NOTICE, fillIdleRemainingMs } from '@/lib/fillIdleDisplay';
 import { decideEmptyBlock } from '@/lib/emptyBlockAfterInsert';
 import { blockActivation, blockDictationTarget } from '@/lib/blockActivation';
@@ -3078,6 +3078,11 @@ export default function HomePage() {
           b.id === blockId ? { ...b, currentText: newText } : b,
         ),
       }));
+      appendAdminConsoleEntry(
+        'pipeline',
+        'Block-Diktat: angehängt',
+        `Block: ${activeBlock.name} | Text: ${spoken.slice(0, 80)}`,
+      );
       return;
     }
 
@@ -3089,6 +3094,11 @@ export default function HomePage() {
     const baseFormats = multiBlock
       ? activeBlock.formatRanges
       : getFieldRichTextFormats(field);
+    appendAdminConsoleEntry(
+      'pipeline',
+      'Block-Diktat: einarbeiten',
+      `Block: ${activeBlock.name} (${activeBlock.type}) | Grundlage ${baseText.length} Zeichen | Diktat: ${spoken.slice(0, 80)}`,
+    );
 
     /** Schreibt das Ergebnis dorthin, wo der Arzt es sieht. */
     const writeResult = (nextText: string, nextFormats: RichTextFormatRange[]) => {
@@ -3198,6 +3208,7 @@ export default function HomePage() {
       setError(err.message || 'Fehler bei Block-Diktat');
     }
   }, [
+    appendAdminConsoleEntry,
     appendLifecycleLog,
     blockReceivesIntegration,
     getAuthHeader,
@@ -3504,10 +3515,27 @@ export default function HomePage() {
     setActiveBlockId(blockId);
     activeFieldRef.current = field;
     setActiveField(field);
-    return (editorBlocksByFieldRef.current[field] ?? []).find(
+    const block = (editorBlocksByFieldRef.current[field] ?? []).find(
       (candidate) => candidate.id === blockId,
     );
-  }, []);
+    /**
+     * **Feld-State = aktiver Block.** Der Feld-State ist die Arbeitskopie des
+     * aktiven Blocks (Export, Korrektur, Grundlage für Diktat und
+     * KI-Einarbeitung). Wird er beim Aktivieren nicht nachgeführt, laufen beide
+     * auseinander: Der Textlauf kennt noch den vorigen Block, und die
+     * Einarbeitung arbeitet auf dem falschen Grundtext (gemeldet 26.10.2026 —
+     * im Protokoll stand die „Eingabe“ des einen Blocks, während der andere
+     * beschrieben wurde).
+     */
+    if (
+      block
+      && showMultiBausteinModeRef.current
+      && block.currentText !== getFieldTextValue(field)
+    ) {
+      setFieldTextWithFormats(field, block.currentText, block.formatRanges);
+    }
+    return block;
+  }, [getFieldTextValue, setFieldTextWithFormats]);
 
   /**
    * Klick ins Textfeld: Block aktivieren und **frei diktieren**.
@@ -3535,12 +3563,17 @@ export default function HomePage() {
   /**
    * Stern-Button über dem Textfeld: **bearbeiten**.
    *
-   * Das nächste Diktat wird per LLM in den vorhandenen Text eingearbeitet:
+   * Das nächste Diktat wird per LLM in den **Blocktext** eingearbeitet — egal ob
+   * der Block aus einer Vorlage stammt oder reiner Freitext ist:
    *
-   * - **Baustein-Block mit Vorlage** → bestehender Baustein-Pfad (Vorschau,
-   *   optionale Sätze, `applyTemplateChanges`).
-   * - **Freitext** (oder Baustein ohne Vorlagenbezug) → der Text des Blocks ist
-   *   die Grundlage; die Einarbeitung läuft über `processBlockDictation`.
+   * - Der offene Baustein-Pfad (`applyTemplateChanges`, Vorschau, optionale
+   *   Sätze) gehört zum **Füllen** eines Bausteins, nicht zum Bearbeiten eines
+   *   fertigen Abschnitts. Früher übernahm der Stern für Baustein-Blöcke diesen
+   *   Pfad; im Vorlagen-Abschnitt kam dabei keine Einarbeitung zustande und die
+   *   Äußerungen landeten als Fließtext im Block (gemeldet 26.10.2026).
+   * - Deshalb gibt es genau **einen** Bearbeiten-Modus: `aiEditingBlockId`. Er
+   *   arbeitet am Blocktext (`processBlockDictation`) und ist an allen Stellen
+   *   derselbe Zustand, den auch die Anzeige liest.
    *
    * Ohne Text im Block passiert nichts (Wunsch 26.10.2026): Die Anzeige blendet
    * den Stern dann aus; diese Prüfung fängt den Rest der Fälle ab (z. B. Text
@@ -3552,52 +3585,43 @@ export default function HomePage() {
       (block?.currentText ?? '').trim() || (getFieldTextValue(field) ?? '').trim(),
     );
     if (!hasText) return;
+
     const activation = blockActivation(block, 'bearbeiten');
-
-    if (activation.kind === 'integrate' && typeof activation.templateId === 'number') {
-      const template = templatesRef.current.find(
-        (candidate) => candidate.id === activation.templateId,
-      );
-      if (template) {
-        // Der Baustein-Pfad arbeitet selbst ein — ein zweiter Modus daneben
-        // würde dieselbe Äußerung doppelt einarbeiten.
-        aiEditingBlockIdRef.current = null;
-        setAiEditingBlockId(null);
-        // Dieselbe Sicht wie beim Einsatz aufbauen; der Blockinhalt ist der
-        // aktuelle Stand (nicht der Vorlagentext).
-        const updated: Template = {
-          ...template,
-          content: block?.currentText ?? template.content,
-          formatRanges: block?.formatRanges ?? template.formatRanges,
-        };
-        activeTemplateContextRef.current = updated;
-        setActiveTemplateContext(updated);
-        autoIntegrateTemplateAudioRef.current = true;
-        setAutoIntegrateTemplateAudio(true);
-        setTemplateRecognition({
-          ...buildTemplateRecognition(updated, updated.content),
-          optionalSentences: optionalSentenceInfos(
-            updated.optionalSentences ?? [],
-            activeOptionalSelectionsRef.current,
-          ),
-        });
-        return;
-      }
-      // Block kennt die Vorlage, die Liste sie nicht (mehr): mit dem Blocktext
-      // weiterarbeiten ist besser als in eine unbekannte Vorlage einzuarbeiten.
-    }
-
     if (activation.kind === 'freitext') {
       // Kein Block vorhanden — dann gibt es nichts, was bearbeitet werden könnte.
       closeBaustein();
       return;
     }
 
-    // Freitext: Baustein-Kontext räumen, damit nicht der Baustein-Pfad greift.
+    // Ist **dieser** Baustein gerade offen, arbeitet er bereits ein (Füll-Modus,
+    // Vorschau, optionale Sätze). Ein zweiter Modus daneben würde dieselbe
+    // Äußerung doppelt einarbeiten.
+    const openTemplate = activeTemplateContextRef.current;
+    if (
+      autoIntegrateTemplateAudioRef.current
+      && openTemplate
+      && block?.type === 'baustein'
+      && block.templateId === openTemplate.id
+    ) {
+      appendAdminConsoleEntry(
+        'pipeline',
+        'Bearbeiten: Baustein ist bereits offen',
+        `Block: ${block.name}`,
+      );
+      return;
+    }
+
+    // Offenen Baustein-Kontext räumen: Der Stern arbeitet am Blocktext, nicht am
+    // Vorlagentext und nicht am Feld-State eines anderen Blocks.
     closeBaustein();
     aiEditingBlockIdRef.current = blockId;
     setAiEditingBlockId(blockId);
-  }, [closeBaustein, focusEditorBlock, getFieldTextValue, optionalSentenceInfos]);
+    appendAdminConsoleEntry(
+      'pipeline',
+      'Bearbeiten aktiv',
+      `Block: ${block?.name ?? '—'} (${block?.type ?? '—'}) | Grundtext: ${(block?.currentText ?? '').slice(0, 60)}`,
+    );
+  }, [appendAdminConsoleEntry, closeBaustein, focusEditorBlock, getFieldTextValue]);
 
   /**
    * Nimmt den Stern zurück: Der nächste Klick diktiert wieder normal.
@@ -3605,13 +3629,21 @@ export default function HomePage() {
    * Deckt beide Wege ab — den Freitext-Modus und einen Baustein, dessen
    * Einarbeitung der Stern eingeschaltet hat.
    */
-  const handleBlockIntegrationEnd = useCallback((blockId: string) => {
+  /**
+   * Nimmt den Stern zurück: Der nächste Klick diktiert wieder normal.
+   *
+   * Deckt beide Wege ab — den Freitext-Modus und einen Baustein, dessen
+   * Einarbeitung der Stern eingeschaltet hat. `reason` landet im Protokoll,
+   * damit ein Log zeigt, **warum** der Modus endete (Stern, Klick, Befehl).
+   */
+  const handleBlockIntegrationEnd = useCallback((blockId: string, reason = 'Stern') => {
     aiEditingBlockIdRef.current = null;
     setAiEditingBlockId(null);
     if (autoIntegrateTemplateAudioRef.current && activeBlockIdRef.current === blockId) {
       closeBaustein();
     }
-  }, [closeBaustein]);
+    appendAdminConsoleEntry('pipeline', 'Bearbeiten beendet', `Grund: ${reason} | Block-ID: ${blockId}`);
+  }, [appendAdminConsoleEntry, closeBaustein]);
 
   /**
    * Öffnet einen Baustein als **neuen EditorBlock** im Multi-Baustein-Modus –
@@ -5939,6 +5971,33 @@ export default function HomePage() {
       }
 
       /**
+       * „fertig“/„abbrechen“ beendet auch das **Bearbeiten** (Stern).
+       *
+       * Im Bearbeiten-Modus ist kein Baustein offen, an dem der Befehl greifen
+       * könnte (`decide` prüft Schließbefehle nur bei aktivem Baustein). Ohne
+       * diese Regel landete das Wort als Fließtext im Block bzw. ging an das
+       * Modell (gemeldet 26.10.2026). Es ist ein Befehl, kein Diktat — es wird
+       * deshalb nicht zusätzlich eingearbeitet.
+       */
+      if (aiEditingBlockIdRef.current && parseBausteinCloseCommand(entry.text)) {
+        /**
+         * **Erst einarbeiten, dann beenden.** Im Bearbeiten-Modus ist das Diktat
+         * nur gesammelt (`templateAudioBufferRef`); ohne diesen Schritt ginge
+         * alles verloren, was vor dem „fertig“ in derselben Aufnahme gesagt
+         * wurde. Der Aufruf steht **vor** dem Beenden, weil er den Modus beim
+         * Start liest (`blockReceivesIntegration`).
+         */
+        const bufferedForClose = templateAudioBufferRef.current.trim();
+        templateAudioBufferRef.current = '';
+        setTentativeText('');
+        if (bufferedForClose && processBlockDictationRef.current) {
+          void processBlockDictationRef.current(bufferedForClose);
+        }
+        handleBlockIntegrationEnd(aiEditingBlockIdRef.current, `VAD #${seq}: „${entry.text}“`);
+        continue;
+      }
+
+      /**
        * **Entscheidung** über die Äußerung — an einer Stelle, rein und ohne
        * Browser (siehe `lib/bausteinLifecycle.ts`).
        *
@@ -6218,7 +6277,7 @@ export default function HomePage() {
         }
       }
     }
-  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, flushAnnotationIntegration, commitVoiceTemplate, publishFillRecognition, applyActiveOptionalSelections, finishBaustein]);
+  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, flushAnnotationIntegration, commitVoiceTemplate, publishFillRecognition, applyActiveOptionalSelections, finishBaustein, handleBlockIntegrationEnd]);
 
   // VAD Utterance Handler: Reiht Utterance reihenfolgetreu ein, retried bei Fehlern.
   // GARANTIE: Eine Utterance geht NIE verloren – bei permanentem Fehler wird ein

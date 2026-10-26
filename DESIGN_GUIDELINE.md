@@ -658,11 +658,16 @@ entscheidet das Layout (`aiEditScopeOptionsForMode`):
   „Ganzes Textfeld“ entfällt, weil es nur ein Feld gibt und dessen Text der
   Brief **ist**. Ein noch gewähltes Textfeld-Ziel wird beim Moduswechsel zum
   Brief, damit kein Modus ohne passenden Knopf aktiv bleibt.
-- Ein Klick schaltet den Bereich ein; ein zweiter Klick auf denselben Bereich
-  schaltet ihn wieder aus. Der Zustand ist Farbe + `aria-pressed`, die
-  Beschriftung bleibt konstant. Solange ein Bereich aktiv ist, sammelt das
-  Mikrofon das Diktat und arbeitet es beim Stoppen per KI ein; ein Status unter
-  dem Umschalter sagt das sichtbar.
+- **Es ist immer genau ein Bereich aktiv.** Ein Klick auf den bereits aktiven
+  Knopf ändert nichts — „alle aus“ gibt es nicht. So ist auf einen Blick klar,
+  dass dieser Chat der Textbearbeitung dient. Der Zustand ist Farbe +
+  `aria-pressed`, die Beschriftung bleibt konstant.
+- **Der Bereich gilt nur für die getippte Anfrage.** Er liest und schreibt
+  genau diesen Text. Das **Diktat** bleibt davon unberührt und hängt weiterhin
+  normal an; nur ein offener Baustein arbeitet Äußerungen per KI ein.
+- Aufgelöst wird der Bereich erst beim Absenden (`resolveAiEditTarget`): Dann
+  zählt der **aktuelle** Block bzw. das **aktuelle** Feld, nicht der Stand beim
+  Umschalten.
 - Das `textarea` wächst mit dem Inhalt bis `160 px` (`max-h-40`) und scrollt
   danach intern. **Enter sendet**, **Shift+Enter** erzeugt einen Umbruch.
 - Der runde Senden-Knopf nutzt `--primary-600`; solange das Feld leer ist, ist
@@ -671,9 +676,8 @@ entscheidet das Layout (`aiEditScopeOptionsForMode`):
 - Die gespeicherten Aktionen stehen im Abschnitt „Funktion“; das frühere
   Zahnrad neben der Eingabe entfällt im Chat-Feld. Das Verwalten-Zahnrad sitzt
   in der Kopfzeile des Funktions-Abschnitts.
-- Ist ein Bereich gewählt, lesen und schreiben sowohl das Diktat als auch eine
-  **getippte** Anfrage genau diesen Text. Ohne Auswahl wirkt die Anfrage wie
-  bisher auf das gerade aktive Feld und wird **nicht** gespeichert.
+- Die Anfrage liest und schreibt den gewählten Bereich und wird **nicht**
+  gespeichert.
 - Sie nutzt denselben Endpunkt wie gespeicherte Aktionen
   (`POST /api/custom-actions/execute`) und zeigt das Ergebnis im gleichen Dialog
   mit „✓ Übernehmen“.

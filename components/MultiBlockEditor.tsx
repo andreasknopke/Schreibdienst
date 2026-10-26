@@ -31,9 +31,9 @@ interface MultiBlockEditorProps {
   /**
    * Block, in dessen Text gerade **eingearbeitet** wird (`null` = keiner).
    *
-   * Diktat landet dann nicht im Feld, sondern geht an das Modell. Ohne Anzeige
-   * sieht der Arzt nicht, warum sein Text umgeschrieben wird — gemeldet
-   * 23.10.2026. Eingeschaltet wird der Modus im KI-Assistenten („Abschnitt“).
+   * Das ist der **offene Baustein**: Diktat landet dann nicht im Feld, sondern
+   * geht an das Modell. Ohne Anzeige sieht der Arzt nicht, warum sein Text
+   * umgeschrieben wird — gemeldet 23.10.2026.
    */
   integrationBlockId?: string | null;
 }
@@ -41,9 +41,10 @@ interface MultiBlockEditorProps {
 /**
  * Hinweis, dass das Diktat gerade per KI in **diesen** Block eingearbeitet wird.
  *
- * Den Modus schaltet der KI-Assistent in der rechten Werkzeugleiste ein
- * („Abschnitt“). Ohne sichtbaren Hinweis wirkt das Diktat „verschluckt“ — der
- * Arzt sieht nur, dass der Text umgeschrieben wird.
+ * Der Grund ist immer der offene Baustein (Füll-Modus, Vorschau, optionale
+ * Sätze). Der Bereich im KI-Chat schaltet **keine** Einarbeitung ein — er gilt
+ * für die getippte Anfrage. Ohne sichtbaren Hinweis wirkt das Diktat
+ * „verschluckt“ — der Arzt sieht nur, dass der Text umgeschrieben wird.
  */
 function IntegrationNotice() {
   return (
@@ -52,7 +53,7 @@ function IntegrationNotice() {
         className="rounded bg-blue-100 px-1.5 py-0.5 font-medium text-blue-800 dark:bg-blue-900/40 dark:text-blue-200"
         role="status"
       >
-        ✨ KI-Einarbeitung aktiv — Diktat wird in diesen Text eingearbeitet
+        ✨ Baustein wird gefüllt — Diktat wird in diesen Text eingearbeitet
       </span>
     </div>
   );

@@ -49,8 +49,8 @@ Es gibt ihn **nur für die Dauer des Einfügens**. Mit „fertig“ endet er; de
 _Avoid_: Offener Baustein, Kontext, Füll-Modus (das ist eine Phase des aktiven Bausteins, nicht sein Nachbar)
 
 **Bearbeiten**:
-Der Modus, in dem das Diktat per Modell in **vorhandenen Text** eingearbeitet wird, statt hinten anzuhängen. Eingeschaltet wird er im KI-Assistenten der rechten Werkzeugleiste; der Umschalter bestimmt den Bereich: **Abschnitt** (der aktive Block), **Ganzes Textfeld** (alle Blöcke des aktiven Feldes) oder **Ganzer Brief** (der Haupttext). Er braucht nur, dass Text dasteht. Er ist **nicht** der Einfüge-Modus: Während ein **Aktiver Baustein** läuft, gehört das Diktat zu ihm.
-_Avoid_: Umschreiben, Editieren, Baustein bearbeiten (das war der alte, zweite Weg), Stern (das war der frühere Knopf am Block)
+Was der **KI-Chat** in der rechten Werkzeugleiste tut: Ein Modell arbeitet eine getippte Anweisung in vorhandenen Text ein, statt ihn zu ersetzen. Der Umschalter darüber bestimmt den Bereich — **Abschnitt** (der aktive Block), **Ganzes Textfeld** (alle Blöcke des aktiven Feldes) oder **Ganzer Brief** (der Haupttext); es ist immer genau einer gewählt. Er braucht nur, dass Text dasteht. Er ist **nicht** der Einfüge-Modus und auch kein Diktat-Modus: Das Mikrofon diktiert weiterhin normal, solange kein **Aktiver Baustein** läuft.
+_Avoid_: Umschreiben, Editieren, Baustein bearbeiten, Stern (das war der frühere Knopf am Block)
 
 **Bedienart**:
 Wie der Arzt eine Vorlage führt. **Sprachgeführt**: möglichst ohne Maus, alles per Sprachbefehl. **Mausgeführt**: Vorlage wählen, Sätze anklicken, Baustein schließen. Dazwischen ist beides gemischt erlaubt — die Bedienart beschreibt die Absicht, nicht eine Sperre.

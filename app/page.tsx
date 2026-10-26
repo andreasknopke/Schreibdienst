@@ -3496,9 +3496,17 @@ export default function HomePage() {
    *   optionale Sätze, `applyTemplateChanges`).
    * - **Freitext** (oder Baustein ohne Vorlagenbezug) → der Text des Blocks ist
    *   die Grundlage; die Einarbeitung läuft über `processBlockDictation`.
+   *
+   * Ohne Text im Block passiert nichts (Wunsch 26.10.2026): Die Anzeige blendet
+   * den Stern dann aus; diese Prüfung fängt den Rest der Fälle ab (z. B. Text
+   * im selben Moment geleert) — ein Modus ohne Text hätte kein Ziel.
    */
   const handleBlockIntegration = useCallback((field: BefundField, blockId: string) => {
     const block = focusEditorBlock(field, blockId);
+    const hasText = Boolean(
+      (block?.currentText ?? '').trim() || (getFieldTextValue(field) ?? '').trim(),
+    );
+    if (!hasText) return;
     const activation = blockActivation(block, 'bearbeiten');
 
     if (activation.kind === 'integrate' && typeof activation.templateId === 'number') {
@@ -3544,7 +3552,7 @@ export default function HomePage() {
     closeBaustein();
     aiEditingBlockIdRef.current = blockId;
     setAiEditingBlockId(blockId);
-  }, [closeBaustein, focusEditorBlock, optionalSentenceInfos]);
+  }, [closeBaustein, focusEditorBlock, getFieldTextValue, optionalSentenceInfos]);
 
   /**
    * Nimmt den Stern zurück: Der nächste Klick diktiert wieder normal.

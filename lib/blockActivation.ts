@@ -14,6 +14,10 @@
  *   diesen Baustein, bei reinem Freitext in diesen Text. Der Stern steht
  *   deshalb an **jedem** Block (Wunsch 23.10.2026): „Ich diktiere einen
  *   Befund, fällt mir später etwas ein“ ist genau der Freitext-Fall.
+ *
+ * Der Stern erscheint aber erst, wenn der Block **Text enthält** — aus Diktat
+ * oder aus der Vorlage (Wunsch 26.10.2026). Ohne Text gibt es nichts
+ * einzuarbeiten; der Knopf wäre nur eine leere Zusage.
  */
 
 export type BlockActivation =

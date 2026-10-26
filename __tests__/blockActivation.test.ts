@@ -98,6 +98,15 @@ describe('Anzeige im Editor', () => {
     expect(editor).toContain('aria-pressed={active}');
   });
 
+  it('zeigt den Stern erst, wenn Text im Block steht', () => {
+    // „Bearbeiten“ arbeitet in **vorhandenen** Text ein. An einem leeren Block
+    // (frisch eingesetzter Baustein, neuer Freitext) wäre der Knopf ein leeres
+    // Versprechen (Wunsch 26.10.2026).
+    expect(editor).toContain('function hasEditableText');
+    expect(editor).toContain('{(hasText || integrating) && (');
+    expect(editor).toContain('{singleBlock && (singleHasText || integrating) && (');
+  });
+
   it('macht den Stern inaktiver Blöcke dezenter, nicht lauter als der Text', () => {
     // Alle Blöcke gleich laut würde die Anzeige überladen.
     expect(editor).toContain('text-gray-400');
@@ -135,6 +144,17 @@ describe('Verdrahtung: Klick und Stern setzen den Modus', () => {
     expect(handler).toContain('setAutoIntegrateTemplateAudio(true)');
     // Freitext ohne Vorlage läuft über den Block-/Feldtext.
     expect(handler).toContain('setAiEditingBlockId(blockId)');
+  });
+
+  it('schaltet ohne Text gar nichts ein', () => {
+    // Gegenstück zur Anzeige: Auch ein programmatischer Aufruf darf keinen
+    // Einarbeitungs-Modus ohne Zieltext starten (Wunsch 26.10.2026).
+    const handler = page.slice(
+      page.indexOf('const handleBlockIntegration = useCallback'),
+      page.indexOf('const openBausteinAsBlock'),
+    );
+    expect(handler).toContain('const hasText = Boolean(');
+    expect(handler).toContain('if (!hasText) return;');
   });
 
   it('verbindet den Stern mit beiden Handlern', () => {

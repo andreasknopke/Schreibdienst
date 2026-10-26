@@ -49,11 +49,25 @@ interface MultiBlockEditorProps {
 }
 
 /**
+ * Hat der Block Text, den man einarbeiten könnte?
+ *
+ * Der Stern erscheint nur dann (Wunsch 26.10.2026): „bearbeiten“ heißt „Diktat
+ * in den vorhandenen Text einarbeiten“. Ohne Text — etwa an einem frisch
+ * eingesetzten, noch leeren Baustein — gäbe es nichts einzuarbeiten, der Stern
+ * wäre nur ein toter Knopf.
+ */
+function hasEditableText(text: string | null | undefined): boolean {
+  return (text ?? '').trim().length > 0;
+}
+
+/**
  * Stern-Button über dem Textfeld plus Status-Hinweis.
  *
- * Der Stern steht an **jedem** Block, auch an reinem Freitext und an inaktiven
- * Blöcken: Ein Baustein, den der Arzt fertig diktiert hat, ist danach Text wie
- * jeder andere — auch dort soll er später noch etwas einarbeiten können.
+ * Der Stern steht an **jedem** Block mit Text, auch an reinem Freitext und an
+ * inaktiven Blöcken: Ein Baustein, den der Arzt fertig diktiert hat, ist danach
+ * Text wie jeder andere — auch dort soll er später noch etwas einarbeiten
+ * können. Leere Blöcke (frisch eingesetzter Baustein, neuer Freitext) zeigen ihn
+ * nicht.
  */
 function AiEditToggle({
   blockId,
@@ -142,6 +156,11 @@ export default function MultiBlockEditor({
   if (!needsMultiBlock) {
     const singleBlock = blocks[0];
     const integrating = Boolean(singleBlock && singleBlock.id === integrationBlockId);
+    // Im Einzel-Modus ist `value` der gezeigte Feldtext; `currentText` des
+    // Blocks wird hier nicht durchgehend mitgeschrieben. Beides prüfen, damit
+    // der Stern nicht an einem gefüllten Feld fehlt.
+    const singleHasText =
+      hasEditableText(value) || hasEditableText(singleBlock?.currentText);
 
     return (
       <div className="relative">
@@ -162,8 +181,10 @@ export default function MultiBlockEditor({
           />
         </div>
         {/* Auch reiner Freitext lässt sich bearbeiten: „Mir fällt später noch
-            etwas ein“ ist genau dieser Fall (Wunsch 23.10.2026). */}
-        {singleBlock && (
+            etwas ein“ ist genau dieser Fall (Wunsch 23.10.2026) — aber erst,
+            wenn tatsächlich Text dasteht (Wunsch 26.10.2026). Ein laufender
+            Bearbeiten-Modus bleibt sichtbar, damit man ihn ausstellen kann. */}
+        {singleBlock && (singleHasText || integrating) && (
           <AiEditToggle
             blockId={singleBlock.id}
             blockName={singleBlock.name}
@@ -188,6 +209,7 @@ export default function MultiBlockEditor({
       {blocks.map((block, index) => {
         const isActive = block.id === activeBlockId;
         const integrating = block.id === integrationBlockId;
+        const hasText = hasEditableText(block.currentText);
         const isFirst = index === 0;
         const isLast = index === blocks.length - 1;
 
@@ -336,19 +358,25 @@ export default function MultiBlockEditor({
                   Stern ist der **einzige** Weg in die KI-Einarbeitung
                   (`handleBlockIntegration`).
 
-                  Er steht an **jedem** Block, auch an reinem Freitext und an
-                  inaktiven Blöcken: Sonst wäre er nach einem Klick in einen
-                  anderen Block nicht mehr erreichbar (gemeldet 23.10.2026).
-                  Inaktive Blöcke zeigen ihn dezenter, damit die Anzeige nicht
-                  lauter wird als der Text. */}
-              <AiEditToggle
-                blockId={block.id}
-                blockName={block.name}
-                active={integrating}
-                subtle={!isActive}
-                onEnable={onEnableIntegration}
-                onDisable={onDisableIntegration}
-              />
+                  Er steht an **jedem** Block mit Text, auch an reinem Freitext
+                  und an inaktiven Blöcken: Sonst wäre er nach einem Klick in
+                  einen anderen Block nicht mehr erreichbar (gemeldet
+                  23.10.2026). Inaktive Blöcke zeigen ihn dezenter, damit die
+                  Anzeige nicht lauter wird als der Text.
+
+                  Leere Blöcke (frisch eingesetzter Baustein, neuer Freitext)
+                  bleiben ohne Stern (Wunsch 26.10.2026): Es gibt keinen Text,
+                  in den eingearbeitet werden könnte. */}
+              {(hasText || integrating) && (
+                <AiEditToggle
+                  blockId={block.id}
+                  blockName={block.name}
+                  active={integrating}
+                  subtle={!isActive}
+                  onEnable={onEnableIntegration}
+                  onDisable={onDisableIntegration}
+                />
+              )}
 
               {/* Rechts Platz lassen, damit der Stern nicht über dem Text
                   liegt. Nur `padding-right`: Die linke/obere Kante bleibt der

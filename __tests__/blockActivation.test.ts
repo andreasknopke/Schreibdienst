@@ -1,14 +1,18 @@
 /**
- * Wie der Arzt in einen Block kommt (gemeldet 23.10.2026).
+ * Wie der Arzt in einen Block kommt (gemeldet 23.10.2026, geschärft 26.10.2026).
  *
  * Fehlerbild: Ein mit „fertig“ abgeschlossener Baustein begann beim Klick ins
  * Textfeld wieder im Modus „bearbeiten“ — der Arzt wollte aber nur normal
  * diktieren.
  *
- * Deshalb gilt jetzt: **Klick ins Textfeld = freies Diktat**, **Stern-Button
- * rechts über dem Textfeld = bearbeiten** (KI-Einarbeitung). Der Stern steht an
- * **jedem** Block, auch an reinem Freitext: „Ich habe den Befund diktiert, jetzt
- * fällt mir noch etwas ein“ ist genau dieser Fall (Wunsch 23.10.2026).
+ * Deshalb gilt: **Klick ins Textfeld = freies Diktat**, **Stern-Button rechts
+ * über dem Textfeld = bearbeiten** (KI-Einarbeitung). Die Einarbeitung ist
+ * **eine** — sie arbeitet in den Blocktext ein, gleich ob der Block aus einer
+ * Vorlage stammt oder Freitext ist. Der Einfüge-Modus („Aktiver Baustein“)
+ * gehört zum offenen Baustein und endet mit „fertig“.
+ *
+ * Der Stern steht an **jedem** Block mit Text: „Ich habe den Befund diktiert,
+ * jetzt fällt mir noch etwas ein“ ist genau dieser Fall (Wunsch 23.10.2026).
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -20,31 +24,29 @@ describe('blockActivation', () => {
     // Kern des Fehlers (23.10.2026): Hier schaltete der Klick die Einarbeitung
     // ein — ein abgeschlossener Baustein begann wieder im Bearbeiten-Modus.
     expect(blockActivation({ type: 'baustein', templateId: 12 })).toEqual({
-      kind: 'freitext',
+      kind: 'dictate',
     });
   });
 
   it('diktiert bei einem Freitext-Block frei', () => {
-    expect(blockActivation({ type: 'freitext' })).toEqual({ kind: 'freitext' });
+    expect(blockActivation({ type: 'freitext' })).toEqual({ kind: 'dictate' });
   });
 
-  it('arbeitet beim Stern in einen Baustein mit Vorlage ein', () => {
+  it('bearbeitet beim Stern jeden Block gleich', () => {
+    // Der Stern ist **ein** Modus: Er arbeitet in den Blocktext ein, egal ob der
+    // Block aus einer Vorlage stammt. Früher nahm ein Baustein-Block hier einen
+    // eigenen Weg (`templateId`), und nur der Freitext-Weg funktionierte
+    // (gemeldet 26.10.2026). Deshalb gibt es keine Vorlagen-Sonderbehandlung.
     expect(blockActivation({ type: 'baustein', templateId: 12 }, 'bearbeiten')).toEqual({
-      kind: 'integrate',
-      templateId: 12,
+      kind: 'edit',
     });
-  });
-
-  it('lässt auch reinen Freitext bearbeiten', () => {
-    // Ohne Vorlage ist der Blocktext selbst die Grundlage — der Stern darf
-    // deshalb nicht auf Bausteine beschränkt bleiben.
-    expect(blockActivation({ type: 'freitext' }, 'bearbeiten')).toEqual({ kind: 'integrate' });
-    expect(blockActivation({ type: 'baustein' }, 'bearbeiten')).toEqual({ kind: 'integrate' });
+    expect(blockActivation({ type: 'freitext' }, 'bearbeiten')).toEqual({ kind: 'edit' });
+    expect(blockActivation({ type: 'baustein' }, 'bearbeiten')).toEqual({ kind: 'edit' });
   });
 
   it('behandelt einen fehlenden Block wie Freitext', () => {
-    expect(blockActivation(undefined)).toEqual({ kind: 'freitext' });
-    expect(blockActivation(undefined, 'bearbeiten')).toEqual({ kind: 'freitext' });
+    expect(blockActivation(undefined)).toEqual({ kind: 'dictate' });
+    expect(blockActivation(undefined, 'bearbeiten')).toEqual({ kind: 'dictate' });
   });
 });
 
@@ -297,6 +299,14 @@ describe('Verdrahtung: Diktat in einen Block', () => {
 
   it('hängt im Block-Pfad an, wenn nicht eingearbeitet wird', () => {
     expect(processor).toContain('if (!blockReceivesIntegration(activeBlock))');
+  });
+
+  it('nimmt beim Stern den Blocktext als Grundlage, nicht den Vorlagentext', () => {
+    // Nach „fertig“ ist der Block reiner Text. `originalContent` ist der
+    // Roh-Vorlagentext vom Einsetzen — als Grundtext würde er die Vorlage
+    // wieder hereinholen (Wunsch 26.10.2026).
+    expect(processor).toContain('? activeBlock.currentText');
+    expect(processor).not.toContain('activeBlock.currentText || activeBlock.originalContent');
   });
 
   it('räumt beim Schließen den Baustein-Kontext', () => {

@@ -3086,10 +3086,14 @@ export default function HomePage() {
       return;
     }
 
-    // Grundlage der Einarbeitung: im Block-Modus der Block, im Textstrom das
-    // Feld (beide tragen denselben Text, der Block ist aber der Suchanker).
+    // Grundlage der Einarbeitung: im Block-Modus der **Blocktext**, im Textstrom
+    // das Feld (beide tragen denselben Text, der Block ist aber der Suchanker).
+    //
+    // Bewusst **ohne** `originalContent`: Der ist der Text der Vorlage beim
+    // Einsetzen. Nach „fertig“ ist das kein gültiger Grundtext mehr — gearbeitet
+    // wird an dem, was im Block steht (Wunsch 26.10.2026).
     const baseText = multiBlock
-      ? activeBlock.currentText || activeBlock.originalContent
+      ? activeBlock.currentText
       : getTextForBefundField(field);
     const baseFormats = multiBlock
       ? activeBlock.formatRanges
@@ -3587,7 +3591,7 @@ export default function HomePage() {
     if (!hasText) return;
 
     const activation = blockActivation(block, 'bearbeiten');
-    if (activation.kind === 'freitext') {
+    if (activation.kind !== 'edit') {
       // Kein Block vorhanden — dann gibt es nichts, was bearbeitet werden könnte.
       closeBaustein();
       return;

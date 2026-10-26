@@ -338,12 +338,28 @@ type AiEditTarget =
   | { kind: 'field'; field: BefundField }
   | { kind: 'brief' };
 
-/** Beschriftung des Umschalters im KI-Assistenten. */
+/** Beschriftung aller Bereiche — auch für den Statustext. */
 const AI_EDIT_SCOPE_OPTIONS: { kind: AiEditTarget['kind']; label: string }[] = [
   { kind: 'section', label: 'Abschnitt' },
   { kind: 'field', label: 'Ganzes Textfeld' },
   { kind: 'brief', label: 'Ganzer Brief' },
 ];
+
+/**
+ * Welche Bereiche der Umschalter anbietet.
+ *
+ * Im **Arztbrief** gibt es nur ein Feld, und dessen Text **ist** der Brief —
+ * „Ganzes Textfeld“ und „Ganzer Brief“ wären dort dasselbe. Deshalb zwei
+ * Auswahlmöglichkeiten (Wunsch 26.10.2026); im **Befund** gibt es drei Felder,
+ * dort sind die beiden Bereiche verschieden.
+ */
+function aiEditScopeOptionsForMode(
+  mode: 'arztbrief' | 'befund',
+): { kind: AiEditTarget['kind']; label: string }[] {
+  return mode === 'befund'
+    ? AI_EDIT_SCOPE_OPTIONS
+    : AI_EDIT_SCOPE_OPTIONS.filter((option) => option.kind !== 'field');
+}
 
 function fieldToStateKey(field: TextInsertionTarget): TextStateKey {
   if (field === 'methodik') return 'methodik';
@@ -3606,6 +3622,17 @@ export default function HomePage() {
   }, []);
 
   /**
+   * Moduswechsel: Im Arztbrief gibt es kein eigenes „Ganzes Textfeld“ mehr.
+   * Ein noch gewähltes Textfeld-Ziel wird deshalb zum Brief — in diesem Modus
+   * ist es derselbe Text, der Modus bliebe sonst ohne passenden Knopf aktiv.
+   */
+  useEffect(() => {
+    if (mode === 'befund') return;
+    if (aiEditTargetRef.current?.kind !== 'field') return;
+    setAiEditTargetNow({ kind: 'brief' });
+  }, [mode, setAiEditTargetNow]);
+
+  /**
    * Klick ins Textfeld: Block aktivieren und **frei diktieren**.
    *
    * Der Klick setzt bewusst *keine* KI-Einarbeitung. Wer den Text weiter
@@ -3647,11 +3674,18 @@ export default function HomePage() {
   /**
    * Umschalter im KI-Assistenten: **Abschnitt / Ganzes Textfeld / Ganzer Brief**.
    *
+   * Im Arztbrief entfällt „Ganzes Textfeld“ (Feld und Brief sind dort
+   * dasselbe, siehe `aiEditScopeOptionsForMode`); ein dennoch übergebenes
+   * `field` wird als `brief` behandelt.
+   *
    * Ein zweiter Klick auf den aktiven Bereich schaltet ihn wieder aus. Der
    * Modus sammelt das Diktat (wie der frühere Stern) und arbeitet es beim
    * Stoppen per LLM in den gewählten Text ein.
    */
-  const handleAiEditScopeToggle = useCallback((kind: AiEditTarget['kind']) => {
+  const handleAiEditScopeToggle = useCallback((requested: AiEditTarget['kind']) => {
+    const kind: AiEditTarget['kind'] =
+      mode !== 'befund' && requested === 'field' ? 'brief' : requested;
+
     if (aiEditTargetRef.current?.kind === kind) {
       endAiEdit('Umschalter');
       return;
@@ -8550,6 +8584,8 @@ export default function HomePage() {
   const aiEditScopeLabel = aiEditTarget
     ? AI_EDIT_SCOPE_OPTIONS.find((option) => option.kind === aiEditTarget.kind)?.label ?? null
     : null;
+  // Im Arztbrief zwei Bereiche (Abschnitt / Ganzer Brief), im Befund drei.
+  const aiEditScopeOptions = aiEditScopeOptionsForMode(mode);
   // Für „Ganzes Textfeld“ und „Ganzer Brief“ gibt es keinen Block, an dem der
   // Hinweis hängen könnte. Der Banner steht deshalb über den Feldern — auch
   // dann sichtbar, wenn die rechte Werkzeugleiste eingeklappt ist.
@@ -10136,13 +10172,15 @@ export default function HomePage() {
                 {/* Umschalter: Was bearbeitet das nächste Diktat? Ein zweiter
                     Klick auf den aktiven Bereich schaltet ihn wieder aus.
                     Die Beschriftung bleibt konstant; der Zustand ist Farbe +
-                    `aria-pressed` (Design-Guideline, Toggle-Knöpfe). */}
+                    `aria-pressed` (Design-Guideline, Toggle-Knöpfe).
+                    Drei Bereiche im Befund (drei Felder); im Arztbrief zwei —
+                    dort sind Feld und Brief derselbe Text. */}
                 <div
-                  className="mb-2 grid grid-cols-3 gap-1"
+                  className={`mb-2 grid gap-1 ${aiEditScopeOptions.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}
                   role="group"
                   aria-label="Was bearbeitet werden soll"
                 >
-                  {AI_EDIT_SCOPE_OPTIONS.map((option) => {
+                  {aiEditScopeOptions.map((option) => {
                     const active = aiEditTarget?.kind === option.kind;
                     return (
                       <button

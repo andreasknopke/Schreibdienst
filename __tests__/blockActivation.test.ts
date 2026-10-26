@@ -117,6 +117,25 @@ describe('Verdrahtung: Umschalter im KI-Assistenten', () => {
     expect(page).toContain("label: 'Ganzer Brief'");
   });
 
+  it('bietet im Arztbrief nur zwei Bereiche an', () => {
+    // Ein Feld, und dessen Text **ist** der Brief: „Ganzes Textfeld“ und
+    // „Ganzer Brief“ wären dort derselbe Bereich (Wunsch 26.10.2026).
+    const options = page.slice(
+      page.indexOf('function aiEditScopeOptionsForMode'),
+      page.indexOf('function fieldToStateKey'),
+    );
+    expect(options).toContain("mode === 'befund'");
+    expect(options).toContain("option.kind !== 'field'");
+    expect(page).toContain('aiEditScopeOptionsForMode(mode)');
+    expect(page).toContain('aiEditScopeOptions.length === 3');
+  });
+
+  it('behandelt ein Textfeld-Ziel im Arztbrief wie den Brief', () => {
+    // Sonst bliebe ein Modus aktiv, für den es keinen Knopf mehr gibt.
+    expect(page).toContain("mode !== 'befund' && requested === 'field' ? 'brief' : requested");
+    expect(page).toContain("aiEditTargetRef.current?.kind !== 'field'");
+  });
+
   it('schaltet einen Bereich ein und per zweitem Klick wieder aus', () => {
     const handler = page.slice(
       page.indexOf('const handleAiEditScopeToggle = useCallback'),

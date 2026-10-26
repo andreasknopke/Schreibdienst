@@ -460,7 +460,7 @@ angemeldeten Nutzer und wirkt es dauerhaft, gehört es hierhin.
 |---|---|---|
 | 🛠️ Funktion | `FUNCTIONS_PANEL_SECTION_ID` | benutzerdefinierte Aktions-Buttons, Rechtschreibkorrektur, Widerspruchsprüfung |
 | 📁 Vorlagen | `TEMPLATES_PANEL_SECTION_ID` | Bausteine + Komplexbriefe (siehe unten) |
-| ✨ Abschnitt/Brief bearbeiten | `KI_PANEL_SECTION_ID` | Umschalter (Abschnitt / Ganzes Textfeld / Ganzer Brief) + freie Anfrage als Chat-Feld |
+| ✨ Abschnitt/Brief bearbeiten | `KI_PANEL_SECTION_ID` | Umschalter (Befund: Abschnitt / Ganzes Textfeld / Ganzer Brief, Arztbrief: Abschnitt / Ganzer Brief) + freie Anfrage als Chat-Feld |
 
 - Der Bereich **„Abschnitt/Brief bearbeiten“ ist angepinnt**: `RightToolsPanel`
   bekommt ihn über die Prop `pinned` und rendert ihn außerhalb des scrollenden
@@ -647,11 +647,17 @@ Aktion (`components/CustomActionsManager.tsx`, Spalte `custom_actions.target_fie
 
 Die freie Anfrage steht im **angepinnten Abschnitt „✨ Abschnitt/Brief
 bearbeiten“** unten rechts. Sie ist als mehrzeiliges Chat-Feld umgesetzt
-(`askComposer`) und hat darüber einen **Dreifach-Umschalter**:
+(`askComposer`) und hat darüber einen Umschalter. Wie viele Knöpfe er zeigt,
+entscheidet das Layout (`aiEditScopeOptionsForMode`):
 
-- **Abschnitt** = der aktive Block,
-- **Ganzes Textfeld** = alle Blöcke des aktiven Feldes,
-- **Ganzer Brief** = der Haupttext (Befund).
+- **Befund-Layout: drei Bereiche.** **Abschnitt** = der aktive Block,
+  **Ganzes Textfeld** = alle Blöcke des aktiven Feldes, **Ganzer Brief** = der
+  Haupttext (Befund). Die drei sind dort wirklich verschieden — es gibt drei
+  Felder.
+- **Arztbrief-Layout: zwei Bereiche.** **Abschnitt** und **Ganzer Brief**.
+  „Ganzes Textfeld“ entfällt, weil es nur ein Feld gibt und dessen Text der
+  Brief **ist**. Ein noch gewähltes Textfeld-Ziel wird beim Moduswechsel zum
+  Brief, damit kein Modus ohne passenden Knopf aktiv bleibt.
 - Ein Klick schaltet den Bereich ein; ein zweiter Klick auf denselben Bereich
   schaltet ihn wieder aus. Der Zustand ist Farbe + `aria-pressed`, die
   Beschriftung bleibt konstant. Solange ein Bereich aktiv ist, sammelt das

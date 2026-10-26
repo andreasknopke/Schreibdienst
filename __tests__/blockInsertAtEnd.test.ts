@@ -293,7 +293,7 @@ describe('Diktat in einen Freitext-Block wird angehängt', () => {
     expect(drain).toContain('setFieldTextWithFormats(field, nextText, nextFormats);');
   });
 
-  it('sammelt nur bei laufender Einarbeitung (offener Baustein oder Stern)', () => {
+  it('sammelt nur bei laufender Einarbeitung (offener Baustein oder gewählter Abschnitt)', () => {
     // Früher entschied hier `type === 'baustein'` — damit blieb ein nach „fertig“
     // abgeschlossener Baustein für immer Modellziel (gemeldet 26.10.2026).
     // Jetzt entscheidet dieselbe Regel wie bei der Anzeige.

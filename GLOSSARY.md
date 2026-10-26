@@ -48,9 +48,9 @@ Der Baustein, den der Arzt gerade führt — gleich ob er noch Werte sammelt (F�
 Es gibt ihn **nur für die Dauer des Einfügens**. Mit „fertig“ endet er; der eingesetzte Text bleibt als Block stehen und ist danach reiner Text.
 _Avoid_: Offener Baustein, Kontext, Füll-Modus (das ist eine Phase des aktiven Bausteins, nicht sein Nachbar)
 
-**Bearbeiten** (Stern):
-Der Modus, in dem das Diktat per Modell in den **vorhandenen Blocktext** eingearbeitet wird, statt hinten anzuhängen. Er ist für jeden Block derselbe — Freitext wie eingesetzter Baustein — und braucht nur, dass Text dasteht. Er ist **nicht** der Einfüge-Modus: Während ein **Aktiver Baustein** läuft, gehört das Diktat zu ihm.
-_Avoid_: Umschreiben, Editieren, Baustein bearbeiten (das war der alte, zweite Weg)
+**Bearbeiten**:
+Der Modus, in dem das Diktat per Modell in **vorhandenen Text** eingearbeitet wird, statt hinten anzuhängen. Eingeschaltet wird er im KI-Assistenten der rechten Werkzeugleiste; der Umschalter bestimmt den Bereich: **Abschnitt** (der aktive Block), **Ganzes Textfeld** (alle Blöcke des aktiven Feldes) oder **Ganzer Brief** (der Haupttext). Er braucht nur, dass Text dasteht. Er ist **nicht** der Einfüge-Modus: Während ein **Aktiver Baustein** läuft, gehört das Diktat zu ihm.
+_Avoid_: Umschreiben, Editieren, Baustein bearbeiten (das war der alte, zweite Weg), Stern (das war der frühere Knopf am Block)
 
 **Bedienart**:
 Wie der Arzt eine Vorlage führt. **Sprachgeführt**: möglichst ohne Maus, alles per Sprachbefehl. **Mausgeführt**: Vorlage wählen, Sätze anklicken, Baustein schließen. Dazwischen ist beides gemischt erlaubt — die Bedienart beschreibt die Absicht, nicht eine Sperre.

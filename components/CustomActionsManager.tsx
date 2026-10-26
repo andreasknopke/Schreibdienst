@@ -80,7 +80,7 @@ const TARGET_FIELD_OPTIONS: { value: CustomAction['targetField']; label: string 
 interface CustomActionsManagerProps {
   onClose: () => void;
   /**
-   * Bereits ausgeführter Prompt (aus „Frag die lokale KI…“). Ist er gesetzt,
+   * Bereits ausgeführter Prompt (aus „Abschnitt/Brief bearbeiten…“). Ist er gesetzt,
    * öffnet sich der Dialog direkt im Anlege-Formular mit vorbefülltem Prompt –
    * es fehlt nur noch ein Titel.
    */
@@ -474,9 +474,10 @@ export default function CustomActionsManager({
                     />
                   )}
                   <p className="text-xs text-gray-500 dark:text-gray-400">
-                    „Werkzeugleiste“ = die Knöpfe stehen im KI-Assistenten rechts.
-                    „Im Feld“ = der Knopf steht im Kopf des Feldes (Methodik, Befund
-                    oder Zusammenfassung) und wirkt ausschließlich auf dessen Text.
+                    „Werkzeugleiste“ = die Knöpfe stehen im Bereich
+                    „Abschnitt/Brief bearbeiten“ rechts. „Im Feld“ = der Knopf
+                    steht im Kopf des Feldes (Methodik, Befund oder
+                    Zusammenfassung) und wirkt ausschließlich auf dessen Text.
                   </p>
                   <textarea
                     value={newPrompt}

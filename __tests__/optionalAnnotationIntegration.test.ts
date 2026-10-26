@@ -93,7 +93,7 @@ describe('Pre-Prompt für die Einarbeitung', () => {
 
 describe('Route /api/templates/integrate-annotations', () => {
   it('nutzt die Modell-Auswahl der freien KI-Anfrage', () => {
-    // Der Weg, den der User vorgegeben hat: „Frag die lokale KI…“.
+    // Der Weg, den der User vorgegeben hat: „Abschnitt/Brief bearbeiten…“.
     expect(route).toContain('runtimeConfig.customActionLlmProvider');
     expect(route).toContain('runtimeConfig.customActionOpenaiModel');
     expect(route).toContain('runtimeConfig.customActionMistralModel');

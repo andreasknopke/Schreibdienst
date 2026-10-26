@@ -1,83 +1,36 @@
 /**
- * Wie kommt der Arzt in einen Block? (gemeldet 23.10.2026, geschärft 26.10.2026)
+ * Wohin geht ein Diktat in einem Block? (geschärft 26.10.2026)
  *
- * Ein Block hat **zwei** erlaubte Zustände, und der Weg hinein entscheidet,
- * welcher gilt:
+ * Ein Block ist zunächst einmal Text. Normalerweise wird diktiert und der Text
+ * angehängt. Zwei Gründe können stattdessen eine **Einarbeitung** verlangen:
  *
- * - **Klick ins Textfeld** → normales Diktat. Der Block ist Text wie jeder
- *   andere: angehängt, nichts umgeschrieben.
- * - **Stern-Button rechts über dem Textfeld** → „bearbeiten“: Das Diktat wird
- *   per LLM in den vorhandenen Blocktext eingearbeitet — **unabhängig davon,
- *   ob der Block aus einer Vorlage stammt**. Es gibt genau eine solche
- *   Einarbeitung; sie ist dieselbe wie bei reinem Freitext.
+ * - Der Baustein ist noch **offen** (Einfüge-Modus: Füll-Modus, Vorschau,
+ *   optionale Sätze). Dann gehört die Äußerung zu ihm.
+ * - Der Arzt hat im KI-Assistenten **„Abschnitt“** gewählt und damit genau
+ *   diesen Block zum Bearbeiten freigegeben. Dann arbeitet das Modell die
+ *   Äußerung in den vorhandenen Blocktext ein.
  *
- * Der **Einfüge-Modus** („Aktiver Baustein“: Füll-Modus, Vorschau, optionale
- * Sätze) gehört dagegen **nicht** hierher, sondern zum offenen Baustein: Er
- * gilt nur, solange der Baustein geführt wird, und endet mit „fertig“,
- * „abbrechen“ oder dem Schließen. Danach ist der Baustein-Block reiner Text.
+ * Die beiden weiteren Bereiche des Umschalters — **ganzes Textfeld** und
+ * **ganzer Brief** — werden nicht pro Block entschieden. Sie laufen oberhalb
+ * der Block-Ebene und werden in `app/page.tsx` behandelt.
  *
- * Deshalb kennt diese Funktion **keine** Sonderbehandlung für Bausteine: Ein
- * Block, der seine `templateId` noch trägt, ist trotzdem erst einmal Text. Die
- * Einordnung „wird gerade eingearbeitet?“ steht in `blockDictationTarget`,
- * weil sie den offenen Baustein braucht.
- *
- * Der Stern erscheint erst, wenn der Block **Text enthält** — aus Diktat oder
- * aus der Vorlage (Wunsch 26.10.2026). Ohne Text gibt es nichts einzuarbeiten;
- * der Knopf wäre nur eine leere Zusage.
+ * Der Blocktyp `'baustein'` allein sagt **nichts** über die Einarbeitung aus:
+ * Nach „fertig“ bleibt der Block ein Baustein-Block (er kennt seine Vorlage
+ * weiter), ist aber reiner Text. Wer dann hineindiktiert, will ergänzen, nicht
+ * die Vorlage umschreiben (gemeldet 26.10.2026: der Block zeigte „Diktat“,
+ * verschluckte den Text aber im Modellaufruf).
  */
-
-export type BlockActivation =
-  /** Normal diktieren — der Standardweg. */
-  | { kind: 'dictate' }
-  /** „Bearbeiten“ (Stern): KI-Einarbeitung in den Blocktext. */
-  | { kind: 'edit' };
 
 export interface ActivatableBlock {
   type: 'baustein' | 'freitext';
   templateId?: number;
 }
 
-/**
- * Wie der Arzt den Block betreten hat.
- *
- * - `diktat` – Klick ins Textfeld (Default): immer freies Diktat.
- * - `bearbeiten` – Stern-Button: KI-Einarbeitung in den vorhandenen Blocktext.
- */
-export type BlockIntent = 'diktat' | 'bearbeiten';
-
-/** Bestimmt, was der Klick in den Block bedeutet. */
-export function blockActivation(
-  block: ActivatableBlock | undefined,
-  intent: BlockIntent = 'diktat',
-): BlockActivation {
-  // Ohne Block gibt es nichts zu bearbeiten — der Klick bleibt Diktat.
-  if (!block || intent !== 'bearbeiten') return { kind: 'dictate' };
-  return { kind: 'edit' };
-}
-
-/**
- * Wohin geht ein Diktat, das **nicht** über den Stern kam?
- *
- * `'integrate'` = das Modell arbeitet die Äußerung ein, `'append'` = der Text
- * wird angehängt (normales Diktat).
- *
- * Der Unterschied zum Typ `'baustein'` ist der Punkt: **Ein Block ist kein
- * offener Baustein.** Nach „fertig“ bleibt der Block `type: 'baustein'` (er
- * kennt seine Vorlage weiter — nötig für den Stern, der den Block als
- * Vorlagen-Baustein wiedererkennt), aber der Einfüge-Modus ist beendet. Wer
- * dann in den Block diktiert, will Text ergänzen — nicht die Vorlage
- * umschreiben (gemeldet 26.10.2026: der Block zeigte „Diktat“, verschluckte
- * den Text aber im Modellaufruf).
- *
- * Reihenfolge ist die Aussage: Der **Stern** gewinnt immer — er ist der
- * ausdrückliche Wunsch, den Text umzuschreiben. Erst danach zählt, ob der
- * Baustein noch offen ist.
- */
 export type BlockDictationTarget = 'integrate' | 'append';
 
 export interface BlockDictationContext {
-  /** Der Stern ist für **genau diesen** Block eingeschaltet („bearbeiten“). */
-  starArmed: boolean;
+  /** Im KI-Assistenten ist **genau dieser** Block als „Abschnitt“ gewählt. */
+  sectionArmed: boolean;
   /**
    * ID des gerade **offenen** Bausteins, `null` = keiner. Nach „fertig“ ist
    * hier `null`, auch wenn der Block seine `templateId` noch trägt.
@@ -91,7 +44,7 @@ export function blockDictationTarget(
   context: BlockDictationContext,
 ): BlockDictationTarget {
   if (!block) return 'append';
-  if (context.starArmed) return 'integrate';
+  if (context.sectionArmed) return 'integrate';
   if (block.type !== 'baustein' || context.openBausteinId === null) return 'append';
   // Fremder Baustein-Block bei offenem Baustein: Der Arzt hat den Baustein
   // gewechselt, ohne den anderen zu schließen — der Text gehört dorthin, wo er

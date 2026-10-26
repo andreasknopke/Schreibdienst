@@ -35,12 +35,12 @@ interface CustomActionButtonsProps {
   onSavePrompt?: (draft: { prompt: string; targetField: CustomAction['targetField'] }) => void;
   /**
    * Gespeicherte Aktions-Buttons anzeigen (Default `true`). Im Bereich
-   * „KI-Assistent“ der Werkzeugleiste stehen nur die freie Eingabe und die
+   * „Abschnitt/Brief bearbeiten“ der Werkzeugleiste stehen nur die freie Eingabe und die
    * gespeicherten Aktionen im Bereich „Funktion“ – dort `false` setzen.
    */
   showActions?: boolean;
   /**
-   * Freie Anfrage („Frag die lokale KI…“) anzeigen (Default `true`).
+   * Freie Anfrage („Abschnitt/Brief bearbeiten…“) anzeigen (Default `true`).
    * Der Bereich „Funktion“ zeigt nur die gespeicherten Aktionen.
    */
   showAskInput?: boolean;
@@ -72,7 +72,7 @@ export default function CustomActionButtons({
   const [executing, setExecuting] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [resultModal, setResultModal] = useState<{ action: CustomAction; result: string } | null>(null);
-  // Freie Anfrage („Frag die lokale KI…“) – wird nicht gespeichert.
+  // Freie Anfrage („Abschnitt/Brief bearbeiten…“) – wird nicht gespeichert.
   const [askText, setAskText] = useState('');
   const [asking, setAsking] = useState(false);
   /** Prompt der letzten freien Anfrage – Basis für „Aktion für später speichern?“ */
@@ -237,8 +237,8 @@ export default function CustomActionButtons({
 
       const pseudAction: CustomAction = {
         id: -1,
-        name: 'Frag die lokale KI',
-        icon: '❓',
+        name: 'Abschnitt/Brief bearbeiten',
+        icon: '✨',
         prompt,
         targetField: 'current',
       };
@@ -342,8 +342,8 @@ export default function CustomActionButtons({
                     void askAi();
                   }
                 }}
-                placeholder="Frag die lokale KI…"
-                aria-label="Anweisung an die lokale KI"
+                placeholder="Abschnitt/Brief bearbeiten…"
+                aria-label="Anweisung zum Bearbeiten von Abschnitt oder Brief"
                 className="max-h-40 min-h-[36px] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-2 py-1.5 text-sm leading-relaxed outline-none placeholder:text-gray-400 dark:placeholder:text-gray-500"
                 disabled={disabled || asking}
               />
@@ -352,8 +352,8 @@ export default function CustomActionButtons({
                 type="text"
                 value={askText}
                 onChange={(event) => setAskText(event.target.value)}
-                placeholder="Frag die lokale KI…"
-                aria-label="Anweisung an die lokale KI"
+                placeholder="Abschnitt/Brief bearbeiten…"
+                aria-label="Anweisung zum Bearbeiten von Abschnitt oder Brief"
                 className="input min-w-0 flex-1 px-2 py-1 text-xs"
                 disabled={disabled || asking}
               />

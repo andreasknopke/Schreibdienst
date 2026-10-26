@@ -129,7 +129,7 @@ export interface RuntimeConfig {
   autoGenerateOpenaiModel?: string;
   autoGenerateMistralModel?: string;
 
-  // --- Custom-Action LLM (Aktions-Buttons und „Frag die lokale KI…") ---
+  // --- Custom-Action LLM (Aktions-Buttons und „Abschnitt/Brief bearbeiten…") ---
   customActionLlmProvider?: 'openai' | 'lmstudio' | 'mistral';
   customActionOpenaiModel?: string;
   customActionMistralModel?: string;

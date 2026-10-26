@@ -5,63 +5,27 @@
  * Textfeld wieder im Modus „bearbeiten“ — der Arzt wollte aber nur normal
  * diktieren.
  *
- * Deshalb gilt: **Klick ins Textfeld = freies Diktat**, **Stern-Button rechts
- * über dem Textfeld = bearbeiten** (KI-Einarbeitung). Die Einarbeitung ist
- * **eine** — sie arbeitet in den Blocktext ein, gleich ob der Block aus einer
- * Vorlage stammt oder Freitext ist. Der Einfüge-Modus („Aktiver Baustein“)
- * gehört zum offenen Baustein und endet mit „fertig“.
- *
- * Der Stern steht an **jedem** Block mit Text: „Ich habe den Befund diktiert,
- * jetzt fällt mir noch etwas ein“ ist genau dieser Fall (Wunsch 23.10.2026).
+ * Deshalb gilt: **Klick ins Textfeld = freies Diktat**. KI-Einarbeitung gibt es
+ * nur, wenn der Arzt sie ausdrücklich will — heute über den Umschalter im
+ * KI-Assistenten („Abschnitt“ / „Ganzes Textfeld“ / „Ganzer Brief“). Der frühere
+ * Stern am Block ist entfallen. Der Einfüge-Modus („Aktiver Baustein“) gehört
+ * zum offenen Baustein und endet mit „fertig“.
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
-import { blockActivation, blockDictationTarget } from '@/lib/blockActivation';
-
-describe('blockActivation', () => {
-  it('diktiert bei einem Klick in einen Baustein-Block frei', () => {
-    // Kern des Fehlers (23.10.2026): Hier schaltete der Klick die Einarbeitung
-    // ein — ein abgeschlossener Baustein begann wieder im Bearbeiten-Modus.
-    expect(blockActivation({ type: 'baustein', templateId: 12 })).toEqual({
-      kind: 'dictate',
-    });
-  });
-
-  it('diktiert bei einem Freitext-Block frei', () => {
-    expect(blockActivation({ type: 'freitext' })).toEqual({ kind: 'dictate' });
-  });
-
-  it('bearbeitet beim Stern jeden Block gleich', () => {
-    // Der Stern ist **ein** Modus: Er arbeitet in den Blocktext ein, egal ob der
-    // Block aus einer Vorlage stammt. Früher nahm ein Baustein-Block hier einen
-    // eigenen Weg (`templateId`), und nur der Freitext-Weg funktionierte
-    // (gemeldet 26.10.2026). Deshalb gibt es keine Vorlagen-Sonderbehandlung.
-    expect(blockActivation({ type: 'baustein', templateId: 12 }, 'bearbeiten')).toEqual({
-      kind: 'edit',
-    });
-    expect(blockActivation({ type: 'freitext' }, 'bearbeiten')).toEqual({ kind: 'edit' });
-    expect(blockActivation({ type: 'baustein' }, 'bearbeiten')).toEqual({ kind: 'edit' });
-  });
-
-  it('behandelt einen fehlenden Block wie Freitext', () => {
-    expect(blockActivation(undefined)).toEqual({ kind: 'dictate' });
-    expect(blockActivation(undefined, 'bearbeiten')).toEqual({ kind: 'dictate' });
-  });
-});
+import { blockDictationTarget } from '@/lib/blockActivation';
 
 /**
- * Wohin das Diktat geht (gemeldet 26.10.2026).
+ * Wohin das Diktat geht (geschärft 26.10.2026).
  *
- * Fehlerbild: Nach „fertig“ blieb der Baustein-Block im Einarbeitungs-Modus. Die
- * Anzeige sagte „Diktat“, das Diktat verschwand aber in einem Modellaufruf — der
- * Arzt konnte in den abgeschlossenen Baustein hinein nichts mehr diktieren.
- *
- * `type === 'baustein'` heisst nur noch „stammt aus einer Vorlage“, nicht
- * „wird gerade per KI eingearbeitet“.
+ * Es gibt keinen Stern mehr am Block. Der KI-Assistent in der rechten
+ * Werkzeugleiste schaltet „Abschnitt“, „Ganzes Textfeld“ oder „Ganzer Brief“
+ * ein. Für den Block-Pfad zählt nur: Ist **genau dieser** Block als Abschnitt
+ * gewählt (`sectionArmed`) oder ist sein Baustein noch offen?
  */
 describe('blockDictationTarget', () => {
-  const closed = { starArmed: false, openBausteinId: null };
+  const closed = { sectionArmed: false, openBausteinId: null };
 
   it('hängt das Diktat in einen abgeschlossenen Baustein-Block an', () => {
     // Der Kern des Fehlers: der Block kennt seine Vorlage noch, der Baustein ist
@@ -71,28 +35,29 @@ describe('blockDictationTarget', () => {
 
   it('arbeitet in den offenen Baustein ein', () => {
     expect(
-      blockDictationTarget({ type: 'baustein', templateId: 12 }, { starArmed: false, openBausteinId: 12 }),
+      blockDictationTarget({ type: 'baustein', templateId: 12 }, { sectionArmed: false, openBausteinId: 12 }),
     ).toBe('integrate');
   });
 
-  it('arbeitet nach dem Stern auch in einen geschlossenen Baustein ein', () => {
-    // Der Stern ist der ausdrückliche Weg zurück in die Einarbeitung.
+  it('arbeitet im gewählten Abschnitt auch in einen geschlossenen Baustein ein', () => {
+    // „Abschnitt“ im KI-Assistenten ist der ausdrückliche Weg zurück in die
+    // Einarbeitung.
     expect(
-      blockDictationTarget({ type: 'baustein', templateId: 12 }, { starArmed: true, openBausteinId: null }),
+      blockDictationTarget({ type: 'baustein', templateId: 12 }, { sectionArmed: true, openBausteinId: null }),
     ).toBe('integrate');
     expect(
-      blockDictationTarget({ type: 'freitext' }, { starArmed: true, openBausteinId: null }),
+      blockDictationTarget({ type: 'freitext' }, { sectionArmed: true, openBausteinId: null }),
     ).toBe('integrate');
   });
 
   it('hängt bei einem anderen Baustein an, statt in den offenen einzuarbeiten', () => {
     expect(
-      blockDictationTarget({ type: 'baustein', templateId: 7 }, { starArmed: false, openBausteinId: 12 }),
+      blockDictationTarget({ type: 'baustein', templateId: 7 }, { sectionArmed: false, openBausteinId: 12 }),
     ).toBe('append');
   });
 
-  it('hängt Freitext ohne Stern immer an', () => {
-    expect(blockDictationTarget({ type: 'freitext' }, { starArmed: false, openBausteinId: 12 })).toBe(
+  it('hängt Freitext ohne gewählten Abschnitt immer an', () => {
+    expect(blockDictationTarget({ type: 'freitext' }, { sectionArmed: false, openBausteinId: 12 })).toBe(
       'append',
     );
     expect(blockDictationTarget(undefined, closed)).toBe('append');
@@ -110,61 +75,23 @@ describe('Anzeige im Editor', () => {
     expect(editor).toContain('role="status"');
   });
 
-  it('bietet „bearbeiten“ als eigenen Stern-Button an', () => {
-    expect(editor).toContain('onEnableIntegration');
-    expect(editor).toContain('Bearbeiten – Diktat wird per KI in diesen Text eingearbeitet');
-    expect(editor).toContain('onDisableIntegration');
+  it('hat keinen Stern-Button mehr', () => {
+    // Der Umschalter steht jetzt im KI-Assistenten (rechte Werkzeugleiste).
+    // Ein zweiter Einstieg pro Block würde zwei Zustände nebeneinander führen.
+    expect(editor).not.toContain('AiEditToggle');
+    expect(editor).not.toContain('onEnableIntegration');
+    expect(editor).not.toContain('onDisableIntegration');
+    expect(editor).not.toContain('absolute right-1 top-1');
   });
 
-  it('lässt den Stern rechts über dem Textfeld schweben', () => {
-    // Nutzerwunsch: groß, schwebend, rechts über dem Textfeld — nicht als
-    // unauffälliger Text-Schalter darüber.
-    expect(editor).toContain('absolute right-1 top-1');
-    expect(editor).toContain('<span aria-hidden="true">✨</span>');
-    // Platz für den Stern, damit er nicht über dem Text liegt.
-    expect(editor).toContain('className="pr-10"');
-  });
-
-  it('zeigt den Stern an jedem Block, nicht nur am aktiven', () => {
-    // Sonst verschwände er nach einem Klick in einen anderen Block.
-    expect(editor).toContain('<AiEditToggle');
-    expect(editor).toContain('subtle={!isActive}');
-  });
-
-  it('zeigt den Stern auch ohne Mehr-Baustein-Modus (reiner Fließtext)', () => {
-    // Der häufigste Fall: ein einzelnes Freitext-Feld ohne Bausteine. Genau dort
-    // will der Arzt später „noch etwas einarbeiten“.
-    const single = editor.slice(
-      editor.indexOf('if (!needsMultiBlock)'),
-      editor.indexOf('blocks.map'),
-    );
-    expect(single).toContain('<AiEditToggle');
-    expect(single).toContain('onEnable={onEnableIntegration}');
-  });
-
-  it('lässt den Stern wieder ausstellen', () => {
-    // Ohne Aus-Schalter käme der Arzt aus dem Bearbeiten-Modus nicht heraus,
-    // wenn es nur einen Block gibt.
-    expect(editor).toContain('if (active) onDisable?.(blockId);');
-    expect(editor).toContain('aria-pressed={active}');
-  });
-
-  it('zeigt den Stern erst, wenn Text im Block steht', () => {
-    // „Bearbeiten“ arbeitet in **vorhandenen** Text ein. An einem leeren Block
-    // (frisch eingesetzter Baustein, neuer Freitext) wäre der Knopf ein leeres
-    // Versprechen (Wunsch 26.10.2026).
-    expect(editor).toContain('function hasEditableText');
-    expect(editor).toContain('{(hasText || integrating) && (');
-    expect(editor).toContain('{singleBlock && (singleHasText || integrating) && (');
-  });
-
-  it('macht den Stern inaktiver Blöcke dezenter, nicht lauter als der Text', () => {
-    // Alle Blöcke gleich laut würde die Anzeige überladen.
-    expect(editor).toContain('text-gray-400');
+  it('zeigt den Hinweis in Einzel- und Mehr-Block-Modus', () => {
+    expect(editor).toContain('function IntegrationNotice');
+    expect(editor).toContain('{integrating && <IntegrationNotice />}');
+    expect(editor).toContain('singleBlock && singleBlock.id === integrationBlockId');
   });
 });
 
-describe('Verdrahtung: Klick und Stern setzen den Modus', () => {
+describe('Verdrahtung: Umschalter im KI-Assistenten', () => {
   const page = readFileSync(join(__dirname, '../app/page.tsx'), 'utf-8');
 
   it('nutzt einen gemeinsamen Handler statt nur setActiveBlockId', () => {
@@ -175,93 +102,88 @@ describe('Verdrahtung: Klick und Stern setzen den Modus', () => {
     expect(page).toContain('onBlockActivate={(blockId) => handleBlockActivate(');
   });
 
-  it('beendet beim Klick ins Textfeld die Einarbeitung', () => {
+  it('beendet beim Klick in einen anderen Block den gewählten Abschnitt', () => {
     const handler = page.slice(
       page.indexOf('const handleBlockActivate = useCallback'),
-      page.indexOf('const handleBlockIntegration = useCallback'),
+      page.indexOf('const endAiEdit = useCallback'),
     );
-    expect(handler).toContain('focusEditorBlock(field, blockId)');
-    expect(handler).toContain('setAiEditingBlockId(null)');
-    expect(handler).toContain('closeBaustein()');
+    expect(handler).toContain('setAiEditTargetNow(null)');
+    expect(handler).toContain("target.kind !== 'section' || target.blockId === blockId");
   });
 
-  it('schaltet beim Stern die Einarbeitung ein', () => {
-    const handler = page.slice(
-      page.indexOf('const handleBlockIntegration = useCallback'),
-      page.indexOf('const openBausteinAsBlock'),
-    );
-    expect(handler).toContain("blockActivation(block, 'bearbeiten')");
-    expect(handler).toContain('setAiEditingBlockId(blockId)');
-    expect(handler).toContain('aiEditingBlockIdRef.current = blockId;');
+  it('kennt die drei Bereiche Abschnitt / Textfeld / Brief', () => {
+    expect(page).toContain("label: 'Abschnitt'");
+    expect(page).toContain("label: 'Ganzes Textfeld'");
+    expect(page).toContain("label: 'Ganzer Brief'");
   });
 
-  it('arbeitet auch bei Baustein-Blöcken am Blocktext', () => {
-    // Vorher nahm der Stern für Bausteine den offenen Baustein-Pfad
-    // (`applyTemplateChanges`) — im Vorlagen-Abschnitt kam dabei keine
-    // Einarbeitung zustande, die Äußerungen landeten als Fließtext im Block
-    // (gemeldet 26.10.2026). Jetzt gibt es genau einen Bearbeiten-Modus.
+  it('schaltet einen Bereich ein und per zweitem Klick wieder aus', () => {
     const handler = page.slice(
-      page.indexOf('const handleBlockIntegration = useCallback'),
+      page.indexOf('const handleAiEditScopeToggle = useCallback'),
       page.indexOf('const openBausteinAsBlock'),
     );
-    expect(handler).not.toContain('setAutoIntegrateTemplateAudio(true)');
-    expect(handler).not.toContain('setTemplateRecognition(');
-    expect(handler).toContain('closeBaustein()');
+    expect(handler).toContain("if (aiEditTargetRef.current?.kind === kind)");
+    expect(handler).toContain("endAiEdit('Umschalter')");
+    expect(handler).toContain("setAiEditTargetNow({ kind: 'section', field, blockId })");
+    expect(handler).toContain("setAiEditTargetNow({ kind: 'field', field })");
+    expect(handler).toContain("setAiEditTargetNow({ kind: 'brief' })");
+  });
+
+  it('schaltet ohne Text gar nichts ein', () => {
+    const handler = page.slice(
+      page.indexOf('const handleAiEditScopeToggle = useCallback'),
+      page.indexOf('const openBausteinAsBlock'),
+    );
+    expect(handler).toContain('fieldHasAiEditText(field)');
+    expect(handler).toContain("setError('Kein Text zum Bearbeiten vorhanden')");
   });
 
   it('lässt einen bereits offenen Baustein unangetastet', () => {
     // Der Füll-Modus arbeitet selbst ein; ein zweiter Modus daneben würde
     // dieselbe Äußerung doppelt einarbeiten.
     const handler = page.slice(
-      page.indexOf('const handleBlockIntegration = useCallback'),
+      page.indexOf('const handleAiEditScopeToggle = useCallback'),
       page.indexOf('const openBausteinAsBlock'),
     );
     expect(handler).toContain('autoIntegrateTemplateAudioRef.current');
     expect(handler).toContain('openTemplate.id');
   });
-
-  it('schaltet ohne Text gar nichts ein', () => {
-    // Gegenstück zur Anzeige: Auch ein programmatischer Aufruf darf keinen
-    // Einarbeitungs-Modus ohne Zieltext starten (Wunsch 26.10.2026).
-    const handler = page.slice(
-      page.indexOf('const handleBlockIntegration = useCallback'),
-      page.indexOf('const openBausteinAsBlock'),
-    );
-    expect(handler).toContain('const hasText = Boolean(');
-    expect(handler).toContain('if (!hasText) return;');
-  });
-
-  it('verbindet den Stern mit beiden Handlern', () => {
-    expect(page).toContain('onEnableIntegration={(blockId) => handleBlockIntegration(');
-    expect(page).toContain('onDisableIntegration={handleBlockIntegrationEnd}');
-  });
 });
 
-describe('Einarbeitung in reinen Freitext', () => {
+describe('Bearbeiten aus dem KI-Assistenten', () => {
   const page = readFileSync(join(__dirname, '../app/page.tsx'), 'utf-8');
-  const processor = page.slice(
-    page.indexOf('const processBlockDictation = useCallback'),
-    page.indexOf('processBlockDictationRef.current = processBlockDictation'),
+  const runner = page.slice(
+    page.indexOf('const runAiEdit = useCallback'),
+    page.indexOf('runAiEditRef.current = runAiEdit'),
   );
 
-  it('übernimmt den vorhandenen Text als Grundlage', () => {
+  it('nimmt den Text des gewählten Bereichs als Grundlage', () => {
     // Beim Diktieren eines neuen Befunds fällt dem Arzt später etwas ein: Die
     // neue Info muss in den bestehenden Text, nicht dahinter.
-    expect(processor).toContain('const aiEditing = aiEditingBlockIdRef.current === blockId');
-    expect(processor).toContain('getTextForBefundField(field)');
-    expect(processor).toContain('changes: spoken');
+    expect(runner).toContain('const target = aiEditTargetRef.current');
+    expect(runner).toContain('const base = getAiEditBase(target)');
+    expect(runner).toContain('changes: spoken');
   });
 
-  it('funktioniert auch ohne Mehr-Baustein-Modus', () => {
-    // Ein einzelnes Freitext-Feld ist der häufigste Fall.
-    expect(processor).toContain('(!multiBlock && !aiEditing)');
-    expect(processor).toContain('setFieldTextWithFormats(field, nextText, nextFormats)');
+  it('kennt Abschnitt, ganzes Textfeld und ganzen Brief', () => {
+    expect(page).toContain("if (target.kind === 'section')");
+    expect(page).toContain("if (target.kind === 'field')");
+    expect(page).toContain("getDocumentFullText()");
+  });
+
+  it('ersetzt bei Textfeld/Brief die Blöcke durch einen neuen Freitext-Block', () => {
+    const writer = page.slice(
+      page.indexOf('const writeAiEditResult = useCallback'),
+      page.indexOf('const runAiEdit = useCallback'),
+    );
+    expect(writer).toContain('createFreitextBlock(field, nextText, nextFormats)');
+    expect(writer).toContain('[field]: [newBlock]');
   });
 
   it('sammelt das Diktat und arbeitet es beim Stoppen ein', () => {
     // Sonst würde der Text direkt angehängt und die Einarbeitung liefe nie.
-    expect(page).toContain('if (aiEditingBlockIdRef.current && aiEditingBlockIdRef.current === activeBlockIdRef.current) {');
-    expect(page).toContain('const aiEditingOnStop = Boolean(');
+    expect(page).toContain('if (aiEditTargetRef.current) {');
+    expect(page).toContain('const aiEditingOnStop = Boolean(aiEditTargetRef.current);');
   });
 });
 
@@ -301,7 +223,7 @@ describe('Verdrahtung: Diktat in einen Block', () => {
     expect(processor).toContain('if (!blockReceivesIntegration(activeBlock))');
   });
 
-  it('nimmt beim Stern den Blocktext als Grundlage, nicht den Vorlagentext', () => {
+  it('nimmt beim Einarbeiten den Blocktext als Grundlage, nicht den Vorlagentext', () => {
     // Nach „fertig“ ist der Block reiner Text. `originalContent` ist der
     // Roh-Vorlagentext vom Einsetzen — als Grundtext würde er die Vorlage
     // wieder hereinholen (Wunsch 26.10.2026).
@@ -351,8 +273,9 @@ describe('Feld-State folgt dem aktiven Block', () => {
 /**
  * „fertig“ im Bearbeiten-Modus (gemeldet 26.10.2026).
  *
- * Im Stern-Modus ist kein Baustein offen, an dem `decide` einen Schließbefehl
- * erkennen könnte — das Wort landete im Block bzw. ging an das Modell.
+ * Im Bearbeiten-Modus ist kein Baustein offen, an dem `decide` einen
+ * Schließbefehl erkennen könnte — das Wort landete im Block bzw. ging an das
+ * Modell.
  */
 describe('Schließbefehl beendet „bearbeiten“', () => {
   const page = readFileSync(join(__dirname, '../app/page.tsx'), 'utf-8');
@@ -363,7 +286,8 @@ describe('Schließbefehl beendet „bearbeiten“', () => {
 
   it('erkennt den Befehl vor der Einordnung und beendet den Modus', () => {
     expect(drain).toContain('parseBausteinCloseCommand(entry.text)');
-    expect(drain).toContain('handleBlockIntegrationEnd(aiEditingBlockIdRef.current');
+    expect(drain).toContain('if (aiEditTargetRef.current && parseBausteinCloseCommand(entry.text))');
+    expect(drain).toContain('endAiEdit(');
   });
 
   it('arbeitet das gesammelte Diktat vorher noch ein', () => {

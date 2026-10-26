@@ -460,14 +460,15 @@ angemeldeten Nutzer und wirkt es dauerhaft, gehört es hierhin.
 |---|---|---|
 | 🛠️ Funktion | `FUNCTIONS_PANEL_SECTION_ID` | benutzerdefinierte Aktions-Buttons, Rechtschreibkorrektur, Widerspruchsprüfung |
 | 📁 Vorlagen | `TEMPLATES_PANEL_SECTION_ID` | Bausteine + Komplexbriefe (siehe unten) |
-| ✨ KI-Assistent | `KI_PANEL_SECTION_ID` | freie Anfrage als Chat-Feld |
+| ✨ Abschnitt/Brief bearbeiten | `KI_PANEL_SECTION_ID` | Umschalter (Abschnitt / Ganzes Textfeld / Ganzer Brief) + freie Anfrage als Chat-Feld |
 
-- Der **KI-Assistent ist angepinnt**: `RightToolsPanel` bekommt ihn über die
-  Prop `pinned` und rendert ihn außerhalb des scrollenden Bereichs am unteren
-  Rand. Beim Scrollen der übrigen Abschnitte bleibt er sichtbar.
+- Der Bereich **„Abschnitt/Brief bearbeiten“ ist angepinnt**: `RightToolsPanel`
+  bekommt ihn über die Prop `pinned` und rendert ihn außerhalb des scrollenden
+  Bereichs am unteren Rand. Beim Scrollen der übrigen Abschnitte bleibt er
+  sichtbar.
 - Die freie Anfrage ist **nicht** mehr Teil des Funktions-Abschnitts:
   `CustomActionButtons` wird dort mit `showAskInput={false}` eingebunden, im
-  KI-Assistenten mit `showActions={false}` + `askComposer`.
+  Bearbeiten-Bereich mit `showActions={false}` + `askComposer`.
 - Ein optionaler, zeitkritischer Abschnitt (erkannter Baustein) steht ganz
   oben in `children` und wird bei Bedarf hervorgehoben (`highlight`).
 
@@ -642,11 +643,20 @@ Aktion (`components/CustomActionsManager.tsx`, Spalte `custom_actions.target_fie
   werden im scrollenden Dialog (`overflow-y-auto`) abgeschnitten.
 - Damit Emojis speicherbar sind, MUSS `custom_actions` auf `utf8mb4` stehen
   (`ensureUtf8mb4()` in `lib/customActionsDb.ts` rüstet das nach).
-#### Freie Anfrage: „Frag die lokale KI…“
+#### Freie Anfrage: „Abschnitt/Brief bearbeiten…“
 
-Die freie Anfrage steht im **angepinnten Abschnitt „✨ KI-Assistent“** unten
-rechts. Sie ist als mehrzeiliges Chat-Feld umgesetzt (`askComposer`):
+Die freie Anfrage steht im **angepinnten Abschnitt „✨ Abschnitt/Brief
+bearbeiten“** unten rechts. Sie ist als mehrzeiliges Chat-Feld umgesetzt
+(`askComposer`) und hat darüber einen **Dreifach-Umschalter**:
 
+- **Abschnitt** = der aktive Block,
+- **Ganzes Textfeld** = alle Blöcke des aktiven Feldes,
+- **Ganzer Brief** = der Haupttext (Befund).
+- Ein Klick schaltet den Bereich ein; ein zweiter Klick auf denselben Bereich
+  schaltet ihn wieder aus. Der Zustand ist Farbe + `aria-pressed`, die
+  Beschriftung bleibt konstant. Solange ein Bereich aktiv ist, sammelt das
+  Mikrofon das Diktat und arbeitet es beim Stoppen per KI ein; ein Status unter
+  dem Umschalter sagt das sichtbar.
 - Das `textarea` wächst mit dem Inhalt bis `160 px` (`max-h-40`) und scrollt
   danach intern. **Enter sendet**, **Shift+Enter** erzeugt einen Umbruch.
 - Der runde Senden-Knopf nutzt `--primary-600`; solange das Feld leer ist, ist
@@ -655,8 +665,9 @@ rechts. Sie ist als mehrzeiliges Chat-Feld umgesetzt (`askComposer`):
 - Die gespeicherten Aktionen stehen im Abschnitt „Funktion“; das frühere
   Zahnrad neben der Eingabe entfällt im Chat-Feld. Das Verwalten-Zahnrad sitzt
   in der Kopfzeile des Funktions-Abschnitts.
-- Die Anfrage wirkt **immer auf das gerade aktive Feld** (`getText()` der
-  Werkzeugleiste) und wird **nicht** gespeichert.
+- Ist ein Bereich gewählt, lesen und schreiben sowohl das Diktat als auch eine
+  **getippte** Anfrage genau diesen Text. Ohne Auswahl wirkt die Anfrage wie
+  bisher auf das gerade aktive Feld und wird **nicht** gespeichert.
 - Sie nutzt denselben Endpunkt wie gespeicherte Aktionen
   (`POST /api/custom-actions/execute`) und zeigt das Ergebnis im gleichen Dialog
   mit „✓ Übernehmen“.
@@ -745,9 +756,9 @@ Zusatzinhalte gehören in `children` des `CentralViewHeader`:
    `KI_PANEL_SECTION_ID` / `FUNCTIONS_PANEL_SECTION_ID`).
 2. Eintrag in `sections` von `RightToolsPanel` ergänzen (Icon + Label für die
    eingeklappte Leiste). Die Reihenfolge dort ist: erkannter Baustein (falls
-   vorhanden), Funktion, Vorlagen, KI-Assistent.
+   vorhanden), Funktion, Vorlagen, Abschnitt/Brief bearbeiten.
 3. Karte mit dieser ID rendern. Für einen dauerhaft sichtbaren Abschnitt wie
-   den KI-Assistenten die `pinned`-Prop von `RightToolsPanel` verwenden, statt
+   „Abschnitt/Brief bearbeiten“ die `pinned`-Prop von `RightToolsPanel` verwenden, statt
    die Karte in `children` zu legen:
 
 ```tsx

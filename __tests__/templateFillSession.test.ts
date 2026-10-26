@@ -11,6 +11,7 @@ import {
   hasOpenFields,
   isFillComplete,
   isFillIdle,
+  isOnlyBausteinCloseCommand,
   parseBausteinCloseCommand,
   recomputeFillResult,
   startFillSession,
@@ -798,6 +799,27 @@ describe('parseBausteinCloseCommand', () => {
     expect(parseBausteinCloseCommand('Die Therapie ist fertig geplant')).toBeNull();
     expect(parseBausteinCloseCommand('Der Patient ist beschwerdefrei')).toBeNull();
     expect(parseBausteinCloseCommand('')).toBeNull();
+  });
+
+  /**
+   * Für den Weg „Anzeige ist ein Versprechen“ (26.10.2026) braucht der
+   * Commit-Pfad eine **strengere** Frage: Ist die Äußerung *nur* der Befehl?
+   *
+   * `parseBausteinCloseCommand` erlaubt bis zu drei Wörter, damit „ja fertig“
+   * zählt. Dadurch zählt aber auch „Trauma fertig“ — und das ist bei einem
+   * Baustein mit optionalen Sätzen eine Auswahl **plus** Befehl. Würde der
+   * Befehl vorweg genommen, ginge die Auswahl verloren.
+   */
+  it('trennt einen reinen Befehl von „Auswahl + Befehl“', () => {
+    for (const utterance of ['fertig', 'Fertig.', 'ja fertig', 'so fertig', 'bitte übernehmen']) {
+      expect(isOnlyBausteinCloseCommand(utterance)).toBe(true);
+    }
+    for (const utterance of ['Trauma fertig', 'kein Trauma fertig', 'Allergien fertig']) {
+      // Ein Schlagwort daneben: Der Entscheider ordnet erst die Auswahl zu.
+      expect(parseBausteinCloseCommand(utterance)).toBe('finish');
+      expect(isOnlyBausteinCloseCommand(utterance)).toBe(false);
+    }
+    expect(isOnlyBausteinCloseCommand('Der Patient ist beschwerdefrei')).toBe(false);
   });
 
   it('stimmt mit der Einordnung im Füll-Modus überein', () => {

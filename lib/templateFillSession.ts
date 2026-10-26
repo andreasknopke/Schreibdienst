@@ -156,6 +156,35 @@ export function parseBausteinCloseCommand(text: string): 'finish' | 'abort' | nu
 }
 
 /**
+ * Wörter, die zum Befehl selbst gehören (oder ihn begleiten), aber keinen
+ * Inhalt tragen. Alles andere macht aus „fertig“ ein Diktat („Trauma fertig“).
+ */
+const CLOSE_COMMAND_WORDS = new Set([
+  'fertig', 'einfügen', 'einfuegen', 'passt', 'übernehmen', 'uebernehmen',
+  'abbrechen', 'abbruch', 'stop',
+  'vergiss', 'die', 'der', 'das', 'den', 'vorlage', 'vorlagen',
+  'bitte', 'jetzt', 'so', 'dann', 'nun',
+]);
+
+/**
+ * `true`, wenn die Äußerung **nur** ein Abschluss-/Abbruchbefehl ist.
+ *
+ * Unterschied zu `parseBausteinCloseCommand`: Dieses erlaubt bis zu drei Wörter,
+ * damit „ja fertig“ zählt — dadurch zählt aber auch „Trauma fertig“, und das ist
+ * in einem Baustein mit optionalen Sätzen eine **Auswahl plus Befehl**. Wo die
+ * Auswahl zählt, darf der Befehl nicht vorweg genommen werden.
+ *
+ * Deshalb hier strenger: Nach Abzug der Befehlswörter und Füllwörter darf nichts
+ * übrig bleiben.
+ */
+export function isOnlyBausteinCloseCommand(text: string): boolean {
+  if (!parseBausteinCloseCommand(text)) return false;
+  return spokenWords(text).every(
+    (word) => CLOSE_COMMAND_WORDS.has(word) || FILLER_WORDS.has(word),
+  );
+}
+
+/**
  * Setzt Ergebnis und Anzeige-Sicht einer Sitzung neu zusammen, nachdem sich die
  * Auswahl der optionalen Sätze geändert hat.
  *

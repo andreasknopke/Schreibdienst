@@ -13,7 +13,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
-import { blockActivation } from '@/lib/blockActivation';
+import { blockActivation, blockDictationTarget } from '@/lib/blockActivation';
 
 describe('blockActivation', () => {
   it('diktiert bei einem Klick in einen Baustein-Block frei', () => {
@@ -45,6 +45,55 @@ describe('blockActivation', () => {
   it('behandelt einen fehlenden Block wie Freitext', () => {
     expect(blockActivation(undefined)).toEqual({ kind: 'freitext' });
     expect(blockActivation(undefined, 'bearbeiten')).toEqual({ kind: 'freitext' });
+  });
+});
+
+/**
+ * Wohin das Diktat geht (gemeldet 26.10.2026).
+ *
+ * Fehlerbild: Nach „fertig“ blieb der Baustein-Block im Einarbeitungs-Modus. Die
+ * Anzeige sagte „Diktat“, das Diktat verschwand aber in einem Modellaufruf — der
+ * Arzt konnte in den abgeschlossenen Baustein hinein nichts mehr diktieren.
+ *
+ * `type === 'baustein'` heisst nur noch „stammt aus einer Vorlage“, nicht
+ * „wird gerade per KI eingearbeitet“.
+ */
+describe('blockDictationTarget', () => {
+  const closed = { starArmed: false, openBausteinId: null };
+
+  it('hängt das Diktat in einen abgeschlossenen Baustein-Block an', () => {
+    // Der Kern des Fehlers: der Block kennt seine Vorlage noch, der Baustein ist
+    // aber geschlossen. Diktat gehört als Text hinein.
+    expect(blockDictationTarget({ type: 'baustein', templateId: 12 }, closed)).toBe('append');
+  });
+
+  it('arbeitet in den offenen Baustein ein', () => {
+    expect(
+      blockDictationTarget({ type: 'baustein', templateId: 12 }, { starArmed: false, openBausteinId: 12 }),
+    ).toBe('integrate');
+  });
+
+  it('arbeitet nach dem Stern auch in einen geschlossenen Baustein ein', () => {
+    // Der Stern ist der ausdrückliche Weg zurück in die Einarbeitung.
+    expect(
+      blockDictationTarget({ type: 'baustein', templateId: 12 }, { starArmed: true, openBausteinId: null }),
+    ).toBe('integrate');
+    expect(
+      blockDictationTarget({ type: 'freitext' }, { starArmed: true, openBausteinId: null }),
+    ).toBe('integrate');
+  });
+
+  it('hängt bei einem anderen Baustein an, statt in den offenen einzuarbeiten', () => {
+    expect(
+      blockDictationTarget({ type: 'baustein', templateId: 7 }, { starArmed: false, openBausteinId: 12 }),
+    ).toBe('append');
+  });
+
+  it('hängt Freitext ohne Stern immer an', () => {
+    expect(blockDictationTarget({ type: 'freitext' }, { starArmed: false, openBausteinId: 12 })).toBe(
+      'append',
+    );
+    expect(blockDictationTarget(undefined, closed)).toBe('append');
   });
 });
 
@@ -188,5 +237,54 @@ describe('Einarbeitung in reinen Freitext', () => {
     // Sonst würde der Text direkt angehängt und die Einarbeitung liefe nie.
     expect(page).toContain('if (aiEditingBlockIdRef.current && aiEditingBlockIdRef.current === activeBlockIdRef.current) {');
     expect(page).toContain('const aiEditingOnStop = Boolean(');
+  });
+});
+
+/**
+ * Verdrahtung der Diktat-Zuordnung (gemeldet 26.10.2026).
+ *
+ * Der Fehler entstand nicht in `blockActivation`, sondern daneben: Die
+ * VAD-Pfade prüften weiterhin `type === 'baustein'`. Deshalb hängen jetzt alle
+ * drei Stellen an derselben Regel — sonst laufen Anzeige und Verhalten wieder
+ * auseinander.
+ */
+describe('Verdrahtung: Diktat in einen Block', () => {
+  const page = readFileSync(join(__dirname, '../app/page.tsx'), 'utf-8');
+  const processor = page.slice(
+    page.indexOf('const processBlockDictation = useCallback'),
+    page.indexOf('processBlockDictationRef.current = processBlockDictation'),
+  );
+
+  it('bündelt die Entscheidung in einem Helfer', () => {
+    expect(page).toContain('const blockReceivesIntegration = useCallback(');
+    expect(page).toContain('blockDictationTarget(block, {');
+  });
+
+  it('entscheidet im Commit-Pfad nicht mehr über den Block-Typ', () => {
+    // Vorher: `if (activeBlock?.type === 'baustein')` → Diktat verschwand im
+    // Modellaufruf, obwohl „fertig“ gesagt war.
+    expect(page).not.toContain("if (activeBlock?.type === 'baustein')");
+    expect(page).toContain('if (activeBlock && blockReceivesIntegration(activeBlock))');
+  });
+
+  it('entscheidet beim Aufnahme-Stopp genauso', () => {
+    expect(page).not.toContain("if (block?.type === 'baustein')");
+    expect(page).toContain('if (blockReceivesIntegration(block))');
+  });
+
+  it('hängt im Block-Pfad an, wenn nicht eingearbeitet wird', () => {
+    expect(processor).toContain('if (!blockReceivesIntegration(activeBlock))');
+  });
+
+  it('räumt beim Schließen den Baustein-Kontext', () => {
+    // Sonst galt der geschlossene Baustein weiter als offen: grüne Box blieb
+    // stehen und das nächste Diktat ging wieder ans Modell.
+    const closer = page.slice(
+      page.indexOf('const closeBaustein = useCallback'),
+      page.indexOf('const openEmptyFreetextBlock = useCallback'),
+    );
+    expect(closer).toContain('activeTemplateContextRef.current = null;');
+    expect(closer).toContain('setActiveTemplateContext(null);');
+    expect(closer).toContain('autoIntegrateTemplateAudioRef.current = false;');
   });
 });

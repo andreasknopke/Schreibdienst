@@ -50,3 +50,45 @@ export function blockActivation(
   }
   return { kind: 'integrate' };
 }
+
+/**
+ * Wohin geht ein Diktat, das **nicht** über den Stern kam?
+ *
+ * `'integrate'` = das Modell arbeitet die Äußerung ein, `'append'` = der Text
+ * wird angehängt (normales Diktat).
+ *
+ * Der Unterschied zum Typ `'baustein'` ist der Punkt: **Ein Block ist kein
+ * offener Baustein.** Nach „fertig“ bleibt der Block `type: 'baustein'` (er
+ * kennt seine Vorlage weiter, damit der Stern ihn später wieder einarbeiten
+ * kann), aber der Baustein ist geschlossen. Wer dann in den Block klickt,
+ * will diktieren — nicht die Vorlage umschreiben (gemeldet 26.10.2026: der
+ * Block zeigte „Diktat“, verschluckte den Text aber im Modellaufruf).
+ */
+export type BlockDictationTarget = 'integrate' | 'append';
+
+export interface BlockDictationContext {
+  /** Der Stern ist für **genau diesen** Block eingeschaltet („bearbeiten“). */
+  starArmed: boolean;
+  /**
+   * ID des gerade **offenen** Bausteins, `null` = keiner. Nach „fertig“ ist
+   * hier `null`, auch wenn der Block seine `templateId` noch trägt.
+   */
+  openBausteinId: number | null;
+}
+
+/** Bestimmt, ob dieses Diktat per KI eingearbeitet wird oder Text anhängt. */
+export function blockDictationTarget(
+  block: ActivatableBlock | undefined,
+  context: BlockDictationContext,
+): BlockDictationTarget {
+  if (!block) return 'append';
+  if (context.starArmed) return 'integrate';
+  if (block.type !== 'baustein' || context.openBausteinId === null) return 'append';
+  // Fremder Baustein-Block bei offenem Baustein: Der Arzt hat den Baustein
+  // gewechselt, ohne den anderen zu schließen — der Text gehört dorthin, wo er
+  // steht, also angehängt.
+  if (typeof block.templateId === 'number' && block.templateId !== context.openBausteinId) {
+    return 'append';
+  }
+  return 'integrate';
+}

@@ -93,7 +93,7 @@ import {
 import { FILL_IDLE_TIMEOUT_MS, type TemplateFillSession } from '@/lib/templateFillSession';
 import { FILL_IDLE_NOTICE, fillIdleRemainingMs } from '@/lib/fillIdleDisplay';
 import { decideEmptyBlock } from '@/lib/emptyBlockAfterInsert';
-import { blockActivation } from '@/lib/blockActivation';
+import { blockActivation, blockDictationTarget } from '@/lib/blockActivation';
 import {
   appendLog,
   decide,
@@ -2805,6 +2805,30 @@ export default function HomePage() {
   const templateAudioBufferRef = useRef('');
   // Markiert, dass nach dem Leeren der VAD-Commit-Queue in den Baustein eingearbeitet werden soll.
   const pendingTemplateIntegrationRef = useRef(false);
+
+  /**
+   * Arbeitet das Diktat in **diesen** Block per KI ein — oder wird angehängt?
+   *
+   * `type === 'baustein'` allein sagt nur, woher der Block stammt. Entscheidend
+   * ist, ob der Baustein **noch offen** ist oder der Stern ihn ausdrücklich zum
+   * Bearbeiten geöffnet hat. Nach „fertig“ ist beides nicht der Fall: Der Block
+   * ist dann Text wie jeder andere, und ein Klick hinein diktiert normal
+   * (gemeldet 26.10.2026 — vorher verschwand das Diktat in einem Modellaufruf,
+   * während die Anzeige „Diktat“ sagte).
+   *
+   * Die Regel selbst steht in `lib/blockActivation.ts`; hier werden nur die
+   * Refs zusammengesteckt, damit der VAD-Pfad (eingefrorene Callbacks) sie
+   * aktuell sieht.
+   */
+  const blockReceivesIntegration = useCallback((block: EditorBlock | undefined): boolean => {
+    const openBaustein = activeTemplateContextRef.current;
+    return blockDictationTarget(block, {
+      starArmed: Boolean(block && aiEditingBlockIdRef.current === block.id),
+      openBausteinId:
+        autoIntegrateTemplateAudioRef.current && openBaustein ? openBaustein.id : null,
+    }) === 'integrate';
+  }, []);
+
   // Speichert die letzte /api/templates/adapt-Antwort fuer Format-Ranges.
   const adaptDataRef = useRef<Record<string, unknown> | null>(null);
   const checkContradictionsRef = useRef(checkContradictions);
@@ -2993,9 +3017,16 @@ export default function HomePage() {
       // Den aktiven Baustein-Kontext auf den bereits ausgefüllten Stand aktualisieren,
       // damit weitere Diktat-Runden inkrementell darauf aufbauen statt vorherige
       // Eintragungen zu überschreiben.
-      const updatedContext: Template = { ...template, content: nextText, formatRanges: nextFormats };
-      activeTemplateContextRef.current = updatedContext;
-      setActiveTemplateContext(updatedContext);
+      //
+      // Nur solange der Baustein noch offen ist: Wurde er während des
+      // Modellaufrufs per „fertig“ geschlossen, darf das Ergebnis ihn nicht
+      // wieder aufleben lassen (sonst diktiert der nächste Klick erneut ins
+      // Modell statt ins Feld).
+      if (activeTemplateContextRef.current?.id === template.id) {
+        const updatedContext: Template = { ...template, content: nextText, formatRanges: nextFormats };
+        activeTemplateContextRef.current = updatedContext;
+        setActiveTemplateContext(updatedContext);
+      }
       return true;
     } catch (err: any) {
       console.error('[Template] Apply error:', err);
@@ -3010,11 +3041,16 @@ export default function HomePage() {
   /**
    * Verarbeitet gesammeltes Diktat im aktiven Block.
    *
-   * - **Freitext-Block, normaler Diktat-Modus:** Text wird direkt angehängt.
+   * - **Block ohne laufende Einarbeitung** (Freitext **und** abgeschlossener
+   *   Baustein): Text wird direkt angehängt.
    * - **„Bearbeiten“ (Stern):** Das Modell arbeitet die Äußerung in den
    *   vorhandenen Text ein — im Mehr-Baustein-Modus in den Block, im reinen
    *   Textstrom in das Feld. Damit funktioniert der Stern auch ohne Vorlage.
-   * - **Baustein-Block:** wie bisher per `/api/templates/adapt`.
+   * - **Offener Baustein-Block:** wie bisher per `/api/templates/adapt`.
+   *
+   * Früher entschied `type === 'baustein'`. Ein nach „fertig“ abgeschlossener
+   * Baustein blieb damit für immer Modellziel — das Diktat verschwand in einem
+   * Aufruf, obwohl die Anzeige „Diktat“ sagte (gemeldet 26.10.2026).
    */
   const processBlockDictation = useCallback(async (spoken: string) => {
     const blockId = activeBlockIdRef.current;
@@ -3030,8 +3066,9 @@ export default function HomePage() {
     // den Stern „bearbeiten“ gewählt (ein einziger Freitext-Block = das Feld).
     if (!activeBlock || (!multiBlock && !aiEditing)) return;
 
-    if (activeBlock.type === 'freitext' && !aiEditing) {
-      // Freitext: Diktat direkt anhängen
+    if (!blockReceivesIntegration(activeBlock)) {
+      // Normales Diktat: anhängen. Auch für einen Baustein-Block, dessen
+      // Baustein längst geschlossen ist.
       const newText = activeBlock.currentText
         ? activeBlock.currentText + ' ' + spoken
         : spoken;
@@ -3162,6 +3199,7 @@ export default function HomePage() {
     }
   }, [
     appendLifecycleLog,
+    blockReceivesIntegration,
     getAuthHeader,
     getDbTokenHeader,
     getFieldRichTextFormats,
@@ -3274,6 +3312,13 @@ export default function HomePage() {
     // derselben Runde (React setzt den State erst beim nächsten Render).
     autoIntegrateTemplateAudioRef.current = false;
     setAutoIntegrateTemplateAudio(false);
+    // Auch den Kontext selbst räumen. Blieb er stehen, galt der Baustein
+    // weiterhin als „offen“ (grüne Box, Einarbeitungsziel) — und das Diktat
+    // nach „fertig“ landete wieder im Modell statt im Feld (gemeldet
+    // 26.10.2026). Der eingesetzte Text bleibt davon unberührt: Er steht als
+    // Baustein-Block im Feld und kennt seine `templateId` weiter.
+    activeTemplateContextRef.current = null;
+    setActiveTemplateContext(null);
     // „Bearbeiten“ gehört zum Baustein: Ist er abgeschlossen, diktiert der
     // nächste Klick wieder normal.
     aiEditingBlockIdRef.current = null;
@@ -6040,11 +6085,17 @@ export default function HomePage() {
         const blocks = editorBlocksByFieldRef.current[field];
         const activeBlock = blocks.find((b) => b.id === blockId);
 
-        if (activeBlock?.type === 'baustein') {
-          // Bei Baustein-Blöcken: Text nur sammeln, LLM-Adaption erfolgt beim Stopp.
+        if (activeBlock && blockReceivesIntegration(activeBlock)) {
+          // Einarbeitung (offener Baustein oder Stern): Text nur sammeln, die
+          // LLM-Adaption erfolgt beim Stopp.
+          //
+          // **Nicht** an `type === 'baustein'` hängen: Ein abgeschlossener
+          // Baustein bleibt ein Baustein-Block, ist aber Text wie jeder andere
+          // (gemeldet 26.10.2026).
           templateAudioBufferRef.current = committed[0] || '';
         } else if (activeBlock) {
-          // Freitext: Das **neue** Diktat anhängen.
+          // Freitext (und jeder Block ohne laufende Einarbeitung): Das **neue**
+          // Diktat anhängen.
           //
           // Vorher wurde der Blockinhalt durch `fullText` (den gesamten
           // Sitzungstext) ersetzt. Beim zweiten Satz stand damit nur noch der
@@ -6959,9 +7010,12 @@ export default function HomePage() {
         pendingTemplateIntegrationRef.current = true;
       } else if (showMultiBausteinMode && activeBlockId) {
         // Im Multi-Baustein-Modus vor dem Stoppen den aktuellen Block prüfen.
+        // Nur ein Block, der **wirklich** eingearbeitet wird (offener Baustein
+        // oder Stern), geht ans Modell; ein abgeschlossener Baustein ist
+        // normaler Text (gemeldet 26.10.2026).
         const fieldBlocks = editorBlocksByField[activeField] ?? [];
         const block = fieldBlocks.find((b) => b.id === activeBlockId);
-        if (block?.type === 'baustein') {
+        if (blockReceivesIntegration(block)) {
           pendingTemplateIntegrationRef.current = true;
         }
       }

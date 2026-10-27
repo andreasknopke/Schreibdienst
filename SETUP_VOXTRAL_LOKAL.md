@@ -160,9 +160,12 @@ Im Benutzer-Modul kann root einzelnen Nutzern den zweiten Endpoint zuweisen
   „einseitig“, „Zweimal“), bleiben unverändert. Fällt eine Dezimalzahl in zwei
   Chunks („achtzehn Komma“ + „fünf“), wird das Komma an **jeder** Textfuge ohne
   Leerzeichen zusammengezogen („18,5“) – im Diktattext, beim Anhängen von
-  Bausteinen und beim Schreiben ins Eingabefeld (`isDecimalNumberJunction` in
-  `lib/textInsertion.ts`) – ein Satzkomma vor einer Zahl („Tabletten, 2“)
-  bleibt mit Leerzeichen stehen.
+  Bausteinen und beim Schreiben ins Eingabefeld (`isDecimalNumberJunction` /
+  `joinAtDecimalJunction` in `lib/textInsertion.ts`). Auch die
+  Satzzeichen-Normalisierung der Inline-Formatierung setzt nach einem
+  Dezimalkomma kein Leerzeichen (`spaceAfterPunctuation` in
+  `lib/textFormatting.ts`); ein Satzkomma vor einer Zahl („Tabletten, 2“)
+  bleibt dagegen mit Leerzeichen stehen.
 
 ### Provider auswählen
 

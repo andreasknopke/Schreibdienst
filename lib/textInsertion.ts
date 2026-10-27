@@ -89,8 +89,33 @@ export function isDecimalNumberJunction(before: string, after: string): boolean 
   return /\d,$/.test(left) && /^\d/.test(right);
 }
 
+/** Entfernt ein Leerzeichen hinter einem führenden Dezimalkomma („, 5“ → „,5“). */
+function stripSpaceAfterLeadingDecimalComma(text: string): string {
+  return text.replace(/^,\s+(?=\d)/, ',');
+}
+
+/**
+ * Fügt zwei Textstücke an einer Dezimalkomma-Fuge ohne Trenner zusammen
+ * („…18“ + „, 5“ → „…18,5“). Gibt `null` zurück, wenn keine Dezimalkomma-Fuge
+ * vorliegt.
+ */
+export function joinAtDecimalJunction(before: string, after: string): string | null {
+  if (!isDecimalNumberJunction(before, after)) return null;
+  return `${before.trimEnd()}${stripSpaceAfterLeadingDecimalComma(after.trimStart())}`;
+}
+
 /** Satzzeichen beginnen nie mit einem Trenner davor. */
 const LEADING_PUNCTUATION = /^[,.;:!?)\]]/;
+
+/**
+ * Dezimalkomma an einer Position: Ziffer davor, Ziffer danach („18,5“).
+ * Ein Satzkomma folgt dagegen auf einen Buchstaben oder Leerraum.
+ */
+export function isDecimalCommaAt(text: string, index: number): boolean {
+  return text[index] === ','
+    && /\d/.test(text[index - 1] ?? '')
+    && /\d/.test(text[index + 1] ?? '');
+}
 
 /**
  * Hängt einen fertigen Baustein an den laufenden Diktattext an.
@@ -100,12 +125,9 @@ const LEADING_PUNCTUATION = /^[,.;:!?)\]]/;
  * („18,“ + „5“) steht kein Trenner, sonst entsteht „18, 5“.
  */
 export function appendVoiceBlock(base: string, inserted: string): string {
-  const separator = !base
-    || /[\s]$/.test(base)
-    || /^\s/.test(inserted)
-    || isDecimalNumberJunction(base, inserted)
-    ? ''
-    : ' ';
+  const decimalJunction = joinAtDecimalJunction(base, inserted);
+  if (decimalJunction !== null) return decimalJunction;
+  const separator = !base || /[\s]$/.test(base) || /^\s/.test(inserted) ? '' : ' ';
   return `${base}${separator}${inserted}`;
 }
 
@@ -141,16 +163,20 @@ export function insertTextAtSelection(
 
   const before = existing.slice(0, start);
   const after = existing.slice(end);
+  const decimalJunction = isDecimalNumberJunction(before, normalizedIncomingText);
+  const incoming = decimalJunction
+    ? stripSpaceAfterLeadingDecimalComma(normalizedIncomingText)
+    : normalizedIncomingText;
   const needsPrefixSeparator = before.length > 0
     && !before.endsWith('\n')
     && !before.endsWith(' ')
-    && !normalizedIncomingText.startsWith('\n')
-    && !LEADING_PUNCTUATION.test(normalizedIncomingText)
-    && !isDecimalNumberJunction(before, normalizedIncomingText);
+    && !incoming.startsWith('\n')
+    && !LEADING_PUNCTUATION.test(incoming)
+    && !decimalJunction;
   const prefix = needsPrefixSeparator ? ' ' : '';
-  const inserted = `${before}${prefix}${normalizedIncomingText}`;
+  const inserted = `${before}${prefix}${incoming}`;
   const insertedStart = before.length + prefix.length;
-  const insertedEnd = insertedStart + normalizedIncomingText.length;
+  const insertedEnd = insertedStart + incoming.length;
   const caretIndex = inserted.length;
 
   if (!after) {

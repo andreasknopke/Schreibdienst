@@ -11,7 +11,7 @@ import { fetchWithDbToken } from '@/lib/fetchWithDbToken';
 import { transcribeOnce, transcribeUtteranceWithRetry } from '@/lib/transcriptionClient';
 import { notifyUserActivity } from '@/lib/userActivity';
 import { ChangeIndicator, ChangeWarningBanner } from '@/components/ChangeIndicator';
-import { applyDeleteCommands, applyFormattingControlWords, applyAbbreviations, applyOnlineDictationControlWords, applyOnlineUtteranceToText, combineFormattedText, fixConcatenatedPunkt, preprocessTranscription, stripAutoTrailingPeriod, type OnlineUtteranceApplicationDebugStep } from '@/lib/textFormatting';
+import { applyDeleteCommands, applyFormattingControlWords, applyAbbreviations, applyOnlineDictationControlWords, applyOnlineUtteranceToText, combineFormattedText, fixConcatenatedPunkt, preprocessTranscription, spaceAfterPunctuation, stripAutoTrailingPeriod, type OnlineUtteranceApplicationDebugStep } from '@/lib/textFormatting';
 import { convertGermanNumbersToDigits } from '@/lib/germanNumbers';
 import { looksLikeRawJson } from '@/lib/adaptTextGuard';
 import { buildPhoneticIndex, applyPhoneticCorrections, applyPhoneticCorrectionsDetailed, areWordsPhoneticallySimilar, type PhoneticReplacementOperation } from '@/lib/phoneticMatch';
@@ -699,10 +699,11 @@ function detectInlineFormattingToggleCommand(text: string): { key: RichTextForma
 }
 
 function normalizeInlineFormattingSpacing(text: string): string {
-  return text
-    .replace(/[ \t]{2,}/g, ' ')
-    .replace(/[^\S\n]+([,.;:!?])/g, '$1')
-    .replace(/([,.;:!?])(?!\s|$)/g, '$1 ')
+  return spaceAfterPunctuation(
+    text
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/[^\S\n]+([,.;:!?])/g, '$1')
+  )
     .replace(/^[^\S\n]+/, '')
     .replace(/[^\S\n]+$/, '');
 }

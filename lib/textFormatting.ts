@@ -10,7 +10,7 @@ import { DELETE_PATTERNS } from '../formattings/delete-patterns';
 import { NUMBER_WORDS } from '../formattings/number-words';
 import { ONLINE_COMMAND_PATTERNS, OnlineCommandMatch, OnlineCommandType } from '../formattings/online-commands';
 import { ABBREVIATIONS } from '../formattings/abbreviations';
-import { isDecimalNumberJunction } from './textInsertion';
+import { isDecimalCommaAt, joinAtDecimalJunction } from './textInsertion';
 import type { DictionarySource, MergedDictionaryEntry } from './dictionaryMerge';
 
 // Dictionary entry interface (compatible with dictionaryDb.ts)
@@ -515,15 +515,25 @@ export function applyOnlineUtteranceToText(
 }
 
 /**
+ * Setzt nach einem Satzzeichen genau ein Leerzeichen („Hallo,Welt“ →
+ * „Hallo, Welt“), aber nicht nach einem Dezimalkomma: „18,5“ bleibt „18,5“.
+ */
+export function spaceAfterPunctuation(text: string): string {
+  if (!text) return text;
+  return text.replace(/([,.;:!?])(?=\S)/g, (match, _punct, offset: number, source: string) =>
+    isDecimalCommaAt(source, offset) ? match : `${match} `);
+}
+
+/**
  * Kombiniert zwei bereits formatierte Textstücke und bereinigt Leerzeichen/
  * Satzzeichen an der Fuge. Das verhindert Artefakte wie "Text ," oder "Text \n\n".
  */
 export function combineFormattedText(existingText: string, incomingText: string): string {
   if (!existingText) return cleanupFormattingPreserveEdgeBreaks(incomingText);
   if (!incomingText) return cleanupFormattingPreserveEdgeBreaks(existingText);
-  if (isDecimalNumberJunction(existingText, incomingText)) {
-    const joined = `${existingText.trimEnd()}${incomingText.trimStart()}`.replace(/(\d),\s+(?=\d)/g, '$1,');
-    return cleanupFormattingPreserveEdgeBreaks(joined);
+  const decimalJunction = joinAtDecimalJunction(existingText, incomingText);
+  if (decimalJunction !== null) {
+    return cleanupFormattingPreserveEdgeBreaks(decimalJunction);
   }
   const separator = existingText.endsWith(' ') || existingText.endsWith('\n') ? '' : ' ';
   return cleanupFormattingPreserveEdgeBreaks(`${existingText}${separator}${incomingText}`);

@@ -151,7 +151,8 @@ Im Benutzer-Modul kann root einzelnen Nutzern den zweiten Endpoint zuweisen
   Ausrufezeichen, Abkürzungen (`z.B.`, `Dr.`) sowie explizit diktiertes
   „Punkt“/„Satzende“ bleiben erhalten. Schreibt die Engine das gesprochene
   „Punkt“ als reines Satzzeichen (Chunk ohne Wörter), bleibt dieser Punkt
-  ebenfalls stehen.
+  ebenfalls stehen – ein zusätzlicher Satzzeichen-Chunk verdoppelt ihn aber
+  nicht.
 
 ### Provider auswählen
 

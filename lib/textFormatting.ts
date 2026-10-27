@@ -298,8 +298,27 @@ function findNextOnlineCommand(text: string, startIndex: number): OnlineCommandM
   return bestMatch;
 }
 
+/**
+ * Erkennt einen Chunk, der nur aus Satzzeichen besteht und damit ein bereits
+ * gesetztes Satzzeichen wiederholen würde.
+ *
+ * Beim wortweisen Diktat über `VOXTRAL_LOCAL_URL2` liefert die Engine das
+ * Satzzeichen eines Satzendes oft zweimal: einmal am Ende des Text-Chunks
+ * („… beidseits Punkt.“) und einmal als eigenen Chunk („.“) für die Pause
+ * danach. Zusammen ergäbe das „beidseits. .“.
+ */
+function repeatsTrailingPunctuation(currentText: string, textSegment: string): boolean {
+  const segment = textSegment.trim();
+  // Nur reine Satzzeichen-Chunks sind Kandidaten für eine Verdopplung.
+  if (!segment || !/^[.,;:!?]+$/.test(segment)) return false;
+  const trailing = currentText.trimEnd().match(/[.,;:!?]+$/)?.[0];
+  if (!trailing) return false;
+  return segment.charAt(0) === trailing.charAt(trailing.length - 1);
+}
+
 function appendOnlineText(currentText: string, textSegment: string): string {
   if (!textSegment.trim()) return currentText;
+  if (repeatsTrailingPunctuation(currentText, textSegment)) return currentText;
   const normalizedSegment = /\n$/.test(currentText) ? textSegment.replace(/^\s+/, '') : textSegment;
   const formattedSegment = applyOnlineDictationControlWords(normalizedSegment);
   if (!formattedSegment.trim()) return currentText;
@@ -323,8 +342,12 @@ function applyOnlineCommand(currentText: string, type: OnlineCommandType, count?
     case 'bulletPoint':
       return `${currentText.replace(/[^\S\n]*$/, '')}\n- `;
     case 'comma':
+      // Wiederholtes Komma ("…," + "," aus dem Pausen-Chunk) nicht verdoppeln.
+      if (currentText.trimEnd().endsWith(',')) return currentText;
       return cleanupFormatting(`${currentText.replace(/[^\S\n]*$/, '')},`);
     case 'period':
+      // Wiederholter Punkt ("…." + "." aus dem Pausen-Chunk) nicht verdoppeln.
+      if (currentText.trimEnd().endsWith('.')) return currentText;
       return cleanupFormatting(`${currentText.replace(/[^\S\n]*$/, '')}.`);
     case 'dash':
       return cleanupFormattingPreserveTrailingBreaks(`${currentText}${currentText ? ' ' : ''}-`);

@@ -81,6 +81,43 @@ describe('stripAutoTrailingPeriod', () => {
   });
 });
 
+describe('Doppelte Satzzeichen am Chunk-Übergang', () => {
+  // Die Engine liefert das Satzende zweimal: am Text-Chunk („… beidseits Punkt.“)
+  // und als eigenen Chunk für die Pause danach („.“). Daraus wurde
+  // „beidseits. .“ – sichtbar in der Ziel-App auch mit Leerzeichen dazwischen,
+  // weil jeder Chunk einzeln injiziert wird.
+  const base = 'Regelrechte Transparenz der Lungen beidseits.';
+
+  it('hängt einen reinen Satzzeichen-Chunk nicht an einen vorhandenen Punkt', () => {
+    expect(applyOnlineUtteranceToText(base, '.')).toBe(base);
+    expect(applyOnlineUtteranceToText(base, ' . ')).toBe(base);
+    expect(applyOnlineUtteranceToText(`${base} `, '.')).toBe(base);
+  });
+
+  it('verdoppelt auch einen diktierten Punkt nicht', () => {
+    expect(applyOnlineUtteranceToText(base, 'Punkt')).toBe(base);
+    expect(applyOnlineUtteranceToText(base, 'Punkt.')).toBe(base);
+  });
+
+  it('verdoppelt ein Komma nicht', () => {
+    expect(applyOnlineUtteranceToText('Befund,', ',')).toBe('Befund,');
+  });
+
+  it('setzt den Punkt weiterhin, wenn noch keiner steht', () => {
+    expect(applyOnlineUtteranceToText('Regelrechte Transparenz', '.')).toBe(
+      'Regelrechte Transparenz.',
+    );
+    expect(applyOnlineUtteranceToText('Regelrechte Transparenz', 'Punkt.')).toBe(
+      'Regelrechte Transparenz.',
+    );
+  });
+
+  it('hängt ein anderes Satzzeichen weiterhin an', () => {
+    expect(applyOnlineUtteranceToText('Seit wann', '?')).toBe('Seit wann?');
+    expect(applyOnlineUtteranceToText(base, ',')).toBe(`${base},`);
+  });
+});
+
 describe('Automatischer Satzpunkt im VAD-Chunk', () => {
   const handler = source.slice(
     source.indexOf('const handleVadUtterance = useCallback'),

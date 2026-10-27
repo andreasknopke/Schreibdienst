@@ -11,6 +11,7 @@ interface User {
   canViewAllDictations: boolean;
   defaultMode: 'befund' | 'arztbrief';
   department: string;
+  useVoxtralUrl2?: boolean;
   createdAt: string;
   createdBy: string;
 }
@@ -39,6 +40,7 @@ export default function UserManagement() {
   const [editNewUsername, setEditNewUsername] = useState('');
   const [editNewPassword, setEditNewPassword] = useState('');
   const [editDepartment, setEditDepartment] = useState('');
+  const [editUseVoxtralUrl2, setEditUseVoxtralUrl2] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
 
   const fetchUsers = async () => {
@@ -264,6 +266,7 @@ export default function UserManagement() {
     setEditNewUsername(user.username);
     setEditNewPassword('');
     setEditDepartment(user.department || '');
+    setEditUseVoxtralUrl2(!!user.useVoxtralUrl2);
     setError('');
     setSuccess('');
   };
@@ -273,6 +276,7 @@ export default function UserManagement() {
     setEditNewUsername('');
     setEditNewPassword('');
     setEditDepartment('');
+    setEditUseVoxtralUrl2(false);
   };
 
   const handleDepartmentChange = async (username: string) => {
@@ -302,6 +306,41 @@ export default function UserManagement() {
         setTimeout(() => setSuccess(''), 3000);
       } else {
         setError(data.error || 'Fehler beim Speichern der Abteilung');
+      }
+    } catch {
+      setError('Verbindungsfehler');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleVoxtralUrl2Change = async (username: string, enabled: boolean) => {
+    setError('');
+    setSuccess('');
+    setSavingEdit(true);
+
+    try {
+      const response = await fetch('/api/users', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': getAuthHeader(),
+          ...getDbTokenHeader()
+        },
+        body: JSON.stringify({
+          username,
+          permissions: { useVoxtralUrl2: enabled }
+        })
+      });
+
+      const data = await response.json();
+
+      if (data.success) {
+        setSuccess(`Voxtral-Endpoint für "${username}" aktualisiert`);
+        fetchUsers();
+        setTimeout(() => setSuccess(''), 3000);
+      } else {
+        setError(data.error || 'Fehler beim Speichern des Voxtral-Endpoints');
       }
     } catch {
       setError('Verbindungsfehler');
@@ -447,6 +486,11 @@ export default function UserManagement() {
                         {user.department}
                       </span>
                     )}
+                    {hasBadgeFlag(user.useVoxtralUrl2) && (
+                      <span className="text-xs bg-teal-600 text-white px-2 py-0.5 rounded" title="Transkription über VOXTRAL_LOCAL_URL2">
+                        Voxtral #2
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-1">
                     <button
@@ -545,6 +589,32 @@ export default function UserManagement() {
                         >
                           {savingEdit ? '...' : 'Speichern'}
                         </button>
+                      </div>
+                    </div>
+
+                    <div className="border-t dark:border-gray-600 pt-3">
+                      <label className="text-xs text-gray-500 block mb-1">Online Text-to-Speech Endpoint</label>
+                      <label className="flex items-center gap-2 text-sm cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={editUseVoxtralUrl2}
+                          onChange={(e) => setEditUseVoxtralUrl2(e.target.checked)}
+                          disabled={savingEdit}
+                        />
+                        Zweiten Voxtral-Endpoint verwenden (VOXTRAL_LOCAL_URL2)
+                      </label>
+                      <div className="flex items-center gap-2 mt-2">
+                        <button
+                          onClick={() => handleVoxtralUrl2Change(user.username, editUseVoxtralUrl2)}
+                          className="btn btn-primary text-xs"
+                          disabled={savingEdit || editUseVoxtralUrl2 === !!user.useVoxtralUrl2}
+                        >
+                          {savingEdit ? '...' : 'Speichern'}
+                        </button>
+                      </div>
+                      <div className="text-xs text-gray-400 mt-0.5">
+                        Wirkt sich nur auf die Transkription mit Voxtral Lokal aus. Ohne gesetzte
+                        VOXTRAL_LOCAL_URL2 wird der Standard-Endpoint verwendet.
                       </div>
                     </div>
                   </div>

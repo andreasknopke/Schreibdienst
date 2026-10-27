@@ -24,6 +24,10 @@ jest.mock('@/lib/audioCompression', () => ({
 }));
 jest.mock('@/lib/configDb', () => ({
   getVoxtralLocalModelName: () => 'mocked-voxtral-model',
+  getVoxtralLocalBaseUrl: (useUrl2?: boolean) =>
+    ((useUrl2
+      ? (process.env.VOXTRAL_LOCAL_URL2 || process.env.VOXTRAL_LOCAL_URL)
+      : process.env.VOXTRAL_LOCAL_URL) || 'http://localhost:8000').replace(/\/+$/, ''),
 }));
 
 type Captured = { url: string; init: RequestInit };
@@ -251,6 +255,24 @@ describe('transcribe – Voxtral lokal', () => {
     expect(result.provider).toBe('voxtral_local');
     expect(result.text).toBe('Befund unauffällig');
     expect(result.segments).toEqual([]);
+  });
+
+  it('nutzt VOXTRAL_LOCAL_URL2 wenn useVoxtralUrl2 gesetzt ist', async () => {
+    process.env.VOXTRAL_LOCAL_URL = 'http://localhost:8000';
+    process.env.VOXTRAL_LOCAL_URL2 = 'http://gpu2.internal:8000/';
+    const captured: Captured[] = [];
+    const fetchImpl = fakeFetch([jsonRes({ text: 'Zweiter Endpoint', language: 'de' })], captured);
+
+    const result = await transcribe(makeAudio(), {
+      filename: 'audio.webm',
+      provider: 'voxtral_local',
+      useVoxtralUrl2: true,
+      fetch: fetchImpl,
+    });
+
+    expect(captured[0].url).toBe('http://gpu2.internal:8000/v1/audio/transcriptions');
+    expect(result.text).toBe('Zweiter Endpoint');
+    delete process.env.VOXTRAL_LOCAL_URL2;
   });
 
   it('wirft bei HTTP-Fehler', async () => {

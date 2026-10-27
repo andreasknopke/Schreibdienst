@@ -39,9 +39,11 @@ export async function GET(request: NextRequest) {
     hasLMStudioUrl: !!process.env.LLM_STUDIO_URL,
     hasMistralKey: !!process.env.MISTRAL_API_KEY,
     hasVoxtralLocalUrl: !!process.env.VOXTRAL_LOCAL_URL,
+    hasVoxtralLocalUrl2: !!process.env.VOXTRAL_LOCAL_URL2,
     whisperServiceUrl: process.env.WHISPER_SERVICE_URL || 'http://localhost:5000',
     lmStudioUrl: process.env.LLM_STUDIO_URL || 'http://localhost:1234',
     voxtralLocalUrl: process.env.VOXTRAL_LOCAL_URL || 'http://localhost:8000',
+    voxtralLocalUrl2: process.env.VOXTRAL_LOCAL_URL2 || '',
     openaiModel: process.env.OPENAI_MODEL || '',
     mistralModel: process.env.MISTRAL_MODEL || '',
   };

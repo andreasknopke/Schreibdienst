@@ -158,8 +158,10 @@ Im Benutzer-Modul kann root einzelnen Nutzern den zweiten Endpoint zuweisen
   erfolgt vor der Wörterbuch-Korrektur in `lib/germanNumbers.ts`; Artikel
   („ein Mann“) und Wörter, die nur mit einer Zahl beginnen („Dreieck“,
   „einseitig“, „Zweimal“), bleiben unverändert. Fällt eine Dezimalzahl in zwei
-  Chunks („achtzehn Komma“ + „fünf“), wird das Komma ohne Leerzeichen
-  zusammengezogen („18,5“) – ein Satzkomma vor einer Zahl („Tabletten, 2“)
+  Chunks („achtzehn Komma“ + „fünf“), wird das Komma an **jeder** Textfuge ohne
+  Leerzeichen zusammengezogen („18,5“) – im Diktattext, beim Anhängen von
+  Bausteinen und beim Schreiben ins Eingabefeld (`isDecimalNumberJunction` in
+  `lib/textInsertion.ts`) – ein Satzkomma vor einer Zahl („Tabletten, 2“)
   bleibt mit Leerzeichen stehen.
 
 ### Provider auswählen

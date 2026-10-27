@@ -74,6 +74,42 @@ export function isInsertionSelectionStale(
 }
 
 /**
+ * Dezimalkomma an einer Textfuge: „…18“ + „,5“ oder „…18,“ + „5“.
+ *
+ * Bei wortweisem Diktat (`VOXTRAL_LOCAL_URL2`) landen Vorkomma- und
+ * Nachkommateil oft in getrennten Chunks. Ein Dezimalkomma klebt an seiner
+ * Ziffer, ein Satzkomma folgt auf einen Buchstaben – daran lässt sich die Fuge
+ * ohne Wörterbuchwissen unterscheiden. Ein Trenner würde „18, 5“ ergeben.
+ */
+export function isDecimalNumberJunction(before: string, after: string): boolean {
+  const left = before.trimEnd();
+  const right = after.trimStart();
+  if (!left || !right) return false;
+  if (/\d$/.test(left) && /^,\s*\d/.test(right)) return true;
+  return /\d,$/.test(left) && /^\d/.test(right);
+}
+
+/** Satzzeichen beginnen nie mit einem Trenner davor. */
+const LEADING_PUNCTUATION = /^[,.;:!?)\]]/;
+
+/**
+ * Hängt einen fertigen Baustein an den laufenden Diktattext an.
+ * Kein Trennzeichen, wenn der bisherige Text schon mit Leerraum endet oder der
+ * Baustein selbst mit einem Umbruch beginnt – so kann eine Vorlage bewusst mit
+ * einer neuen Zeile bzw. einem Absatz anfangen. Auch an einer Dezimalkomma-Fuge
+ * („18,“ + „5“) steht kein Trenner, sonst entsteht „18, 5“.
+ */
+export function appendVoiceBlock(base: string, inserted: string): string {
+  const separator = !base
+    || /[\s]$/.test(base)
+    || /^\s/.test(inserted)
+    || isDecimalNumberJunction(base, inserted)
+    ? ''
+    : ' ';
+  return `${base}${separator}${inserted}`;
+}
+
+/**
  * Fügt `incomingText` an der gegebenen Selection in `existing` ein.
  *
  * Rand-Regeln:
@@ -108,7 +144,9 @@ export function insertTextAtSelection(
   const needsPrefixSeparator = before.length > 0
     && !before.endsWith('\n')
     && !before.endsWith(' ')
-    && !normalizedIncomingText.startsWith('\n');
+    && !normalizedIncomingText.startsWith('\n')
+    && !LEADING_PUNCTUATION.test(normalizedIncomingText)
+    && !isDecimalNumberJunction(before, normalizedIncomingText);
   const prefix = needsPrefixSeparator ? ' ' : '';
   const inserted = `${before}${prefix}${normalizedIncomingText}`;
   const insertedStart = before.length + prefix.length;

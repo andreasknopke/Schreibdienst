@@ -66,7 +66,7 @@ import { checkInjectorAvailability, injectToActiveWindow, registerGlobalHotkeys,
 import { replaceAllInText } from '@/lib/replaceText';
 import { useMicrophone } from '@/lib/MicrophoneContext';
 import { normalizeRichTextRanges, remapRichTextRanges, remapRichTextRangesByContent, remapRichTextRangesFast, buildRichTextHtml, type RichTextFormatRange } from '@/lib/richTextFormatting';
-import { appendBlockAtEnd, getDefaultSelection, insertTextAtSelection, isInsertionSelectionStale, type CaretSelection } from '@/lib/textInsertion';
+import { appendBlockAtEnd, appendVoiceBlock, getDefaultSelection, insertTextAtSelection, isInsertionSelectionStale, type CaretSelection } from '@/lib/textInsertion';
 import {
   initializeBlocksFromText,
   createBausteinBlock,
@@ -317,16 +317,6 @@ function findInsertedTemplateBlock(
   return last;
 }
 
-/**
- * Hängt einen fertigen Baustein an den laufenden Diktattext an.
- * Kein Trennzeichen, wenn der bisherige Text schon mit Leerraum endet oder der
- * Baustein selbst mit einem Umbruch beginnt – so kann eine Vorlage bewusst mit
- * einer neuen Zeile bzw. einem Absatz anfangen.
- */
-function appendVoiceBlock(base: string, inserted: string): string {
-  const separator = !base || /[\s]$/.test(base) || /^\s/.test(inserted) ? '' : ' ';
-  return `${base}${separator}${inserted}`;
-}
 
 function fieldToStateKey(field: TextInsertionTarget): TextStateKey {
   if (field === 'methodik') return 'methodik';

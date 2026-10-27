@@ -2,6 +2,7 @@
  * Tests für textInsertion — Einfüge-Logik und Stale-Check-Invariante.
  */
 import {
+  appendVoiceBlock,
   getDefaultSelection,
   insertTextAtSelection,
   isInsertionSelectionStale,
@@ -66,5 +67,54 @@ describe('insertTextAtSelection', () => {
     const r = insertTextAtSelection('abc', '   ');
     expect(r.text).toBe('abc');
     expect(r.selection).toEqual({ start: 3, end: 3, direction: 'none' });
+  });
+});
+
+describe('insertTextAtSelection – Dezimalkomma an der Fuge', () => {
+  /** Simuliert den VAD-Pfad: Chunkweises Anhängen über die Einfüge-Logik. */
+  function dictate(chunks: string[]): string {
+    return chunks.reduce(
+      (text, chunk) => insertTextAtSelection(text, chunk, getDefaultSelection(text)).text,
+      '',
+    );
+  }
+
+  it('setzt kein Leerzeichen zwischen Vorkomma- und Nachkommateil', () => {
+    expect(dictate(['… wenn ich 18,', '5 diktiere'])).toBe('… wenn ich 18,5 diktiere');
+  });
+
+  it('zieht einen Nachkommateil im eigenen Chunk an die Zahl', () => {
+    expect(dictate(['Blutzucker 9', ',2 Millimol'])).toBe('Blutzucker 9,2 Millimol');
+  });
+
+  it('lässt ein Satzkomma vor einer Zahl getrennt', () => {
+    expect(dictate(['Drei Tabletten,', '2 morgens'])).toBe('Drei Tabletten, 2 morgens');
+  });
+
+  it('setzt vor führenden Satzzeichen keinen Trenner', () => {
+    expect(dictate(['Hallo', ', Welt'])).toBe('Hallo, Welt');
+  });
+
+  it('behält den Trenner zwischen Wörtern bei', () => {
+    expect(dictate(['Hallo', 'Welt'])).toBe('Hallo Welt');
+  });
+});
+
+describe('appendVoiceBlock – Dezimalkomma an der Fuge', () => {
+  it('setzt keinen Trenner zwischen Vorkomma- und Nachkommateil', () => {
+    expect(appendVoiceBlock('… wenn ich 18,', '5 diktiere')).toBe('… wenn ich 18,5 diktiere');
+    expect(appendVoiceBlock('Blutzucker 9', ',2 Millimol')).toBe('Blutzucker 9,2 Millimol');
+  });
+
+  it('setzt den Trenner vor einer neuen Zahl nach einem Satzkomma', () => {
+    expect(appendVoiceBlock('Drei Tabletten,', '2 morgens')).toBe('Drei Tabletten, 2 morgens');
+  });
+
+  it('setzt weiterhin einen Trenner zwischen Wörtern', () => {
+    expect(appendVoiceBlock('Hallo', 'Welt')).toBe('Hallo Welt');
+  });
+
+  it('hängt einen mit Umbruch beginnenden Baustein ohne Trenner an', () => {
+    expect(appendVoiceBlock('Befund', '\nZeile')).toBe('Befund\nZeile');
   });
 });

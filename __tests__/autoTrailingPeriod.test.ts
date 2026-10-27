@@ -9,7 +9,7 @@
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { stripAutoTrailingPeriod } from '@/lib/textFormatting';
+import { applyOnlineUtteranceToText, stripAutoTrailingPeriod } from '@/lib/textFormatting';
 
 const source = readFileSync(join(__dirname, '../app/page.tsx'), 'utf-8');
 
@@ -43,6 +43,15 @@ describe('stripAutoTrailingPeriod', () => {
     );
   });
 
+  it('lässt einen Chunk stehen, der nur aus Satzzeichen besteht', () => {
+    // Die Engine schreibt das diktierte „Punkt“ selbst als Satzzeichen. Ein
+    // Chunk ohne ein einziges Wort ist deshalb nie ein automatisches
+    // Satzende – sonst verschluckt der Strip den diktierten Punkt.
+    expect(stripAutoTrailingPeriod('.')).toBe('.');
+    expect(stripAutoTrailingPeriod('. ')).toBe('. ');
+    expect(stripAutoTrailingPeriod('…')).toBe('…');
+  });
+
   it('entfernt keinen Punkt mitten im Text', () => {
     expect(stripAutoTrailingPeriod('Befund: unauffällig. Labor folgt')).toBe(
       'Befund: unauffällig. Labor folgt',
@@ -58,6 +67,17 @@ describe('stripAutoTrailingPeriod', () => {
 
   it('kommt mit leerem Text zurecht', () => {
     expect(stripAutoTrailingPeriod('')).toBe('');
+  });
+
+  it('erhält den diktierten Punkt bis in den fertigen Text', () => {
+    // Der Chunk, den die Engine für das gesprochene „Punkt“ liefert, besteht
+    // nur aus dem Satzzeichen. Nach dem Strip muss daraus im Commit weiterhin
+    // ein Punkt werden.
+    const committed = applyOnlineUtteranceToText(
+      'Der Befund ist unauffällig',
+      stripAutoTrailingPeriod('.'),
+    );
+    expect(committed).toBe('Der Befund ist unauffällig.');
   });
 });
 

@@ -149,7 +149,9 @@ Im Benutzer-Modul kann root einzelnen Nutzern den zweiten Endpoint zuweisen
 - Der Satzpunkt, den die Engine an das Ende jedes Chunks setzt, wird entfernt
   (sonst stünde nach jedem Chunk ein Punkt mitten im Satz). Frage- und
   Ausrufezeichen, Abkürzungen (`z.B.`, `Dr.`) sowie explizit diktiertes
-  „Punkt“/„Satzende“ bleiben erhalten.
+  „Punkt“/„Satzende“ bleiben erhalten. Schreibt die Engine das gesprochene
+  „Punkt“ als reines Satzzeichen (Chunk ohne Wörter), bleibt dieser Punkt
+  ebenfalls stehen.
 
 ### Provider auswählen
 

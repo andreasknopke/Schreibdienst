@@ -980,6 +980,10 @@ export function fixConcatenatedPunkt(
  */
 export function stripAutoTrailingPeriod(text: string): string {
   if (!text) return text;
+  // Chunks ohne ein einziges Wort können kein automatisches Satzende tragen:
+  // Hier hat die Engine das diktierte „Punkt“ selbst als Satzzeichen
+  // geschrieben. Es bleibt unangetastet.
+  if (!/[\p{L}\p{N}]/u.test(text)) return text;
   // Nur ein Punkt am Ende ist ein automatisches Satzende.
   if (!/\.\s*$/.test(text)) return text;
   // Fragezeichen/Ausrufezeichen/Ellipse sind immer inhaltlich gemeint.

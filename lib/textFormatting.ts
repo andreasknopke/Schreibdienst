@@ -514,12 +514,35 @@ export function applyOnlineUtteranceToText(
 }
 
 /**
+ * Dezimalkomma, das durch eine Chunk-Grenze getrennt wurde.
+ *
+ * Beim wortweisen Diktat über `VOXTRAL_LOCAL_URL2` landen Vorkomma- und
+ * Nachkommateil oft in getrennten Chunks („achtzehn Komma“ + „fünf“ bzw.
+ * „achtzehn“ + „Komma fünf“). Ein Dezimalkomma steht direkt an seiner Ziffer
+ * („18,“), ein Satzkomma folgt auf einen Buchstaben – daran lässt sich die
+ * Fuge ohne Wörterbuchwissen unterscheiden.
+ */
+function continuesDecimalNumber(existingText: string, incomingText: string): boolean {
+  const existing = existingText.trimEnd();
+  const incoming = incomingText.trimStart();
+  if (!existing || !incoming) return false;
+  // „18“ + „,5“ / „, 5“
+  if (/\d$/.test(existing) && /^,\s*\d/.test(incoming)) return true;
+  // „18,“ + „5“
+  return /\d,$/.test(existing) && /^\d/.test(incoming);
+}
+
+/**
  * Kombiniert zwei bereits formatierte Textstücke und bereinigt Leerzeichen/
  * Satzzeichen an der Fuge. Das verhindert Artefakte wie "Text ," oder "Text \n\n".
  */
 export function combineFormattedText(existingText: string, incomingText: string): string {
   if (!existingText) return cleanupFormattingPreserveEdgeBreaks(incomingText);
   if (!incomingText) return cleanupFormattingPreserveEdgeBreaks(existingText);
+  if (continuesDecimalNumber(existingText, incomingText)) {
+    const joined = `${existingText.trimEnd()}${incomingText.trimStart()}`.replace(/(\d),\s+(?=\d)/g, '$1,');
+    return cleanupFormattingPreserveEdgeBreaks(joined);
+  }
   const separator = existingText.endsWith(' ') || existingText.endsWith('\n') ? '' : ' ';
   return cleanupFormattingPreserveEdgeBreaks(`${existingText}${separator}${incomingText}`);
 }

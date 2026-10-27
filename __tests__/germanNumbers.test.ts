@@ -1,6 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { convertGermanNumbersToDigits } from '../lib/germanNumbers';
+import { applyOnlineUtteranceToText } from '../lib/textFormatting';
 
 const source = readFileSync(join(__dirname, '../app/page.tsx'), 'utf-8');
 
@@ -114,5 +115,32 @@ describe('Ziffernumwandlung im VAD-Chunk', () => {
     const dictionary = handler.indexOf('text = applyDictionaryToText(text)');
     expect(conversion).toBeGreaterThan(0);
     expect(dictionary).toBeGreaterThan(conversion);
+  });
+});
+
+describe('Dezimalkomma über Chunk-Grenzen', () => {
+  /** Simuliert den VAD-Pfad: Chunkweise Umwandlung und Commit. */
+  function dictate(chunks: string[]): string {
+    return chunks.reduce((text, chunk) => applyOnlineUtteranceToText(text, convertGermanNumbersToDigits(chunk)), '');
+  }
+
+  it('zieht Vorkomma- und Nachkommateil zusammen', () => {
+    expect(dictate(['Der Wert beträgt achtzehn Komma', 'fünf'])).toBe('Der Wert beträgt 18,5');
+  });
+
+  it('zieht das Komma an die Vorkommazahl', () => {
+    expect(dictate(['Der Wert beträgt achtzehn', 'Komma fünf'])).toBe('Der Wert beträgt 18,5');
+  });
+
+  it('setzt kein Leerzeichen nach dem Dezimalkomma', () => {
+    expect(dictate(['achtzehn', 'Komma', 'fünf'])).toBe('18,5');
+  });
+
+  it('lässt ein Satzkomma vor einer Zahl getrennt', () => {
+    expect(dictate(['Drei Tabletten Komma', '2 morgens'])).toBe('3 Tabletten, 2 morgens');
+  });
+
+  it('verändert vollständige Zahlen im selben Chunk nicht', () => {
+    expect(dictate(['achtzehn Komma fünf'])).toBe('18,5');
   });
 });

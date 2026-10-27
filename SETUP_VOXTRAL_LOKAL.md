@@ -157,7 +157,10 @@ Im Benutzer-Modul kann root einzelnen Nutzern den zweiten Endpoint zuweisen
   Milligramm“ → „22 Milligramm“, „zwei Komma fünf“ → „2,5“). Die Umwandlung
   erfolgt vor der Wörterbuch-Korrektur in `lib/germanNumbers.ts`; Artikel
   („ein Mann“) und Wörter, die nur mit einer Zahl beginnen („Dreieck“,
-  „einseitig“, „Zweimal“), bleiben unverändert.
+  „einseitig“, „Zweimal“), bleiben unverändert. Fällt eine Dezimalzahl in zwei
+  Chunks („achtzehn Komma“ + „fünf“), wird das Komma ohne Leerzeichen
+  zusammengezogen („18,5“) – ein Satzkomma vor einer Zahl („Tabletten, 2“)
+  bleibt mit Leerzeichen stehen.
 
 ### Provider auswählen
 

@@ -125,6 +125,10 @@ const TEMPLATES_PANEL_SECTION_ID = 'tools-panel-section-templates';
 const TEMPLATE_RECOGNITION_PANEL_SECTION_ID = 'tools-panel-section-recognition';
 // Linkes Panel „Verfügbare Bausteine" (Multi-Baustein-Modus) vorerst ausblenden.
 const SHOW_BAUSTEIN_PALETTE = false;
+// Auto-Chunking für den zweiten Voxtral-Endpoint (VOXTRAL_LOCAL_URL2): Die
+// Engine läuft ~100x Realtime, deshalb reicht eine sehr kurze Pause, um eine
+// Utterance abzuschließen (nahezu wortweises Diktat).
+const SHORT_UTTERANCE_PAUSE_MS = 250;
 const UNRECOGNIZED_UTTERANCE_PLACEHOLDER = '[nicht verstanden]';
 type GlobalHotkeyAction = 'toggle-recording' | 'stop-recording' | 'transfer-text' | 'cancel-recording';
 type LiveEditorWidth = 'small' | 'a4' | 'full';
@@ -1093,6 +1097,10 @@ export default function HomePage() {
   const [disabledAbbreviationIds, setDisabledAbbreviationIds] = useState<Set<string>>(new Set());
   const disabledAbbreviationIdsRef = useRef(disabledAbbreviationIds);
   disabledAbbreviationIdsRef.current = disabledAbbreviationIds;
+  // Pro-Nutzer-Zuweisung des zweiten Voxtral-Endpoints (VOXTRAL_LOCAL_URL2,
+  // im Benutzer-Modul gesetzt). Die Engine ist ~100x Realtime – dort wird das
+  // Auto-Chunking schon nach sehr kurzen Pausen ausgelöst.
+  const [useVoxtralUrl2, setUseVoxtralUrl2] = useState(false);
   // Flag um zu tracken ob nach Aufnahme noch keine Korrektur durchgeführt wurde
   const [pendingCorrection, setPendingCorrection] = useState(false);
   // Export-Leiste am unteren Rand anpinnen (Default: angepinnt). Pro Gerät gemerkt.
@@ -2662,6 +2670,7 @@ export default function HomePage() {
         if (Array.isArray(data.disabledAbbreviations)) {
           setDisabledAbbreviationIds(new Set(data.disabledAbbreviations));
         }
+        setUseVoxtralUrl2(data.useVoxtralUrl2 === true);
       })
       .catch(() => {});
   }, [username, getAuthHeader, getDbTokenHeader]);
@@ -6098,6 +6107,9 @@ export default function HomePage() {
     onSpeechStart: handleVadSpeechStart,
     onAudioLevel: handleVadAudioLevel,
     vadThreshold: roomNoiseThreshold,
+    // Zweiter Voxtral-Endpoint (~100x Realtime): deutlich kürzere Pause reicht,
+    // um eine Utterance abzuschließen – dadurch nahezu wortweises Diktat.
+    utterancePauseMs: useVoxtralUrl2 ? SHORT_UTTERANCE_PAUSE_MS : undefined,
     // Speaker-Gate. Alles, was hier hineingeht, ist Standard "aus": ohne
     // Profil und ohne Schalter passiert im VAD-Pfad exakt nichts Neues.
     speakerGate: {

@@ -132,7 +132,20 @@ VOXTRAL_LOCAL_URL=http://localhost:8000
 
 # Optional: anderes Modell (wenn nicht Voxtral-Mini-3B-2507)
 # VOXTRAL_LOCAL_MODEL=mistralai/Voxtral-Mini-4B-Realtime-2602
+
+# Optional: zweiter Voxtral-Endpoint (z. B. zweite GPU/Instanz)
+# VOXTRAL_LOCAL_URL2=http://localhost:8001
 ```
+
+### Zweiter Endpoint pro Nutzer (VOXTRAL_LOCAL_URL2)
+
+Im Benutzer-Modul kann root einzelnen Nutzern den zweiten Endpoint zuweisen
+(Checkbox „Zweiten Voxtral-Endpoint verwenden“). Für diese Nutzer gilt:
+
+- Transkription läuft über `VOXTRAL_LOCAL_URL2` (Fallback auf
+  `VOXTRAL_LOCAL_URL`, wenn die Variable nicht gesetzt ist).
+- Das Auto-Chunking nutzt eine deutlich kürzere Pause (250 ms statt 1200 ms),
+  weil diese Engine ~100x Realtime läuft – dadurch nahezu wortweises Diktat.
 
 ### Provider auswählen
 

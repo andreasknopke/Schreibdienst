@@ -40,17 +40,22 @@ type VadCallbacks = {
 };
 
 // Faengt die MicVAD-Optionen, damit der Test die Callbacks ausloesen kann.
-const captured: { callbacks: VadCallbacks | null } = { callbacks: null };
+const captured: { callbacks: VadCallbacks | null; setOptions: jest.Mock | null } = {
+  callbacks: null,
+  setOptions: null,
+};
 
 jest.mock('@ricky0123/vad-web', () => ({
   MicVAD: {
     new: jest.fn(async (opts: any) => {
       captured.callbacks = opts;
+      const frameProcessor = { setOptions: jest.fn() };
+      captured.setOptions = frameProcessor.setOptions;
       return {
         start: jest.fn(async () => {}),
         pause: jest.fn(async () => {}),
         destroy: jest.fn(async () => {}),
-        frameProcessor: { setOptions: jest.fn() },
+        frameProcessor,
         // vad-web legt seinen AudioContext erst in start() an. 48 kHz sind der
         // Regelfall und hier der eigentliche Zweck: das Modell braucht 16 kHz.
         _audioContext: { state: 'running', sampleRate: 48000, resume: jest.fn() },
@@ -110,6 +115,7 @@ function renderUseVadChunking(opts: {
   enabled: boolean;
   profile: number[];
   threshold?: number;
+  utterancePauseMs?: number;
 }) {
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -123,6 +129,7 @@ function renderUseVadChunking(opts: {
       onUtterance,
       vadThreshold: 0.42,
       speakerGate: { enabled, profile, threshold },
+      utterancePauseMs: opts.utterancePauseMs,
     });
     return null;
   }
@@ -132,6 +139,13 @@ function renderUseVadChunking(opts: {
   });
   return {
     result: ref,
+    /** Rendert den Hook mit neuem `utterancePauseMs` erneut. */
+    setPause: (utterancePauseMs?: number) => {
+      opts.utterancePauseMs = utterancePauseMs;
+      act(() => {
+        root.render(React.createElement(Harness));
+      });
+    },
     cleanup: () => {
       act(() => {
         root.unmount();
@@ -192,13 +206,14 @@ async function endSpeech(cb: VadCallbacks) {
 
 let cleanup: (() => void) | null = null;
 
-function setup(opts: { enabled: boolean; profile?: number[]; threshold?: number }) {
+function setup(opts: { enabled: boolean; profile?: number[]; threshold?: number; utterancePauseMs?: number }) {
   const onUtterance = jest.fn();
   const h = renderUseVadChunking({
     onUtterance,
     enabled: opts.enabled,
     profile: opts.profile ?? [],
     threshold: opts.threshold,
+    utterancePauseMs: opts.utterancePauseMs,
   });
   cleanup = h.cleanup;
   return { result: h.result, onUtterance };
@@ -207,6 +222,7 @@ function setup(opts: { enabled: boolean; profile?: number[]; threshold?: number 
 beforeEach(() => {
   jest.clearAllMocks();
   captured.callbacks = null;
+  captured.setOptions = null;
   mockScoreUtterance.mockResolvedValue({ ok: true, score: 0.8 });
 });
 
@@ -421,5 +437,42 @@ describe('Stop-Flush', () => {
       await result.current.stop();
     });
     expect(onUtterance).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Auto-Chunking-Timing', () => {
+  it('nutzt standardmaessig lange Pausen (1200 ms)', async () => {
+    const { result } = setup({ enabled: false });
+    await startCapture(result);
+    expect(captured.callbacks).toMatchObject({
+      redemptionMs: 1200,
+      minSpeechMs: 400,
+      preSpeechPadMs: 900,
+    });
+  });
+
+  it('zieht das Timing nach, wenn die Zuweisung erst nach dem Aufbau eintrifft', async () => {
+    const onUtterance = jest.fn();
+    const h = renderUseVadChunking({ onUtterance, enabled: false, profile: [] });
+    cleanup = h.cleanup;
+    await startCapture(h.result);
+    h.setPause(250);
+    expect(captured.setOptions).toHaveBeenLastCalledWith({
+      redemptionMs: 250,
+      minSpeechMs: 150,
+      preSpeechPadMs: 900,
+    });
+  });
+
+  it('finalisiert fuer den zweiten Voxtral-Endpoint nach sehr kurzen Pausen', async () => {
+    // ~100x Realtime: 250 ms Pause reicht, minSpeechMs muss mitskalieren,
+    // damit auch einzelne Woerter nicht als Misfire verworfen werden.
+    const { result } = setup({ enabled: false, utterancePauseMs: 250 });
+    await startCapture(result);
+    expect(captured.callbacks).toMatchObject({
+      redemptionMs: 250,
+      minSpeechMs: 150,
+      preSpeechPadMs: 900,
+    });
   });
 });

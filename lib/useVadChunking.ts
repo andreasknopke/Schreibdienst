@@ -40,7 +40,9 @@ function recDbg(msg: string, extra?: Record<string, unknown>) {
  * bereits transkribierten Teil beim echten Satzende erneut senden
  * (Duplikate). Zudem erzeugt ein Auto-Chunk zusätzliche Schnitte/Punkte –
  * genau das Verhalten, das bei langen Sätzen stört. Segmentiert wird daher
- * ausschließlich über echte Sprachpausen (redemptionMs).
+ * ausschließlich über echte Sprachpausen (redemptionMs). Wie lang diese Pause
+ * sein muss, steuert `utterancePauseMs`: Standard 1200 ms, für sehr schnelle
+ * Endpoints (Voxtral über VOXTRAL_LOCAL_URL2) deutlich kürzer.
  */
 
 const PRE_SPEECH_PAD_FRAMES = 30; // ~900ms (30ms/Frame) – schützt das erste Wort
@@ -52,8 +54,8 @@ const TRAILING_PAD_MS = 450;
  * Baut aus dem von vad-web gelieferten Buffer den WAV-Blob einer Utterance.
  *
  * WICHTIG – nachlaufende Stille kappen: vad-web gibt in onSpeechEnd den
- * kompletten internen audioBuffer zurueck, also inkl. redemptionMs (1200 ms)
- * und fuehrendem preSpeechPad (900 ms). Ohne Weiteres besteht ein kurzer
+ * kompletten internen audioBuffer zurueck, also inkl. redemptionMs (Standard
+ * 1200 ms) und fuehrendem preSpeechPad (900 ms). Ohne Weiteres besteht ein kurzer
  * Satz dadurch zu ~86 % aus Stille, und genau das bringt kleine ASR-Modelle
  * wie Voxtral Mini 3B zum Halluzinieren – sie erzeugen aus langem Rauschen
  * Text. Deshalb wird der Chunk ZUERST am letzten Rahmen ueber der
@@ -102,10 +104,32 @@ function concatFrames(
   return resampleTo16k(merged, sourceSampleRate);
 }
 
+const DEFAULT_UTTERANCE_PAUSE_MS = 1200;
+const MIN_SPEECH_MS = 400;
+const MIN_SPEECH_MS_SHORT_PAUSE = 120;
+const PRE_SPEECH_PAD_MS = 900;
+
+/**
+ * Timing-Parameter für vad-web. Eine kürzere Pause (`utterancePauseMs`) wird
+ * für sehr schnelle Endpoints genutzt: dann dürfen auch Einzelwörter als
+ * gültige Utterance durchgehen, deshalb skaliert `minSpeechMs` mit.
+ */
+function getChunkTiming(utterancePauseMs?: number): {
+  redemptionMs: number;
+  minSpeechMs: number;
+  preSpeechPadMs: number;
+} {
+  const redemptionMs = Math.max(120, Math.round(utterancePauseMs ?? DEFAULT_UTTERANCE_PAUSE_MS));
+  const minSpeechMs = Math.min(
+    MIN_SPEECH_MS,
+    Math.max(MIN_SPEECH_MS_SHORT_PAUSE, Math.round(redemptionMs * 0.6)),
+  );
+  return { redemptionMs, minSpeechMs, preSpeechPadMs: PRE_SPEECH_PAD_MS };
+}
+
 // Dynamischer Import damit SSR nicht crasht
 let MicVADImport: any = null;
 let utilsImport: any = null;
-
 async function loadVad() {
   if (!MicVADImport) {
     const mod = await import('@ricky0123/vad-web');
@@ -128,6 +152,14 @@ export interface UseVadChunkingOptions {
   /** VAD-Erkennungsschwelle (0.30 = empfindlich, 0.75 = unempfindlich). Default: 0.42.
    *  Höhere Werte filtern leise Hintergrundgeräusche und Nebengespräche besser aus. */
   vadThreshold?: number;
+  /**
+   * Pause in ms, die eine Utterance abschließt (vad-web `redemptionMs`).
+   * Default: 1200. Sehr schnelle Endpoints (z. B. Voxtral über
+   * VOXTRAL_LOCAL_URL2, ~100x Realtime) vertragen deutlich kürzere Pausen und
+   * liefern dann fast wortweise Text. `minSpeechMs` wird mitskaliert, damit
+   * kurze Einzelwörter nicht als Misfire verworfen werden.
+   */
+  utterancePauseMs?: number;
   /**
    * Speaker-Gate gegen fremde Stimmen im Raum. Optional und standardmaessig
    * deaktiviert – ist `enabled` nicht true, wird NIE ein Worker angelegt und
@@ -172,7 +204,7 @@ export interface UseVadChunkingReturn {
 }
 
 export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingReturn {
-  const { onUtterance, onSpeechStart, onAudioLevel, vadThreshold = 0.42, speakerGate } = options;
+  const { onUtterance, onSpeechStart, onAudioLevel, vadThreshold = 0.42, speakerGate, utterancePauseMs } = options;
   const { getStream: getMicStream, resumeMicContext } = useMicrophone();
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -203,6 +235,9 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
 
   const vadThresholdRef = useRef(vadThreshold);
   vadThresholdRef.current = vadThreshold;
+
+  const utterancePauseMsRef = useRef(utterancePauseMs);
+  utterancePauseMsRef.current = utterancePauseMs;
 
   // ── Speaker-Gate ───────────────────────────────────────────────
   // Alle drei Groessen liegen in Refs, weil die VAD-Callbacks einmal beim
@@ -327,6 +362,17 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
   // ersten Record-Drück). Sobald start() das erste Mal aufgerufen wird,
   // geht das Eigentum an vadRef.current über.
   const prewarmedVadRef = useRef<any>(null);
+
+  // Pausen-Timing live nachziehen: die Pro-Nutzer-Zuweisung (Voxtral-Endpoint)
+  // trifft oft erst nach dem MicVAD-Aufbau ein (Settings-Fetch, Prewarm).
+  // Nach dem Prewarm liegt die Instanz in prewarmedVadRef, nicht in vadRef.
+  useEffect(() => {
+    const frameProcessor =
+      vadRef.current?.frameProcessor ?? prewarmedVadRef.current?.frameProcessor;
+    if (frameProcessor?.setOptions) {
+      frameProcessor.setOptions(getChunkTiming(utterancePauseMs));
+    }
+  }, [utterancePauseMs]);
   // Der laufende (oder bereits abgeschlossene) prewarm()-Durchlauf. start()
   // haengt sich an dieses Promise, statt an einem noch laufenden Prewarm
   // vorbeizulaufen. Ohne diese Sperre startet ein frueher Record-Druck (waehrend
@@ -456,7 +502,9 @@ export function useVadChunking(options: UseVadChunkingOptions): UseVadChunkingRe
       // redemptionMs bewusst hoch: eine echte Pause muss lange genug anhalten,
       // bevor ein Satz abgeschlossen wird – das verhindert voreiliges Setzen
       // von Punkten waehrend eines fluessig gesprochenen langen Satzes.
-      redemptionMs: 1200, minSpeechMs: 400, preSpeechPadMs: 900,
+      // Für sehr schnelle Endpoints (VOXTRAL_LOCAL_URL2) kommt ein kürzerer
+      // Wert über utterancePauseMs, s. getChunkTiming().
+      ...getChunkTiming(utterancePauseMsRef.current),
 
       onSpeechStart: () => { if (isPausedRef.current) return; const isCont = pendingContinuationRef.current && (Date.now() - stopFlushAtRef.current <= CONTINUATION_WINDOW_MS); pendingContinuationRef.current = false; activeContinuationRef.current = isCont; if (isCont) console.log('[VAD] Speech start treated as continuation of flushed sentence'); setIsSpeaking(true); isSpeechActiveRef.current = true; speechFramesRef.current = preSpeechFramesRef.current.map(f => new Float32Array(f)); speechStartTimeRef.current = Date.now(); samplesAlreadySentRef.current = 0; resetGateState(); if (gateEnabledRef.current) gateFramesRef.current = speechFramesRef.current.map(f => new Float32Array(f)); onSpeechStart?.(); },
       onSpeechEnd: async (audio: Float32Array) => { if (isPausedRef.current) return; setIsSpeaking(false); isSpeechActiveRef.current = false; speechFramesRef.current = []; preSpeechFramesRef.current = []; speechStartTimeRef.current = 0;

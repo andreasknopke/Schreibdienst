@@ -153,6 +153,11 @@ Im Benutzer-Modul kann root einzelnen Nutzern den zweiten Endpoint zuweisen
   „Punkt“ als reines Satzzeichen (Chunk ohne Wörter), bleibt dieser Punkt
   ebenfalls stehen – ein zusätzlicher Satzzeichen-Chunk verdoppelt ihn aber
   nicht.
+- Ausgeschriebene Zahlwörter werden in Ziffern umgewandelt („zweiundzwanzig
+  Milligramm“ → „22 Milligramm“, „zwei Komma fünf“ → „2,5“). Die Umwandlung
+  erfolgt vor der Wörterbuch-Korrektur in `lib/germanNumbers.ts`; Artikel
+  („ein Mann“) und Wörter, die nur mit einer Zahl beginnen („Dreieck“,
+  „einseitig“, „Zweimal“), bleiben unverändert.
 
 ### Provider auswählen
 

@@ -12,6 +12,7 @@ import { transcribeOnce, transcribeUtteranceWithRetry } from '@/lib/transcriptio
 import { notifyUserActivity } from '@/lib/userActivity';
 import { ChangeIndicator, ChangeWarningBanner } from '@/components/ChangeIndicator';
 import { applyDeleteCommands, applyFormattingControlWords, applyAbbreviations, applyOnlineDictationControlWords, applyOnlineUtteranceToText, combineFormattedText, fixConcatenatedPunkt, preprocessTranscription, stripAutoTrailingPeriod, type OnlineUtteranceApplicationDebugStep } from '@/lib/textFormatting';
+import { convertGermanNumbersToDigits } from '@/lib/germanNumbers';
 import { looksLikeRawJson } from '@/lib/adaptTextGuard';
 import { buildPhoneticIndex, applyPhoneticCorrections, applyPhoneticCorrectionsDetailed, areWordsPhoneticallySimilar, type PhoneticReplacementOperation } from '@/lib/phoneticMatch';
 import { mergeDictionary, type MergedDictionaryEntry } from '@/lib/dictionaryMerge';
@@ -6037,6 +6038,14 @@ export default function HomePage() {
             console.log(`[VAD] Utterance #${seq}: automatischen Satzpunkt entfernt (VOXTRAL_LOCAL_URL2):`, getVadLogPreview(text));
           }
           text = withoutPeriod;
+
+          // Engine #2 schreibt Zahlen grundsätzlich aus ("zweiundzwanzig
+          // Milligramm"). Vor der Wörterbuch-Korrektur in Ziffern umwandeln.
+          const withDigits = convertGermanNumbersToDigits(text);
+          if (withDigits !== text) {
+            console.log(`[VAD] Utterance #${seq}: Zahlwörter in Ziffern umgewandelt (VOXTRAL_LOCAL_URL2):`, getVadLogPreview(withDigits));
+          }
+          text = withDigits;
         }
         // Wörterbuch-Korrektur auf Rohtranskript anwenden; Steuerbefehle werden
         // erst beim Commit gegen den Gesamtkontext verarbeitet.

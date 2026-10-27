@@ -266,7 +266,7 @@ async function loginGradio(
   const loginRes = await fetchImpl(`${whisperUrl}/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: `username=${encodeURIComponent(authUser)}&****** || '')}`,
+    body: `username=${encodeURIComponent(authUser)}&password=${encodeURIComponent(authPass || '')}`,
   });
 
   if (!loginRes.ok) {

@@ -197,6 +197,46 @@ describe('transcribe – WhisperX (FastAPI)', () => {
   });
 });
 
+describe('transcribe – WhisperX über Gradio', () => {
+  beforeEach(() => {
+    process.env.WHISPER_SERVICE_URL = 'http://localhost:7860';
+    process.env.WHISPER_AUTH_USERNAME = 'arzt';
+    process.env.WHISPER_AUTH_PASSWORD = 'geheim';
+  });
+
+  it('sendet Login als Formular mit username und password', async () => {
+    const captured: Captured[] = [];
+    const loginRes = new Response('{"success":true}', {
+      status: 200,
+      headers: { 'set-cookie': 'access-token-abc=token123; Path=/' },
+    });
+    const fetchImpl = fakeFetch(
+      [
+        loginRes,
+        jsonRes([{ path: '/tmp/audio.webm' }]),
+        jsonRes({ event_id: 'evt-1' }),
+        new Response('event: complete\ndata: ["Hallo Welt"]'),
+      ],
+      captured
+    );
+
+    const result = await transcribe(makeAudio(), {
+      filename: 'audio.webm',
+      provider: 'whisperx',
+      fetch: fetchImpl,
+    });
+
+    expect(result.text).toBe('Hallo Welt');
+    const loginCall = captured[0];
+    expect(loginCall.url).toBe('http://localhost:7860/login');
+    // Gradio validiert /login als OAuth2PasswordRequestForm: beide Felder sind Pflicht,
+    // sonst antwortet FastAPI mit 422 Unprocessable Entity.
+    const loginParams = new URLSearchParams(String(loginCall.init.body));
+    expect(loginParams.get('username')).toBe('arzt');
+    expect(loginParams.get('password')).toBe('geheim');
+  });
+});
+
 describe('transcribe – Mistral Cloud', () => {
   it('ohne MISTRAL_API_KEY schlägt der Aufruf fehl (kein Fallback)', async () => {
     delete process.env.MISTRAL_API_KEY;

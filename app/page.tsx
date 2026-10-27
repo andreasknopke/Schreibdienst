@@ -11,7 +11,7 @@ import { fetchWithDbToken } from '@/lib/fetchWithDbToken';
 import { transcribeOnce, transcribeUtteranceWithRetry } from '@/lib/transcriptionClient';
 import { notifyUserActivity } from '@/lib/userActivity';
 import { ChangeIndicator, ChangeWarningBanner } from '@/components/ChangeIndicator';
-import { applyDeleteCommands, applyFormattingControlWords, applyAbbreviations, applyOnlineDictationControlWords, applyOnlineUtteranceToText, combineFormattedText, fixConcatenatedPunkt, preprocessTranscription, type OnlineUtteranceApplicationDebugStep } from '@/lib/textFormatting';
+import { applyDeleteCommands, applyFormattingControlWords, applyAbbreviations, applyOnlineDictationControlWords, applyOnlineUtteranceToText, combineFormattedText, fixConcatenatedPunkt, preprocessTranscription, stripAutoTrailingPeriod, type OnlineUtteranceApplicationDebugStep } from '@/lib/textFormatting';
 import { looksLikeRawJson } from '@/lib/adaptTextGuard';
 import { buildPhoneticIndex, applyPhoneticCorrections, applyPhoneticCorrectionsDetailed, areWordsPhoneticallySimilar, type PhoneticReplacementOperation } from '@/lib/phoneticMatch';
 import { mergeDictionary, type MergedDictionaryEntry } from '@/lib/dictionaryMerge';
@@ -6027,6 +6027,17 @@ export default function HomePage() {
       const res = await transcribeUtteranceWithRetry(wavBlob, promptContext, { username, dictionarySet });
       text = res.text;
       if (text.trim()) {
+        // Engine #2 (VOXTRAL_LOCAL_URL2) beendet jeden Chunk mit einem
+        // Satzpunkt, obwohl mitten im Satz weitergesprochen wird. Der Punkt
+        // wird daher vor der Wörterbuch-Korrektur entfernt; explizit
+        // diktierte Satzzeichen und "Punkt"/"Satzende" bleiben erhalten.
+        if (useVoxtralUrl2) {
+          const withoutPeriod = stripAutoTrailingPeriod(text);
+          if (withoutPeriod !== text) {
+            console.log(`[VAD] Utterance #${seq}: automatischen Satzpunkt entfernt (VOXTRAL_LOCAL_URL2):`, getVadLogPreview(text));
+          }
+          text = withoutPeriod;
+        }
         // Wörterbuch-Korrektur auf Rohtranskript anwenden; Steuerbefehle werden
         // erst beim Commit gegen den Gesamtkontext verarbeitet.
         text = applyDictionaryToText(text);
@@ -6054,7 +6065,7 @@ export default function HomePage() {
         setTranscribing(false);
       }
     }
-  }, [applyDictionaryToText, drainVadCommitQueue, estimateWavDurationSeconds, getVadLogPreview]);
+  }, [applyDictionaryToText, drainVadCommitQueue, estimateWavDurationSeconds, getVadLogPreview, useVoxtralUrl2]);
 
   // VAD Speech Start: Tentative-Anzeige aktivieren
   const handleVadSpeechStart = useCallback(() => {

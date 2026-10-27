@@ -146,6 +146,10 @@ Im Benutzer-Modul kann root einzelnen Nutzern den zweiten Endpoint zuweisen
   `VOXTRAL_LOCAL_URL`, wenn die Variable nicht gesetzt ist).
 - Das Auto-Chunking nutzt eine deutlich kürzere Pause (250 ms statt 1200 ms),
   weil diese Engine ~100x Realtime läuft – dadurch nahezu wortweises Diktat.
+- Der Satzpunkt, den die Engine an das Ende jedes Chunks setzt, wird entfernt
+  (sonst stünde nach jedem Chunk ein Punkt mitten im Satz). Frage- und
+  Ausrufezeichen, Abkürzungen (`z.B.`, `Dr.`) sowie explizit diktiertes
+  „Punkt“/„Satzende“ bleiben erhalten.
 
 ### Provider auswählen
 

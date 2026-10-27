@@ -969,6 +969,37 @@ export function fixConcatenatedPunkt(
 }
 
 /**
+ * Entfernt den Satzpunkt, den das ASR-Modell automatisch an das Ende eines
+ * Chunks setzt.
+ *
+ * Beim wortweisen Diktat über den zweiten Voxtral-Endpoint
+ * (VOXTRAL_LOCAL_URL2) ist jeder Chunk nur ein Wort bis wenige Wörter lang.
+ * Das Modell beendet ihn trotzdem wie einen Satz mit „.“ – dadurch entsteht
+ * nach jedem Chunk ein Punkt mitten im Satz. Frage- und Ausrufezeichen bleiben
+ * erhalten, ebenso explizit diktierte Satzzeichen („Punkt“, „Satzende“).
+ */
+export function stripAutoTrailingPeriod(text: string): string {
+  if (!text) return text;
+  // Nur ein Punkt am Ende ist ein automatisches Satzende.
+  if (!/\.\s*$/.test(text)) return text;
+  // Fragezeichen/Ausrufezeichen/Ellipse sind immer inhaltlich gemeint.
+  if (/[!?…]\s*$/.test(text)) return text;
+  // Explizit diktiertes Satzende ("... Punkt", "... Satzende") bleibt stehen.
+  if (/\b(punkt|satzende)\s*\.*\s*$/i.test(text)) return text;
+  // Abkürzungen mit Punkt ("z.B.", "Dr.", "bzw.") behalten ihren Punkt.
+  if (/\p{L}\.\p{L}\.\s*$/u.test(text)) return text;
+  const lastWord = text.trimEnd().match(/(\p{L}{1,5})\.+$/u)?.[1];
+  if (lastWord && TRAILING_PERIOD_ABBREVIATIONS.has(lastWord.toLowerCase())) return text;
+  return text.replace(/\.+\s*$/, '');
+}
+
+/** Abkürzungen, deren Punkt kein automatisches Satzende ist. */
+const TRAILING_PERIOD_ABBREVIATIONS = new Set([
+  'dr', 'prof', 'nr', 'bzgl', 'bzw', 'ca', 'evtl', 'ggf', 'inkl', 'max',
+  'min', 'mind', 'sog', 'usw', 'vgl', 'zzt', 'art', 'pos', 'med',
+]);
+
+/**
  * Combined preprocessing: apply formatting + remove fillers + dictionary corrections
  * Use this before sending to LLM
  * 

@@ -670,6 +670,15 @@ entscheidet das Layout (`aiEditScopeOptionsForMode`):
   Umschalten.
 - Das `textarea` wächst mit dem Inhalt bis `160 px` (`max-h-40`) und scrollt
   danach intern. **Enter sendet**, **Shift+Enter** erzeugt einen Umbruch.
+- **Diktat geht in dieses Feld, wenn es angeklickt wurde.** Ein Klick ins
+  Chat-Feld setzt das Diktat-Ziel (`dictationSink`), ein Klick in ein
+  Diktatfeld setzt es zurück. Solange es gesetzt ist, zeigt die Karte
+  „🎙️ Diktat geht in dieses Feld“. Ein **geleertes** Feld gibt das Ziel wieder
+  frei — nach dem Absenden gehört das Mikrofon also wieder dem Brief.
+  Kein `document.activeElement`-Test: Der Aufnahme-Knopf stiehlt den Fokus; das
+  Ziel wird beim Aufnahme-Start festgehalten und gilt für die ganze Aufnahme.
+  Im Chat-Modus läuft **kein** Baustein-Lebenszyklus (keine Vorlagen, keine
+  Klammern, keine Einarbeitung), der Textlauf ist direkt der Feldinhalt.
 - Der runde Senden-Knopf nutzt `--primary-600`; solange das Feld leer ist, ist
   er deaktiviert. Umrahmt wird das Feld von einem `rounded-2xl`-Container, der
   bei Fokus blau aufleuchtet.

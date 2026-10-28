@@ -50,6 +50,21 @@ interface CustomActionButtonsProps {
    * Eingabe mit Pfeil-Knopf.
    */
   askComposer?: boolean;
+  /**
+   * Text des Chat-Feldes, von außen geführt (optional).
+   *
+   * Gebraucht für **Diktat ins Chat-Feld**: Die Sprachpipeline läuft in der
+   * Seite, nicht in dieser Komponente. Führt der Aufrufer den Text, kann er das
+   * Diktat hineinschreiben. Ohne diese Props bleibt der Text lokal.
+   */
+  askText?: string;
+  /** Wird bei jeder Änderung des Chat-Feldes gerufen (Tippen **und** Diktat). */
+  onAskTextChange?: (value: string) => void;
+  /**
+   * Der Arzt hat ins Chat-Feld geklickt. Die Seite merkt sich das, weil das
+   * nächste Diktat dann **dorthin** gehört statt in den Brief.
+   */
+  onAskFocus?: () => void;
 }
 
 export default function CustomActionButtons({
@@ -64,7 +79,10 @@ export default function CustomActionButtons({
   onSavePrompt,
   showActions = true,
   showAskInput = true,
-  askComposer = false
+  askComposer = false,
+  askText: controlledAskText,
+  onAskTextChange,
+  onAskFocus
 }: CustomActionButtonsProps) {
   const { getAuthHeader, getDbTokenHeader, username } = useAuth();
   const [actions, setActions] = useState<CustomAction[]>([]);
@@ -73,7 +91,14 @@ export default function CustomActionButtons({
   const [error, setError] = useState<string | null>(null);
   const [resultModal, setResultModal] = useState<{ action: CustomAction; result: string } | null>(null);
   // Freie Anfrage („Abschnitt/Brief bearbeiten…“) – wird nicht gespeichert.
-  const [askText, setAskText] = useState('');
+  // `internalAskText` ist nur der Rückfall, wenn der Aufrufer den Text nicht
+  // führt; `askText`/`setAskText` unten sind die eine Sicht auf beides.
+  const [internalAskText, setInternalAskText] = useState('');
+  const askText = controlledAskText ?? internalAskText;
+  const setAskText = (value: string) => {
+    setInternalAskText(value);
+    onAskTextChange?.(value);
+  };
   const [asking, setAsking] = useState(false);
   /** Prompt der letzten freien Anfrage – Basis für „Aktion für später speichern?“ */
   const [saveOffer, setSaveOffer] = useState<string | null>(null);
@@ -315,8 +340,9 @@ export default function CustomActionButtons({
           </div>
         )}
 
-        {/* Freie Anfrage an die KI – wird nicht gespeichert und wirkt immer auf
-            das gerade aktive Feld. Das Zahnrad daneben ist der Verwalten-Knopf. */}
+        {/* Freie Anfrage an die KI – wird nicht gespeichert und bearbeitet den
+            Bereich, den der Umschalter darüber wählt. `onAskFocus` meldet der
+            Seite, dass das nächste **Diktat** hierher gehört. */}
         {showAskInput && !isFieldScope && (
           <form
             className={
@@ -335,6 +361,7 @@ export default function CustomActionButtons({
                 rows={1}
                 value={askText}
                 onChange={(event) => setAskText(event.target.value)}
+                onFocus={onAskFocus}
                 onKeyDown={(event) => {
                   // Wie im Chat: Enter sendet, Shift+Enter erzeugt einen Umbruch.
                   if (event.key === 'Enter' && !event.shiftKey) {
@@ -352,6 +379,7 @@ export default function CustomActionButtons({
                 type="text"
                 value={askText}
                 onChange={(event) => setAskText(event.target.value)}
+                onFocus={onAskFocus}
                 placeholder="Abschnitt/Brief bearbeiten…"
                 aria-label="Anweisung zum Bearbeiten von Abschnitt oder Brief"
                 className="input min-w-0 flex-1 px-2 py-1 text-xs"

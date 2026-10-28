@@ -158,8 +158,9 @@ describe('Die beiden übrigen Stellen, an denen Feld und Textlauf auseinanderlau
     expect(start.indexOf("flushDeferredBlocksNow('neue Aufnahme gestartet')")).toBeLessThan(
       start.indexOf('committedUtterancesRef.current = existingVADText'),
     );
-    // Im Auto-Einarbeiten-Modus darf nicht hineingeschrieben werden.
-    expect(start).toContain('if (!autoIntegrateActive) {');
+    // Im Auto-Einarbeiten-Modus darf nicht hineingeschrieben werden — und beim
+    // Diktat ins KI-Chat-Feld auch nicht, dort gibt es keinen Baustein.
+    expect(start).toContain('if (!autoIntegrateActive && !chatDictation) {');
   });
 });
 

@@ -731,6 +731,22 @@ entscheidet das Layout (`aiEditScopeOptionsForMode`):
 - Das Ziel wird beim Übernehmen **neu** aufgelöst (`resolveAiEditTarget`),
   nicht aus dem Render-Stand: Zwischen Absenden und Übernehmen kann der Block
   gewechselt haben.
+- **Verlauf (`lib/aiChatHistory`).** Über dem Eingabefeld steht ein
+  zugeklappter Streifen „🕘 Verlauf (n)“. Aufgeklappt zeigt er die letzten
+  Anweisungen (neueste zuerst) mit Zeit, Ergebnis-Kennzeichen (✓ / 📋 / ✗) und
+  der Anweisung; ein Klick holt sie **zurück ins Eingabefeld**. „Verlauf
+  leeren“ steht am Fuß der Liste.
+  - Höchstens `AI_CHAT_HISTORY_LIMIT` (20) Einträge, gespeichert in
+    `localStorage` unter `schreibdienst:ai-chat-history`.
+  - Dieselbe Anweisung direkt hintereinander wird **ersetzt**, nicht doppelt
+    geführt.
+  - Gespeichert wird nur **was gefragt** wurde und **was damit passierte**,
+    nicht das Modellergebnis (lang, Patiententext, im Verlauf nutzlos).
+  - Der Verlauf wird erst nach dem Mount geladen (`useEffect`): Im
+    Server-Render gibt es kein `localStorage`, ein anderer Stand beim
+    Hydratisieren würde die Seite neu aufbauen.
+  - Nur im Chat-Feld (`askComposer`), nicht in der kompakten Eingabe des
+    Funktions-Abschnitts.
 - **Nach der Ausführung** erscheint im Werkzeugleisten-Bereich die Rückfrage
   „Aktion für später speichern?“ mit `Ja`/`Nein`. `Ja` öffnet den
   Verwalten-Dialog mit vorbefülltem Prompt (`initialPrompt`), sodass nur noch

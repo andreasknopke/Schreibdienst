@@ -6,6 +6,15 @@ import {
   normalizeCustomActionResultMode,
   type CustomActionResultMode,
 } from '@/lib/customActionResultMode';
+import {
+  appendHistoryEntry,
+  createHistoryEntry,
+  historyTimeLabel,
+  loadAiChatHistory,
+  saveAiChatHistory,
+  type AiChatHistoryEntry,
+  type AiChatHistoryOutcome,
+} from '@/lib/aiChatHistory';
 
 interface CustomAction {
   id: number;
@@ -130,6 +139,36 @@ export default function CustomActionButtons({
   /** Prompt der letzten freien Anfrage – Basis für „Aktion für später speichern?“ */
   const [saveOffer, setSaveOffer] = useState<string | null>(null);
   const askTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  /**
+   * Verlauf der Chat-Anweisungen. Wird erst nach dem Mount geladen — der
+   * Speicher ist im Server-Render nicht da, und ein anderes Ergebnis beim
+   * Hydratisieren würde die Seite neu aufbauen.
+   */
+  const [history, setHistory] = useState<AiChatHistoryEntry[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  useEffect(() => {
+    setHistory(loadAiChatHistory());
+  }, []);
+
+  /**
+   * Hält eine Anweisung im Verlauf fest — im Speicher **und** im State.
+   *
+   * Die Liste wird funktional fortgeschrieben: Zwei schnell hintereinander
+   * abgeschickte Anweisungen dürfen sich nicht gegenseitig überschreiben.
+   */
+  const recordHistory = useCallback((
+    prompt: string,
+    status: 'ok' | 'error',
+    outcome?: AiChatHistoryOutcome,
+  ) => {
+    if (!prompt.trim()) return;
+    setHistory((current) => {
+      const next = appendHistoryEntry(current, createHistoryEntry({ prompt, status, outcome }));
+      saveAiChatHistory(next);
+      return next;
+    });
+  }, []);
 
   // Chatfeld wächst mit dem Inhalt mit (bis zu einer Obergrenze), damit auch
   // längere Anweisungen Platz haben, ohne die Werkzeugleiste zu sprengen.
@@ -327,12 +366,16 @@ export default function CustomActionButtons({
       };
       // Im KI-Chat immer übernehmen (`autoApplyResult`); sonst gilt der Modus
       // des Pseudo-Eintrags, also „fragen“.
-      await deliverResult(pseudAction, data.result);
+      const outcome = await deliverResult(pseudAction, data.result);
+      recordHistory(prompt, 'ok', outcome);
       // Nach der Ausführung anbieten, die Anweisung dauerhaft zu speichern.
       setSaveOffer(prompt);
       setAskText('');
     } catch (err: any) {
       setError(err.message);
+      // Fehlversuche gehören in den Verlauf: Der Arzt sieht, dass die Anweisung
+      // rausgegangen ist — und kann sie nach dem Beheben erneut starten.
+      recordHistory(prompt, 'error');
     } finally {
       setAsking(false);
     }
@@ -413,6 +456,80 @@ export default function CustomActionButtons({
         {showActions && loading && !isFieldScope && (
           <div className={`flex items-center justify-center ${isHorizontal ? '' : 'py-2'}`}>
             <Spinner size={14} />
+          </div>
+        )}
+
+        {/* Verlauf der Chat-Anweisungen — aufklappbar, damit er die schmale
+            Werkzeugleiste nicht füllt. Nur beim Chat-Feld: Die kompakte
+            Eingabe im Funktions-Abschnitt hat keinen eigenen Verlauf. */}
+        {showAskInput && !isFieldScope && askComposer && history.length > 0 && (
+          <div className="rounded-lg border border-gray-200 dark:border-gray-700">
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((open) => !open)}
+              aria-expanded={historyOpen}
+              className="flex w-full items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-gray-600 transition-colors hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
+              title={historyOpen ? 'Verlauf zuklappen' : 'Verlauf aufklappen'}
+            >
+              <span aria-hidden="true">{historyOpen ? '▾' : '▸'}</span>
+              <span>🕘 Verlauf ({history.length})</span>
+            </button>
+            {historyOpen && (
+              <div className="max-h-40 overflow-y-auto border-t border-gray-200 dark:border-gray-700">
+                <ul className="divide-y divide-gray-100 dark:divide-gray-800">
+                  {history.map((entry) => (
+                    <li key={entry.id}>
+                      {/* Klick holt die Anweisung zurück ins Feld — der Grund,
+                          warum der Verlauf überhaupt nützlich ist. */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAskText(entry.prompt);
+                          askTextareaRef.current?.focus();
+                        }}
+                        disabled={disabled || asking}
+                        className="flex w-full items-start gap-1.5 px-2 py-1 text-left transition-colors hover:bg-gray-50 disabled:opacity-50 dark:hover:bg-gray-800"
+                        title={`„${entry.prompt}“ ins Feld übernehmen`}
+                      >
+                        <span
+                          className={`shrink-0 text-[11px] leading-4 ${
+                            entry.status === 'error'
+                              ? 'text-red-500'
+                              : entry.outcome === 'copy'
+                                ? 'text-amber-500'
+                                : 'text-emerald-500'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {entry.status === 'error' ? '✗' : entry.outcome === 'copy' ? '📋' : '✓'}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[11px] leading-4 text-gray-700 dark:text-gray-300">
+                            {entry.prompt}
+                          </span>
+                          <span className="text-[10px] text-gray-400 dark:text-gray-500">
+                            {historyTimeLabel(entry.createdAt)}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <div className="border-t border-gray-100 px-2 py-1 text-right dark:border-gray-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHistory([]);
+                      saveAiChatHistory([]);
+                    }}
+                    className="text-[10px] text-gray-400 transition-colors hover:text-red-500 dark:text-gray-500"
+                    title="Verlauf leeren"
+                  >
+                    Verlauf leeren
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

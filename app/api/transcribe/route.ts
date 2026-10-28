@@ -6,7 +6,7 @@ import { countWords, logOnlineUsageEventWithRequest } from '@/lib/onlineUsageDb'
 import { mergeDictionary, type MergedDictionaryEntry } from '@/lib/dictionaryMerge';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { loadGroupDictionaryForUser } from '@/lib/groupDictionaryDb';
-import { getUserSettingsWithRequest } from '@/lib/usersDb';
+import { getUserSettingsWithRequest, getUserUseVoxtralUrl2WithRequest } from '@/lib/usersDb';
 import { applyFormattingControlWords } from '@/lib/textFormatting';
 import { fetchPhonemize, phonemSidecarEnabled, phonemMode, phonemLogPhonesEnabled, type PhonemResult } from '@/lib/phonemSidecar';
 import { getConfusableDictEntries } from '@/lib/confusableDictionaryDb';
@@ -256,6 +256,12 @@ export async function POST(request: NextRequest) {
     // Transkription über die einheitliche Transkriptions-Pipeline.
     // Kein Provider-Fallback: schlägt der Provider fehl, schlägt die Anfrage fehl.
     console.log(`Using ${provider} as primary provider`);
+    // Per-Nutzer-Zuweisung: Nutzer mit use_voxtral_url2 werden auf den
+    // zweiten Voxtral-Endpoint (VOXTRAL_LOCAL_URL2) routed.
+    const useVoxtralUrl2 = await getUserUseVoxtralUrl2WithRequest(request, username);
+    if (useVoxtralUrl2) {
+      console.log(`[Config] User ${username} useVoxtralUrl2=true -> VOXTRAL_LOCAL_URL2`);
+    }
     const result = await transcribe(file, {
       filename,
       provider,
@@ -263,6 +269,7 @@ export async function POST(request: NextRequest) {
       speedMode,
       whisperModel,
       voxtralUseFinetune: runtimeConfig.voxtralLocalUseFinetune,
+      useVoxtralUrl2,
     });
 
     const totalDuration = ((Date.now() - requestStart) / 1000).toFixed(2);

@@ -18,7 +18,7 @@ import {
 } from '@/lib/correctionLogDb';
 import { getRuntimeConfigWithRequest, getWhisperOfflineModelPath, getEffectiveOfflineService, getEffectiveDoublePrecisionService } from '@/lib/configDb';
 import { loadDictionaryWithRequest } from '@/lib/dictionaryDb';
-import { getUserSettingsWithRequest } from '@/lib/usersDb';
+import { getUserSettingsWithRequest, getUserUseVoxtralUrl2WithRequest } from '@/lib/usersDb';
 import { formatGroupPromptInsertSection, getPromptInsertsForUserGroupsWithRequest } from '@/lib/groupDictionaryDb';
 import { calculateChangeScore } from '@/lib/changeScore';
 import { preprocessTranscriptionDetailed, removeMarkdownFormatting } from '@/lib/textFormatting';
@@ -321,9 +321,10 @@ async function transcribeWithProvider(
   provider: TranscriptionProviderId,
   initialPrompt?: string,
   whisperModel?: string,
-  voxtralUseFinetune?: boolean
+  voxtralUseFinetune?: boolean,
+  useVoxtralUrl2?: boolean
 ): Promise<TranscriptionResult> {
-  console.log(`[Worker] Transcribing with ${provider}${whisperModel ? ` (model: ${whisperModel})` : ''}...`);
+  console.log(`[Worker] Transcribing with ${provider}${whisperModel ? ` (model: ${whisperModel})` : ''}${useVoxtralUrl2 ? ' (VOXTRAL_LOCAL_URL2)' : ''}...`);
 
   const result = await transcribe(audioBlob, {
     filename: audioUploadFilename(audioBlob),
@@ -333,6 +334,7 @@ async function transcribeWithProvider(
     speedMode: 'precision',
     whisperModel,
     voxtralUseFinetune,
+    useVoxtralUrl2,
   });
 
   return {
@@ -640,10 +642,11 @@ async function transcribeAudio(
     };
     
     const voxtralFinetune = runtimeConfig.voxtralLocalUseFinetune;
+    const useVoxtralUrl2 = await getUserUseVoxtralUrl2WithRequest(request, username);
     if (mode === 'parallel') {
       const [r1, r2] = await Promise.allSettled([
-        transcribeWithProvider(audioBlob, provider, initialPrompt, primaryWhisperModel, provider === 'voxtral_local' ? voxtralFinetune : undefined),
-        transcribeWithProvider(audioBlob, secondProvider, initialPrompt, dpWhisperModel, secondProvider === 'voxtral_local' ? voxtralFinetune : undefined),
+        transcribeWithProvider(audioBlob, provider, initialPrompt, primaryWhisperModel, provider === 'voxtral_local' ? voxtralFinetune : undefined, useVoxtralUrl2),
+        transcribeWithProvider(audioBlob, secondProvider, initialPrompt, dpWhisperModel, secondProvider === 'voxtral_local' ? voxtralFinetune : undefined, useVoxtralUrl2),
       ]);
 
       if (r1.status === 'fulfilled' && r2.status === 'fulfilled') {
@@ -659,14 +662,14 @@ async function transcribeAudio(
       }
     } else {
       // Sequential execution
-      result1 = await transcribeWithProvider(audioBlob, provider, initialPrompt, primaryWhisperModel, provider === 'voxtral_local' ? voxtralFinetune : undefined);
+      result1 = await transcribeWithProvider(audioBlob, provider, initialPrompt, primaryWhisperModel, provider === 'voxtral_local' ? voxtralFinetune : undefined, useVoxtralUrl2);
       
       // Small delay to allow GPU resources to be released
       console.log(`[Worker DoublePrecision] First transcription complete, starting second...`);
       await new Promise(resolve => setTimeout(resolve, 500));
 
       try {
-        result2 = await transcribeWithProvider(audioBlob, secondProvider, initialPrompt, dpWhisperModel, secondProvider === 'voxtral_local' ? voxtralFinetune : undefined);
+        result2 = await transcribeWithProvider(audioBlob, secondProvider, initialPrompt, dpWhisperModel, secondProvider === 'voxtral_local' ? voxtralFinetune : undefined, useVoxtralUrl2);
       } catch (error) {
         console.warn(`[Worker DoublePrecision] Secondary transcription failed, falling back to primary: ${error instanceof Error ? error.message : String(error)}`);
         return fallbackToPrimaryTranscription(result1, error);
@@ -778,6 +781,7 @@ async function transcribeAudio(
   // Transkription über die einheitliche Transkriptions-Pipeline.
   // Kein Provider-Fallback: schlägt der Provider fehl, schlägt die Verarbeitung fehl.
   const defaultModel = getWhisperOfflineModelPath(runtimeConfig.whisperOfflineModel);
+  const useVoxtralUrl2 = await getUserUseVoxtralUrl2WithRequest(request, username);
   const result = await transcribe(audioBlob, {
     filename: audioUploadFilename(audioBlob),
     provider: provider,
@@ -785,6 +789,7 @@ async function transcribeAudio(
     speedMode: 'precision',
     whisperModel: defaultModel,
     voxtralUseFinetune: runtimeConfig.voxtralLocalUseFinetune,
+    useVoxtralUrl2,
   });
   return { text: result.text, segments: result.segments };
 

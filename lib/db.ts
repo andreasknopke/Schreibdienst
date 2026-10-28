@@ -225,6 +225,7 @@ export async function initDatabase(): Promise<void> {
       can_view_all_dictations BOOLEAN DEFAULT FALSE,
       dictionary_set ENUM('alltag', 'medical') DEFAULT 'medical',
       default_mode ENUM('befund', 'arztbrief') DEFAULT 'befund',
+      use_voxtral_url2 BOOLEAN DEFAULT FALSE,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       created_by VARCHAR(255)
     )
@@ -245,6 +246,7 @@ export async function initDatabase(): Promise<void> {
     { column: 'dictionary_set', sql: "ADD COLUMN dictionary_set ENUM('alltag', 'medical') DEFAULT 'medical'" },
     { column: 'default_mode', sql: "ADD COLUMN default_mode ENUM('befund', 'arztbrief') DEFAULT 'befund'" },
     { column: 'department', sql: "ADD COLUMN department VARCHAR(255) DEFAULT ''" },
+    { column: 'use_voxtral_url2', sql: "ADD COLUMN use_voxtral_url2 BOOLEAN DEFAULT FALSE" },
   ];
   
   for (const migration of userMigrations) {
@@ -301,6 +303,7 @@ export async function initDatabaseWithRequest(request: NextRequest): Promise<voi
       can_view_all_dictations BOOLEAN DEFAULT FALSE,
       dictionary_set ENUM('alltag', 'medical') DEFAULT 'medical',
       default_mode ENUM('befund', 'arztbrief') DEFAULT 'befund',
+      use_voxtral_url2 BOOLEAN DEFAULT FALSE,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       created_by VARCHAR(255)
     )
@@ -321,6 +324,7 @@ export async function initDatabaseWithRequest(request: NextRequest): Promise<voi
     { column: 'dictionary_set', sql: "ADD COLUMN dictionary_set ENUM('alltag', 'medical') DEFAULT 'medical'" },
     { column: 'default_mode', sql: "ADD COLUMN default_mode ENUM('befund', 'arztbrief') DEFAULT 'befund'" },
     { column: 'department', sql: "ADD COLUMN department VARCHAR(255) DEFAULT ''" },
+    { column: 'use_voxtral_url2', sql: "ADD COLUMN use_voxtral_url2 BOOLEAN DEFAULT FALSE" },
   ];
   
   for (const migration of userMigrations) {

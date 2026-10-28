@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { 
   authenticateUserWithRequest,
   getUserSettingsWithRequest,
+  getUserUseVoxtralUrl2WithRequest,
   updateUserSettingsWithRequest
 } from '@/lib/usersDb';
 import { parseBasicAuth } from '@/lib/apiHelpers';
@@ -41,10 +42,14 @@ export async function GET(request: NextRequest) {
 
     if (!settings) {
       // Return defaults for root user or if not found
-      return NextResponse.json({ dictionarySet: 'medical' });
+      return NextResponse.json({ dictionarySet: 'medical', useVoxtralUrl2: false });
     }
 
-    return NextResponse.json(settings);
+    // Pro-Nutzer-Zuweisung des zweiten Voxtral-Endpoints (VOXTRAL_LOCAL_URL2).
+    // Der Client braucht sie für das kürzere Auto-Chunking.
+    const useVoxtralUrl2 = await getUserUseVoxtralUrl2WithRequest(request, auth.username);
+
+    return NextResponse.json({ ...settings, useVoxtralUrl2 });
   } catch (error) {
     console.error('[Settings GET] Error:', error);
     return NextResponse.json({ error: 'Fehler beim Laden der Einstellungen', dictionarySet: 'medical' }, { status: 500 });

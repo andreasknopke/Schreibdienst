@@ -132,7 +132,40 @@ VOXTRAL_LOCAL_URL=http://localhost:8000
 
 # Optional: anderes Modell (wenn nicht Voxtral-Mini-3B-2507)
 # VOXTRAL_LOCAL_MODEL=mistralai/Voxtral-Mini-4B-Realtime-2602
+
+# Optional: zweiter Voxtral-Endpoint (z. B. zweite GPU/Instanz)
+# VOXTRAL_LOCAL_URL2=http://localhost:8001
 ```
+
+### Zweiter Endpoint pro Nutzer (VOXTRAL_LOCAL_URL2)
+
+Im Benutzer-Modul kann root einzelnen Nutzern den zweiten Endpoint zuweisen
+(Checkbox „Zweiten Voxtral-Endpoint verwenden“). Für diese Nutzer gilt:
+
+- Transkription läuft über `VOXTRAL_LOCAL_URL2` (Fallback auf
+  `VOXTRAL_LOCAL_URL`, wenn die Variable nicht gesetzt ist).
+- Das Auto-Chunking nutzt eine deutlich kürzere Pause (250 ms statt 1200 ms),
+  weil diese Engine ~100x Realtime läuft – dadurch nahezu wortweises Diktat.
+- Der Satzpunkt, den die Engine an das Ende jedes Chunks setzt, wird entfernt
+  (sonst stünde nach jedem Chunk ein Punkt mitten im Satz). Frage- und
+  Ausrufezeichen, Abkürzungen (`z.B.`, `Dr.`) sowie explizit diktiertes
+  „Punkt“/„Satzende“ bleiben erhalten. Schreibt die Engine das gesprochene
+  „Punkt“ als reines Satzzeichen (Chunk ohne Wörter), bleibt dieser Punkt
+  ebenfalls stehen – ein zusätzlicher Satzzeichen-Chunk verdoppelt ihn aber
+  nicht.
+- Ausgeschriebene Zahlwörter werden in Ziffern umgewandelt („zweiundzwanzig
+  Milligramm“ → „22 Milligramm“, „zwei Komma fünf“ → „2,5“). Die Umwandlung
+  erfolgt vor der Wörterbuch-Korrektur in `lib/germanNumbers.ts`; Artikel
+  („ein Mann“) und Wörter, die nur mit einer Zahl beginnen („Dreieck“,
+  „einseitig“, „Zweimal“), bleiben unverändert. Fällt eine Dezimalzahl in zwei
+  Chunks („achtzehn Komma“ + „fünf“), wird das Komma an **jeder** Textfuge ohne
+  Leerzeichen zusammengezogen („18,5“) – im Diktattext, beim Anhängen von
+  Bausteinen und beim Schreiben ins Eingabefeld (`isDecimalNumberJunction` /
+  `joinAtDecimalJunction` in `lib/textInsertion.ts`). Auch die
+  Satzzeichen-Normalisierung der Inline-Formatierung setzt nach einem
+  Dezimalkomma kein Leerzeichen (`spaceAfterPunctuation` in
+  `lib/textFormatting.ts`); ein Satzkomma vor einer Zahl („Tabletten, 2“)
+  bleibt dagegen mit Leerzeichen stehen.
 
 ### Provider auswählen
 

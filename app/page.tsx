@@ -11,7 +11,8 @@ import { fetchWithDbToken } from '@/lib/fetchWithDbToken';
 import { transcribeOnce, transcribeUtteranceWithRetry } from '@/lib/transcriptionClient';
 import { notifyUserActivity } from '@/lib/userActivity';
 import { ChangeIndicator, ChangeWarningBanner } from '@/components/ChangeIndicator';
-import { applyDeleteCommands, applyFormattingControlWords, applyAbbreviations, applyOnlineDictationControlWords, applyOnlineUtteranceToText, combineFormattedText, fixConcatenatedPunkt, preprocessTranscription, type OnlineUtteranceApplicationDebugStep } from '@/lib/textFormatting';
+import { applyDeleteCommands, applyFormattingControlWords, applyAbbreviations, applyOnlineDictationControlWords, applyOnlineUtteranceToText, combineFormattedText, fixConcatenatedPunkt, preprocessTranscription, spaceAfterPunctuation, stripAutoTrailingPeriod, type OnlineUtteranceApplicationDebugStep } from '@/lib/textFormatting';
+import { convertGermanNumbersToDigits } from '@/lib/germanNumbers';
 import { looksLikeRawJson } from '@/lib/adaptTextGuard';
 import { buildPhoneticIndex, applyPhoneticCorrections, applyPhoneticCorrectionsDetailed, areWordsPhoneticallySimilar, type PhoneticReplacementOperation } from '@/lib/phoneticMatch';
 import { mergeDictionary, type MergedDictionaryEntry } from '@/lib/dictionaryMerge';
@@ -65,7 +66,7 @@ import { checkInjectorAvailability, injectToActiveWindow, registerGlobalHotkeys,
 import { replaceAllInText } from '@/lib/replaceText';
 import { useMicrophone } from '@/lib/MicrophoneContext';
 import { normalizeRichTextRanges, remapRichTextRanges, remapRichTextRangesByContent, remapRichTextRangesFast, buildRichTextHtml, type RichTextFormatRange } from '@/lib/richTextFormatting';
-import { appendBlockAtEnd, getDefaultSelection, insertTextAtSelection, isInsertionSelectionStale, type CaretSelection } from '@/lib/textInsertion';
+import { appendBlockAtEnd, appendVoiceBlock, getDefaultSelection, insertTextAtSelection, isInsertionSelectionStale, type CaretSelection } from '@/lib/textInsertion';
 import {
   initializeBlocksFromText,
   createBausteinBlock,
@@ -125,6 +126,10 @@ const TEMPLATES_PANEL_SECTION_ID = 'tools-panel-section-templates';
 const TEMPLATE_RECOGNITION_PANEL_SECTION_ID = 'tools-panel-section-recognition';
 // Linkes Panel „Verfügbare Bausteine" (Multi-Baustein-Modus) vorerst ausblenden.
 const SHOW_BAUSTEIN_PALETTE = false;
+// Auto-Chunking für den zweiten Voxtral-Endpoint (VOXTRAL_LOCAL_URL2): Die
+// Engine läuft ~100x Realtime, deshalb reicht eine sehr kurze Pause, um eine
+// Utterance abzuschließen (nahezu wortweises Diktat).
+const SHORT_UTTERANCE_PAUSE_MS = 250;
 const UNRECOGNIZED_UTTERANCE_PLACEHOLDER = '[nicht verstanden]';
 type GlobalHotkeyAction = 'toggle-recording' | 'stop-recording' | 'transfer-text' | 'cancel-recording';
 type LiveEditorWidth = 'small' | 'a4' | 'full';
@@ -312,16 +317,6 @@ function findInsertedTemplateBlock(
   return last;
 }
 
-/**
- * Hängt einen fertigen Baustein an den laufenden Diktattext an.
- * Kein Trennzeichen, wenn der bisherige Text schon mit Leerraum endet oder der
- * Baustein selbst mit einem Umbruch beginnt – so kann eine Vorlage bewusst mit
- * einer neuen Zeile bzw. einem Absatz anfangen.
- */
-function appendVoiceBlock(base: string, inserted: string): string {
-  const separator = !base || /[\s]$/.test(base) || /^\s/.test(inserted) ? '' : ' ';
-  return `${base}${separator}${inserted}`;
-}
 
 /**
  * Ziel des Bearbeiten-Modus aus dem KI-Assistenten.
@@ -746,10 +741,11 @@ function detectInlineFormattingToggleCommand(text: string): { key: RichTextForma
 }
 
 function normalizeInlineFormattingSpacing(text: string): string {
-  return text
-    .replace(/[ \t]{2,}/g, ' ')
-    .replace(/[^\S\n]+([,.;:!?])/g, '$1')
-    .replace(/([,.;:!?])(?!\s|$)/g, '$1 ')
+  return spaceAfterPunctuation(
+    text
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/[^\S\n]+([,.;:!?])/g, '$1')
+  )
     .replace(/^[^\S\n]+/, '')
     .replace(/[^\S\n]+$/, '');
 }
@@ -1135,6 +1131,10 @@ export default function HomePage() {
   const [disabledAbbreviationIds, setDisabledAbbreviationIds] = useState<Set<string>>(new Set());
   const disabledAbbreviationIdsRef = useRef(disabledAbbreviationIds);
   disabledAbbreviationIdsRef.current = disabledAbbreviationIds;
+  // Pro-Nutzer-Zuweisung des zweiten Voxtral-Endpoints (VOXTRAL_LOCAL_URL2,
+  // im Benutzer-Modul gesetzt). Die Engine ist ~100x Realtime – dort wird das
+  // Auto-Chunking schon nach sehr kurzen Pausen ausgelöst.
+  const [useVoxtralUrl2, setUseVoxtralUrl2] = useState(false);
   // Flag um zu tracken ob nach Aufnahme noch keine Korrektur durchgeführt wurde
   const [pendingCorrection, setPendingCorrection] = useState(false);
   // Export-Leiste am unteren Rand anpinnen (Default: angepinnt). Pro Gerät gemerkt.
@@ -2723,6 +2723,7 @@ export default function HomePage() {
         if (Array.isArray(data.disabledAbbreviations)) {
           setDisabledAbbreviationIds(new Set(data.disabledAbbreviations));
         }
+        setUseVoxtralUrl2(data.useVoxtralUrl2 === true);
       })
       .catch(() => {});
   }, [username, getAuthHeader, getDbTokenHeader]);
@@ -6285,6 +6286,25 @@ export default function HomePage() {
       const res = await transcribeUtteranceWithRetry(wavBlob, promptContext, { username, dictionarySet });
       text = res.text;
       if (text.trim()) {
+        // Engine #2 (VOXTRAL_LOCAL_URL2) beendet jeden Chunk mit einem
+        // Satzpunkt, obwohl mitten im Satz weitergesprochen wird. Der Punkt
+        // wird daher vor der Wörterbuch-Korrektur entfernt; explizit
+        // diktierte Satzzeichen und "Punkt"/"Satzende" bleiben erhalten.
+        if (useVoxtralUrl2) {
+          const withoutPeriod = stripAutoTrailingPeriod(text);
+          if (withoutPeriod !== text) {
+            console.log(`[VAD] Utterance #${seq}: automatischen Satzpunkt entfernt (VOXTRAL_LOCAL_URL2):`, getVadLogPreview(text));
+          }
+          text = withoutPeriod;
+
+          // Engine #2 schreibt Zahlen grundsätzlich aus ("zweiundzwanzig
+          // Milligramm"). Vor der Wörterbuch-Korrektur in Ziffern umwandeln.
+          const withDigits = convertGermanNumbersToDigits(text);
+          if (withDigits !== text) {
+            console.log(`[VAD] Utterance #${seq}: Zahlwörter in Ziffern umgewandelt (VOXTRAL_LOCAL_URL2):`, getVadLogPreview(withDigits));
+          }
+          text = withDigits;
+        }
         // Wörterbuch-Korrektur auf Rohtranskript anwenden; Steuerbefehle werden
         // erst beim Commit gegen den Gesamtkontext verarbeitet.
         text = applyDictionaryToText(text);
@@ -6312,7 +6332,7 @@ export default function HomePage() {
         setTranscribing(false);
       }
     }
-  }, [applyDictionaryToText, drainVadCommitQueue, estimateWavDurationSeconds, getVadLogPreview]);
+  }, [applyDictionaryToText, drainVadCommitQueue, estimateWavDurationSeconds, getVadLogPreview, useVoxtralUrl2]);
 
   // VAD Speech Start: Tentative-Anzeige aktivieren
   const handleVadSpeechStart = useCallback(() => {
@@ -6365,6 +6385,9 @@ export default function HomePage() {
     onSpeechStart: handleVadSpeechStart,
     onAudioLevel: handleVadAudioLevel,
     vadThreshold: roomNoiseThreshold,
+    // Zweiter Voxtral-Endpoint (~100x Realtime): deutlich kürzere Pause reicht,
+    // um eine Utterance abzuschließen – dadurch nahezu wortweises Diktat.
+    utterancePauseMs: useVoxtralUrl2 ? SHORT_UTTERANCE_PAUSE_MS : undefined,
     // Speaker-Gate. Alles, was hier hineingeht, ist Standard "aus": ohne
     // Profil und ohne Schalter passiert im VAD-Pfad exakt nichts Neues.
     speakerGate: {

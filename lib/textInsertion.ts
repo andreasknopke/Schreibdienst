@@ -74,6 +74,64 @@ export function isInsertionSelectionStale(
 }
 
 /**
+ * Dezimalkomma an einer Textfuge: „…18“ + „,5“ oder „…18,“ + „5“.
+ *
+ * Bei wortweisem Diktat (`VOXTRAL_LOCAL_URL2`) landen Vorkomma- und
+ * Nachkommateil oft in getrennten Chunks. Ein Dezimalkomma klebt an seiner
+ * Ziffer, ein Satzkomma folgt auf einen Buchstaben – daran lässt sich die Fuge
+ * ohne Wörterbuchwissen unterscheiden. Ein Trenner würde „18, 5“ ergeben.
+ */
+export function isDecimalNumberJunction(before: string, after: string): boolean {
+  const left = before.trimEnd();
+  const right = after.trimStart();
+  if (!left || !right) return false;
+  if (/\d$/.test(left) && /^,\s*\d/.test(right)) return true;
+  return /\d,$/.test(left) && /^\d/.test(right);
+}
+
+/** Entfernt ein Leerzeichen hinter einem führenden Dezimalkomma („, 5“ → „,5“). */
+function stripSpaceAfterLeadingDecimalComma(text: string): string {
+  return text.replace(/^,\s+(?=\d)/, ',');
+}
+
+/**
+ * Fügt zwei Textstücke an einer Dezimalkomma-Fuge ohne Trenner zusammen
+ * („…18“ + „, 5“ → „…18,5“). Gibt `null` zurück, wenn keine Dezimalkomma-Fuge
+ * vorliegt.
+ */
+export function joinAtDecimalJunction(before: string, after: string): string | null {
+  if (!isDecimalNumberJunction(before, after)) return null;
+  return `${before.trimEnd()}${stripSpaceAfterLeadingDecimalComma(after.trimStart())}`;
+}
+
+/** Satzzeichen beginnen nie mit einem Trenner davor. */
+const LEADING_PUNCTUATION = /^[,.;:!?)\]]/;
+
+/**
+ * Dezimalkomma an einer Position: Ziffer davor, Ziffer danach („18,5“).
+ * Ein Satzkomma folgt dagegen auf einen Buchstaben oder Leerraum.
+ */
+export function isDecimalCommaAt(text: string, index: number): boolean {
+  return text[index] === ','
+    && /\d/.test(text[index - 1] ?? '')
+    && /\d/.test(text[index + 1] ?? '');
+}
+
+/**
+ * Hängt einen fertigen Baustein an den laufenden Diktattext an.
+ * Kein Trennzeichen, wenn der bisherige Text schon mit Leerraum endet oder der
+ * Baustein selbst mit einem Umbruch beginnt – so kann eine Vorlage bewusst mit
+ * einer neuen Zeile bzw. einem Absatz anfangen. Auch an einer Dezimalkomma-Fuge
+ * („18,“ + „5“) steht kein Trenner, sonst entsteht „18, 5“.
+ */
+export function appendVoiceBlock(base: string, inserted: string): string {
+  const decimalJunction = joinAtDecimalJunction(base, inserted);
+  if (decimalJunction !== null) return decimalJunction;
+  const separator = !base || /[\s]$/.test(base) || /^\s/.test(inserted) ? '' : ' ';
+  return `${base}${separator}${inserted}`;
+}
+
+/**
  * Fügt `incomingText` an der gegebenen Selection in `existing` ein.
  *
  * Rand-Regeln:
@@ -105,14 +163,20 @@ export function insertTextAtSelection(
 
   const before = existing.slice(0, start);
   const after = existing.slice(end);
+  const decimalJunction = isDecimalNumberJunction(before, normalizedIncomingText);
+  const incoming = decimalJunction
+    ? stripSpaceAfterLeadingDecimalComma(normalizedIncomingText)
+    : normalizedIncomingText;
   const needsPrefixSeparator = before.length > 0
     && !before.endsWith('\n')
     && !before.endsWith(' ')
-    && !normalizedIncomingText.startsWith('\n');
+    && !incoming.startsWith('\n')
+    && !LEADING_PUNCTUATION.test(incoming)
+    && !decimalJunction;
   const prefix = needsPrefixSeparator ? ' ' : '';
-  const inserted = `${before}${prefix}${normalizedIncomingText}`;
+  const inserted = `${before}${prefix}${incoming}`;
   const insertedStart = before.length + prefix.length;
-  const insertedEnd = insertedStart + normalizedIncomingText.length;
+  const insertedEnd = insertedStart + incoming.length;
   const caretIndex = inserted.length;
 
   if (!after) {

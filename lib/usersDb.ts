@@ -12,6 +12,8 @@ export interface User {
   dictionary_set?: 'alltag' | 'medical';
   default_mode: 'befund' | 'arztbrief';
   department?: string;
+  /** true = Nutzer transkribiert über den zweiten Voxtral-Endpoint (VOXTRAL_LOCAL_URL2). */
+  use_voxtral_url2?: boolean;
   created_at: Date;
   created_by: string;
 }
@@ -363,6 +365,35 @@ export async function getUserSettingsWithRequest(
   }
 }
 
+/**
+ * Prüfen, ob ein Nutzer über den zweiten Voxtral-Endpoint (VOXTRAL_LOCAL_URL2)
+ * transkribieren soll. Root und unbekannte Nutzer nutzen den Standard-Endpoint.
+ */
+export async function getUserUseVoxtralUrl2WithRequest(
+  request: NextRequest,
+  username: string | null | undefined
+): Promise<boolean> {
+  if (!username || username.toLowerCase() === 'root') {
+    return false;
+  }
+  try {
+    const db = await getPoolForRequest(request);
+    const [rows] = await db.execute<any[]>(
+      'SELECT use_voxtral_url2 FROM users WHERE username = ?',
+      [username]
+    );
+    const row = (rows as any[])[0];
+    return row?.use_voxtral_url2 === true || row?.use_voxtral_url2 === 1;
+  } catch (error: any) {
+    // Spalte fehlt noch (Migration nicht gelaufen) -> Standard-Endpoint
+    if (error?.code === 'ER_BAD_FIELD_ERROR') {
+      return false;
+    }
+    console.error('[Users] Get use_voxtral_url2 error:', error);
+    return false;
+  }
+}
+
 // Update user settings with Request context
 export async function updateUserSettingsWithRequest(
   request: NextRequest,
@@ -464,11 +495,11 @@ export async function updateUserSettingsWithRequest(
 }
 
 // List users with Request context
-export async function listUsersWithRequest(request: NextRequest): Promise<{ username: string; isAdmin: boolean; canViewAllDictations: boolean; defaultMode: 'befund' | 'arztbrief'; department: string; createdAt: string; createdBy: string }[]> {
+export async function listUsersWithRequest(request: NextRequest): Promise<{ username: string; isAdmin: boolean; canViewAllDictations: boolean; defaultMode: 'befund' | 'arztbrief'; department: string; useVoxtralUrl2: boolean; createdAt: string; createdBy: string }[]> {
   try {
     const db = await getPoolForRequest(request);
     const [rows] = await db.execute<any[]>(
-      'SELECT username, is_admin, can_view_all_dictations, default_mode, department, created_at, created_by FROM users ORDER BY created_at DESC'
+      'SELECT username, is_admin, can_view_all_dictations, default_mode, department, use_voxtral_url2, created_at, created_by FROM users ORDER BY created_at DESC'
     );
     
     return (rows as User[]).map(u => ({
@@ -477,6 +508,7 @@ export async function listUsersWithRequest(request: NextRequest): Promise<{ user
       canViewAllDictations: u.can_view_all_dictations || u.is_admin,
       defaultMode: u.default_mode || 'befund',
       department: u.department || '',
+      useVoxtralUrl2: u.use_voxtral_url2 === true || Number(u.use_voxtral_url2) === 1,
       createdAt: u.created_at?.toISOString() || new Date().toISOString(),
       createdBy: u.created_by || 'system'
     }));
@@ -680,7 +712,7 @@ export async function renameUserWithRequest(
 export async function updateUserPermissionsWithRequest(
   request: NextRequest,
   username: string, 
-  permissions: { isAdmin?: boolean; canViewAllDictations?: boolean; defaultMode?: 'befund' | 'arztbrief'; department?: string }
+  permissions: { isAdmin?: boolean; canViewAllDictations?: boolean; defaultMode?: 'befund' | 'arztbrief'; department?: string; useVoxtralUrl2?: boolean }
 ): Promise<{ success: boolean; error?: string }> {
   if (username.toLowerCase() === 'root') {
     return { success: false, error: 'Root-Benutzer kann nicht geändert werden' };
@@ -705,6 +737,10 @@ export async function updateUserPermissionsWithRequest(
     if (permissions.department !== undefined) {
       updates.push('department = ?');
       params.push(permissions.department);
+    }
+    if (permissions.useVoxtralUrl2 !== undefined) {
+      updates.push('use_voxtral_url2 = ?');
+      params.push(permissions.useVoxtralUrl2 === true);
     }
     
     if (updates.length === 0) {

@@ -10,6 +10,7 @@ import { DELETE_PATTERNS } from '../formattings/delete-patterns';
 import { NUMBER_WORDS } from '../formattings/number-words';
 import { ONLINE_COMMAND_PATTERNS, OnlineCommandMatch, OnlineCommandType } from '../formattings/online-commands';
 import { ABBREVIATIONS } from '../formattings/abbreviations';
+import { isDecimalCommaAt, joinAtDecimalJunction } from './textInsertion';
 import type { DictionarySource, MergedDictionaryEntry } from './dictionaryMerge';
 
 // Dictionary entry interface (compatible with dictionaryDb.ts)
@@ -298,8 +299,27 @@ function findNextOnlineCommand(text: string, startIndex: number): OnlineCommandM
   return bestMatch;
 }
 
+/**
+ * Erkennt einen Chunk, der nur aus Satzzeichen besteht und damit ein bereits
+ * gesetztes Satzzeichen wiederholen würde.
+ *
+ * Beim wortweisen Diktat über `VOXTRAL_LOCAL_URL2` liefert die Engine das
+ * Satzzeichen eines Satzendes oft zweimal: einmal am Ende des Text-Chunks
+ * („… beidseits Punkt.“) und einmal als eigenen Chunk („.“) für die Pause
+ * danach. Zusammen ergäbe das „beidseits. .“.
+ */
+function repeatsTrailingPunctuation(currentText: string, textSegment: string): boolean {
+  const segment = textSegment.trim();
+  // Nur reine Satzzeichen-Chunks sind Kandidaten für eine Verdopplung.
+  if (!segment || !/^[.,;:!?]+$/.test(segment)) return false;
+  const trailing = currentText.trimEnd().match(/[.,;:!?]+$/)?.[0];
+  if (!trailing) return false;
+  return segment.charAt(0) === trailing.charAt(trailing.length - 1);
+}
+
 function appendOnlineText(currentText: string, textSegment: string): string {
   if (!textSegment.trim()) return currentText;
+  if (repeatsTrailingPunctuation(currentText, textSegment)) return currentText;
   const normalizedSegment = /\n$/.test(currentText) ? textSegment.replace(/^\s+/, '') : textSegment;
   const formattedSegment = applyOnlineDictationControlWords(normalizedSegment);
   if (!formattedSegment.trim()) return currentText;
@@ -323,8 +343,12 @@ function applyOnlineCommand(currentText: string, type: OnlineCommandType, count?
     case 'bulletPoint':
       return `${currentText.replace(/[^\S\n]*$/, '')}\n- `;
     case 'comma':
+      // Wiederholtes Komma ("…," + "," aus dem Pausen-Chunk) nicht verdoppeln.
+      if (currentText.trimEnd().endsWith(',')) return currentText;
       return cleanupFormatting(`${currentText.replace(/[^\S\n]*$/, '')},`);
     case 'period':
+      // Wiederholter Punkt ("…." + "." aus dem Pausen-Chunk) nicht verdoppeln.
+      if (currentText.trimEnd().endsWith('.')) return currentText;
       return cleanupFormatting(`${currentText.replace(/[^\S\n]*$/, '')}.`);
     case 'dash':
       return cleanupFormattingPreserveTrailingBreaks(`${currentText}${currentText ? ' ' : ''}-`);
@@ -491,12 +515,26 @@ export function applyOnlineUtteranceToText(
 }
 
 /**
+ * Setzt nach einem Satzzeichen genau ein Leerzeichen („Hallo,Welt“ →
+ * „Hallo, Welt“), aber nicht nach einem Dezimalkomma: „18,5“ bleibt „18,5“.
+ */
+export function spaceAfterPunctuation(text: string): string {
+  if (!text) return text;
+  return text.replace(/([,.;:!?])(?=\S)/g, (match, _punct, offset: number, source: string) =>
+    isDecimalCommaAt(source, offset) ? match : `${match} `);
+}
+
+/**
  * Kombiniert zwei bereits formatierte Textstücke und bereinigt Leerzeichen/
  * Satzzeichen an der Fuge. Das verhindert Artefakte wie "Text ," oder "Text \n\n".
  */
 export function combineFormattedText(existingText: string, incomingText: string): string {
   if (!existingText) return cleanupFormattingPreserveEdgeBreaks(incomingText);
   if (!incomingText) return cleanupFormattingPreserveEdgeBreaks(existingText);
+  const decimalJunction = joinAtDecimalJunction(existingText, incomingText);
+  if (decimalJunction !== null) {
+    return cleanupFormattingPreserveEdgeBreaks(decimalJunction);
+  }
   const separator = existingText.endsWith(' ') || existingText.endsWith('\n') ? '' : ' ';
   return cleanupFormattingPreserveEdgeBreaks(`${existingText}${separator}${incomingText}`);
 }
@@ -967,6 +1005,41 @@ export function fixConcatenatedPunkt(
 
   return { text: result, operations };
 }
+
+/**
+ * Entfernt den Satzpunkt, den das ASR-Modell automatisch an das Ende eines
+ * Chunks setzt.
+ *
+ * Beim wortweisen Diktat über den zweiten Voxtral-Endpoint
+ * (VOXTRAL_LOCAL_URL2) ist jeder Chunk nur ein Wort bis wenige Wörter lang.
+ * Das Modell beendet ihn trotzdem wie einen Satz mit „.“ – dadurch entsteht
+ * nach jedem Chunk ein Punkt mitten im Satz. Frage- und Ausrufezeichen bleiben
+ * erhalten, ebenso explizit diktierte Satzzeichen („Punkt“, „Satzende“).
+ */
+export function stripAutoTrailingPeriod(text: string): string {
+  if (!text) return text;
+  // Chunks ohne ein einziges Wort können kein automatisches Satzende tragen:
+  // Hier hat die Engine das diktierte „Punkt“ selbst als Satzzeichen
+  // geschrieben. Es bleibt unangetastet.
+  if (!/[\p{L}\p{N}]/u.test(text)) return text;
+  // Nur ein Punkt am Ende ist ein automatisches Satzende.
+  if (!/\.\s*$/.test(text)) return text;
+  // Fragezeichen/Ausrufezeichen/Ellipse sind immer inhaltlich gemeint.
+  if (/[!?…]\s*$/.test(text)) return text;
+  // Explizit diktiertes Satzende ("... Punkt", "... Satzende") bleibt stehen.
+  if (/\b(punkt|satzende)\s*\.*\s*$/i.test(text)) return text;
+  // Abkürzungen mit Punkt ("z.B.", "Dr.", "bzw.") behalten ihren Punkt.
+  if (/\p{L}\.\p{L}\.\s*$/u.test(text)) return text;
+  const lastWord = text.trimEnd().match(/(\p{L}{1,5})\.+$/u)?.[1];
+  if (lastWord && TRAILING_PERIOD_ABBREVIATIONS.has(lastWord.toLowerCase())) return text;
+  return text.replace(/\.+\s*$/, '');
+}
+
+/** Abkürzungen, deren Punkt kein automatisches Satzende ist. */
+const TRAILING_PERIOD_ABBREVIATIONS = new Set([
+  'dr', 'prof', 'nr', 'bzgl', 'bzw', 'ca', 'evtl', 'ggf', 'inkl', 'max',
+  'min', 'mind', 'sog', 'usw', 'vgl', 'zzt', 'art', 'pos', 'med',
+]);
 
 /**
  * Combined preprocessing: apply formatting + remove fillers + dictionary corrections

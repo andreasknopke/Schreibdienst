@@ -326,6 +326,20 @@ export async function getRuntimeConfig(): Promise<RuntimeConfig> {
   }
 }
 
+/**
+ * Resolve the Voxtral-local base URL.
+ *
+ * Users with the per-user flag `useVoxtralUrl2` are routed to the second
+ * endpoint configured via VOXTRAL_LOCAL_URL2. If VOXTRAL_LOCAL_URL2 is not
+ * set, fall back to the primary VOXTRAL_LOCAL_URL.
+ */
+export function getVoxtralLocalBaseUrl(useUrl2?: boolean): string {
+  const url = (useUrl2
+    ? (process.env.VOXTRAL_LOCAL_URL2 || process.env.VOXTRAL_LOCAL_URL)
+    : process.env.VOXTRAL_LOCAL_URL) || 'http://localhost:8000';
+  return url.replace(/\/+$/, '');
+}
+
 /** Get the effective Voxtral local model name based on the finetune toggle. */
 export function getVoxtralLocalModelName(useFinetune?: boolean): string {
   if (useFinetune) {

@@ -25,7 +25,7 @@
  */
 
 import { normalizeAudioForWhisper } from '@/lib/audioCompression';
-import { getVoxtralLocalModelName } from '@/lib/configDb';
+import { getVoxtralLocalBaseUrl, getVoxtralLocalModelName } from '@/lib/configDb';
 
 export type TranscriptionProviderId = 'whisperx' | 'mistral' | 'voxtral_local';
 
@@ -63,6 +63,8 @@ export interface TranscribeOptions {
   whisperModel?: string;
   /** Voxtral Lokal: feinabgestimmtes Modell verwenden. */
   voxtralUseFinetune?: boolean;
+  /** Voxtral Lokal: zweiten Endpoint (VOXTRAL_LOCAL_URL2) verwenden. */
+  useVoxtralUrl2?: boolean;
   /** Für Tests: fetch-Implementation ersetzen. */
   fetch?: typeof globalThis.fetch;
 }
@@ -264,7 +266,7 @@ async function loginGradio(
   const loginRes = await fetchImpl(`${whisperUrl}/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: `username=${encodeURIComponent(authUser)}&****** || '')}`,
+    body: `username=${encodeURIComponent(authUser)}&password=${encodeURIComponent(authPass || '')}`,
   });
 
   if (!loginRes.ok) {
@@ -661,7 +663,7 @@ async function transcribeWithVoxtralLocal(
   options: TranscribeOptions,
 ): Promise<TranscriptionPipelineResult> {
   const fetchImpl = options.fetch ?? globalThis.fetch;
-  const baseUrl = (process.env.VOXTRAL_LOCAL_URL || 'http://localhost:8000').replace(/\/+$/, '');
+  const baseUrl = getVoxtralLocalBaseUrl(options.useVoxtralUrl2);
   const modelName = getVoxtralLocalModelName(options.voxtralUseFinetune);
 
   const startTime = Date.now();

@@ -77,6 +77,7 @@ import {
   type EditorBlocksByField,
 } from '@/lib/editorBlocks';
 import { buildFolderTreeFromFlat, buildFolderPathMap, assembleBlocksWithFolderHeadings } from '@/lib/complexBriefFolders';
+import { readLiveDictationDraft, writeLiveDictationDraft } from '@/lib/liveDictationDraft';
 import { type DictionarySet, readDictionarySet, DICTIONARY_SET_CHANGED_EVENT } from '@/lib/dictionarySet';
 import { templatesListUrl, SHOW_COMPLEX_TEMPLATES } from '@/lib/templateScope';
 import {
@@ -1087,6 +1088,11 @@ function CentralViewHeader({
 export default function HomePage() {
   const { username, isAdmin, defaultMode, logout, canViewAllDictations, getAuthHeader, getDbTokenHeader } = useAuth();
   const { micBoost, setMicBoost, deviceReady } = useMicrophone();
+  // Einmalig beim Aufbau der Seite gelesen. Der Entwurf liegt im Arbeitsspeicher
+  // des Moduls und überlebt deshalb einen Routenwechsel (z. B. ins Offline-Diktat),
+  // bei dem diese Komponente ab- und wieder aufgebaut wird.
+  const initialLiveDictationDraftRef = useRef(readLiveDictationDraft(username));
+  const initialLiveDictationDraft = initialLiveDictationDraftRef.current;
   const [showMicSettings, setShowMicSettings] = useState(false);
   const micSettingsRef = useRef<HTMLDivElement | null>(null);
 
@@ -1194,7 +1200,7 @@ export default function HomePage() {
   const audioReplayRef = useRef<HTMLAudioElement | null>(null);
   const [audioReplaying, setAudioReplaying] = useState(false);
 
-  const [transcript, setTranscriptState] = useState("");
+  const [transcript, setTranscriptState] = useState(() => initialLiveDictationDraft?.transcript ?? "");
   const methodikTextareaRef = useRef<HTMLDivElement | null>(null);
   const befundTextareaRef = useRef<HTMLDivElement | null>(null);
   const beurteilungTextareaRef = useRef<HTMLDivElement | null>(null);
@@ -1208,7 +1214,9 @@ export default function HomePage() {
   // Korrektur geändert wurde), wird Diktat-Text ans Feldende angehängt statt
   // an der veralteten Position eingefügt (Bug „Cursor springt bei Diktaten“).
   const selectionTextLengthRef = useRef<Partial<Record<TextInsertionTarget, number>>>({});
-  const [richTextFormats, setRichTextFormats] = useState<RichTextState>(EMPTY_RICH_TEXT_RANGES);
+  const [richTextFormats, setRichTextFormats] = useState<RichTextState>(() => initialLiveDictationDraft
+    ? cloneRichTextState(initialLiveDictationDraft.richTextFormats)
+    : EMPTY_RICH_TEXT_RANGES);
   const [richTextToggles, setRichTextToggles] = useState<RichTextToggleState>(EMPTY_RICH_TEXT_TOGGLES);
   const richTextTogglesRef = useRef<RichTextToggleState>(EMPTY_RICH_TEXT_TOGGLES);
   richTextTogglesRef.current = richTextToggles;
@@ -1221,7 +1229,7 @@ export default function HomePage() {
     befund: hiddenCaretOverlay(),
     beurteilung: hiddenCaretOverlay(),
   });
-  const [mode, setMode] = useState<'arztbrief' | 'befund'>('befund');
+  const [mode, setMode] = useState<'arztbrief' | 'befund'>(() => initialLiveDictationDraft?.mode ?? defaultMode);
 
   // Die mittleren Inhaltsboxen sind immer auf volle Breite (flush mit den Seitenleisten).
   const liveEditorWidth: LiveEditorWidth = 'full';
@@ -1255,18 +1263,18 @@ export default function HomePage() {
           : null;
   
   // Befund-spezifische Felder
-  const [methodik, setMethodikState] = useState("");
-  const [beurteilung, setBeurteilungState] = useState("");
+  const [methodik, setMethodikState] = useState(() => initialLiveDictationDraft?.methodik ?? "");
+  const [beurteilung, setBeurteilungState] = useState(() => initialLiveDictationDraft?.beurteilung ?? "");
 
   // EditorBlock-Modell: parallele Abstraktion über die Feld-States.
   // Wird schrittweise die direkte Nutzung von transcript/methodik/beurteilung ersetzen.
   const [editorBlocksByField, setEditorBlocksByField] = useState<EditorBlocksByField>(() =>
-    initializeBlocksFromText(
+    initialLiveDictationDraft?.editorBlocksByField ?? initializeBlocksFromText(
       { methodik: '', befund: '', beurteilung: '' },
       { methodik: [], befund: [], beurteilung: [] },
     ),
   );
-  const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
+  const [activeBlockId, setActiveBlockId] = useState<string | null>(() => initialLiveDictationDraft?.activeBlockId ?? null);
   const activeBlockIdRef = useRef<string | null>(null);
   activeBlockIdRef.current = activeBlockId;
   /**
@@ -1327,7 +1335,7 @@ export default function HomePage() {
   /** Für die **laufende** Aufnahme festgehalten, damit ein Fokuswechsel mitten
    *  im Diktat den Text nicht in zwei Ziele verteilt. */
   const dictatingIntoChatRef = useRef(false);
-  const [showMultiBausteinMode, setShowMultiBausteinMode] = useState(false);
+  const [showMultiBausteinMode, setShowMultiBausteinMode] = useState(() => initialLiveDictationDraft?.showMultiBausteinMode ?? false);
   const showMultiBausteinModeRef = useRef(false);
   showMultiBausteinModeRef.current = showMultiBausteinMode;
   const [complexTemplateFilterIds, setComplexTemplateFilterIds] = useState<number[] | null>(null);
@@ -1338,12 +1346,41 @@ export default function HomePage() {
   const [folderPathById, setFolderPathById] = useState<Map<number, string>>(new Map());
 
   // Aktuelles aktives Feld für Befund-Modus
-  const [activeField, setActiveField] = useState<BefundField>('befund');
+  const [activeField, setActiveField] = useState<BefundField>(() => initialLiveDictationDraft?.activeField ?? 'befund');
   // Spiegel von activeField als Ref, damit asynchrone VAD-Commits (Voxtral online)
   // den aktuell aktiven Feld-Wert sehen, ohne dass der useCallback-Closure neu
   // erzeugt werden muss.
   const activeFieldRef = useRef<BefundField>('befund');
   useEffect(() => { activeFieldRef.current = activeField; }, [activeField]);
+
+  // Zwischenstand für die laufende Sitzung festhalten. Wechselt der Nutzer z. B.
+  // ins Offline-Diktat, wird diese Seite abgebaut – beim Zurückkehren holt sie
+  // den Text aus dem Speicher, statt leer zu starten.
+  useEffect(() => {
+    writeLiveDictationDraft(username, {
+      transcript,
+      methodik,
+      beurteilung,
+      mode,
+      richTextFormats,
+      editorBlocksByField,
+      activeBlockId,
+      showMultiBausteinMode,
+      activeField,
+    });
+  }, [
+    username,
+    transcript,
+    methodik,
+    beurteilung,
+    mode,
+    richTextFormats,
+    editorBlocksByField,
+    activeBlockId,
+    showMultiBausteinMode,
+    activeField,
+  ]);
+
   useEffect(() => { textValueRefs.current.transcript = transcript; }, [transcript]);
   useEffect(() => { textValueRefs.current.methodik = methodik; }, [methodik]);
   useEffect(() => { textValueRefs.current.beurteilung = beurteilung; }, [beurteilung]);
@@ -4287,11 +4324,17 @@ export default function HomePage() {
   }, []);
 
 
-  // Mode vom defaultMode des Benutzers setzen
+  // Mode vom defaultMode des Benutzers setzen. Der erste Lauf nach dem Aufbau
+  // wird bewusst übersprungen: Beim Zurückkehren von einer anderen Route (z. B.
+  // Offline-Diktat) wurde der Modus aus dem Entwurf wiederhergestellt und darf
+  // nicht sofort von der Voreinstellung überschrieben werden. Spätere echte
+  // Änderungen der Einstellung wirken weiterhin.
+  const previousDefaultModeRef = useRef<'arztbrief' | 'befund' | null>(null);
   useEffect(() => {
-    if (defaultMode) {
-      setMode(defaultMode);
-    }
+    const previous = previousDefaultModeRef.current;
+    previousDefaultModeRef.current = defaultMode;
+    if (previous === null || previous === defaultMode) return;
+    setMode(defaultMode);
   }, [defaultMode]);
 
 

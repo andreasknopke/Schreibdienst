@@ -9,6 +9,7 @@ import {
   type DbTokenInfo 
 } from '@/lib/dbToken';
 import { USER_ACTIVITY_EVENT } from '@/lib/userActivity';
+import { clearLiveDictationDraft } from '@/lib/liveDictationDraft';
 
 interface AuthContextType {
   isLoggedIn: boolean;
@@ -140,6 +141,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = () => {
+    // Diktat-Entwurf im Arbeitsspeicher verwerfen – sonst könnte derselbe
+    // Benutzer nach einem Auto-Logout (30 Min) den alten Patiententext
+    // unerwartet wieder vorfinden.
+    clearLiveDictationDraft();
     setUsername(null);
     setIsAdmin(false);
     setCanViewAllDictations(false);

@@ -33,8 +33,9 @@ describe('bausteinAnzeige — genau eine Anzeige', () => {
   it('liefert für jede Kombination genau ein Ergebnis', () => {
     expect(alleFaelle).toHaveLength(16);
     for (const input of alleFaelle) {
-      const anzeige = bausteinAnzeige(input);
-      expect(['green-box', 'card', 'none']).toContain(anzeige);
+      const ziel = bausteinAnzeige(input);
+      expect(['green-box', 'card', 'none']).toContain(ziel.kind);
+      expect(['center', 'side']).toContain(ziel.place);
     }
   });
 
@@ -47,15 +48,36 @@ describe('bausteinAnzeige — genau eine Anzeige', () => {
           hasRecognition: true,
           fillMode: true,
           location,
-        }),
+        }).kind,
       ).toBe('card');
     }
   });
 
+  it('lässt den Füll-Modus am gewählten Ort stehen', () => {
+    // Wunsch 26.10.2026: Die Vorschau im Füll-Modus war fest seitlich und blau
+    // und ließ sich nicht in die Mitte holen — sie ist aber derselbe Baustein
+    // wie die grüne Box.
+    const basis = { hasActiveBaustein: true, hasRecognition: true, fillMode: true } as const;
+    expect(bausteinAnzeige({ ...basis, location: 'center' })).toEqual({
+      kind: 'card',
+      place: 'center',
+    });
+    expect(bausteinAnzeige({ ...basis, location: 'side' })).toEqual({
+      kind: 'card',
+      place: 'side',
+    });
+  });
+
   it('zeigt zentral die grüne Box, seitlich die Karte', () => {
     const basis = { hasActiveBaustein: true, hasRecognition: true, fillMode: false };
-    expect(bausteinAnzeige({ ...basis, location: 'center' })).toBe('green-box');
-    expect(bausteinAnzeige({ ...basis, location: 'side' })).toBe('card');
+    expect(bausteinAnzeige({ ...basis, location: 'center' })).toEqual({
+      kind: 'green-box',
+      place: 'center',
+    });
+    expect(bausteinAnzeige({ ...basis, location: 'side' })).toEqual({
+      kind: 'card',
+      place: 'side',
+    });
   });
 
   it('zeigt nichts ohne aktiven Baustein und ohne Vorschau', () => {
@@ -66,26 +88,26 @@ describe('bausteinAnzeige — genau eine Anzeige', () => {
           hasRecognition: false,
           fillMode: false,
           location,
-        }),
+        }).kind,
       ).toBe('none');
     }
   });
 
   it('zeigt ohne aktiven Baustein nie die grüne Box', () => {
     for (const input of alleFaelle) {
-      if (!input.hasActiveBaustein) expect(bausteinAnzeige(input)).not.toBe('green-box');
+      if (!input.hasActiveBaustein) expect(bausteinAnzeige(input).kind).not.toBe('green-box');
     }
   });
 
   it('zeigt ohne Vorschau-Sicht nie die Karte', () => {
     for (const input of alleFaelle) {
-      if (!input.hasRecognition) expect(bausteinAnzeige(input)).not.toBe('card');
+      if (!input.hasRecognition) expect(bausteinAnzeige(input).kind).not.toBe('card');
     }
   });
 
   it('ist eine reine Funktion: gleiche Eingabe, gleiche Ausgabe', () => {
     for (const input of alleFaelle) {
-      expect(bausteinAnzeige({ ...input })).toBe(bausteinAnzeige({ ...input }));
+      expect(bausteinAnzeige({ ...input })).toEqual(bausteinAnzeige({ ...input }));
     }
   });
 });

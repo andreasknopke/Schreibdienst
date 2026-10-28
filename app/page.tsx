@@ -77,6 +77,7 @@ import {
   type EditorBlocksByField,
 } from '@/lib/editorBlocks';
 import { buildFolderTreeFromFlat, buildFolderPathMap, assembleBlocksWithFolderHeadings } from '@/lib/complexBriefFolders';
+import { readLiveDictationDraft, writeLiveDictationDraft } from '@/lib/liveDictationDraft';
 import { type DictionarySet, readDictionarySet, DICTIONARY_SET_CHANGED_EVENT } from '@/lib/dictionarySet';
 import { templatesListUrl, SHOW_COMPLEX_TEMPLATES } from '@/lib/templateScope';
 import {
@@ -91,10 +92,10 @@ import {
   setBausteinLocation,
   type BausteinLocation,
 } from '@/lib/bausteinPreviewLocation';
-import { FILL_IDLE_TIMEOUT_MS, type TemplateFillSession } from '@/lib/templateFillSession';
+import { FILL_IDLE_TIMEOUT_MS, isOnlyBausteinCloseCommand, type TemplateFillSession } from '@/lib/templateFillSession';
 import { FILL_IDLE_NOTICE, fillIdleRemainingMs } from '@/lib/fillIdleDisplay';
 import { decideEmptyBlock } from '@/lib/emptyBlockAfterInsert';
-import { blockActivation } from '@/lib/blockActivation';
+import { blockDictationTarget } from '@/lib/blockActivation';
 import {
   appendLog,
   decide,
@@ -317,6 +318,48 @@ function findInsertedTemplateBlock(
   return last;
 }
 
+
+/**
+ * Ziel des Bearbeiten-Modus aus dem KI-Assistenten.
+ *
+ * - `section`: der aktive Block („Abschnitt“).
+ * - `field`: das ganze aktive Textfeld („Ganzes Textfeld“).
+ * - `brief`: der ganze Brief (Haupttext, „Ganzer Brief“).
+ *
+ * Der Umschalter steht im angepinnten KI-Assistenten und gilt für die
+ * **getippte Anfrage** darunter. Das Diktat bleibt davon unberührt und hängt
+ * weiterhin normal an (Wunsch 26.10.2026).
+ */
+type AiEditTarget =
+  | { kind: 'section'; field: BefundField; blockId: string }
+  | { kind: 'field'; field: BefundField }
+  | { kind: 'brief' };
+
+/** Der gewählte Bereich — immer genau einer, nie „keiner“. */
+type AiEditKind = AiEditTarget['kind'];
+
+/** Beschriftung aller Bereiche — auch für den Statustext. */
+const AI_EDIT_SCOPE_OPTIONS: { kind: AiEditKind; label: string }[] = [
+  { kind: 'section', label: 'Abschnitt' },
+  { kind: 'field', label: 'Ganzes Textfeld' },
+  { kind: 'brief', label: 'Ganzer Brief' },
+];
+
+/**
+ * Welche Bereiche der Umschalter anbietet.
+ *
+ * Im **Arztbrief** gibt es nur ein Feld, und dessen Text **ist** der Brief —
+ * „Ganzes Textfeld“ und „Ganzer Brief“ wären dort dasselbe. Deshalb zwei
+ * Auswahlmöglichkeiten (Wunsch 26.10.2026); im **Befund** gibt es drei Felder,
+ * dort sind die beiden Bereiche verschieden.
+ */
+function aiEditScopeOptionsForMode(
+  mode: 'arztbrief' | 'befund',
+): { kind: AiEditKind; label: string }[] {
+  return mode === 'befund'
+    ? AI_EDIT_SCOPE_OPTIONS
+    : AI_EDIT_SCOPE_OPTIONS.filter((option) => option.kind !== 'field');
+}
 
 function fieldToStateKey(field: TextInsertionTarget): TextStateKey {
   if (field === 'methodik') return 'methodik';
@@ -1045,6 +1088,11 @@ function CentralViewHeader({
 export default function HomePage() {
   const { username, isAdmin, defaultMode, logout, canViewAllDictations, getAuthHeader, getDbTokenHeader } = useAuth();
   const { micBoost, setMicBoost, deviceReady } = useMicrophone();
+  // Einmalig beim Aufbau der Seite gelesen. Der Entwurf liegt im Arbeitsspeicher
+  // des Moduls und überlebt deshalb einen Routenwechsel (z. B. ins Offline-Diktat),
+  // bei dem diese Komponente ab- und wieder aufgebaut wird.
+  const initialLiveDictationDraftRef = useRef(readLiveDictationDraft(username));
+  const initialLiveDictationDraft = initialLiveDictationDraftRef.current;
   const [showMicSettings, setShowMicSettings] = useState(false);
   const micSettingsRef = useRef<HTMLDivElement | null>(null);
 
@@ -1152,7 +1200,7 @@ export default function HomePage() {
   const audioReplayRef = useRef<HTMLAudioElement | null>(null);
   const [audioReplaying, setAudioReplaying] = useState(false);
 
-  const [transcript, setTranscriptState] = useState("");
+  const [transcript, setTranscriptState] = useState(() => initialLiveDictationDraft?.transcript ?? "");
   const methodikTextareaRef = useRef<HTMLDivElement | null>(null);
   const befundTextareaRef = useRef<HTMLDivElement | null>(null);
   const beurteilungTextareaRef = useRef<HTMLDivElement | null>(null);
@@ -1166,7 +1214,9 @@ export default function HomePage() {
   // Korrektur geändert wurde), wird Diktat-Text ans Feldende angehängt statt
   // an der veralteten Position eingefügt (Bug „Cursor springt bei Diktaten“).
   const selectionTextLengthRef = useRef<Partial<Record<TextInsertionTarget, number>>>({});
-  const [richTextFormats, setRichTextFormats] = useState<RichTextState>(EMPTY_RICH_TEXT_RANGES);
+  const [richTextFormats, setRichTextFormats] = useState<RichTextState>(() => initialLiveDictationDraft
+    ? cloneRichTextState(initialLiveDictationDraft.richTextFormats)
+    : EMPTY_RICH_TEXT_RANGES);
   const [richTextToggles, setRichTextToggles] = useState<RichTextToggleState>(EMPTY_RICH_TEXT_TOGGLES);
   const richTextTogglesRef = useRef<RichTextToggleState>(EMPTY_RICH_TEXT_TOGGLES);
   richTextTogglesRef.current = richTextToggles;
@@ -1179,7 +1229,7 @@ export default function HomePage() {
     befund: hiddenCaretOverlay(),
     beurteilung: hiddenCaretOverlay(),
   });
-  const [mode, setMode] = useState<'arztbrief' | 'befund'>('befund');
+  const [mode, setMode] = useState<'arztbrief' | 'befund'>(() => initialLiveDictationDraft?.mode ?? defaultMode);
 
   // Die mittleren Inhaltsboxen sind immer auf volle Breite (flush mit den Seitenleisten).
   const liveEditorWidth: LiveEditorWidth = 'full';
@@ -1213,21 +1263,79 @@ export default function HomePage() {
           : null;
   
   // Befund-spezifische Felder
-  const [methodik, setMethodikState] = useState("");
-  const [beurteilung, setBeurteilungState] = useState("");
+  const [methodik, setMethodikState] = useState(() => initialLiveDictationDraft?.methodik ?? "");
+  const [beurteilung, setBeurteilungState] = useState(() => initialLiveDictationDraft?.beurteilung ?? "");
 
   // EditorBlock-Modell: parallele Abstraktion über die Feld-States.
   // Wird schrittweise die direkte Nutzung von transcript/methodik/beurteilung ersetzen.
   const [editorBlocksByField, setEditorBlocksByField] = useState<EditorBlocksByField>(() =>
-    initializeBlocksFromText(
+    initialLiveDictationDraft?.editorBlocksByField ?? initializeBlocksFromText(
       { methodik: '', befund: '', beurteilung: '' },
       { methodik: [], befund: [], beurteilung: [] },
     ),
   );
-  const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
+  const [activeBlockId, setActiveBlockId] = useState<string | null>(() => initialLiveDictationDraft?.activeBlockId ?? null);
   const activeBlockIdRef = useRef<string | null>(null);
   activeBlockIdRef.current = activeBlockId;
-  const [showMultiBausteinMode, setShowMultiBausteinMode] = useState(false);
+  /**
+   * Bereich, den der KI-Chat in der rechten Werkzeugleiste bearbeitet.
+   *
+   * **Immer genau einer** — „alle aus“ gibt es nicht (Wunsch 26.10.2026): So
+   * ist auf einen Blick klar, dass der Chat der Textbearbeitung dient. Der
+   * Bereich gilt nur für die **getippte Anfrage**; das Diktat hängt weiterhin
+   * normal an.
+   */
+  const [aiEditKind, setAiEditKind] = useState<AiEditKind>('section');
+  const aiEditKindRef = useRef<AiEditKind>('section');
+  aiEditKindRef.current = aiEditKind;
+  /**
+   * Text des KI-Chat-Feldes — von der Seite geführt, damit **Diktat** dort
+   * landen kann.
+   *
+   * Der Chat liegt in `CustomActionButtons` in der Werkzeugleiste, die
+   * Sprachpipeline aber hier. Ohne diesen gemeinsamen Zustand landete ein
+   * Diktat ins Chat-Feld im Brief (gemeldet 28.10.2026).
+   */
+  const [aiChatText, setAiChatText] = useState('');
+  const aiChatTextRef = useRef('');
+  /**
+   * Zähler für „gesprochene Anweisung abschicken“.
+   *
+   * Das Senden liegt in `CustomActionButtons` (dort läuft der Aufruf). Die
+   * Sprachpipeline kennt nur den Text, deshalb bekommt die Komponente über
+   * diesen Zähler das Signal „jetzt senden“.
+   */
+  const [aiChatSubmitToken, setAiChatSubmitToken] = useState(0);
+  /**
+   * Wohin gehört das nächste Diktat? Klick ins Chat-Feld setzt `aiChat`, ein
+   * Klick in ein Diktatfeld wieder `editor`.
+   *
+   * Bewusst **Ref + State**: Die Ref entscheidet (der Aufnahme-Knopf stiehlt
+   * den Fokus, ein `document.activeElement`-Test wäre dort schon falsch), der
+   * State zeigt es an.
+   */
+  const [dictationSink, setDictationSinkState] = useState<'editor' | 'aiChat'>('editor');
+  const dictationSinkRef = useRef<'editor' | 'aiChat'>('editor');
+  const setDictationSink = useCallback((next: 'editor' | 'aiChat') => {
+    dictationSinkRef.current = next;
+    setDictationSinkState(next);
+  }, []);
+  /** Schreibt in das Chat-Feld und hält die Ref für den VAD-Pfad synchron. */
+  const updateAiChatText = useCallback((next: string) => {
+    aiChatTextRef.current = next;
+    setAiChatText(next);
+    // Ein **geleertes** Chat-Feld fängt kein Diktat mehr: Nach dem Absenden
+    // räumt der Chat seinen Text („Aktion senden“), danach gehört das Mikrofon
+    // wieder dem Brief. Sonst landete das nächste Diktat in einem Feld, in das
+    // der Arzt gerade nicht mehr schaut.
+    if (!next.trim()) {
+      setDictationSink('editor');
+    }
+  }, [setDictationSink]);
+  /** Für die **laufende** Aufnahme festgehalten, damit ein Fokuswechsel mitten
+   *  im Diktat den Text nicht in zwei Ziele verteilt. */
+  const dictatingIntoChatRef = useRef(false);
+  const [showMultiBausteinMode, setShowMultiBausteinMode] = useState(() => initialLiveDictationDraft?.showMultiBausteinMode ?? false);
   const showMultiBausteinModeRef = useRef(false);
   showMultiBausteinModeRef.current = showMultiBausteinMode;
   const [complexTemplateFilterIds, setComplexTemplateFilterIds] = useState<number[] | null>(null);
@@ -1238,12 +1346,41 @@ export default function HomePage() {
   const [folderPathById, setFolderPathById] = useState<Map<number, string>>(new Map());
 
   // Aktuelles aktives Feld für Befund-Modus
-  const [activeField, setActiveField] = useState<BefundField>('befund');
+  const [activeField, setActiveField] = useState<BefundField>(() => initialLiveDictationDraft?.activeField ?? 'befund');
   // Spiegel von activeField als Ref, damit asynchrone VAD-Commits (Voxtral online)
   // den aktuell aktiven Feld-Wert sehen, ohne dass der useCallback-Closure neu
   // erzeugt werden muss.
   const activeFieldRef = useRef<BefundField>('befund');
   useEffect(() => { activeFieldRef.current = activeField; }, [activeField]);
+
+  // Zwischenstand für die laufende Sitzung festhalten. Wechselt der Nutzer z. B.
+  // ins Offline-Diktat, wird diese Seite abgebaut – beim Zurückkehren holt sie
+  // den Text aus dem Speicher, statt leer zu starten.
+  useEffect(() => {
+    writeLiveDictationDraft(username, {
+      transcript,
+      methodik,
+      beurteilung,
+      mode,
+      richTextFormats,
+      editorBlocksByField,
+      activeBlockId,
+      showMultiBausteinMode,
+      activeField,
+    });
+  }, [
+    username,
+    transcript,
+    methodik,
+    beurteilung,
+    mode,
+    richTextFormats,
+    editorBlocksByField,
+    activeBlockId,
+    showMultiBausteinMode,
+    activeField,
+  ]);
+
   useEffect(() => { textValueRefs.current.transcript = transcript; }, [transcript]);
   useEffect(() => { textValueRefs.current.methodik = methodik; }, [methodik]);
   useEffect(() => { textValueRefs.current.beurteilung = beurteilung; }, [beurteilung]);
@@ -1463,7 +1600,7 @@ export default function HomePage() {
 
   // Custom Actions Manager
   const [showCustomActionsManager, setShowCustomActionsManager] = useState(false);
-  // Prompt aus „Frag die lokale KI…“, den der Nutzer dauerhaft speichern will.
+  // Prompt aus „Abschnitt/Brief bearbeiten…“, den der Nutzer dauerhaft speichern will.
   const [customActionDraft, setCustomActionDraft] = useState<
     { prompt: string; targetField: 'current' | 'methodik' | 'befund' | 'beurteilung' | 'all' } | null
   >(null);
@@ -2307,6 +2444,14 @@ export default function HomePage() {
    */
   const [templateRecognition, setTemplateRecognition] = useState<TemplateRecognition | null>(null);
   /**
+   * Spiegel der Vorschau für Pfade, die nicht neu erzeugt werden dürfen (der
+   * VAD-Commit-Durchlauf wird beim Aufnahme-Start eingefroren). Er braucht die
+   * Vorschau, um zu erkennen, ob der Arzt einen Baustein **sieht** — die Anzeige
+   * ist ein Versprechen, das „fertig“ einlösen muss.
+   */
+  const templateRecognitionRef = useRef<TemplateRecognition | null>(null);
+  templateRecognitionRef.current = templateRecognition;
+  /**
    * Laufender Füll-Modus (siehe lib/templateFillSession.ts): Der Arzt hat einen
    * Baustein genannt, dessen Werte noch fehlen, und sagt sie jetzt nacheinander
    * an. Das Feld bleibt dabei unverändert – erst am Ende wird der Baustein
@@ -2796,6 +2941,31 @@ export default function HomePage() {
   const templateAudioBufferRef = useRef('');
   // Markiert, dass nach dem Leeren der VAD-Commit-Queue in den Baustein eingearbeitet werden soll.
   const pendingTemplateIntegrationRef = useRef(false);
+
+  /**
+   * Arbeitet das Diktat in **diesen** Block per KI ein — oder wird angehängt?
+   *
+   * `type === 'baustein'` allein sagt nur, woher der Block stammt. Entscheidend
+   * ist, ob der Baustein **noch offen** ist. Nach „fertig“ ist er das nicht
+   * mehr: Der Block ist dann Text wie jeder andere, und ein Klick hinein
+   * diktiert normal (gemeldet 26.10.2026 — vorher verschwand das Diktat in
+   * einem Modellaufruf, während die Anzeige „Diktat“ sagte).
+   *
+   * Der Bereich im KI-Chat spielt hier **nicht** mit: Er gilt für die getippte
+   * Anfrage. Diktat hängt an, solange kein Baustein offen ist.
+   *
+   * Die Regel selbst steht in `lib/blockActivation.ts`; hier werden nur die
+   * Refs zusammengesteckt, damit der VAD-Pfad (eingefrorene Callbacks) sie
+   * aktuell sieht.
+   */
+  const blockReceivesIntegration = useCallback((block: EditorBlock | undefined): boolean => {
+    const openBaustein = activeTemplateContextRef.current;
+    return blockDictationTarget(block, {
+      openBausteinId:
+        autoIntegrateTemplateAudioRef.current && openBaustein ? openBaustein.id : null,
+    }) === 'integrate';
+  }, []);
+
   // Speichert die letzte /api/templates/adapt-Antwort fuer Format-Ranges.
   const adaptDataRef = useRef<Record<string, unknown> | null>(null);
   const checkContradictionsRef = useRef(checkContradictions);
@@ -2958,12 +3128,42 @@ export default function HomePage() {
 
       setFieldTextWithFormats(template.field, nextText, nextFormats);
       setPendingCorrection(false);
+      /**
+       * **Block mitziehen.** Im Mehr-Baustein-Modus zeigt der Block seinen
+       * eigenen Text; der Feld-State ist nur die Arbeitskopie für Export und
+       * Korrektur. Ohne diese Nachführung bliebe die Einarbeitung im Block
+       * unsichtbar, obwohl sie im Feld steht — das Bearbeiten hätte dann keine
+       * sichtbare Wirkung (gemeldet 23.10.2026).
+       *
+       * Nur im laufenden Einarbeiten-Modus: Beim frischen Einsetzen einer
+       * Vorlage bestimmt `openBausteinAsBlock` den aktiven Block selbst.
+       */
+      const activeBlockId = activeBlockIdRef.current;
+      if (autoIntegrateTemplateAudioRef.current && showMultiBausteinModeRef.current && activeBlockId) {
+        const blockField = template.field;
+        editorBlocksByFieldRef.current = {
+          ...editorBlocksByFieldRef.current,
+          [blockField]: editorBlocksByFieldRef.current[blockField].map((block) =>
+            block.id === activeBlockId
+              ? { ...block, currentText: nextText, formatRanges: nextFormats }
+              : block,
+          ),
+        };
+        setEditorBlocksByField(editorBlocksByFieldRef.current);
+      }
       // Den aktiven Baustein-Kontext auf den bereits ausgefüllten Stand aktualisieren,
       // damit weitere Diktat-Runden inkrementell darauf aufbauen statt vorherige
       // Eintragungen zu überschreiben.
-      const updatedContext: Template = { ...template, content: nextText, formatRanges: nextFormats };
-      activeTemplateContextRef.current = updatedContext;
-      setActiveTemplateContext(updatedContext);
+      //
+      // Nur solange der Baustein noch offen ist: Wurde er während des
+      // Modellaufrufs per „fertig“ geschlossen, darf das Ergebnis ihn nicht
+      // wieder aufleben lassen (sonst diktiert der nächste Klick erneut ins
+      // Modell statt ins Feld).
+      if (activeTemplateContextRef.current?.id === template.id) {
+        const updatedContext: Template = { ...template, content: nextText, formatRanges: nextFormats };
+        activeTemplateContextRef.current = updatedContext;
+        setActiveTemplateContext(updatedContext);
+      }
       return true;
     } catch (err: any) {
       console.error('[Template] Apply error:', err);
@@ -2976,21 +3176,34 @@ export default function HomePage() {
   applyTemplateChangesRef.current = applyTemplateChanges;
 
   /**
-   * Verarbeitet Diktat-Text im Multi-Baustein-Modus in den aktiven Block.
-   * - Freitext-Block: Text wird direkt angehängt.
-   * - Baustein-Block: Text wird via /api/templates/adapt in den Block eingearbeitet.
+   * Verarbeitet gesammeltes Diktat im aktiven Block.
+   *
+   * - **Block ohne laufende Einarbeitung** (Freitext **und** abgeschlossener
+   *   Baustein): Text wird direkt angehängt.
+   * - **Offener Baustein-Block:** per `/api/templates/adapt` eingearbeitet.
+   *
+   * Der Bereich im KI-Chat steuert hier nichts — er gilt für die getippte
+   * Anfrage (Wunsch 26.10.2026). Früher entschied `type === 'baustein'`; ein
+   * nach „fertig“ abgeschlossener Baustein blieb damit für immer Modellziel,
+   * und das Diktat verschwand in einem Aufruf, obwohl die Anzeige „Diktat“
+   * sagte (gemeldet 26.10.2026).
    */
   const processBlockDictation = useCallback(async (spoken: string) => {
-    if (!showMultiBausteinModeRef.current || !activeBlockIdRef.current) return;
+    const blockId = activeBlockIdRef.current;
+    if (!blockId) return;
 
     const field = activeFieldRef.current;
-    const blockId = activeBlockIdRef.current;
-    const allBlocks = editorBlocksByFieldRef.current[field];
-    const activeBlock = allBlocks.find((b) => b.id === blockId);
-    if (!activeBlock) return;
+    const multiBlock = showMultiBausteinModeRef.current;
+    const activeBlock = (editorBlocksByFieldRef.current[field] ?? []).find(
+      (candidate) => candidate.id === blockId,
+    );
+    // Im reinen Textstrom gibt es keinen Block-Pfad; hier bleibt nur der offene
+    // Baustein.
+    if (!activeBlock || !multiBlock) return;
 
-    if (activeBlock.type === 'freitext') {
-      // Freitext: Diktat direkt anhängen
+    if (!blockReceivesIntegration(activeBlock)) {
+      // Normales Diktat: anhängen. Auch für einen Baustein-Block, dessen
+      // Baustein längst geschlossen ist.
       const newText = activeBlock.currentText
         ? activeBlock.currentText + ' ' + spoken
         : spoken;
@@ -3000,17 +3213,66 @@ export default function HomePage() {
           b.id === blockId ? { ...b, currentText: newText } : b,
         ),
       }));
+      appendAdminConsoleEntry(
+        'pipeline',
+        'Block-Diktat: angehängt',
+        `Block: ${activeBlock.name} | Text: ${spoken.slice(0, 80)}`,
+      );
       return;
     }
 
-    // Baustein: LLM-Adaption aufrufen
-    const baseText = activeBlock.currentText || activeBlock.originalContent;
+    // Grundlage der Einarbeitung: im Block-Modus der **Blocktext**, im Textstrom
+    // das Feld (beide tragen denselben Text, der Block ist aber der Suchanker).
+    //
+    // Bewusst **ohne** `originalContent`: Der ist der Text der Vorlage beim
+    // Einsetzen. Nach „fertig“ ist das kein gültiger Grundtext mehr — gearbeitet
+    // wird an dem, was im Block steht (Wunsch 26.10.2026).
+    const baseText = multiBlock
+      ? activeBlock.currentText
+      : getTextForBefundField(field);
+    const baseFormats = multiBlock
+      ? activeBlock.formatRanges
+      : getFieldRichTextFormats(field);
+    appendAdminConsoleEntry(
+      'pipeline',
+      'Block-Diktat: einarbeiten',
+      `Block: ${activeBlock.name} (${activeBlock.type}) | Grundlage ${baseText.length} Zeichen | Diktat: ${spoken.slice(0, 80)}`,
+    );
+
+    /** Schreibt das Ergebnis dorthin, wo der Arzt es sieht. */
+    const writeResult = (nextText: string, nextFormats: RichTextFormatRange[]) => {
+      if (!multiBlock) {
+        setFieldTextWithFormats(field, nextText, nextFormats);
+        return;
+      }
+      // Der Block ist die Anzeige; der Feld-State führt den aktiven Block mit
+      // (Export und Korrektur lesen ihn).
+      editorBlocksByFieldRef.current = {
+        ...editorBlocksByFieldRef.current,
+        [field]: editorBlocksByFieldRef.current[field].map((b) =>
+          b.id === blockId ? { ...b, currentText: nextText, formatRanges: nextFormats } : b,
+        ),
+      };
+      setEditorBlocksByField(editorBlocksByFieldRef.current);
+      if (activeBlockIdRef.current === blockId) {
+        setFieldTextWithFormats(field, nextText, nextFormats);
+      }
+    };
+
     // Schutz gegen Rückkopplung (siehe applyTemplateChanges).
     if (looksLikeRawJson(baseText) || looksLikeRawJson(spoken)) {
       console.error('[BlockDictation] Text enthält technische Reste – Adaption übersprungen.');
-      setError('Der Baustein enthält technische Reste einer früheren KI-Antwort. Bitte neu laden.');
+      setError('Der Text enthält technische Reste einer früheren KI-Antwort. Bitte neu laden.');
       return;
     }
+
+    // Ohne Ausgangstext gibt es nichts einzuarbeiten — dann ist das Diktat der
+    // Text. (Spart den Modellaufruf und verhindert eine leere Vorlage.)
+    if (!baseText.trim()) {
+      writeResult(spoken, remapRichTextRanges(baseText, spoken, baseFormats));
+      return;
+    }
+
     try {
       const res = await fetch('/api/templates/adapt', {
         method: 'POST',
@@ -3025,7 +3287,7 @@ export default function HomePage() {
           field: activeBlock.field,
           username,
           contradictionMode: templateContradictionMode,
-          formatRanges: activeBlock.formatRanges,
+          formatRanges: baseFormats,
         }),
       });
 
@@ -3040,20 +3302,16 @@ export default function HomePage() {
         throw new Error('Die KI-Antwort enthielt technische Reste und wurde verworfen.');
       }
       const serverFormats = data.formatRanges as RichTextFormatRange[] | undefined;
-      const nextFormats = serverFormats ?? remapRichTextRanges(baseText, nextText, activeBlock.formatRanges);
+      const nextFormats = serverFormats ?? remapRichTextRanges(baseText, nextText, baseFormats);
 
-      setEditorBlocksByField((prev) => ({
-        ...prev,
-        [field]: prev[field].map((b) =>
-          b.id === blockId ? { ...b, currentText: nextText, formatRanges: nextFormats } : b,
-        ),
-      }));
+      writeResult(nextText, nextFormats);
+
       // Protokoll fortschreiben statt ersetzen — sonst gingen frühere Einträge
       // verloren, und der Arzt bekäme nur die letzte Zeile zu sehen.
       const blockUnused = String(data.unusedText || '').trim();
       if (blockUnused) {
         appendLifecycleLog({
-          bausteinName: activeTemplateContextRef.current?.name ?? field,
+          bausteinName: activeTemplateContextRef.current?.name ?? activeBlock.name ?? field,
           text: blockUnused,
         });
       }
@@ -3088,7 +3346,18 @@ export default function HomePage() {
       console.error('[BlockDictation] Error:', err);
       setError(err.message || 'Fehler bei Block-Diktat');
     }
-  }, [appendLifecycleLog, getAuthHeader, getDbTokenHeader, username, templateContradictionMode]);
+  }, [
+    appendAdminConsoleEntry,
+    appendLifecycleLog,
+    blockReceivesIntegration,
+    getAuthHeader,
+    getDbTokenHeader,
+    getFieldRichTextFormats,
+    getTextForBefundField,
+    setFieldTextWithFormats,
+    username,
+    templateContradictionMode,
+  ]);
   processBlockDictationRef.current = processBlockDictation;
 
   const applySelectedTemplate = useCallback(async (changesOverride?: string) => {
@@ -3193,6 +3462,13 @@ export default function HomePage() {
     // derselben Runde (React setzt den State erst beim nächsten Render).
     autoIntegrateTemplateAudioRef.current = false;
     setAutoIntegrateTemplateAudio(false);
+    // Auch den Kontext selbst räumen. Blieb er stehen, galt der Baustein
+    // weiterhin als „offen“ (grüne Box, Einarbeitungsziel) — und das Diktat
+    // nach „fertig“ landete wieder im Modell statt im Feld (gemeldet
+    // 26.10.2026). Der eingesetzte Text bleibt davon unberührt: Er steht als
+    // Baustein-Block im Feld und kennt seine `templateId` weiter.
+    activeTemplateContextRef.current = null;
+    setActiveTemplateContext(null);
     // Vorschau: seitliche Karte in der Werkzeugleiste und zentrale Karte.
     setTemplateRecognition(null);
     // **Nicht eingebaut bleibt stehen** (ADR-0004): Schließen ist keine
@@ -3366,60 +3642,100 @@ export default function HomePage() {
   openEmptyFreetextBlockRef.current = openEmptyFreetextBlock;
 
   /**
-   * Klick in einen Block: Aktivieren **und** den Diktat-Modus setzen.
-   *
-   * Vorher setzte der Klick nur `activeBlockId`. Der Lebenszyklus zeigte
-   * weiterhin auf den zuletzt eingesetzten Baustein, `autoIntegrate` blieb an —
-   * Diktat im Block einer **früheren** Vorlage landete deshalb in deren
-   * LLM-Einarbeitung statt im Feld (gemeldet 23.10.2026).
-   *
-   * Jetzt entscheidet der angeklickte Block (`lib/blockActivation.ts`):
-   * Baustein-Block → in **diesen** Baustein ergänzen, Freitext-Block → frei
-   * diktieren.
+   * Aktiviert einen Block und gibt ihn zurück – gemeinsamer Anfang der beiden
+   * Wege in einen Block (Klick ins Textfeld, Auswahl im KI-Assistenten).
    */
-  const handleBlockActivate = useCallback((field: BefundField, blockId: string) => {    activeBlockIdRef.current = blockId;
+  const focusEditorBlock = useCallback((field: BefundField, blockId: string) => {
+    activeBlockIdRef.current = blockId;
     setActiveBlockId(blockId);
     activeFieldRef.current = field;
     setActiveField(field);
-
     const block = (editorBlocksByFieldRef.current[field] ?? []).find(
       (candidate) => candidate.id === blockId,
     );
-    const activation = blockActivation(block);
-
-    if (activation.kind === 'integrate') {
-      const template = templatesRef.current.find(
-        (candidate) => candidate.id === activation.templateId,
-      );
-      if (!template) {
-        // Block kennt die Vorlage, die Liste sie nicht (mehr): frei diktieren
-        // ist besser als in eine unbekannte Vorlage einzuarbeiten.
-        closeBaustein();
-        return;
-      }
-      // Dieselbe Sicht wie beim Einsatz aufbauen; der Blockinhalt ist der
-      // aktuelle Stand (nicht der Vorlagentext).
-      const updated: Template = {
-        ...template,
-        content: block?.currentText ?? template.content,
-        formatRanges: block?.formatRanges ?? template.formatRanges,
-      };
-      activeTemplateContextRef.current = updated;
-      setActiveTemplateContext(updated);
-      autoIntegrateTemplateAudioRef.current = true;
-      setAutoIntegrateTemplateAudio(true);
-      setTemplateRecognition({
-        ...buildTemplateRecognition(updated, updated.content),
-        optionalSentences: optionalSentenceInfos(
-          updated.optionalSentences ?? [],
-          activeOptionalSelectionsRef.current,
-        ),
-      });
-      return;
+    /**
+     * **Feld-State = aktiver Block.** Der Feld-State ist die Arbeitskopie des
+     * aktiven Blocks (Export, Korrektur, Grundlage für Diktat und
+     * KI-Einarbeitung). Wird er beim Aktivieren nicht nachgeführt, laufen beide
+     * auseinander: Der Textlauf kennt noch den vorigen Block, und die
+     * Einarbeitung arbeitet auf dem falschen Grundtext (gemeldet 26.10.2026 —
+     * im Protokoll stand die „Eingabe“ des einen Blocks, während der andere
+     * beschrieben wurde).
+     */
+    if (
+      block
+      && showMultiBausteinModeRef.current
+      && block.currentText !== getFieldTextValue(field)
+    ) {
+      setFieldTextWithFormats(field, block.currentText, block.formatRanges);
     }
+    return block;
+  }, [getFieldTextValue, setFieldTextWithFormats]);
 
+  /** Setzt den Bearbeiten-Bereich sofort (Ref + State synchron). */
+  const setAiEditScope = useCallback((kind: AiEditKind) => {
+    aiEditKindRef.current = kind;
+    setAiEditKind(kind);
+  }, []);
+
+  /**
+   * Moduswechsel: Im Arztbrief gibt es kein eigenes „Ganzes Textfeld“. Ist es
+   * dort gewählt, wird es zum Brief — in diesem Modus ist es derselbe Text, und
+   * ein Bereich ohne Knopf wäre nicht mehr abwählbar.
+   */
+  useEffect(() => {
+    if (mode === 'befund') return;
+    if (aiEditKindRef.current !== 'field') return;
+    setAiEditScope('brief');
+  }, [mode, setAiEditScope]);
+
+  /**
+   * Klick ins Textfeld: Block aktivieren und **frei diktieren**.
+   *
+   * Der Klick setzt keine KI-Einarbeitung. Der Bereich im KI-Chat gilt für die
+   * getippte Anfrage und bleibt davon unberührt.
+   */
+  /**
+   * Das nächste Diktat gehört wieder in ein Diktatfeld.
+   *
+   * Gegenstück zu `onAskFocus` am KI-Chat: Ein Klick in einen Editor macht den
+   * Editor zum Ziel, ein Klick ins Chat-Feld das Chat-Feld (gemeldet
+   * 28.10.2026 — vorher landete das Diktat aus dem Chat-Feld im Brief).
+   */
+  const markDictationSinkEditor = useCallback(() => {
+    setDictationSink('editor');
+  }, [setDictationSink]);
+
+  const handleBlockActivate = useCallback((field: BefundField, blockId: string) => {
+    // Klick in einen Block: Das nächste Diktat gehört hierher, nicht in den Chat.
+    markDictationSinkEditor();
+    // Klick auf den Block, in dem der Baustein gerade gefüllt wird: Der
+    // Einfüge-Modus bleibt an, sonst bräche ein Klick in die Blockleiste das
+    // Füllen ab.
+    const staysInIntegration =
+      autoIntegrateTemplateAudioRef.current && activeBlockIdRef.current === blockId;
+
+    focusEditorBlock(field, blockId);
+    if (staysInIntegration) return;
     closeBaustein();
-  }, [closeBaustein, optionalSentenceInfos]);
+  }, [closeBaustein, focusEditorBlock, markDictationSinkEditor]);
+
+  /**
+   * Umschalter im KI-Chat: **Abschnitt / Ganzes Textfeld / Ganzer Brief**.
+   *
+   * Es ist immer genau ein Bereich gewählt — ein Klick auf den bereits aktiven
+   * ändert nichts. So ist auf einen Blick klar, dass der Chat der
+   * Textbearbeitung dient (Wunsch 26.10.2026).
+   *
+   * Im Arztbrief entfällt „Ganzes Textfeld“ (Feld und Brief sind dort
+   * dasselbe, siehe `aiEditScopeOptionsForMode`); ein dennoch übergebenes
+   * `field` wird als `brief` behandelt.
+   */
+  const handleAiEditScopeChange = useCallback((requested: AiEditKind) => {
+    const kind: AiEditKind =
+      mode !== 'befund' && requested === 'field' ? 'brief' : requested;
+    setAiEditScope(kind);
+  }, [mode, setAiEditScope]);
 
   /**
    * Öffnet einen Baustein als **neuen EditorBlock** im Multi-Baustein-Modus –
@@ -4008,11 +4324,17 @@ export default function HomePage() {
   }, []);
 
 
-  // Mode vom defaultMode des Benutzers setzen
+  // Mode vom defaultMode des Benutzers setzen. Der erste Lauf nach dem Aufbau
+  // wird bewusst übersprungen: Beim Zurückkehren von einer anderen Route (z. B.
+  // Offline-Diktat) wurde der Modus aus dem Entwurf wiederhergestellt und darf
+  // nicht sofort von der Voreinstellung überschrieben werden. Spätere echte
+  // Änderungen der Einstellung wirken weiterhin.
+  const previousDefaultModeRef = useRef<'arztbrief' | 'befund' | null>(null);
   useEffect(() => {
-    if (defaultMode) {
-      setMode(defaultMode);
-    }
+    const previous = previousDefaultModeRef.current;
+    previousDefaultModeRef.current = defaultMode;
+    if (previous === null || previous === defaultMode) return;
+    setMode(defaultMode);
   }, [defaultMode]);
 
 
@@ -4267,8 +4589,15 @@ export default function HomePage() {
   /**
    * Wird beim Fokussieren eines Feldes aufgerufen. Stellt sicher, dass
    * die Block-Liste für das Feld existiert, und setzt activeBlockId.
+   *
+   * Der Bereich im KI-Chat bleibt unverändert: Er beschreibt, welchen Text die
+   * Anfrage bearbeitet, und wird beim Absenden auf das dann aktive Feld
+   * bezogen. Ein Feldwechsel soll ihn nicht zurücksetzen.
    */
   const handleFieldActivation = useCallback((field: BefundField, editor: HTMLDivElement) => {
+    // Klick in ein Diktatfeld: Das nächste Diktat gehört hierher, nicht in den
+    // KI-Chat (Gegenstück zu `onAskFocus`).
+    markDictationSinkEditor();
     setEditorBlocksByField((prev) => {
       const updated = ensureFieldHasBlocks(prev, field, getFieldTextValue(field), getFieldRichTextFormats(field));
       // activeBlockId auf den ersten Block setzen, wenn noch keiner aktiv ist
@@ -4280,7 +4609,7 @@ export default function HomePage() {
     setActiveField(field);
     setFocusedTextField(field);
     handleRichTextSelectionChange(field, editor, 'onFocus');
-  }, [getFieldTextValue, getFieldRichTextFormats, handleRichTextSelectionChange]);
+  }, [getFieldTextValue, getFieldRichTextFormats, handleRichTextSelectionChange, markDictationSinkEditor]);
 
   /**
    * Löscht einen Block in einem Feld.
@@ -5707,6 +6036,14 @@ export default function HomePage() {
 
   const drainVadCommitQueue = useCallback(() => {    let didCommit = false;    let combinedCommittedText = committedUtterancesRef.current.join(' ');
     const previousCommittedText = combinedCommittedText;
+    /**
+     * Gilt für den **ganzen** Durchlauf: Wohin gehört dieses Diktat? Der Wert
+     * wird beim Aufnahme-Start festgelegt, damit ein Fokuswechsel mitten im
+     * Diktat den Text nicht auf zwei Ziele verteilt.
+     */
+    const chatDictation = dictatingIntoChatRef.current;
+    /** Wurde in diesem Durchlauf „fertig“ gesagt und die Anweisung abgeschickt? */
+    let chatSubmitted = false;
 
     /** Hängt einen fertig gefüllten Baustein an den laufenden Text an. */
     const appendBlock = (inserted: string) => {
@@ -5736,76 +6073,154 @@ export default function HomePage() {
       }
 
       /**
-       * **Entscheidung** über die Äußerung — an einer Stelle, rein und ohne
-       * Browser (siehe `lib/bausteinLifecycle.ts`).
+       * **Die Anzeige ist ein Versprechen.** Sieht der Arzt einen Baustein (Karte
+       * oder grüne Box), muss „fertig“ ihn abschließen — auch dann, wenn der
+       * Entscheidungszustand gerade nichts (mehr) davon weiß.
        *
-       * Die Regeln und ihre Reihenfolge stehen dort und sind tabellengetrieben
-       * geprüft. Diese Komponente ordnet nichts mehr selbst ein; sie führt nur
-       * die zurückgegebenen **Wirkungen** aus.
+       * Genau dieser Fall trat auf (gemeldet 26.10.2026): Die Vorschau stand im
+       * Füll-Modus sichtbar in der Werkzeugleiste, der Lebenszyklus hatte aber
+       * weder Füll-Modus noch aktiven Baustein. `decide` sah deshalb nur
+       * gewöhnliches Diktat — das Wort „Fertig.“ landete im Text und der Baustein
+       * blieb offen. Nur der Weg über Aufnahme-Stopp/neu starten räumte ihn auf,
+       * weil dort `finalizeTemplateFillSession` unabhängig vom Zustand läuft.
+       *
+       * Bewusst **nur als Reparatur**: Ist der Zustand in Ordnung, entscheidet
+       * `decide` (mit Protokoll, Klammer-Einschüben und `lastClosedTemplate`).
+       * Diese Verzweigung greift nur, wenn der Zustand nichts zu schließen hat,
+       * die Sicht aber schon.
+       *
+       * Beim Diktat ins **KI-Chat-Feld** entfällt die ganze Einordnung: Dort
+       * gibt es keine Bausteine und keine Klammern, die Äußerung ist reiner
+       * Text (gemeldet 28.10.2026).
        */
-      const utteranceNow = Date.now();
-      const decision = decide(
-        lifecycleRef.current,
-        { text: entry.text, now: utteranceNow },
-        {
-          templates: templatesRef.current,
-          currentText: combinedCommittedText,
-          lastInsert: lastVoiceTemplateInsertRef.current,
-          autoIntegrate: autoIntegrateTemplateAudioRef.current,
-          // Das Direkt-Diktat hat den Text schon gesendet — dort ist Ersetzen
-          // unwiderruflich falsch (Ticket 09 vereinheitlicht das).
-          appendOnly: true,
-        },
-      );
-      lifecycleRef.current = decision.state;
-
-      // Wirkungen in der vorgegebenen Reihenfolge ausführen. `dictation` läuft
-      // nicht hier, sondern im normalen Textpfad weiter unten — es steht in der
-      // Wirkungsliste immer am Ende.
-      //
-      // **Erst ausführen, dann die Sichten nachziehen.** `apply-selection` muss
-      // die *bisherige* Auswahl als Vergleichsstand lesen; würde der Ref vorher
-      // schon die neue enthalten, sähe `patchOptionalSentenceLines` keinen
-      // Unterschied und schriebe nichts (kein Satz, keine Klammer-Angabe).
-      let mustDictate = false;
-      for (const effect of decision.effects) {
-        if (effect.kind === 'dictation') {
-          mustDictate = true;
-          continue;
+      if (chatDictation && isOnlyBausteinCloseCommand(entry.text)) {
+        /**
+         * **„fertig“ schickt die Anweisung ab.**
+         *
+         * Bewusst **nicht** pro Chunk: Der VAD schneidet an Sprechpausen (bei
+         * `VOXTRAL_LOCAL_URL2` schon nach 250 ms), eine längere Anweisung käme
+         * also in Stücken an und jeder Teil löste einen eigenen Modellaufruf
+         * aus. Das Befehlswort selbst gehört nicht in den Text.
+         */
+        const readyText = combinedCommittedText.trim();
+        appendAdminConsoleEntry(
+          'pipeline',
+          `VAD #${seq}: KI-Chat abschicken`,
+          formatPipelineDetails({ gesagt: entry.text, zeichen: readyText.length }),
+        );
+        updateAiChatText(combinedCommittedText);
+        chatSubmitted = true;
+        // Neu anfangen: Ab hier ist der Textlauf leer, ein späteres Diktat (falls
+        // die Aufnahme noch kurz läuft) beginnt nicht mit dem Chat-Text.
+        combinedCommittedText = '';
+        committedUtterancesRef.current = [];
+        setCommittedUtterances([]);
+        vadPromptContextRef.current = '';
+        // Das Chat-Diktat ist beendet: Weiteres Diktat gehört wieder ins Feld.
+        dictatingIntoChatRef.current = false;
+        setDictationSink('editor');
+        if (readyText) {
+          setAiChatSubmitToken((current) => current + 1);
         }
-        applyLifecycleEffect(effect, {
-          seq,
-          text: entry.text,
-          combinedCommittedText,
-          appendBlock,
-        });
+        // „fertig“ beendet auch die Aufnahme — wie beim Abschluss eines Bausteins.
+        setTimeout(() => { void stopRecording(); }, 0);
+        continue;
       }
 
-      // **Der Füll-Modus gehört der Entscheidung.** Das Ausführen der Wirkungen
-      // darf ihn nicht überschreiben: `insert-baustein` öffnet über
-      // `commitVoiceTemplate` einen Baustein und setzt dabei den Füll-Modus auf
-      // `null` — bei „anderer Baustein während des Füllens“ ist die Äußerung aber
-      // gerade der Start des **neuen** Füll-Modus.
-      //
-      // Die Auswahl gehört ebenfalls der Entscheidung: `apply-selection` hat sie
-      // beim Schreiben des Textes ggf. um die Einarbeitung bereinigt
-      // (`annotation: undefined`); der Entscheidungsstand ist der ältere.
-      lifecycleRef.current = {
-        ...lifecycleRef.current,
-        fillSession: decision.state.fillSession,
-        selections: activeOptionalSelectionsRef.current,
-      };
-      syncBausteinMirrors(lifecycleRef.current);
+      if (!chatDictation) {
+        const stateKnowsBaustein = Boolean(
+          lifecycleRef.current.fillSession || lifecycleRef.current.activeBaustein,
+        );
+        const uiShowsBaustein = Boolean(
+          templateRecognitionRef.current || activeTemplateContextRef.current,
+        );
+        if (isOnlyBausteinCloseCommand(entry.text) && !stateKnowsBaustein && uiShowsBaustein) {
+          appendAdminConsoleEntry(
+            'pipeline',
+            `VAD #${seq}: Baustein geschlossen (Anzeige ohne Zustand)`,
+            formatPipelineDetails({
+              gesagt: entry.text,
+              fuellModus: templateRecognitionRef.current?.fillMode ? 'ja' : 'nein',
+              baustein: templateRecognitionRef.current?.name ?? activeTemplateContextRef.current?.name ?? '—',
+            }),
+          );
+          // Derselbe Weg wie der Knopf „✓ Fertig“ — genau diese Gleichheit fehlte.
+          finishBaustein();
+          continue;
+        }
 
-      // Administrative Sicht auf die Entscheidung — hilft beim Nachvollziehen,
-      // ohne das Verhalten zu beeinflussen.
-      appendAdminConsoleEntry('pipeline', `VAD #${seq}: ${decision.effects.map((effect) => effect.kind).join(' → ')}`, formatPipelineDetails({
-        gesagt: entry.text,
-        baustein: lifecycleRef.current.activeBaustein?.name ?? '—',
-      }));
+        /**
+         * **Entscheidung** über die Äußerung — an einer Stelle, rein und ohne
+         * Browser (siehe `lib/bausteinLifecycle.ts`).
+         *
+         * Die Regeln und ihre Reihenfolge stehen dort und sind tabellengetrieben
+         * geprüft. Diese Komponente ordnet nichts mehr selbst ein; sie führt nur
+         * die zurückgegebenen **Wirkungen** aus.
+         */
+        const utteranceNow = Date.now();
+        const decision = decide(
+          lifecycleRef.current,
+          { text: entry.text, now: utteranceNow },
+          {
+            templates: templatesRef.current,
+            currentText: combinedCommittedText,
+            lastInsert: lastVoiceTemplateInsertRef.current,
+            autoIntegrate: autoIntegrateTemplateAudioRef.current,
+            // Das Direkt-Diktat hat den Text schon gesendet — dort ist Ersetzen
+            // unwiderruflich falsch (Ticket 09 vereinheitlicht das).
+            appendOnly: true,
+          },
+        );
+        lifecycleRef.current = decision.state;
 
-      // Kein Diktat? Dann gehört die Äußerung vollständig dem Baustein.
-      if (!mustDictate) continue;
+        // Wirkungen in der vorgegebenen Reihenfolge ausführen. `dictation` läuft
+        // nicht hier, sondern im normalen Textpfad weiter unten — es steht in der
+        // Wirkungsliste immer am Ende.
+        //
+        // **Erst ausführen, dann die Sichten nachziehen.** `apply-selection` muss
+        // die *bisherige* Auswahl als Vergleichsstand lesen; würde der Ref vorher
+        // schon die neue enthalten, sähe `patchOptionalSentenceLines` keinen
+        // Unterschied und schriebe nichts (kein Satz, keine Klammer-Angabe).
+        let mustDictate = false;
+        for (const effect of decision.effects) {
+          if (effect.kind === 'dictation') {
+            mustDictate = true;
+            continue;
+          }
+          applyLifecycleEffect(effect, {
+            seq,
+            text: entry.text,
+            combinedCommittedText,
+            appendBlock,
+          });
+        }
+
+        // **Der Füll-Modus gehört der Entscheidung.** Das Ausführen der Wirkungen
+        // darf ihn nicht überschreiben: `insert-baustein` öffnet über
+        // `commitVoiceTemplate` einen Baustein und setzt dabei den Füll-Modus auf
+        // `null` — bei „anderer Baustein während des Füllens“ ist die Äußerung aber
+        // gerade der Start des **neuen** Füll-Modus.
+        //
+        // Die Auswahl gehört ebenfalls der Entscheidung: `apply-selection` hat sie
+        // beim Schreiben des Textes ggf. um die Einarbeitung bereinigt
+        // (`annotation: undefined`); der Entscheidungsstand ist der ältere.
+        lifecycleRef.current = {
+          ...lifecycleRef.current,
+          fillSession: decision.state.fillSession,
+          selections: activeOptionalSelectionsRef.current,
+        };
+        syncBausteinMirrors(lifecycleRef.current);
+
+        // Administrative Sicht auf die Entscheidung — hilft beim Nachvollziehen,
+        // ohne das Verhalten zu beeinflussen.
+        appendAdminConsoleEntry('pipeline', `VAD #${seq}: ${decision.effects.map((effect) => effect.kind).join(' → ')}`, formatPipelineDetails({
+          gesagt: entry.text,
+          baustein: lifecycleRef.current.activeBaustein?.name ?? '—',
+        }));
+
+        // Kein Diktat? Dann gehört die Äußerung vollständig dem Baustein.
+        if (!mustDictate) continue;
+      }
       // Zusätzliche Text-Vorverarbeitung: Statt applyFormattingControlWords
       // (das auch delete-commands löscht) nutzen wir eine schmale Funktion,
       // die nur Absatz/Zeilen-Steuerwörter vor-übersetzt, damit Befehle wie
@@ -5865,7 +6280,12 @@ export default function HomePage() {
       const lastTwo = committed.slice(-2).join(' ');
       vadPromptContextRef.current = lastTwo.length > 200 ? lastTwo.slice(-200) : lastTwo;
 
-      if (autoIntegrateTemplateAudioRef.current && activeTemplateContextRef.current) {
+      if (chatDictation && !chatSubmitted) {
+        // Diktat ins KI-Chat-Feld: Der Textlauf **ist** der Feldinhalt. Kein
+        // Block, kein Baustein, kein Feld-State — `combinedCommittedText` wurde
+        // beim Aufnahme-Start aus dem Chat-Text aufgebaut.
+        updateAiChatText(combinedCommittedText);
+      } else if (autoIntegrateTemplateAudioRef.current && activeTemplateContextRef.current) {
         // Auto-Einarbeiten-Modus: Das Feld zeigt weiterhin den unveränderten Baustein.
         // Der gesprochene Text wird nur gesammelt und erst beim Stoppen der Aufnahme
         // über die LLM-Anpassung an die richtige Stelle im Baustein eingearbeitet.
@@ -5877,11 +6297,17 @@ export default function HomePage() {
         const blocks = editorBlocksByFieldRef.current[field];
         const activeBlock = blocks.find((b) => b.id === blockId);
 
-        if (activeBlock?.type === 'baustein') {
-          // Bei Baustein-Blöcken: Text nur sammeln, LLM-Adaption erfolgt beim Stopp.
+        if (activeBlock && blockReceivesIntegration(activeBlock)) {
+          // Einarbeitung (offener Baustein oder gewählter Abschnitt): Text nur sammeln, die
+          // LLM-Adaption erfolgt beim Stopp.
+          //
+          // **Nicht** an `type === 'baustein'` hängen: Ein abgeschlossener
+          // Baustein bleibt ein Baustein-Block, ist aber Text wie jeder andere
+          // (gemeldet 26.10.2026).
           templateAudioBufferRef.current = committed[0] || '';
         } else if (activeBlock) {
-          // Freitext: Das **neue** Diktat anhängen.
+          // Freitext (und jeder Block ohne laufende Einarbeitung): Das **neue**
+          // Diktat anhängen.
           //
           // Vorher wurde der Blockinhalt durch `fullText` (den gesamten
           // Sitzungstext) ersetzt. Beim zweiten Satz stand damit nur noch der
@@ -5943,13 +6369,20 @@ export default function HomePage() {
 
       // Aufträge, die in einen **EditorBlock** schreiben, laufen in jedem Modus –
       // auch wenn ein Baustein „aktiv“ ist. Im Textstrom-Modus bleibt der Aufruf
-      // folgenlos (die Warteschlange ist dort noch offen).
-      void flushVoiceTemplateJobs();
+      // folgenlos (die Warteschlange ist dort noch offen). Beim Diktat ins
+      // Chat-Feld gibt es keinen Baustein, der Text gehört nur ins Chat-Feld.
+      if (!chatDictation) {
+        void flushVoiceTemplateJobs();
+      }
     }
 
     // Tentative nur aktualisieren/löschen, wenn keine Requests mehr in flight sind
     if (vadInFlightCountRef.current === 0 && vadPendingResultsRef.current.size === 0) {
-      if (autoIntegrateTemplateAudioRef.current && activeTemplateContextRef.current) {
+      if (chatDictation) {
+        // Die Vorschau gehört zum Diktatfeld unter dem Editor. Beim Chat-Diktat
+        // steht der Text schon im Chat-Feld — eine zweite Anzeige wäre irreführend.
+        setTentativeText('');
+      } else if (autoIntegrateTemplateAudioRef.current && activeTemplateContextRef.current) {
         // Gesprochenen Text als Vorschau anzeigen, solange noch diktiert wird.
         setTentativeText(templateAudioBufferRef.current);
       } else if (showMultiBausteinModeRef.current && activeBlockIdRef.current) {
@@ -5960,8 +6393,12 @@ export default function HomePage() {
       }
 
       // Aufnahme wurde gestoppt und alle Utterances sind verarbeitet:
-      // jetzt einmalig den gesammelten Text verarbeiten.
-      if (showMultiBausteinModeRef.current && activeBlockIdRef.current) {
+      // jetzt einmalig den gesammelten Text verarbeiten. Beim Chat-Diktat gibt
+      // es nichts einzuarbeiten — der Text steht schon im Chat-Feld.
+      if (chatDictation) {
+        pendingTemplateIntegrationRef.current = false;
+        templateAudioBufferRef.current = '';
+      } else if (showMultiBausteinModeRef.current && activeBlockIdRef.current) {
         // Multi-Baustein-Modus: Diktat in den aktiven Block einarbeiten.
         if (pendingTemplateIntegrationRef.current && processBlockDictationRef.current) {
           pendingTemplateIntegrationRef.current = false;
@@ -5989,7 +6426,7 @@ export default function HomePage() {
         }
       }
     }
-  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, flushAnnotationIntegration, commitVoiceTemplate, publishFillRecognition, applyActiveOptionalSelections, finishBaustein]);
+  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, flushAnnotationIntegration, commitVoiceTemplate, publishFillRecognition, applyActiveOptionalSelections, finishBaustein, updateAiChatText, setDictationSink]);
 
   // VAD Utterance Handler: Reiht Utterance reihenfolgetreu ein, retried bei Fehlern.
   // GARANTIE: Eine Utterance geht NIE verloren – bei permanentem Fehler wird ein
@@ -6691,25 +7128,42 @@ export default function HomePage() {
         }
       }
       vadSessionIdRef.current += 1;
+      // Wohin dieses Diktat gehört: Hat der Arzt zuletzt ins KI-Chat-Feld
+      // geklickt, schreibt die Pipeline dorthin statt in den Brief. Der
+      // Aufnahme-Knopf stiehlt den Fokus, deshalb wird das Ziel hier einmal
+      // festgehalten und gilt für die ganze Aufnahme (gemeldet 28.10.2026).
+      const chatDictation = dictationSinkRef.current === 'aiChat';
+      dictatingIntoChatRef.current = chatDictation;
+      appendAdminConsoleEntry(
+        'pipeline',
+        'Aufnahme-Ziel',
+        chatDictation ? 'KI-Chat-Feld' : 'Diktat-Feld',
+      );
       // Im Befund-Modus startet der Kontext-Buffer mit dem Inhalt des aktuell
       // aktiven Feldes (methodik / befund / beurteilung), damit Online-Steuerwörter
       // sich auf den richtigen Text beziehen und der Delta-Vergleich pro Utterance
       // gegen das richtige Feld läuft. Das eigentliche Einfügen erfolgt
       // ohnehin an der aktuellen Cursor-Position des aktiven Feldes.
-      const startingFieldText = mode === 'befund'
-        ? (activeField === 'methodik' ? methodik : activeField === 'beurteilung' ? beurteilung : transcript)
-        : transcript;
+      //
+      // Beim Diktat ins Chat-Feld ist **dessen** Text die Grundlage — sonst
+      // würde der Brieftext mitgeschleppt und ans Chat-Feld angehängt.
+      const startingFieldText = chatDictation
+        ? aiChatTextRef.current
+        : mode === 'befund'
+          ? (activeField === 'methodik' ? methodik : activeField === 'beurteilung' ? beurteilung : transcript)
+          : transcript;
       // Im Auto-Einarbeiten-Modus zeigt das Feld den Baustein. Dieser darf NICHT als
       // bereits diktierter Text gezählt werden, sonst würde er als „Änderung“ an die
       // LLM-Anpassung weitergegeben. Daher startet der Kontext-Buffer hier leer und
       // sammelt ausschließlich den gesprochenen Text.
-      const autoIntegrateActive = autoIntegrateTemplateAudio && !!activeTemplateContext;
+      const autoIntegrateActive =
+        !chatDictation && autoIntegrateTemplateAudio && !!activeTemplateContext;
       const existingVADText = autoIntegrateActive ? '' : startingFieldText.trim();
       // Ein noch zurückgehaltener Baustein gehört in dieses Feld. Erst aufholen,
       // dann den Textlauf daraus ableiten – sonst stünden Feld und Textlauf von
       // der ersten Äußerung an uneins (der Baustein fehlte im Textlauf, tauchte
       // später aber über einen Vollersetzungs-Zweig wieder auf).
-      if (!autoIntegrateActive) {
+      if (!autoIntegrateActive && !chatDictation) {
         flushDeferredBlocksNow('neue Aufnahme gestartet');
       }
       committedUtterancesRef.current = existingVADText ? [existingVADText] : [];
@@ -6789,13 +7243,21 @@ export default function HomePage() {
       // **Nicht während eines Füll-Modus:** Dort sammelt die deterministische
       // Leiter die Werte bereits; derselbe Text zusätzlich an das Modell zu geben
       // würde sie ein zweites Mal einarbeiten.
-      if (autoIntegrateTemplateAudio && activeTemplateContext && !templateFillSessionRef.current) {
+      //
+      // **Nicht beim Diktat ins Chat-Feld:** Dort gibt es keinen Baustein und
+      // keinen Feldtext einzuarbeiten (gemeldet 28.10.2026).
+      if (dictatingIntoChatRef.current) {
+        pendingTemplateIntegrationRef.current = false;
+      } else if (autoIntegrateTemplateAudio && activeTemplateContext && !templateFillSessionRef.current) {
         pendingTemplateIntegrationRef.current = true;
       } else if (showMultiBausteinMode && activeBlockId) {
         // Im Multi-Baustein-Modus vor dem Stoppen den aktuellen Block prüfen.
+        // Nur ein Block, der **wirklich** eingearbeitet wird (offener Baustein),
+        // geht ans Modell; ein abgeschlossener Baustein ist normaler Text
+        // (gemeldet 26.10.2026).
         const fieldBlocks = editorBlocksByField[activeField] ?? [];
         const block = fieldBlocks.find((b) => b.id === activeBlockId);
-        if (block?.type === 'baustein') {
+        if (blockReceivesIntegration(block)) {
           pendingTemplateIntegrationRef.current = true;
         }
       }
@@ -7279,6 +7741,169 @@ export default function HomePage() {
     }
     return richTextFormats.transcript ?? [];
   }, [showMultiBausteinMode, complexTemplateFilterIds, editorBlocksByField.befund, richTextFormats.transcript]);
+
+  /**
+   * Text und Formate eines ganzen Feldes für „Bearbeiten“.
+   *
+   * Im Mehr-Baustein-Modus werden die Blöcke wie beim Export verkettet; beim
+   * Befund gelten die Sonderregeln des Komplexbriefs (`getDocumentFullText`).
+   * Sonst ist der Feld-State bereits der ganze Text.
+   */
+  const getFieldTextAndFormatsForAiEdit = useCallback((field: BefundField): {
+    text: string;
+    formats: RichTextFormatRange[];
+  } => {
+    if (!showMultiBausteinMode) {
+      return { text: getFieldTextValue(field), formats: getFieldRichTextFormats(field) };
+    }
+    const blocks = editorBlocksByField[field] ?? [];
+    if (blocks.length === 0) {
+      return { text: getFieldTextValue(field), formats: getFieldRichTextFormats(field) };
+    }
+    if (field === 'befund') {
+      return { text: getDocumentFullText(), formats: getDocumentFormats() };
+    }
+    const parts = blocks.filter((block) => block.currentText);
+    const text = parts.map((block) => block.currentText).join('\n\n');
+    const formats: RichTextFormatRange[] = [];
+    let offset = 0;
+    for (const block of parts) {
+      for (const range of block.formatRanges ?? []) {
+        formats.push({ ...range, start: range.start + offset, end: range.end + offset });
+      }
+      offset += block.currentText.length + 2;
+    }
+    return { text, formats };
+  }, [
+    editorBlocksByField,
+    getDocumentFormats,
+    getDocumentFullText,
+    getFieldRichTextFormats,
+    getFieldTextValue,
+    showMultiBausteinMode,
+  ]);
+
+  /** Grundtext und Ziel-Feld des gewählten Bearbeiten-Bereichs. */
+  const getAiEditBase = useCallback((target: AiEditTarget): {
+    text: string;
+    formats: RichTextFormatRange[];
+    field: BefundField;
+  } | null => {
+    if (target.kind === 'section') {
+      const block = (editorBlocksByField[target.field] ?? []).find(
+        (candidate) => candidate.id === target.blockId,
+      );
+      if (!block) return null;
+      return { text: block.currentText, formats: block.formatRanges, field: target.field };
+    }
+    if (target.kind === 'field') {
+      return { ...getFieldTextAndFormatsForAiEdit(target.field), field: target.field };
+    }
+    return { text: getDocumentFullText(), formats: getDocumentFormats(), field: 'befund' };
+  }, [editorBlocksByField, getDocumentFormats, getDocumentFullText, getFieldTextAndFormatsForAiEdit]);
+
+  /**
+   * Schreibt das Ergebnis von „Bearbeiten“ dorthin, wo der Arzt es sieht.
+   *
+   * Bei „Abschnitt“ bleibt der Block bestehen. Bei „Ganzes Textfeld“ und
+   * „Ganzer Brief“ ist das Ergebnis der neue Gesamttext; die bisherigen Blöcke
+   * werden durch **einen** Freitext-Block ersetzt (der Brief wird ja gerade als
+   * Ganzes neu geschrieben).
+   *
+   * **Der Feld-State muss mit.** Im Einzel-Modus zeigt der Editor `value` (den
+   * Feld-State), nicht `block.currentText`. Wurde nur der Block geschrieben,
+   * blieb „Übernehmen“ ohne sichtbare Wirkung — genau das gemeldete „Ersetzen
+   * geht nicht“ (28.10.2026). Der Feld-State wird deshalb immer nachgeführt,
+   * außer ein **anderer** Block ist gerade aktiv (dann gehört er dorthin).
+   */
+  /**
+   * Ersetzt den **ganzen** Text eines Feldes durch ein fertiges Ergebnis.
+   *
+   * Zwei Aufrufer, eine Regel (KI-Chat „Ganzes Textfeld/Ganzer Brief“ und die
+   * Aktions-Knöpfe): Das Ergebnis ersetzt den Feldtext, also werden die Blöcke
+   * durch **einen** Freitext-Block ersetzt. Die Vorlagenbezüge stimmen nach
+   * einer Umschreibung ohnehin nicht mehr.
+   *
+   * **Warum Blöcke und nicht nur den Feld-State:** Im Mehr-Baustein-Modus zeigt
+   * der Editor die Blöcke; der Feld-State ist nur die Arbeitskopie des aktiven
+   * Blocks. Ein Ergebnis, das ausschließlich dort landet, bleibt unsichtbar
+   * (gemeldet 28.10.2026).
+   */
+  const writeWholeFieldResult = useCallback((
+    field: BefundField,
+    nextText: string,
+    nextFormats: RichTextFormatRange[],
+  ) => {
+    const newBlock = createFreitextBlock(field, nextText, nextFormats);
+    editorBlocksByFieldRef.current = {
+      ...editorBlocksByFieldRef.current,
+      [field]: [newBlock],
+    };
+    setEditorBlocksByField(editorBlocksByFieldRef.current);
+    activeBlockIdRef.current = newBlock.id;
+    setActiveBlockId(newBlock.id);
+    activeFieldRef.current = field;
+    setActiveField(field);
+    setFieldTextWithFormats(field, nextText, nextFormats);
+  }, [setFieldTextWithFormats]);
+
+  const writeAiEditResult = useCallback((
+    target: AiEditTarget,
+    nextText: string,
+    nextFormats: RichTextFormatRange[],
+  ) => {
+    if (target.kind === 'section') {
+      editorBlocksByFieldRef.current = {
+        ...editorBlocksByFieldRef.current,
+        [target.field]: editorBlocksByFieldRef.current[target.field].map((block) =>
+          block.id === target.blockId
+            ? { ...block, currentText: nextText, formatRanges: nextFormats }
+            : block,
+        ),
+      };
+      setEditorBlocksByField(editorBlocksByFieldRef.current);
+
+      const anotherBlockIsActive = showMultiBausteinModeRef.current
+        && activeBlockIdRef.current !== null
+        && activeBlockIdRef.current !== target.blockId;
+      if (!anotherBlockIsActive) {
+        // Zeigt der Editor diesen Block (Einzel-Modus, aktiver Block oder gar
+        // kein aktiver), ist der Feld-State seine Arbeitskopie.
+        if (activeBlockIdRef.current === null) {
+          activeBlockIdRef.current = target.blockId;
+          setActiveBlockId(target.blockId);
+        }
+        setFieldTextWithFormats(target.field, nextText, nextFormats);
+      }
+      return;
+    }
+
+    const field: BefundField = target.kind === 'field' ? target.field : 'befund';
+    writeWholeFieldResult(field, nextText, nextFormats);
+  }, [setFieldTextWithFormats, writeWholeFieldResult]);
+
+  /**
+   * Löst den gewählten Bereich in einen konkreten Text auf.
+   *
+   * Die Auswahl selbst ist nur ein Name (`section`/`field`/`brief`), damit sie
+   * immer gesetzt sein kann, auch wenn gerade kein Block aktiv ist. Erst beim
+   * Absenden wird daraus der Text — dann zählt der **aktuelle** Block bzw. das
+   * **aktuelle** Feld, nicht der Stand von damals.
+   */
+  const resolveAiEditTarget = useCallback((kind: AiEditKind): AiEditTarget | null => {
+    const field: BefundField = mode === 'befund' ? activeField : 'befund';
+    if (kind === 'section') {
+      const blocks = editorBlocksByFieldRef.current[field] ?? [];
+      const activeId = activeBlockIdRef.current;
+      const block = (activeId ? blocks.find((candidate) => candidate.id === activeId) : undefined)
+        ?? blocks.find((candidate) => candidate.currentText.trim())
+        ?? blocks[0];
+      if (!block) return null;
+      return { kind: 'section', field, blockId: block.id };
+    }
+    if (kind === 'field') return { kind: 'field', field };
+    return { kind: 'brief' };
+  }, [activeField, mode]);
 
   function handleCopy() {
     if (showMultiBausteinMode) {
@@ -7895,42 +8520,151 @@ export default function HomePage() {
   const activeFieldWordCount = countDictationWords(customActionText);
   // Feld-Knöpfe wirken genau auf ihr Feld (Methodik / Befund / Beurteilung) und
   // schreiben das Ergebnis auch dorthin – unabhängig vom gerade aktiven Feld.
+  //
+  // **Der Block muss mit.** Im Mehr-Baustein-Modus zeigt der Editor die Blöcke,
+  // der Feld-State ist nur die Arbeitskopie des aktiven Blocks. Ein Ergebnis,
+  // das nur in den Feld-State geschrieben wird, bleibt dort unsichtbar — genau
+  // das Fehlerbild „immer übernehmen tut nichts“ (gemeldet 28.10.2026), während
+  // „fragen“ (Dialog erscheint) und „kopieren“ (Zwischenablage) unauffällig
+  // blieben.
   const applyCustomActionResult = useCallback((field: BefundField, result: string) => {
-    if (field === 'methodik') {
-      setMethodik(result);
-    } else if (field === 'beurteilung') {
-      setBeurteilung(result);
-    } else {
-      setTranscript(result);
+    const blocks = editorBlocksByFieldRef.current[field] ?? [];
+    if (!showMultiBausteinModeRef.current || blocks.length === 0) {
+      // Einzelfeld: Der Feld-State **ist** der sichtbare Text.
+      if (field === 'methodik') {
+        setMethodik(result);
+      } else if (field === 'beurteilung') {
+        setBeurteilung(result);
+      } else {
+        setTranscript(result);
+      }
+      return;
     }
-  }, [setMethodik, setBeurteilung, setTranscript]);
+
+    /**
+     * Mehr-Baustein-Modus: Das Ergebnis ersetzt den **ganzen Feldtext** —
+     * dieselbe Regel wie beim KI-Chat (`writeWholeFieldResult`). Formate werden
+     * auf den neuen Text übertragen, soweit sie passen. Grundlage ist der
+     * **sichtbare** Text (alle Blöcke), nicht der Feld-State: Der führt im
+     * Mehr-Baustein-Modus nur den aktiven Block.
+     */
+    const visibleText = blocks.map((block) => block.currentText).filter(Boolean).join('\n\n');
+    const nextFormats = remapRichTextRanges(
+      visibleText,
+      result,
+      getFieldRichTextFormats(field),
+    );
+    writeWholeFieldResult(field, result, nextFormats);
+  }, [
+    getFieldRichTextFormats,
+    setBeurteilung,
+    setMethodik,
+    setTranscript,
+    writeWholeFieldResult,
+  ]);
   const handleCustomActionResult = (result: string) => {
     applyCustomActionResult(mode === 'befund' ? activeField : 'befund', result);
   };
 
+  // Der Umschalter im KI-Chat bestimmt, welchen Text die **getippte** Anfrage
+  // liest und schreibt. Es ist immer genau ein Bereich gewählt.
+  const aiEditScopeLabel = AI_EDIT_SCOPE_OPTIONS.find(
+    (option) => option.kind === aiEditKind,
+  )?.label ?? null;
+  // Im Arztbrief zwei Bereiche (Abschnitt / Ganzer Brief), im Befund drei.
+  const aiEditScopeOptions = aiEditScopeOptionsForMode(mode);
+  const aiEditTarget = resolveAiEditTarget(aiEditKind);
+  const aiEditTypedField = aiEditTarget
+    ? (aiEditTarget.kind === 'brief' ? 'befund' : aiEditTarget.field)
+    : customActionField;
+  const aiEditTypedText = aiEditTarget
+    ? (getAiEditBase(aiEditTarget)?.text ?? customActionText)
+    : customActionText;
   /**
-   * **Genau eine** Anzeige für den aktiven Baustein (grüne Box zentral oder
-   * Karte seitlich). Die Entscheidung steht in `lib/bausteinAnzeige.ts`, damit
-   * die beiden Anzeigen nicht wieder unabhängig voneinander erscheinen können —
-   * genau das war der gemeldete Fehler vom 22.10.2026.
+   * Übernimmt das Ergebnis der getippten Anfrage.
+   *
+   * Das Ziel wird hier **neu** aufgelöst (nicht der Render-Stand): Zwischen
+   * Absenden und Klick auf „Übernehmen“ kann der Arzt den Block gewechselt
+   * haben, und der Modellaufruf liest den Text ja auch erst beim Absenden.
+   */
+  const handleAiEditTypedResult = (result: string) => {
+    const target = resolveAiEditTarget(aiEditKindRef.current);
+    const base = target ? getAiEditBase(target) : null;
+    if (!target || !base) {
+      // Kein Text im gewählten Bereich (z. B. noch kein Block) — dann bleibt es
+      // beim bisherigen Verhalten, statt das Ergebnis zu verwerfen.
+      handleCustomActionResult(result);
+      return;
+    }
+    writeAiEditResult(target, result, remapRichTextRanges(base.text, result, base.formats));
+  };
+
+  /**
+   * **Genau eine** Anzeige für den aktiven Baustein (Form **und** Ort). Die
+   * Entscheidung steht in `lib/bausteinAnzeige.ts`, damit die beiden Anzeigen
+   * nicht wieder unabhängig voneinander erscheinen können — genau das war der
+   * gemeldete Fehler vom 22.10.2026.
+   *
+   * Seit 26.10.2026 entscheidet dieselbe Funktion auch über den **Ort**: Die
+   * Vorschau im Füll-Modus war vorher fest seitlich und blau — sie sah wie eine
+   * zweite, parallele Anzeige neben der grünen Box aus. Es ist derselbe
+   * Baustein; sie darf deshalb an denselben Orten stehen wie er.
    */
   /**
    * Welcher Block gerade per KI eingearbeitet wird — für die Anzeige im Editor.
    *
-   * Der Baustein ist aktiv und die Einarbeitung an: Dann landet Diktat nicht im
-   * Feld, sondern geht an das Modell. Der Arzt muss das sehen, sonst wirkt sein
-   * Diktat „verschluckt“.
+   * Das ist nur noch der **offene Baustein** (Füll-Modus, optionale Sätze): Sein
+   * Diktat landet nicht im Feld, sondern geht an das Modell. Der Arzt muss das
+   * sehen, sonst wirkt sein Diktat „verschluckt“.
    */
-  const integrationBlockId = autoIntegrateTemplateAudio && activeTemplateContext
+  const integrationBlockId = autoIntegrateTemplateAudio && activeTemplateContext && activeBlockId
     ? activeBlockId
     : null;
 
-  const bausteinAnzeigeOrt = bausteinAnzeige({
+  const bausteinAnzeigeZiel = bausteinAnzeige({
     hasActiveBaustein: Boolean(activeTemplateContext),
     hasRecognition: Boolean(templateRecognition),
     fillMode: Boolean(templateRecognition?.fillMode),
     location: bausteinLocation,
   });
+
+  /**
+   * Vorschau in die Mitte holen (Pfeil ‹).
+   *
+   * Ohne Füll-Modus ist die **grüne Box** die zentrale Sicht → die Karte wird
+   * geräumt. Mit Füll-Modus bleibt die Karte: Ihre Werte-Liste ist dort die
+   * einzige Anzeige, sie wechselt nur den Ort.
+   */
+  const showBausteinInCenter = useCallback(() => {
+    changeBausteinLocation('center');
+    if (!templateRecognitionRef.current?.fillMode) setTemplateRecognition(null);
+  }, [changeBausteinLocation]);
+
+  /**
+   * Vorschau seitlich zeigen (Pfeil ›).
+   *
+   * Für die grüne Box gibt es seitlich keine Entsprechung — dort ist die Karte
+   * die Anzeige. Sie wird deshalb aus dem aktiven Baustein aufgebaut, mit der
+   * aktuellen Checkbox-Auswahl, damit beim Wechsel nichts verloren geht.
+   */
+  const showBausteinInSide = useCallback(() => {
+    changeBausteinLocation('side');
+    const template = activeTemplateContextRef.current;
+    if (!template) return;
+    setTemplateRecognition((current) =>
+      current?.fillMode
+        // Im Füll-Modus ist die Karte bereits die richtige Sicht — nur der Ort
+        // ändert sich. Ein Neuaufbau würde die offenen Werte verlieren.
+        ? current
+        : {
+            ...buildTemplateRecognition(template, template.content),
+            optionalSentences: optionalSentenceInfos(
+              template.optionalSentences ?? [],
+              activeOptionalSelectionsRef.current,
+            ),
+          },
+    );
+  }, [changeBausteinLocation, optionalSentenceInfos, buildTemplateRecognition]);
 
   return (
     <div className="space-y-3 min-h-[calc(100vh_-_170px_-_var(--admin-console-h,0px))]" onContextMenu={handleContextMenu}>
@@ -8508,15 +9242,54 @@ export default function HomePage() {
       )}
 
       {/*
-        Die grüne Box zeigt den aktiven Baustein — aber nur, wenn
-        `bausteinAnzeige` sie wählt. Im Füll-Modus gewinnt die Karte (sie zeigt
-        die fehlenden Werte), sonst stünden beide Anzeigen gleichzeitig da.
+        **Zentraler Platz** für die eine Anzeige — grüne Box **oder** Karte.
+
+        - Die grüne Box zeigt den aktiven Baustein mit „Fertig“ und den
+          optionalen Sätzen.
+        - Die Karte zeigt dieselbe Sache mit der Werte-Liste. Sie steht seit
+          26.10.2026 auch hier, wenn der Arzt die Mitte gewählt hat — vorher war
+          sie im Füll-Modus fest seitlich und blau, was wie eine zweite,
+          parallele Anzeige aussah.
+
+        Welche Form und welcher Ort gilt, entscheidet `bausteinAnzeige` allein.
+        Die beiden Blöcke schließen sich aus (`kind`), deshalb hängt der
+        Pin-Ref immer an genau einer Anzeige.
       */}
-      {bausteinAnzeigeOrt === 'green-box' && activeTemplateContext && (
+      {bausteinAnzeigeZiel.place === 'center'
+        && bausteinAnzeigeZiel.kind === 'card'
+        && templateRecognition && (
         <div
           ref={activeTemplatePinRef}
           // Angepinnt direkt unter der Mikrofon-Box: Der äußere Rahmen maskiert
-          // durchscrollenden Text (Seitenhintergrund), innen steht die Karte.
+          // durchscrollenden Text (Seitenhintergrund), innen steht die Anzeige.
+          className="sticky z-30 -mx-3 bg-[rgb(var(--bg))] px-3 py-1 text-sm"
+          style={{ top: 'var(--mic-pin-h, 0px)' }}
+        >
+          <div id={TEMPLATE_RECOGNITION_PANEL_SECTION_ID}>
+            <TemplateRecognitionCard
+              recognition={templateRecognition}
+              onClose={() => {
+                finishBaustein();
+                setTemplateRecognition(null);
+              }}
+              onToggleOptionalSentence={
+                templateRecognition.fillMode ? undefined : toggleActiveOptionalSentence
+              }
+              anchorIndex={templateRecognition.fillMode ? null : activeAnchor}
+              idleNotice={
+                templateRecognition.fillMode && fillIdleExpired ? FILL_IDLE_NOTICE : null
+              }
+              onShowSide={showBausteinInSide}
+            />
+          </div>
+        </div>
+      )}
+
+      {bausteinAnzeigeZiel.place === 'center'
+        && bausteinAnzeigeZiel.kind === 'green-box'
+        && activeTemplateContext && (
+        <div
+          ref={activeTemplatePinRef}
           className="sticky z-30 -mx-3 bg-[rgb(var(--bg))] px-3 py-1 text-sm"
           style={{ top: 'var(--mic-pin-h, 0px)' }}
         >
@@ -8545,22 +9318,10 @@ export default function HomePage() {
               >
                 ✓ Fertig
               </button>
+              {/* Derselbe Ortswechsel wie auf der Karte — ein Handler für beide. */}
               <button
                 className="inline-flex h-7 w-7 items-center justify-center rounded border border-emerald-300 bg-white text-emerald-700 transition-colors hover:bg-emerald-100 hover:text-emerald-900 dark:border-emerald-700 dark:bg-gray-900 dark:text-emerald-300 dark:hover:bg-emerald-800/40"
-                onClick={() => {
-                  changeBausteinLocation('side');
-                  // Seiten-Karte aus dem aktiven Stand aufbauen – mit der aktuellen
-                  // Checkbox-Auswahl, damit sie beim Wechsel erhalten bleibt.
-                  if (activeTemplateContext) {
-                    setTemplateRecognition({
-                      ...buildTemplateRecognition(activeTemplateContext, activeTemplateContext.content),
-                      optionalSentences: optionalSentenceInfos(
-                        activeTemplateContext.optionalSentences ?? [],
-                        activeOptionalSelectionsRef.current,
-                      ),
-                    });
-                  }
-                }}
+                onClick={showBausteinInSide}
                 title="Seitlich anzeigen (bleibt gespeichert)"
                 aria-label="Seitlich anzeigen"
               >
@@ -8808,7 +9569,6 @@ export default function HomePage() {
                     placeholder="Methodik..."
                     onBlockActivate={(blockId) => handleBlockActivate('methodik', blockId)}
                     integrationBlockId={integrationBlockId}
-                    onEnableIntegration={(blockId) => handleBlockActivate('methodik', blockId)}
                     onDeleteBlock={(blockId) => handleDeleteBlock('methodik', blockId)}
                     onReorderBlocks={(blockIds) => handleReorderBlocks('methodik', blockIds)}
                     onChange={(value, editor, formats) => {
@@ -8890,7 +9650,6 @@ export default function HomePage() {
                     placeholder="Befund..."
                     onBlockActivate={(blockId) => handleBlockActivate('befund', blockId)}
                     integrationBlockId={integrationBlockId}
-                    onEnableIntegration={(blockId) => handleBlockActivate('befund', blockId)}
                     onDeleteBlock={(blockId) => handleDeleteBlock('befund', blockId)}
                     onReorderBlocks={(blockIds) => handleReorderBlocks('befund', blockIds)}
                     onChange={(value, editor, formats) => {
@@ -8986,7 +9745,6 @@ export default function HomePage() {
                     placeholder="Zusammenfassung..."
                     onBlockActivate={(blockId) => handleBlockActivate('beurteilung', blockId)}
                     integrationBlockId={integrationBlockId}
-                    onEnableIntegration={(blockId) => handleBlockActivate('beurteilung', blockId)}
                     onDeleteBlock={(blockId) => handleDeleteBlock('beurteilung', blockId)}
                     onReorderBlocks={(blockIds) => handleReorderBlocks('beurteilung', blockIds)}
                     onChange={(value, editor, formats) => {
@@ -9121,13 +9879,12 @@ export default function HomePage() {
                   placeholder="Text erscheint hier..."
                   onBlockActivate={(blockId) => handleBlockActivate('befund', blockId)}
                     integrationBlockId={integrationBlockId}
-                    onEnableIntegration={(blockId) => handleBlockActivate('befund', blockId)}
                   onDeleteBlock={(blockId) => handleDeleteBlock('befund', blockId)}
                   onReorderBlocks={(blockIds) => handleReorderBlocks('befund', blockIds)}
                   onChange={(value, editor, formats) => {
                     handleRichTextEditorChange('transcript', value, setTranscript, editor, formats);
                   }}
-                  onFocus={(editor) => { setFocusedTextField('transcript'); setActiveField('befund'); handleRichTextSelectionChange('transcript', editor, 'onFocus'); }}
+                  onFocus={(editor) => { markDictationSinkEditor(); setFocusedTextField('transcript'); setActiveField('befund'); handleRichTextSelectionChange('transcript', editor, 'onFocus'); }}
                   onBlur={() => setFocusedTextField((current) => current === 'transcript' ? null : current)}
                   onSelectionChange={(editor) => handleRichTextSelectionChange('transcript', editor)}
                   onWordDoubleClick={(info) => handleRichTextWordDoubleClick('transcript', info)}
@@ -9379,22 +10136,69 @@ export default function HomePage() {
               : []),
             { id: FUNCTIONS_PANEL_SECTION_ID, icon: '🛠️', label: 'Funktion' },
             { id: TEMPLATES_PANEL_SECTION_ID, icon: '📁', label: 'Vorlagen' },
-            { id: KI_PANEL_SECTION_ID, icon: '✨', label: 'KI-Assistent' },
+            { id: KI_PANEL_SECTION_ID, icon: '✨', label: 'Abschnitt/Brief bearbeiten' },
           ]}
           pinned={
             <div id={KI_PANEL_SECTION_ID} className="card">
               <div className="card-body py-3">
                 <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-100">
-                  ✨ KI-Assistent
+                  ✨ Abschnitt/Brief bearbeiten
                 </h3>
-                {/* Freie Anfrage als Chat-Feld. Sie wirkt immer auf das gerade
-                    aktive Feld; das Ergebnis erscheint im Dialog.
+                {/* Umschalter: Welchen Text bearbeitet die Anfrage unten?
+                    Es ist **immer genau ein** Bereich gewählt — „alle aus“ gibt
+                    es nicht, damit auf einen Blick klar ist, dass dieser Chat
+                    der Textbearbeitung dient (Wunsch 26.10.2026). Die
+                    Beschriftung bleibt konstant; der Zustand ist Farbe +
+                    `aria-pressed` (Design-Guideline, Toggle-Knöpfe).
+                    Drei Bereiche im Befund (drei Felder); im Arztbrief zwei —
+                    dort sind Feld und Brief derselbe Text. */}
+                <div
+                  className={`mb-2 grid gap-1 ${aiEditScopeOptions.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}
+                  role="group"
+                  aria-label={`Was die Anfrage bearbeitet (aktuell: ${aiEditScopeLabel ?? '—'})`}
+                >
+                  {aiEditScopeOptions.map((option) => {
+                    const active = aiEditKind === option.kind;
+                    return (
+                      <button
+                        key={option.kind}
+                        type="button"
+                        onClick={() => handleAiEditScopeChange(option.kind)}
+                        aria-pressed={active}
+                        title={`${option.label} per KI bearbeiten`}
+                        className={`rounded-lg border px-1.5 py-1 text-[11px] font-medium leading-tight transition-colors ${
+                          active
+                            ? 'border-amber-400 bg-amber-100 text-amber-800 dark:border-amber-500 dark:bg-amber-900/50 dark:text-amber-200'
+                            : 'border-gray-200 bg-white text-gray-600 hover:border-amber-300 hover:text-amber-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:text-amber-300'
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {/* Sichtbar, wohin das Mikrofon gerade schreibt. Ohne diesen
+                    Hinweis wirkt ein Diktat „verschluckt“, wenn es nicht im
+                    Brief erscheint (gemeldet 28.10.2026). */}
+                {dictationSink === 'aiChat' && (
+                  <p
+                    className="mb-2 rounded bg-blue-50 px-2 py-1 text-[11px] text-blue-800 dark:bg-blue-900/30 dark:text-blue-200"
+                    role="status"
+                  >
+                    🎙️ Diktat geht in dieses Feld — <strong>„fertig“</strong> schickt
+                    die Anweisung ab, für den Brief in ein Textfeld klicken
+                  </p>
+                )}
+                {/* Freie Anfrage als Chat-Feld. Sie liest und schreibt den
+                    gewählten Bereich und wird nicht gespeichert. Der Text wird
+                    von hier geführt, damit **Diktat** hineinlaufen kann:
+                    Klick ins Feld → Mikrofon schreibt hierher (`onAskFocus`).
                     `showActions={false}`: gespeicherte Aktionen stehen unter
                     „Funktion“. */}
                 <CustomActionButtons
-                  currentField={customActionField}
-                  getText={() => customActionText}
-                  onResult={handleCustomActionResult}
+                  currentField={aiEditTypedField}
+                  getText={() => aiEditTypedText}
+                  onResult={handleAiEditTypedResult}
                   disabled={isProcessing}
                   onManageClick={() => setShowCustomActionsManager(true)}
                   onSavePrompt={(draft) => {
@@ -9403,6 +10207,11 @@ export default function HomePage() {
                   }}
                   showActions={false}
                   askComposer
+                  askText={aiChatText}
+                  onAskTextChange={updateAiChatText}
+                  submitToken={aiChatSubmitToken}
+                  onAskFocus={() => setDictationSink('aiChat')}
+                  autoApplyResult
                 />
               </div>
             </div>
@@ -9419,9 +10228,12 @@ export default function HomePage() {
               onClear={clearLifecycleLog}
             />
           )}
-          {/* Die Karte erscheint nur, wenn `bausteinAnzeige` sie wählt — im
-              Füll-Modus (Werte ansagen) oder bei seitlicher Position. */}
-          {bausteinAnzeigeOrt === 'card' && templateRecognition && (
+          {/* Die Karte steht **hier** nur, wenn `bausteinAnzeige` den seitlichen
+              Platz wählt. Bei zentraler Position steht dieselbe Karte im
+              Editor — es ist immer genau eine. */}
+          {bausteinAnzeigeZiel.kind === 'card'
+            && bausteinAnzeigeZiel.place === 'side'
+            && templateRecognition && (
             <div id={TEMPLATE_RECOGNITION_PANEL_SECTION_ID}>
               <TemplateRecognitionCard
                 recognition={templateRecognition}
@@ -9444,14 +10256,7 @@ export default function HomePage() {
                   // nichts bewirkt.
                   templateRecognition.fillMode && fillIdleExpired ? FILL_IDLE_NOTICE : null
                 }
-                onShowCenter={
-                  templateRecognition.fillMode
-                    ? undefined
-                    : () => {
-                        changeBausteinLocation('center');
-                        setTemplateRecognition(null);
-                      }
-                }
+                onShowCenter={showBausteinInCenter}
               />
             </div>
           )}

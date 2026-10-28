@@ -2,6 +2,19 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from './AuthProvider';
 import Spinner from './Spinner';
+import {
+  normalizeCustomActionResultMode,
+  type CustomActionResultMode,
+} from '@/lib/customActionResultMode';
+import {
+  appendHistoryEntry,
+  createHistoryEntry,
+  historyTimeLabel,
+  loadAiChatHistory,
+  saveAiChatHistory,
+  type AiChatHistoryEntry,
+  type AiChatHistoryOutcome,
+} from '@/lib/aiChatHistory';
 
 interface CustomAction {
   id: number;
@@ -9,6 +22,8 @@ interface CustomAction {
   icon: string;
   prompt: string;
   targetField: 'current' | 'methodik' | 'befund' | 'beurteilung' | 'all';
+  /** Was mit dem Ergebnis passiert (fragen / übernehmen / kopieren). */
+  resultMode?: CustomActionResultMode;
 }
 
 interface CustomActionButtonsProps {
@@ -35,12 +50,12 @@ interface CustomActionButtonsProps {
   onSavePrompt?: (draft: { prompt: string; targetField: CustomAction['targetField'] }) => void;
   /**
    * Gespeicherte Aktions-Buttons anzeigen (Default `true`). Im Bereich
-   * „KI-Assistent“ der Werkzeugleiste stehen nur die freie Eingabe und die
+   * „Abschnitt/Brief bearbeiten“ der Werkzeugleiste stehen nur die freie Eingabe und die
    * gespeicherten Aktionen im Bereich „Funktion“ – dort `false` setzen.
    */
   showActions?: boolean;
   /**
-   * Freie Anfrage („Frag die lokale KI…“) anzeigen (Default `true`).
+   * Freie Anfrage („Abschnitt/Brief bearbeiten…“) anzeigen (Default `true`).
    * Der Bereich „Funktion“ zeigt nur die gespeicherten Aktionen.
    */
   showAskInput?: boolean;
@@ -50,6 +65,38 @@ interface CustomActionButtonsProps {
    * Eingabe mit Pfeil-Knopf.
    */
   askComposer?: boolean;
+  /**
+   * Text des Chat-Feldes, von außen geführt (optional).
+   *
+   * Gebraucht für **Diktat ins Chat-Feld**: Die Sprachpipeline läuft in der
+   * Seite, nicht in dieser Komponente. Führt der Aufrufer den Text, kann er das
+   * Diktat hineinschreiben. Ohne diese Props bleibt der Text lokal.
+   */
+  askText?: string;
+  /** Wird bei jeder Änderung des Chat-Feldes gerufen (Tippen **und** Diktat). */
+  onAskTextChange?: (value: string) => void;
+  /**
+   * Der Arzt hat ins Chat-Feld geklickt. Die Seite merkt sich das, weil das
+   * nächste Diktat dann **dorthin** gehört statt in den Brief.
+   */
+  onAskFocus?: () => void;
+  /**
+   * Zähler: Bei jeder Erhöhung wird die aktuelle Anweisung **abgeschickt**.
+   *
+   * Gebraucht für den Sprachbefehl „fertig“ beim Diktat ins Chat-Feld — das
+   * Senden liegt hier, die Sprachpipeline kennt nur den Text.
+   */
+  submitToken?: number;
+  /**
+   * Ergebnis **sofort übernehmen**, ohne Ergebnis-Dialog (Default `false`).
+   *
+   * Im KI-Chat „Abschnitt/Brief bearbeiten“ ist der Ablauf eindeutig: Die
+   * Anweisung soll den gewählten Text ersetzen. Die Rückfrage „Kopieren /
+   * Schließen / Übernehmen“ wäre dort nur ein zusätzlicher Klick (Wunsch
+   * 28.10.2026). Bei gespeicherten Aktionen bleibt sie: Dort ist das Ergebnis
+   * oft ein Vorschlag, den man erst lesen will.
+   */
+  autoApplyResult?: boolean;
 }
 
 export default function CustomActionButtons({
@@ -64,20 +111,64 @@ export default function CustomActionButtons({
   onSavePrompt,
   showActions = true,
   showAskInput = true,
-  askComposer = false
+  askComposer = false,
+  askText: controlledAskText,
+  onAskTextChange,
+  onAskFocus,
+  submitToken = 0,
+  autoApplyResult = false
 }: CustomActionButtonsProps) {
   const { getAuthHeader, getDbTokenHeader, username } = useAuth();
   const [actions, setActions] = useState<CustomAction[]>([]);
   const [loading, setLoading] = useState(true);
   const [executing, setExecuting] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Kurze Rückmeldung (z. B. „In die Zwischenablage kopiert“). */
+  const [notice, setNotice] = useState<string | null>(null);
   const [resultModal, setResultModal] = useState<{ action: CustomAction; result: string } | null>(null);
-  // Freie Anfrage („Frag die lokale KI…“) – wird nicht gespeichert.
-  const [askText, setAskText] = useState('');
+  // Freie Anfrage („Abschnitt/Brief bearbeiten…“) – wird nicht gespeichert.
+  // `internalAskText` ist nur der Rückfall, wenn der Aufrufer den Text nicht
+  // führt; `askText`/`setAskText` unten sind die eine Sicht auf beides.
+  const [internalAskText, setInternalAskText] = useState('');
+  const askText = controlledAskText ?? internalAskText;
+  const setAskText = (value: string) => {
+    setInternalAskText(value);
+    onAskTextChange?.(value);
+  };
   const [asking, setAsking] = useState(false);
   /** Prompt der letzten freien Anfrage – Basis für „Aktion für später speichern?“ */
   const [saveOffer, setSaveOffer] = useState<string | null>(null);
   const askTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  /**
+   * Verlauf der Chat-Anweisungen. Wird erst nach dem Mount geladen — der
+   * Speicher ist im Server-Render nicht da, und ein anderes Ergebnis beim
+   * Hydratisieren würde die Seite neu aufbauen.
+   */
+  const [history, setHistory] = useState<AiChatHistoryEntry[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  useEffect(() => {
+    setHistory(loadAiChatHistory());
+  }, []);
+
+  /**
+   * Hält eine Anweisung im Verlauf fest — im Speicher **und** im State.
+   *
+   * Die Liste wird funktional fortgeschrieben: Zwei schnell hintereinander
+   * abgeschickte Anweisungen dürfen sich nicht gegenseitig überschreiben.
+   */
+  const recordHistory = useCallback((
+    prompt: string,
+    status: 'ok' | 'error',
+    outcome?: AiChatHistoryOutcome,
+  ) => {
+    if (!prompt.trim()) return;
+    setHistory((current) => {
+      const next = appendHistoryEntry(current, createHistoryEntry({ prompt, status, outcome }));
+      saveAiChatHistory(next);
+      return next;
+    });
+  }, []);
 
   // Chatfeld wächst mit dem Inhalt mit (bis zu einer Obergrenze), damit auch
   // längere Anweisungen Platz haben, ohne die Werkzeugleiste zu sprengen.
@@ -128,9 +219,39 @@ export default function CustomActionButtons({
   // sind aber unter 'befund' definiert.
   const mappedCurrentField = currentField === 'transcript' ? 'befund' : currentField;
 
+  /**
+   * Was passiert mit einem Ergebnis? Maßgeblich ist der **je Knopf** gespeicherte
+   * Modus (`resultMode`): fragen, übernehmen oder kopieren.
+   *
+   * Der freie KI-Chat kennt keinen gespeicherten Modus — er läuft über
+   * `autoApplyResult` und übernimmt immer, weil die Anweisung dort eindeutig
+   * den gewählten Text ersetzen soll.
+   */
+  const deliverResult = useCallback(async (action: CustomAction, result: string): Promise<'ask' | 'apply' | 'copy'> => {
+    const mode = autoApplyResult ? 'apply' : normalizeCustomActionResultMode(action.resultMode);
+    if (mode === 'apply') {
+      onResult(result);
+      return 'apply';
+    }
+    if (mode === 'copy') {
+      try {
+        await navigator.clipboard.writeText(result);
+        setNotice(`${action.icon ? action.icon + ' ' : ''}Ergebnis in die Zwischenablage kopiert`);
+      } catch {
+        // Ohne Clipboard-Recht bleibt nur der Dialog — lieber zeigen als verlieren.
+        setResultModal({ action, result });
+        return 'ask';
+      }
+      return 'copy';
+    }
+    setResultModal({ action, result });
+    return 'ask';
+  }, [autoApplyResult, onResult]);
+
   const executeAction = async (action: CustomAction) => {
     setExecuting(action.id);
     setError(null);
+    setNotice(null);
     
     try {
       let text = '';
@@ -178,7 +299,7 @@ export default function CustomActionButtons({
       }
       
       // Show result in modal
-      setResultModal({ action, result: data.result });
+      await deliverResult(action, data.result);
       
     } catch (err: any) {
       setError(err.message);
@@ -217,6 +338,7 @@ export default function CustomActionButtons({
     setAsking(true);
     setError(null);
     setSaveOffer(null);
+    setNotice(null);
 
     try {
       const response = await fetch('/api/custom-actions/execute', {
@@ -237,17 +359,23 @@ export default function CustomActionButtons({
 
       const pseudAction: CustomAction = {
         id: -1,
-        name: 'Frag die lokale KI',
-        icon: '❓',
+        name: 'Abschnitt/Brief bearbeiten',
+        icon: '✨',
         prompt,
         targetField: 'current',
       };
-      setResultModal({ action: pseudAction, result: data.result });
+      // Im KI-Chat immer übernehmen (`autoApplyResult`); sonst gilt der Modus
+      // des Pseudo-Eintrags, also „fragen“.
+      const outcome = await deliverResult(pseudAction, data.result);
+      recordHistory(prompt, 'ok', outcome);
       // Nach der Ausführung anbieten, die Anweisung dauerhaft zu speichern.
       setSaveOffer(prompt);
       setAskText('');
     } catch (err: any) {
       setError(err.message);
+      // Fehlversuche gehören in den Verlauf: Der Arzt sieht, dass die Anweisung
+      // rausgegangen ist — und kann sie nach dem Beheben erneut starten.
+      recordHistory(prompt, 'error');
     } finally {
       setAsking(false);
     }
@@ -260,6 +388,22 @@ export default function CustomActionButtons({
       onSavePrompt({ prompt, targetField: 'current' });
     }
   };
+
+  /**
+   * Sprachbefehl „fertig“: Die Seite erhöht `submitToken`, hier wird gesendet.
+   *
+   * Der Effekt läuft **nach** dem Render, sieht also den frisch diktierten Text.
+   * Über die Ref wird immer die aktuelle `askAi` aufgerufen (sie schließt über
+   * `askText` und die Auth-Header und wird bei jedem Render neu erzeugt).
+   */
+  const askAiRef = useRef(askAi);
+  askAiRef.current = askAi;
+  const lastSubmitTokenRef = useRef(submitToken);
+  useEffect(() => {
+    if (submitToken === lastSubmitTokenRef.current) return;
+    lastSubmitTokenRef.current = submitToken;
+    void askAiRef.current();
+  }, [submitToken]);
 
   // Nur die Aktionen anzeigen, die an diesen Ort gehören (siehe `scope`).
   const relevantActions = actions.filter(action => {
@@ -315,8 +459,83 @@ export default function CustomActionButtons({
           </div>
         )}
 
-        {/* Freie Anfrage an die KI – wird nicht gespeichert und wirkt immer auf
-            das gerade aktive Feld. Das Zahnrad daneben ist der Verwalten-Knopf. */}
+        {/* Verlauf der Chat-Anweisungen — aufklappbar, damit er die schmale
+            Werkzeugleiste nicht füllt. Nur beim Chat-Feld: Die kompakte
+            Eingabe im Funktions-Abschnitt hat keinen eigenen Verlauf. */}
+        {showAskInput && !isFieldScope && askComposer && history.length > 0 && (
+          <div className="rounded-lg border border-gray-200 dark:border-gray-700">
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((open) => !open)}
+              aria-expanded={historyOpen}
+              className="flex w-full items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-gray-600 transition-colors hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
+              title={historyOpen ? 'Verlauf zuklappen' : 'Verlauf aufklappen'}
+            >
+              <span aria-hidden="true">{historyOpen ? '▾' : '▸'}</span>
+              <span>🕘 Verlauf ({history.length})</span>
+            </button>
+            {historyOpen && (
+              <div className="max-h-40 overflow-y-auto border-t border-gray-200 dark:border-gray-700">
+                <ul className="divide-y divide-gray-100 dark:divide-gray-800">
+                  {history.map((entry) => (
+                    <li key={entry.id}>
+                      {/* Klick holt die Anweisung zurück ins Feld — der Grund,
+                          warum der Verlauf überhaupt nützlich ist. */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAskText(entry.prompt);
+                          askTextareaRef.current?.focus();
+                        }}
+                        disabled={disabled || asking}
+                        className="flex w-full items-start gap-1.5 px-2 py-1 text-left transition-colors hover:bg-gray-50 disabled:opacity-50 dark:hover:bg-gray-800"
+                        title={`„${entry.prompt}“ ins Feld übernehmen`}
+                      >
+                        <span
+                          className={`shrink-0 text-[11px] leading-4 ${
+                            entry.status === 'error'
+                              ? 'text-red-500'
+                              : entry.outcome === 'copy'
+                                ? 'text-amber-500'
+                                : 'text-emerald-500'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {entry.status === 'error' ? '✗' : entry.outcome === 'copy' ? '📋' : '✓'}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[11px] leading-4 text-gray-700 dark:text-gray-300">
+                            {entry.prompt}
+                          </span>
+                          <span className="text-[10px] text-gray-400 dark:text-gray-500">
+                            {historyTimeLabel(entry.createdAt)}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <div className="border-t border-gray-100 px-2 py-1 text-right dark:border-gray-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHistory([]);
+                      saveAiChatHistory([]);
+                    }}
+                    className="text-[10px] text-gray-400 transition-colors hover:text-red-500 dark:text-gray-500"
+                    title="Verlauf leeren"
+                  >
+                    Verlauf leeren
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Freie Anfrage an die KI – wird nicht gespeichert und bearbeitet den
+            Bereich, den der Umschalter darüber wählt. `onAskFocus` meldet der
+            Seite, dass das nächste **Diktat** hierher gehört. */}
         {showAskInput && !isFieldScope && (
           <form
             className={
@@ -335,6 +554,7 @@ export default function CustomActionButtons({
                 rows={1}
                 value={askText}
                 onChange={(event) => setAskText(event.target.value)}
+                onFocus={onAskFocus}
                 onKeyDown={(event) => {
                   // Wie im Chat: Enter sendet, Shift+Enter erzeugt einen Umbruch.
                   if (event.key === 'Enter' && !event.shiftKey) {
@@ -342,8 +562,8 @@ export default function CustomActionButtons({
                     void askAi();
                   }
                 }}
-                placeholder="Frag die lokale KI…"
-                aria-label="Anweisung an die lokale KI"
+                placeholder="Abschnitt/Brief bearbeiten…"
+                aria-label="Anweisung zum Bearbeiten von Abschnitt oder Brief"
                 className="max-h-40 min-h-[36px] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-2 py-1.5 text-sm leading-relaxed outline-none placeholder:text-gray-400 dark:placeholder:text-gray-500"
                 disabled={disabled || asking}
               />
@@ -352,8 +572,9 @@ export default function CustomActionButtons({
                 type="text"
                 value={askText}
                 onChange={(event) => setAskText(event.target.value)}
-                placeholder="Frag die lokale KI…"
-                aria-label="Anweisung an die lokale KI"
+                onFocus={onAskFocus}
+                placeholder="Abschnitt/Brief bearbeiten…"
+                aria-label="Anweisung zum Bearbeiten von Abschnitt oder Brief"
                 className="input min-w-0 flex-1 px-2 py-1 text-xs"
                 disabled={disabled || asking}
               />
@@ -426,6 +647,16 @@ export default function CustomActionButtons({
         {error && (
           <div className={`text-xs text-red-500 px-1 ${isHorizontal ? '' : 'mt-1'}`}>
             {error}
+          </div>
+        )}
+
+        {/* Kurze Rückmeldung — z. B. nach „In Zwischenablage kopieren“. */}
+        {notice && (
+          <div
+            className={`text-xs text-emerald-600 dark:text-emerald-400 px-1 ${isHorizontal ? '' : 'mt-1'}`}
+            role="status"
+          >
+            {notice}
           </div>
         )}
       </div>

@@ -45,7 +45,12 @@ _Avoid_: Sammelmodus, Wartemodus
 
 **Aktiver Baustein**:
 Der Baustein, den der Arzt gerade führt — gleich ob er noch Werte sammelt (Füll-Modus) oder schon im Text steht. Er ist der einzige Besitzer des Lebenszyklus: Es gibt immer höchstens einen, und alles, was der Arzt als Nächstes sagt, gehört zu ihm. Er wird an **einer** Stelle gezeigt: in der grünen Box oder — während des Füll-Modus und bei seitlicher Position — in der Karte der Werkzeugleiste.
+Es gibt ihn **nur für die Dauer des Einfügens**. Mit „fertig“ endet er; der eingesetzte Text bleibt als Block stehen und ist danach reiner Text.
 _Avoid_: Offener Baustein, Kontext, Füll-Modus (das ist eine Phase des aktiven Bausteins, nicht sein Nachbar)
+
+**Bearbeiten**:
+Was der **KI-Chat** in der rechten Werkzeugleiste tut: Ein Modell arbeitet eine getippte Anweisung in vorhandenen Text ein, statt ihn zu ersetzen. Der Umschalter darüber bestimmt den Bereich — **Abschnitt** (der aktive Block), **Ganzes Textfeld** (alle Blöcke des aktiven Feldes) oder **Ganzer Brief** (der Haupttext); es ist immer genau einer gewählt. Er braucht nur, dass Text dasteht. Er ist **nicht** der Einfüge-Modus und auch kein Diktat-Modus: Das Mikrofon diktiert weiterhin normal, solange kein **Aktiver Baustein** läuft.
+_Avoid_: Umschreiben, Editieren, Baustein bearbeiten, Stern (das war der frühere Knopf am Block)
 
 **Bedienart**:
 Wie der Arzt eine Vorlage führt. **Sprachgeführt**: möglichst ohne Maus, alles per Sprachbefehl. **Mausgeführt**: Vorlage wählen, Sätze anklicken, Baustein schließen. Dazwischen ist beides gemischt erlaubt — die Bedienart beschreibt die Absicht, nicht eine Sperre.

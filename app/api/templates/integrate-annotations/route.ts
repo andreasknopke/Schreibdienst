@@ -13,7 +13,7 @@ export const runtime = 'nodejs';
  *
  * Läuft **nach** dem Einsetzen des Bausteins und arbeitet die Einschübe
  * grammatisch in ihre Sätze ein. Bewusst über den Pfad der freien KI-Anfrage
- * („Frag die lokale KI…“): Dafür gibt es in den System-Einstellungen unter
+ * („Abschnitt/Brief bearbeiten…“): Dafür gibt es in den System-Einstellungen unter
  * „Aktionen (KI)“ bereits eine eigene Modell-Auswahl, die hier weiterhilft.
  *
  * **Grundsatz: Im Zweifel nichts ändern.** Der Aufruf verändert einen fertigen
@@ -27,7 +27,7 @@ export const runtime = 'nodejs';
 const MAX_TOKENS_LOCAL = 8000;
 
 /**
- * Modell für die Einarbeitung — dieselbe Auswahl wie „Frag die lokale KI…“
+ * Modell für die Einarbeitung — dieselbe Auswahl wie „Abschnitt/Brief bearbeiten…“
  * (`customActionLlmProvider`), sonst die allgemeine KI-Korrektur-Konfiguration.
  */
 async function getLLMConfig(req: NextRequest): Promise<LLMConfig> {

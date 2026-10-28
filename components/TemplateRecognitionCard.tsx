@@ -26,9 +26,17 @@ interface TemplateRecognitionCardProps {
   anchorIndex?: number | null;
   /**
    * Wechselt die Vorschau zurück in die zentrale Ansicht (Pfeil-Symbol). Wird
-   * nur bei der „gesetzten“ Seiten-Vorschau angezeigt, nicht im Füll-Modus.
+   * nur auf der **seitlichen** Karte angezeigt.
+   *
+   * Gilt auch im Füll-Modus (Wunsch 26.10.2026): Es ist derselbe Baustein wie
+   * die grüne Box, nur mit der Werte-Liste — also soll er auch dorthin dürfen.
    */
   onShowCenter?: () => void;
+  /**
+   * Wechselt die Vorschau in die Werkzeugleiste (Pfeil-Symbol). Wird nur auf der
+   * **zentralen** Karte angezeigt.
+   */
+  onShowSide?: () => void;
   /**
    * Hinweis, dass die Leerlaufzeit abgelaufen ist („abgelaufen — nächste
    * Äußerung setzt ein“). `null` = kein Hinweis.
@@ -53,6 +61,7 @@ export default function TemplateRecognitionCard({
   onClose,
   onToggleOptionalSentence,
   onShowCenter,
+  onShowSide,
   anchorIndex = null,
   idleNotice = null,
 }: TemplateRecognitionCardProps) {  const { name, fields, optionGroups, optionalSentences, needsIntegration, content, fillMode } = recognition;
@@ -105,22 +114,14 @@ export default function TemplateRecognitionCard({
 
   return (
     <div
-      className={`rounded-lg border p-3 ${
-        fillMode
-          ? 'border-blue-300 bg-blue-50 dark:border-blue-700 dark:bg-blue-900/20'
-          : 'border-emerald-200 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-900/20'
-      }`}
+      // **Grün wie die grüne Box** (Wunsch 26.10.2026): Beide zeigen denselben
+      // aktiven Baustein — nur mit anderem Inhalt. Ein eigener Blauton für den
+      // Füll-Modus ließ sie wie zwei verschiedene Dinge aussehen.
+      className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 dark:border-emerald-800 dark:bg-emerald-900/20"
     >
       <div className="mb-2 flex items-center justify-between gap-2">
-        <label
-          className={`block text-sm font-semibold ${
-            fillMode
-              ? 'text-blue-800 dark:text-blue-200'
-              : 'text-emerald-800 dark:text-emerald-200'
-          }`}
-        >
-          {fillMode ? '📝 Werte ansagen: ' : '📋 Baustein erkannt: '}
-          {name}
+        <label className="block text-sm font-semibold text-emerald-800 dark:text-emerald-200">
+          🧩 Aktiver Baustein: {name}
         </label>
         <div className="flex items-center gap-1.5">
           {onShowCenter && (
@@ -137,14 +138,24 @@ export default function TemplateRecognitionCard({
               </svg>
             </button>
           )}
+          {onShowSide && (
+            <button
+              type="button"
+              onClick={onShowSide}
+              className="shrink-0 inline-flex h-6 w-6 items-center justify-center rounded text-emerald-700 hover:bg-emerald-100 hover:text-emerald-900 dark:text-emerald-300 dark:hover:bg-emerald-800/40 dark:hover:text-emerald-100"
+              title="Seitlich anzeigen (bleibt gespeichert)"
+              aria-label="Seitlich anzeigen"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="5" y1="12" x2="19" y2="12" />
+                <polyline points="12 5 19 12 12 19" />
+              </svg>
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
-            className={`shrink-0 text-xs ${
-              fillMode
-                ? 'text-blue-700 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-100'
-                : 'text-emerald-700 hover:text-emerald-900 dark:text-emerald-300 dark:hover:text-emerald-100'
-            }`}
+            className="shrink-0 text-xs text-emerald-700 hover:text-emerald-900 dark:text-emerald-300 dark:hover:text-emerald-100"
             title={fillMode ? 'Werte-Ansage beenden und Baustein einsetzen' : 'Hinweis schließen'}
             aria-label={fillMode ? 'Werte-Ansage beenden und Baustein einsetzen' : 'Hinweis schließen'}
           >
@@ -163,7 +174,7 @@ export default function TemplateRecognitionCard({
               ⏳ {idleNotice}
             </p>
           ) : (
-            <p className="text-xs text-blue-700 dark:text-blue-300">
+            <p className="text-xs text-emerald-700 dark:text-emerald-300">
               {openFields.length > 0
                 ? 'Bitte die Werte nacheinander ansagen – „fertig“ setzt den Baustein ein.'
                 : optionals.length > 0

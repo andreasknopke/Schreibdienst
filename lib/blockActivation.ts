@@ -1,39 +1,49 @@
 /**
- * Was passiert, wenn der Arzt in einen Block klickt? (gemeldet 23.10.2026)
+ * Wohin geht ein Diktat in einem Block? (geschärft 26.10.2026)
  *
- * Fehlerbild: Zwei Vorlagen eingesetzt. Danach in den Block der ersten Vorlage
- * geklickt und diktieren wollen — der Text lief wieder in die
- * LLM-Einarbeitung statt frei ins Feld. Bei der zuletzt eingesetzten Vorlage
- * war es umgekehrt: Dort *will* man ergänzen.
+ * Ein Block ist zunächst einmal Text: Es wird diktiert und der Text angehängt.
+ * Nur **ein** Grund ändert das — der Baustein ist noch **offen** (Einfüge-Modus:
+ * Füll-Modus, Vorschau, optionale Sätze). Dann gehört die Äußerung zu ihm.
  *
- * Ursache: Der Klick setzte nur `activeBlockId`. Der Lebenszyklus zeigte
- * weiterhin auf den zuletzt eingesetzten Baustein, und `autoIntegrate` blieb an.
- * Der nächste Diktat-Stopp ging deshalb an `applyTemplateChanges`.
+ * Der Bereich im KI-Chat („Abschnitt“ / „Ganzes Textfeld“ / „Ganzer Brief“)
+ * spielt hier **nicht** mit: Er bestimmt, welchen Text eine **getippte**
+ * Anfrage bearbeitet; das Mikrofon diktiert weiterhin normal (Wunsch
+ * 26.10.2026).
  *
- * Deshalb entscheidet jetzt der **angeklickte Block**, in welchem Modus
- * diktiert wird:
- *
- * - **Baustein-Block** → Einarbeitung in *diesen* Baustein (ergänzen).
- * - **Freitext-Block** → freies Diktat, keine Einarbeitung.
- *
- * Ohne Baustein-Bezug (`templateId` fehlt) bleibt es freies Diktat: Ein Block,
- * der keine Vorlage kennt, kann nicht eingearbeitet werden.
+ * Der Blocktyp `'baustein'` allein sagt **nichts** über die Einarbeitung aus:
+ * Nach „fertig“ bleibt der Block ein Baustein-Block (er kennt seine Vorlage
+ * weiter), ist aber reiner Text. Wer dann hineindiktiert, will ergänzen, nicht
+ * die Vorlage umschreiben (gemeldet 26.10.2026: der Block zeigte „Diktat“,
+ * verschluckte den Text aber im Modellaufruf).
  */
-
-export type BlockActivation =
-  | { kind: 'integrate'; templateId: number }
-  | { kind: 'freitext' };
 
 export interface ActivatableBlock {
   type: 'baustein' | 'freitext';
   templateId?: number;
 }
 
-/** Bestimmt den Diktat-Modus für den angeklickten Block. */
-export function blockActivation(block: ActivatableBlock | undefined): BlockActivation {
-  if (!block) return { kind: 'freitext' };
-  if (block.type === 'baustein' && typeof block.templateId === 'number') {
-    return { kind: 'integrate', templateId: block.templateId };
+export type BlockDictationTarget = 'integrate' | 'append';
+
+export interface BlockDictationContext {
+  /**
+   * ID des gerade **offenen** Bausteins, `null` = keiner. Nach „fertig“ ist
+   * hier `null`, auch wenn der Block seine `templateId` noch trägt.
+   */
+  openBausteinId: number | null;
+}
+
+/** Bestimmt, ob dieses Diktat per KI eingearbeitet wird oder Text anhängt. */
+export function blockDictationTarget(
+  block: ActivatableBlock | undefined,
+  context: BlockDictationContext,
+): BlockDictationTarget {
+  if (!block) return 'append';
+  if (block.type !== 'baustein' || context.openBausteinId === null) return 'append';
+  // Fremder Baustein-Block bei offenem Baustein: Der Arzt hat den Baustein
+  // gewechselt, ohne den anderen zu schließen — der Text gehört dorthin, wo er
+  // steht, also angehängt.
+  if (typeof block.templateId === 'number' && block.templateId !== context.openBausteinId) {
+    return 'append';
   }
-  return { kind: 'freitext' };
+  return 'integrate';
 }

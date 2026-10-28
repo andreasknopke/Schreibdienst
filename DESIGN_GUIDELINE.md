@@ -460,14 +460,15 @@ angemeldeten Nutzer und wirkt es dauerhaft, gehört es hierhin.
 |---|---|---|
 | 🛠️ Funktion | `FUNCTIONS_PANEL_SECTION_ID` | benutzerdefinierte Aktions-Buttons, Rechtschreibkorrektur, Widerspruchsprüfung |
 | 📁 Vorlagen | `TEMPLATES_PANEL_SECTION_ID` | Bausteine + Komplexbriefe (siehe unten) |
-| ✨ KI-Assistent | `KI_PANEL_SECTION_ID` | freie Anfrage als Chat-Feld |
+| ✨ Abschnitt/Brief bearbeiten | `KI_PANEL_SECTION_ID` | Umschalter (Befund: Abschnitt / Ganzes Textfeld / Ganzer Brief, Arztbrief: Abschnitt / Ganzer Brief) + freie Anfrage als Chat-Feld |
 
-- Der **KI-Assistent ist angepinnt**: `RightToolsPanel` bekommt ihn über die
-  Prop `pinned` und rendert ihn außerhalb des scrollenden Bereichs am unteren
-  Rand. Beim Scrollen der übrigen Abschnitte bleibt er sichtbar.
+- Der Bereich **„Abschnitt/Brief bearbeiten“ ist angepinnt**: `RightToolsPanel`
+  bekommt ihn über die Prop `pinned` und rendert ihn außerhalb des scrollenden
+  Bereichs am unteren Rand. Beim Scrollen der übrigen Abschnitte bleibt er
+  sichtbar.
 - Die freie Anfrage ist **nicht** mehr Teil des Funktions-Abschnitts:
   `CustomActionButtons` wird dort mit `showAskInput={false}` eingebunden, im
-  KI-Assistenten mit `showActions={false}` + `askComposer`.
+  Bearbeiten-Bereich mit `showActions={false}` + `askComposer`.
 - Ein optionaler, zeitkritischer Abschnitt (erkannter Baustein) steht ganz
   oben in `children` und wird bei Bedarf hervorgehoben (`highlight`).
 
@@ -642,24 +643,118 @@ Aktion (`components/CustomActionsManager.tsx`, Spalte `custom_actions.target_fie
   werden im scrollenden Dialog (`overflow-y-auto`) abgeschnitten.
 - Damit Emojis speicherbar sind, MUSS `custom_actions` auf `utf8mb4` stehen
   (`ensureUtf8mb4()` in `lib/customActionsDb.ts` rüstet das nach).
-#### Freie Anfrage: „Frag die lokale KI…“
 
-Die freie Anfrage steht im **angepinnten Abschnitt „✨ KI-Assistent“** unten
-rechts. Sie ist als mehrzeiliges Chat-Feld umgesetzt (`askComposer`):
+**Ergebnis-Verhalten** (`resultMode`, Spalte `custom_actions.result_mode`):
+Der Arzt legt **je Knopf** fest, was nach dem Lauf passiert — Auswahl im
+Anlegen- und Bearbeiten-Formular, Badge in der Liste:
 
+| `resultMode` | Verhalten |
+|---|---|
+| `ask` (Default) | Ergebnis-Dialog „Kopieren / Schließen / Übernehmen“ |
+| `apply` | Ergebnis ohne Rückfrage in den Text schreiben |
+| `copy` | Ergebnis in die Zwischenablage, Text bleibt unverändert |
+
+- Typ, Beschriftungen und Normalisierung stehen in
+  `lib/customActionResultMode.ts` (`normalizeCustomActionResultMode` zieht
+  unbekannte Werte auf `ask`, also auf das bisherige Verhalten).
+- Ausgewertet wird an **einer** Stelle: `deliverResult` in
+  `CustomActionButtons.tsx`. Der freie KI-Chat übergeht den gespeicherten Modus
+  und übernimmt immer (`autoApplyResult`).
+- **Wohin das Ergebnis geschrieben wird, entscheidet `writeWholeFieldResult`
+  in `app/page.tsx`** — dieselbe Regel für KI-Chat (Textfeld/Brief) und
+  Aktions-Knöpfe. Sie ersetzt die Blöcke des Feldes durch **einen**
+  Freitext-Block, macht ihn aktiv und führt den Feld-State nach. Grund: Im
+  Mehr-Baustein-Modus zeigt der Editor die Blöcke; ein Ergebnis, das nur im
+  Feld-State landet, bleibt unsichtbar (gemeldet 28.10.2026 — „immer
+  übernehmen“ tat nichts). Im **Einzelfeld** bleibt es beim Feld-State, dort
+  ist er der sichtbare Text.
+- Fehlt das Clipboard-Recht, fällt `copy` auf den Dialog zurück — lieber zeigen
+  als verlieren. Nach dem Kopieren erscheint eine kurze Rückmeldung
+  (`role="status"`).
+- Neue Spalten brauchen **beide** Wege: `ensureResultModeColumn` in
+  `lib/customActionsDb.ts` (faul beim ersten Zugriff) und Schritt 6c in
+  `app/api/config/migrate/route.ts`. `CREATE TABLE IF NOT EXISTS` ergänzt bei
+  bestehenden Tabellen keine Spalten.
+#### Freie Anfrage: „Abschnitt/Brief bearbeiten…“
+
+Die freie Anfrage steht im **angepinnten Abschnitt „✨ Abschnitt/Brief
+bearbeiten“** unten rechts. Sie ist als mehrzeiliges Chat-Feld umgesetzt
+(`askComposer`) und hat darüber einen Umschalter. Wie viele Knöpfe er zeigt,
+entscheidet das Layout (`aiEditScopeOptionsForMode`):
+
+- **Befund-Layout: drei Bereiche.** **Abschnitt** = der aktive Block,
+  **Ganzes Textfeld** = alle Blöcke des aktiven Feldes, **Ganzer Brief** = der
+  Haupttext (Befund). Die drei sind dort wirklich verschieden — es gibt drei
+  Felder.
+- **Arztbrief-Layout: zwei Bereiche.** **Abschnitt** und **Ganzer Brief**.
+  „Ganzes Textfeld“ entfällt, weil es nur ein Feld gibt und dessen Text der
+  Brief **ist**. Ein noch gewähltes Textfeld-Ziel wird beim Moduswechsel zum
+  Brief, damit kein Modus ohne passenden Knopf aktiv bleibt.
+- **Es ist immer genau ein Bereich aktiv.** Ein Klick auf den bereits aktiven
+  Knopf ändert nichts — „alle aus“ gibt es nicht. So ist auf einen Blick klar,
+  dass dieser Chat der Textbearbeitung dient. Der Zustand ist Farbe +
+  `aria-pressed`, die Beschriftung bleibt konstant.
+- **Der Bereich gilt nur für die getippte Anfrage.** Er liest und schreibt
+  genau diesen Text. Das **Diktat** bleibt davon unberührt und hängt weiterhin
+  normal an; nur ein offener Baustein arbeitet Äußerungen per KI ein.
+- Aufgelöst wird der Bereich erst beim Absenden (`resolveAiEditTarget`): Dann
+  zählt der **aktuelle** Block bzw. das **aktuelle** Feld, nicht der Stand beim
+  Umschalten.
 - Das `textarea` wächst mit dem Inhalt bis `160 px` (`max-h-40`) und scrollt
   danach intern. **Enter sendet**, **Shift+Enter** erzeugt einen Umbruch.
+- **Diktat geht in dieses Feld, wenn es angeklickt wurde.** Ein Klick ins
+  Chat-Feld setzt das Diktat-Ziel (`dictationSink`), ein Klick in ein
+  Diktatfeld setzt es zurück. Solange es gesetzt ist, zeigt die Karte
+  „🎙️ Diktat geht in dieses Feld“. Ein **geleertes** Feld gibt das Ziel wieder
+  frei — nach dem Absenden gehört das Mikrofon also wieder dem Brief.
+  Kein `document.activeElement`-Test: Der Aufnahme-Knopf stiehlt den Fokus; das
+  Ziel wird beim Aufnahme-Start festgehalten und gilt für die ganze Aufnahme.
+  Im Chat-Modus läuft **kein** Baustein-Lebenszyklus (keine Vorlagen, keine
+  Klammern, keine Einarbeitung), der Textlauf ist direkt der Feldinhalt.
+- **Abgeschickt wird per Sprachbefehl „fertig“** (dieselbe Liste wie beim
+  Baustein: `isOnlyBausteinCloseCommand`). Bewusst **nicht** automatisch pro
+  Chunk: Der VAD schneidet an Sprechpausen (bei `VOXTRAL_LOCAL_URL2` nach
+  250 ms), eine längere Anweisung käme in Stücken an und jeder Teil löste einen
+  eigenen Modellaufruf aus. Das Befehlswort selbst wird **nicht** angehängt;
+  „fertig“ beendet außerdem die Aufnahme und setzt das Diktat-Ziel zurück.
+  Technisch: die Seite erhöht `submitToken`, `CustomActionButtons` sendet im
+  Effekt (dort liegt `askAi`).
 - Der runde Senden-Knopf nutzt `--primary-600`; solange das Feld leer ist, ist
   er deaktiviert. Umrahmt wird das Feld von einem `rounded-2xl`-Container, der
   bei Fokus blau aufleuchtet.
 - Die gespeicherten Aktionen stehen im Abschnitt „Funktion“; das frühere
   Zahnrad neben der Eingabe entfällt im Chat-Feld. Das Verwalten-Zahnrad sitzt
   in der Kopfzeile des Funktions-Abschnitts.
-- Die Anfrage wirkt **immer auf das gerade aktive Feld** (`getText()` der
-  Werkzeugleiste) und wird **nicht** gespeichert.
-- Sie nutzt denselben Endpunkt wie gespeicherte Aktionen
-  (`POST /api/custom-actions/execute`) und zeigt das Ergebnis im gleichen Dialog
-  mit „✓ Übernehmen“.
+- Die Anfrage liest und schreibt den gewählten Bereich und wird **nicht**
+  gespeichert.
+- **Das Ergebnis ersetzt sofort** (`autoApplyResult`): kein Dialog mit
+  „Kopieren / Schließen / Übernehmen“. Im Chat ist der Ablauf eindeutig, die
+  Rückfrage wäre nur ein zusätzlicher Klick. Bei den gespeicherten Aktionen
+  gilt der **je Knopf** eingestellte Modus `resultMode`:
+  `ask` (Dialog, Voreinstellung), `apply` (sofort übernehmen), `copy` (in die
+  Zwischenablage, Text bleibt unverändert).
+- Der Feld-State wird beim Übernehmen **immer** nachgeführt: Der Einzel-Modus
+  zeigt `value`, nicht `block.currentText`. Ohne das blieb „Übernehmen“ ohne
+  sichtbare Wirkung (gemeldet 28.10.2026).
+- Das Ziel wird beim Übernehmen **neu** aufgelöst (`resolveAiEditTarget`),
+  nicht aus dem Render-Stand: Zwischen Absenden und Übernehmen kann der Block
+  gewechselt haben.
+- **Verlauf (`lib/aiChatHistory`).** Über dem Eingabefeld steht ein
+  zugeklappter Streifen „🕘 Verlauf (n)“. Aufgeklappt zeigt er die letzten
+  Anweisungen (neueste zuerst) mit Zeit, Ergebnis-Kennzeichen (✓ / 📋 / ✗) und
+  der Anweisung; ein Klick holt sie **zurück ins Eingabefeld**. „Verlauf
+  leeren“ steht am Fuß der Liste.
+  - Höchstens `AI_CHAT_HISTORY_LIMIT` (20) Einträge, gespeichert in
+    `localStorage` unter `schreibdienst:ai-chat-history`.
+  - Dieselbe Anweisung direkt hintereinander wird **ersetzt**, nicht doppelt
+    geführt.
+  - Gespeichert wird nur **was gefragt** wurde und **was damit passierte**,
+    nicht das Modellergebnis (lang, Patiententext, im Verlauf nutzlos).
+  - Der Verlauf wird erst nach dem Mount geladen (`useEffect`): Im
+    Server-Render gibt es kein `localStorage`, ein anderer Stand beim
+    Hydratisieren würde die Seite neu aufbauen.
+  - Nur im Chat-Feld (`askComposer`), nicht in der kompakten Eingabe des
+    Funktions-Abschnitts.
 - **Nach der Ausführung** erscheint im Werkzeugleisten-Bereich die Rückfrage
   „Aktion für später speichern?“ mit `Ja`/`Nein`. `Ja` öffnet den
   Verwalten-Dialog mit vorbefülltem Prompt (`initialPrompt`), sodass nur noch
@@ -669,7 +764,8 @@ rechts. Sie ist als mehrzeiliges Chat-Feld umgesetzt (`askComposer`):
   (+ `customActionOpenaiModel`/`customActionMistralModel`), einstellbar in den
   System-Einstellungen unter „Aktionen (KI)“. Ohne Auswahl gilt die allgemeine
   KI-Korrektur-Konfiguration. Der Endpunkt meldet ein Anbieter-Limit (HTTP 429)
-  als verständlichen deutschen Satz inklusive Provider/Modell.- Neue Felder mit eigenen Aktionen: `CustomActionButtons` mit
+  als verständlichen deutschen Satz inklusive Provider/Modell.
+- Neue Felder mit eigenen Aktionen: `CustomActionButtons` mit
   `scope="field" currentField="…"` in den Feldkopf der Karte setzen und
   `getText`/`onResult` auf dieses Feld verdrahten.
 - Die Aktions-Buttons liegen im Diktatfeld nur im **Befund-Modus** (die drei
@@ -745,9 +841,9 @@ Zusatzinhalte gehören in `children` des `CentralViewHeader`:
    `KI_PANEL_SECTION_ID` / `FUNCTIONS_PANEL_SECTION_ID`).
 2. Eintrag in `sections` von `RightToolsPanel` ergänzen (Icon + Label für die
    eingeklappte Leiste). Die Reihenfolge dort ist: erkannter Baustein (falls
-   vorhanden), Funktion, Vorlagen, KI-Assistent.
+   vorhanden), Funktion, Vorlagen, Abschnitt/Brief bearbeiten.
 3. Karte mit dieser ID rendern. Für einen dauerhaft sichtbaren Abschnitt wie
-   den KI-Assistenten die `pinned`-Prop von `RightToolsPanel` verwenden, statt
+   „Abschnitt/Brief bearbeiten“ die `pinned`-Prop von `RightToolsPanel` verwenden, statt
    die Karte in `children` zu legen:
 
 ```tsx

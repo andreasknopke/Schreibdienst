@@ -7,6 +7,7 @@ import {
 } from '@/lib/customActionsDb';
 import { authenticateUserWithRequest } from '@/lib/usersDb';
 import { parseBasicAuth } from '@/lib/apiHelpers';
+import { normalizeCustomActionResultMode } from '@/lib/customActionResultMode';
 
 export const runtime = 'nodejs';
 
@@ -77,7 +78,7 @@ export async function POST(req: NextRequest) {
   
   try {
     const body = await req.json();
-    const { name, icon, prompt, targetField } = body;
+    const { name, icon, prompt, targetField, resultMode } = body;
     
     if (!name || !prompt) {
       return NextResponse.json({ error: 'Name und Prompt sind erforderlich' }, { status: 400 });
@@ -89,7 +90,8 @@ export async function POST(req: NextRequest) {
       name, 
       icon || '⚡', 
       prompt, 
-      targetField || 'current'
+      targetField || 'current',
+      normalizeCustomActionResultMode(resultMode)
     );
     
     if (!result.success) {
@@ -112,7 +114,7 @@ export async function PUT(req: NextRequest) {
   
   try {
     const body = await req.json();
-    const { id, name, icon, prompt, targetField } = body;
+    const { id, name, icon, prompt, targetField, resultMode } = body;
     
     if (!id || !name || !prompt) {
       return NextResponse.json({ error: 'ID, Name und Prompt sind erforderlich' }, { status: 400 });
@@ -125,7 +127,8 @@ export async function PUT(req: NextRequest) {
       name,
       icon || '⚡',
       prompt,
-      targetField || 'current'
+      targetField || 'current',
+      normalizeCustomActionResultMode(resultMode)
     );
     
     if (!result.success) {

@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { query, execute, getPoolForRequest, tableExistsCache } from './db';
+import { normalizeCustomActionResultMode, type CustomActionResultMode } from './customActionResultMode';
 
 export interface CustomAction {
   id: number;
@@ -7,6 +8,8 @@ export interface CustomAction {
   icon: string;
   prompt: string;
   targetField: 'current' | 'methodik' | 'befund' | 'beurteilung' | 'all';
+  /** Was mit dem Ergebnis passiert (fragen / übernehmen / kopieren). */
+  resultMode: CustomActionResultMode;
   createdAt: string;
   updatedAt: string;
 }
@@ -18,6 +21,7 @@ interface DbCustomAction {
   icon: string;
   prompt: string;
   target_field: 'current' | 'methodik' | 'befund' | 'beurteilung' | 'all';
+  result_mode: string | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -26,7 +30,7 @@ interface DbCustomAction {
 export async function getCustomActions(username: string): Promise<CustomAction[]> {
   try {
     const actions = await query<DbCustomAction>(
-      'SELECT id, name, icon, prompt, target_field, created_at, updated_at FROM custom_actions WHERE username = ? ORDER BY name ASC',
+      'SELECT id, name, icon, prompt, target_field, result_mode, created_at, updated_at FROM custom_actions WHERE username = ? ORDER BY name ASC',
       [username]
     );
     
@@ -36,6 +40,7 @@ export async function getCustomActions(username: string): Promise<CustomAction[]
       icon: a.icon || '⚡',
       prompt: a.prompt,
       targetField: a.target_field || 'current',
+      resultMode: normalizeCustomActionResultMode(a.result_mode),
       createdAt: a.created_at?.toISOString() || new Date().toISOString(),
       updatedAt: a.updated_at?.toISOString() || new Date().toISOString()
     }));
@@ -69,6 +74,7 @@ async function ensureTableExists(pool: any, poolKey: string): Promise<void> {
         icon VARCHAR(20) DEFAULT '⚡',
         prompt TEXT NOT NULL,
         target_field ENUM('current', 'methodik', 'befund', 'beurteilung', 'all') DEFAULT 'current',
+        result_mode ENUM('ask', 'apply', 'copy') NOT NULL DEFAULT 'ask',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         UNIQUE KEY unique_user_action (username, name)
@@ -119,7 +125,43 @@ async function ensureTargetFieldColumn(pool: any, poolKey: string): Promise<void
 
   tableExistsCache.add(cacheKey);
 
+  await ensureResultModeColumn(pool, poolKey);
   await ensureUtf8mb4(pool, poolKey);
+}
+
+/**
+ * Stellt sicher, dass die Spalte `result_mode` existiert.
+ *
+ * Wie bei `target_field`: `CREATE TABLE IF NOT EXISTS` ergänzt bei bestehenden
+ * Tabellen KEINE neuen Spalten. Ohne Nachrüstung würde jedes SELECT scheitern
+ * und es gäbe gar keine Aktions-Buttons mehr. Voreinstellung ist `ask` — das
+ * bisherige Verhalten (Ergebnis-Dialog).
+ */
+async function ensureResultModeColumn(pool: any, poolKey: string): Promise<void> {
+  const cacheKey = `custom_actions:result_mode:${poolKey}`;
+  if (tableExistsCache.has(cacheKey)) {
+    return;
+  }
+
+  try {
+    const columnResult: any = await pool.query(
+      `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'custom_actions'
+          AND COLUMN_NAME = 'result_mode'`
+    );
+    const columns: any[] = columnResult?.[0] ?? [];
+    if (columns.length === 0) {
+      await pool.execute(
+        "ALTER TABLE custom_actions ADD COLUMN result_mode ENUM('ask', 'apply', 'copy') NOT NULL DEFAULT 'ask'"
+      );
+      console.log('[CustomActions] Spalte result_mode nachgerüstet');
+    }
+  } catch (error) {
+    console.error('[CustomActions] result_mode-Migration fehlgeschlagen:', error);
+  }
+
+  tableExistsCache.add(cacheKey);
 }
 
 /**
@@ -170,7 +212,7 @@ export async function getCustomActionsWithRequest(request: NextRequest, username
     
     const queryStart = Date.now();
     const [rows] = await pool.query<any[]>(
-      'SELECT id, name, icon, prompt, target_field, created_at, updated_at FROM custom_actions WHERE username = ? ORDER BY name ASC',
+      'SELECT id, name, icon, prompt, target_field, result_mode, created_at, updated_at FROM custom_actions WHERE username = ? ORDER BY name ASC',
       [username]
     );
     const queryTime = Date.now() - queryStart;
@@ -185,6 +227,7 @@ export async function getCustomActionsWithRequest(request: NextRequest, username
       icon: a.icon || '⚡',
       prompt: a.prompt,
       targetField: a.target_field || 'current',
+      resultMode: normalizeCustomActionResultMode(a.result_mode),
       createdAt: a.created_at?.toISOString() || new Date().toISOString(),
       updatedAt: a.updated_at?.toISOString() || new Date().toISOString()
     }));
@@ -201,7 +244,8 @@ export async function addCustomActionWithRequest(
   name: string, 
   icon: string,
   prompt: string,
-  targetField: 'current' | 'methodik' | 'befund' | 'beurteilung' | 'all' = 'current'
+  targetField: 'current' | 'methodik' | 'befund' | 'beurteilung' | 'all' = 'current',
+  resultMode: CustomActionResultMode = 'ask'
 ): Promise<{ success: boolean; error?: string; id?: number }> {
   if (!name?.trim() || !prompt?.trim()) {
     return { success: false, error: 'Name und Prompt müssen ausgefüllt sein' };
@@ -227,8 +271,8 @@ export async function addCustomActionWithRequest(
     }
     
     const [result] = await pool.execute<any>(
-      'INSERT INTO custom_actions (username, name, icon, prompt, target_field) VALUES (?, ?, ?, ?, ?)',
-      [username.toLowerCase(), nameTrimmed, iconTrimmed, promptTrimmed, targetField]
+      'INSERT INTO custom_actions (username, name, icon, prompt, target_field, result_mode) VALUES (?, ?, ?, ?, ?, ?)',
+      [username.toLowerCase(), nameTrimmed, iconTrimmed, promptTrimmed, targetField, normalizeCustomActionResultMode(resultMode)]
     );
     
     console.log('[CustomActions] Added action:', nameTrimmed, 'for user:', username);
@@ -247,7 +291,8 @@ export async function updateCustomActionWithRequest(
   name: string,
   icon: string,
   prompt: string,
-  targetField: 'current' | 'methodik' | 'befund' | 'beurteilung' | 'all'
+  targetField: 'current' | 'methodik' | 'befund' | 'beurteilung' | 'all',
+  resultMode: CustomActionResultMode = 'ask'
 ): Promise<{ success: boolean; error?: string }> {
   if (!name?.trim() || !prompt?.trim()) {
     return { success: false, error: 'Name und Prompt müssen ausgefüllt sein' };
@@ -283,8 +328,8 @@ export async function updateCustomActionWithRequest(
     }
     
     await pool.execute(
-      'UPDATE custom_actions SET name = ?, icon = ?, prompt = ?, target_field = ?, updated_at = NOW() WHERE id = ?',
-      [nameTrimmed, iconTrimmed, promptTrimmed, targetField, id]
+      'UPDATE custom_actions SET name = ?, icon = ?, prompt = ?, target_field = ?, result_mode = ?, updated_at = NOW() WHERE id = ?',
+      [nameTrimmed, iconTrimmed, promptTrimmed, targetField, normalizeCustomActionResultMode(resultMode), id]
     );
     
     console.log('[CustomActions] Updated action:', id, nameTrimmed);

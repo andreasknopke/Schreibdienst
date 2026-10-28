@@ -350,7 +350,7 @@ Regeln:
     grammatisch in ihre Sätze ein (`„Patient ist allergisch. (auf Penicillin)“` →
     `„Patient ist auf Penicillin allergisch.“`). Geht es nicht sauber, bleibt die
     Klammer stehen oder wird zu einem eigenen Satz — der Text ist wichtiger als
-    die Form. Modell: dieselbe Auswahl wie „Frag die lokale KI…“
+    die Form. Modell: dieselbe Auswahl wie „Abschnitt/Brief bearbeiten…“
     (`customActionLlmProvider` in den System-Einstellungen → „Aktionen (KI)“).
     Prompt: `prompts/templates/optional-annotations.ts`, admin-editierbar unter
     „Textbausteine“. Route: `POST /api/templates/integrate-annotations`.

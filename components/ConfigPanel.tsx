@@ -35,7 +35,7 @@ interface RuntimeConfig {
   autoGenerateLlmProvider?: 'openai' | 'lmstudio' | 'mistral';
   autoGenerateOpenaiModel?: string;
   autoGenerateMistralModel?: string;
-  // Custom-Action LLM (Aktions-Buttons und „Frag die lokale KI…“)
+  // Custom-Action LLM (Aktions-Buttons und „Abschnitt/Brief bearbeiten…“)
   customActionLlmProvider?: 'openai' | 'lmstudio' | 'mistral';
   customActionOpenaiModel?: string;
   customActionMistralModel?: string;
@@ -638,16 +638,16 @@ export default function ConfigPanel() {
         )}
       </div>
 
-      {/* Custom-Action LLM Provider (Aktions-Buttons + „Frag die lokale KI…“) */}
+      {/* Custom-Action LLM Provider (Aktions-Buttons + „Abschnitt/Brief bearbeiten…“) */}
       <div className="space-y-3">
         <h4 className="font-medium text-sm flex items-center gap-2">
           <span>⚡</span>
-          <span>Aktionen (KI): Buttons und „Frag die lokale KI…“</span>
+          <span>Aktionen (KI): Buttons und „Abschnitt/Brief bearbeiten…“</span>
         </h4>
 
         <p className="text-xs text-gray-500">
           Wähle ein separates Modell für die Aktions-Buttons und die freie Anfrage
-          „Frag die lokale KI…“. Ohne Auswahl wird das unter „KI-Korrektur“
+          „Abschnitt/Brief bearbeiten…“. Ohne Auswahl wird das unter „KI-Korrektur“
           eingestellte Modell verwendet – bei häufiger Nutzung kann dort ein
           Anbieter-Limit (Rate Limit) erreicht werden.
         </p>

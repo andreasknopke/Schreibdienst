@@ -247,6 +247,7 @@ export async function POST(request: NextRequest) {
           icon VARCHAR(20) DEFAULT '⚡',
           prompt TEXT NOT NULL,
           target_field ENUM('current', 'methodik', 'befund', 'beurteilung', 'all') DEFAULT 'current',
+          result_mode ENUM('ask', 'apply', 'copy') NOT NULL DEFAULT 'ask',
           created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           UNIQUE KEY unique_user_action (username, name)
@@ -277,6 +278,27 @@ export async function POST(request: NextRequest) {
       status.customActions = true;
     } catch (error: any) {
       console.error('[Migration] custom_actions target_field error:', error.message);
+    }
+
+    // 6c. custom_actions: Spalte result_mode nachrüsten (was mit dem Ergebnis
+    // passiert: fragen / übernehmen / kopieren). Voreinstellung `ask` — das
+    // bisherige Verhalten.
+    try {
+      const modeCheck: any = await pool.query(
+        `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE()
+            AND TABLE_NAME = 'custom_actions'
+            AND COLUMN_NAME = 'result_mode'`
+      );
+      if (!modeCheck?.[0]?.length) {
+        await pool.execute(
+          "ALTER TABLE custom_actions ADD COLUMN result_mode ENUM('ask', 'apply', 'copy') NOT NULL DEFAULT 'ask'"
+        );
+        console.log('[Migration] custom_actions.result_mode nachgerüstet');
+      }
+      status.customActions = true;
+    } catch (error: any) {
+      console.error('[Migration] custom_actions result_mode error:', error.message);
     }
     
     // Prüfe ob root-User existiert (nur Hinweis, keine automatische Erstellung)

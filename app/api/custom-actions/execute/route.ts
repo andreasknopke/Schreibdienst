@@ -9,7 +9,7 @@ export const runtime = 'nodejs';
 type LLMProvider = 'openai' | 'lmstudio' | 'mistral';
 
 /**
- * Modell für die Aktions-Buttons und „Frag die lokale KI…“.
+ * Modell für die Aktions-Buttons und „Abschnitt/Brief bearbeiten…“.
  *
  * Die Auswahl ist im System-Einstellungen-Panel unter „Aktionen (KI)“
  * konfigurierbar (`customActionLlmProvider`). Ist dort nichts gesetzt, gilt die

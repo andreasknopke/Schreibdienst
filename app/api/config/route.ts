@@ -229,7 +229,7 @@ export async function POST(request: NextRequest) {
       newConfig.autoGenerateMistralModel = body.autoGenerateMistralModel;
     }
 
-    // Custom-Action LLM settings (Aktions-Buttons und „Frag die lokale KI…“)
+    // Custom-Action LLM settings (Aktions-Buttons und „Abschnitt/Brief bearbeiten…“)
     if (body.customActionLlmProvider && ['openai', 'lmstudio', 'mistral'].includes(body.customActionLlmProvider)) {
       newConfig.customActionLlmProvider = body.customActionLlmProvider;
     }

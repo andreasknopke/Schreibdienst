@@ -29,20 +29,34 @@ interface MultiBlockEditorProps {
   onSelectionChange: (editor: HTMLDivElement) => void;
   onWordDoubleClick: (info: { word: string; start: number; end: number; clientX: number; clientY: number }, editor: HTMLDivElement) => void;
   /**
-   * Block, in dessen Baustein gerade **eingearbeitet** wird (`null` = keiner).
+   * Block, in dessen Text gerade **eingearbeitet** wird (`null` = keiner).
    *
-   * Diktat landet dann nicht im Feld, sondern geht an das Modell. Ohne Anzeige
-   * sieht der Arzt nicht, warum sein Text umgeschrieben wird — gemeldet
-   * 23.10.2026.
+   * Das ist der **offene Baustein**: Diktat landet dann nicht im Feld, sondern
+   * geht an das Modell. Ohne Anzeige sieht der Arzt nicht, warum sein Text
+   * umgeschrieben wird — gemeldet 23.10.2026.
    */
   integrationBlockId?: string | null;
-  /**
-   * Schaltet die Einarbeitung für diesen Block wieder ein.
-   *
-   * Ohne diesen Weg kommt der Arzt nach einem Klick in einen Freitext-Block
-   * nicht zurück in den Baustein — er müsste ihn neu einsetzen.
-   */
-  onEnableIntegration?: (blockId: string) => void;
+}
+
+/**
+ * Hinweis, dass das Diktat gerade per KI in **diesen** Block eingearbeitet wird.
+ *
+ * Der Grund ist immer der offene Baustein (Füll-Modus, Vorschau, optionale
+ * Sätze). Der Bereich im KI-Chat schaltet **keine** Einarbeitung ein — er gilt
+ * für die getippte Anfrage. Ohne sichtbaren Hinweis wirkt das Diktat
+ * „verschluckt“ — der Arzt sieht nur, dass der Text umgeschrieben wird.
+ */
+function IntegrationNotice() {
+  return (
+    <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+      <span
+        className="rounded bg-blue-100 px-1.5 py-0.5 font-medium text-blue-800 dark:bg-blue-900/40 dark:text-blue-200"
+        role="status"
+      >
+        ✨ Baustein wird gefüllt — Diktat wird in diesen Text eingearbeitet
+      </span>
+    </div>
+  );
 }
 
 export default function MultiBlockEditor({
@@ -68,12 +82,14 @@ export default function MultiBlockEditor({
   onSelectionChange,
   onWordDoubleClick,
   integrationBlockId = null,
-  onEnableIntegration,
 }: MultiBlockEditorProps) {
   // When only one freitext block exists: render the normal single editor
   const needsMultiBlock = blocks.length > 1 || blocks.some((b) => b.type === 'baustein');
 
   if (!needsMultiBlock) {
+    const singleBlock = blocks[0];
+    const integrating = Boolean(singleBlock && singleBlock.id === integrationBlockId);
+
     return (
       <div className="relative">
         <RichTextDictationEditor
@@ -90,6 +106,10 @@ export default function MultiBlockEditor({
           placeholder={placeholder}
           readOnly={isProcessing}
         />
+        {/* Der Bearbeiten-Modus wird im KI-Assistenten eingeschaltet und gilt
+            dort für Abschnitt, Textfeld oder Brief. Hier bleibt nur der
+            sichtbare Hinweis, damit ein Diktat nicht „verschluckt“ wirkt. */}
+        {integrating && <IntegrationNotice />}
         {showPersistentCaret && !focused && caretPosition.visible && (
           <div
             className="pointer-events-none absolute w-0.5 rounded-full bg-blue-500/80"
@@ -105,15 +125,6 @@ export default function MultiBlockEditor({
       {blocks.map((block, index) => {
         const isActive = block.id === activeBlockId;
         const integrating = block.id === integrationBlockId;
-        /**
-         * Darf dieser Block per KI eingearbeitet werden? Dann zeigt er
-         * dauerhaft den Schalter — **auch inaktiv**.
-         *
-         * Vorher hing der Schalter an `isActive || integrating`: Sobald der Arzt
-         * in einen anderen Block klickte, verschwand er und war nur durch
-         * erneutes Einsetzen der Vorlage wiederzubekommen (gemeldet 23.10.2026).
-         */
-        const canIntegrate = block.type === 'baustein';
         const isFirst = index === 0;
         const isLast = index === blocks.length - 1;
 
@@ -257,79 +268,45 @@ export default function MultiBlockEditor({
               className="relative min-w-0 flex-1 pl-2"
               onClick={() => { if (!isActive) onBlockActivate(block.id); }}
             >
-              {/* KI-Einarbeitung sichtbar machen: Diktat landet dann nicht im
-                  Feld, sondern geht an das Modell. Ohne diesen Hinweis sieht der
-                  Arzt nur, dass sein Text umgeschrieben wird.
+              {/* Der Bearbeiten-Modus wird im KI-Assistenten eingeschaltet
+                  („Abschnitt“) und gilt immer für genau diesen Block. Hier
+                  steht nur der Hinweis. */}
+              {integrating && <IntegrationNotice />}
 
-                  Der Schalter steht an **jedem** Baustein-Block, auch inaktiv:
-                  Sonst wäre er nach einem Klick in einen anderen Block nicht mehr
-                  erreichbar (gemeldet 23.10.2026). Inaktive Blöcke zeigen ihn
-                  dezent, damit die Anzeige nicht lauter wird als der Text. */}
-              {canIntegrate && (
-                <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
-                  {integrating ? (
-                    <span
-                      className="rounded bg-blue-100 px-1.5 py-0.5 font-medium text-blue-800 dark:bg-blue-900/40 dark:text-blue-200"
-                      role="status"
-                    >
-                      ✨ KI-Einarbeitung aktiv — Diktat wird in diesen Baustein
-                      eingearbeitet
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        // Der Klick auf den Schalter aktiviert den Block bereits
-                        // mit — das Blubbern zum Container würde dasselbe ein
-                        // zweites Mal auslösen.
-                        event.stopPropagation();
-                        onEnableIntegration?.(block.id);
-                      }}
-                      className={`rounded border px-1.5 py-0.5 transition-colors ${
-                        isActive
-                          ? 'border-blue-300 text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:text-blue-300 dark:hover:bg-blue-900/30'
-                          : 'border-gray-300 text-gray-500 hover:bg-gray-50 hover:text-blue-700 dark:border-gray-600 dark:text-gray-400 dark:hover:text-blue-300'
-                      }`}
-                      title="Diktat wieder per KI in diesen Baustein einarbeiten"
-                    >
-                      ✨ KI-Einarbeitung einschalten
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {isActive ? (
-                <>
-                  <RichTextDictationEditor
-                    editorRef={editorRef}
-                    value={block.currentText}
-                    formats={block.formatRanges}
-                    selection={selection}
-                    className={className}
-                    onChange={(value, editor, formats) => onChange(value, editor, formats)}
-                    onFocus={onFocus}
-                    onBlur={onBlur}
-                    onSelectionChange={onSelectionChange}
-                    onWordDoubleClick={onWordDoubleClick}
-                    placeholder={placeholder}
-                    readOnly={isProcessing}
-                  />
-                  {showPersistentCaret && !focused && caretPosition.visible && (
-                    <div
-                      className="pointer-events-none absolute w-0.5 rounded-full bg-blue-500/80"
-                      style={{ top: caretPosition.top, left: caretPosition.left, height: caretPosition.height }}
+              <div>
+                {isActive ? (
+                  <>
+                    <RichTextDictationEditor
+                      editorRef={editorRef}
+                      value={block.currentText}
+                      formats={block.formatRanges}
+                      selection={selection}
+                      className={className}
+                      onChange={(value, editor, formats) => onChange(value, editor, formats)}
+                      onFocus={onFocus}
+                      onBlur={onBlur}
+                      onSelectionChange={onSelectionChange}
+                      onWordDoubleClick={onWordDoubleClick}
+                      placeholder={placeholder}
+                      readOnly={isProcessing}
                     />
-                  )}
-                </>
-              ) : (
-                <div
-                  className={`max-h-[60vh] overflow-y-auto whitespace-pre-wrap py-2 font-mono text-sm leading-relaxed ${
-                    block.currentText ? 'text-gray-700 dark:text-gray-300' : 'italic text-gray-400 dark:text-gray-600'
-                  }`}
-                >
-                  {block.currentText || '(leer)'}
-                </div>
-              )}
+                    {showPersistentCaret && !focused && caretPosition.visible && (
+                      <div
+                        className="pointer-events-none absolute w-0.5 rounded-full bg-blue-500/80"
+                        style={{ top: caretPosition.top, left: caretPosition.left, height: caretPosition.height }}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <div
+                    className={`max-h-[60vh] overflow-y-auto whitespace-pre-wrap py-2 font-mono text-sm leading-relaxed ${
+                      block.currentText ? 'text-gray-700 dark:text-gray-300' : 'italic text-gray-400 dark:text-gray-600'
+                    }`}
+                  >
+                    {block.currentText || '(leer)'}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         );

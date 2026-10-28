@@ -164,12 +164,16 @@ describe('Bearbeiten aus dem KI-Chat', () => {
   });
 
   it('ersetzt bei Textfeld/Brief die Blöcke durch einen neuen Freitext-Block', () => {
+    // Die Regel steht in `writeWholeFieldResult` — beide Aufrufer (KI-Chat und
+    // Aktions-Knöpfe) benutzen sie, damit Feld-State und Blöcke nie wieder
+    // auseinanderlaufen.
     const writer = page.slice(
-      page.indexOf('const writeAiEditResult = useCallback'),
+      page.indexOf('const writeWholeFieldResult = useCallback'),
       page.indexOf('const resolveAiEditTarget = useCallback'),
     );
     expect(writer).toContain('createFreitextBlock(field, nextText, nextFormats)');
     expect(writer).toContain('[field]: [newBlock]');
+    expect(writer).toContain('writeWholeFieldResult(field, nextText, nextFormats)');
   });
 
   it('führt im Abschnitt auch den Feld-State nach', () => {

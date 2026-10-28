@@ -7773,6 +7773,37 @@ export default function HomePage() {
    * geht nicht“ (28.10.2026). Der Feld-State wird deshalb immer nachgeführt,
    * außer ein **anderer** Block ist gerade aktiv (dann gehört er dorthin).
    */
+  /**
+   * Ersetzt den **ganzen** Text eines Feldes durch ein fertiges Ergebnis.
+   *
+   * Zwei Aufrufer, eine Regel (KI-Chat „Ganzes Textfeld/Ganzer Brief“ und die
+   * Aktions-Knöpfe): Das Ergebnis ersetzt den Feldtext, also werden die Blöcke
+   * durch **einen** Freitext-Block ersetzt. Die Vorlagenbezüge stimmen nach
+   * einer Umschreibung ohnehin nicht mehr.
+   *
+   * **Warum Blöcke und nicht nur den Feld-State:** Im Mehr-Baustein-Modus zeigt
+   * der Editor die Blöcke; der Feld-State ist nur die Arbeitskopie des aktiven
+   * Blocks. Ein Ergebnis, das ausschließlich dort landet, bleibt unsichtbar
+   * (gemeldet 28.10.2026).
+   */
+  const writeWholeFieldResult = useCallback((
+    field: BefundField,
+    nextText: string,
+    nextFormats: RichTextFormatRange[],
+  ) => {
+    const newBlock = createFreitextBlock(field, nextText, nextFormats);
+    editorBlocksByFieldRef.current = {
+      ...editorBlocksByFieldRef.current,
+      [field]: [newBlock],
+    };
+    setEditorBlocksByField(editorBlocksByFieldRef.current);
+    activeBlockIdRef.current = newBlock.id;
+    setActiveBlockId(newBlock.id);
+    activeFieldRef.current = field;
+    setActiveField(field);
+    setFieldTextWithFormats(field, nextText, nextFormats);
+  }, [setFieldTextWithFormats]);
+
   const writeAiEditResult = useCallback((
     target: AiEditTarget,
     nextText: string,
@@ -7805,18 +7836,8 @@ export default function HomePage() {
     }
 
     const field: BefundField = target.kind === 'field' ? target.field : 'befund';
-    const newBlock = createFreitextBlock(field, nextText, nextFormats);
-    editorBlocksByFieldRef.current = {
-      ...editorBlocksByFieldRef.current,
-      [field]: [newBlock],
-    };
-    setEditorBlocksByField(editorBlocksByFieldRef.current);
-    activeBlockIdRef.current = newBlock.id;
-    setActiveBlockId(newBlock.id);
-    activeFieldRef.current = field;
-    setActiveField(field);
-    setFieldTextWithFormats(field, nextText, nextFormats);
-  }, [setFieldTextWithFormats]);
+    writeWholeFieldResult(field, nextText, nextFormats);
+  }, [setFieldTextWithFormats, writeWholeFieldResult]);
 
   /**
    * Löst den gewählten Bereich in einen konkreten Text auf.
@@ -8456,15 +8477,48 @@ export default function HomePage() {
   const activeFieldWordCount = countDictationWords(customActionText);
   // Feld-Knöpfe wirken genau auf ihr Feld (Methodik / Befund / Beurteilung) und
   // schreiben das Ergebnis auch dorthin – unabhängig vom gerade aktiven Feld.
+  //
+  // **Der Block muss mit.** Im Mehr-Baustein-Modus zeigt der Editor die Blöcke,
+  // der Feld-State ist nur die Arbeitskopie des aktiven Blocks. Ein Ergebnis,
+  // das nur in den Feld-State geschrieben wird, bleibt dort unsichtbar — genau
+  // das Fehlerbild „immer übernehmen tut nichts“ (gemeldet 28.10.2026), während
+  // „fragen“ (Dialog erscheint) und „kopieren“ (Zwischenablage) unauffällig
+  // blieben.
   const applyCustomActionResult = useCallback((field: BefundField, result: string) => {
-    if (field === 'methodik') {
-      setMethodik(result);
-    } else if (field === 'beurteilung') {
-      setBeurteilung(result);
-    } else {
-      setTranscript(result);
+    const blocks = editorBlocksByFieldRef.current[field] ?? [];
+    if (!showMultiBausteinModeRef.current || blocks.length === 0) {
+      // Einzelfeld: Der Feld-State **ist** der sichtbare Text.
+      if (field === 'methodik') {
+        setMethodik(result);
+      } else if (field === 'beurteilung') {
+        setBeurteilung(result);
+      } else {
+        setTranscript(result);
+      }
+      return;
     }
-  }, [setMethodik, setBeurteilung, setTranscript]);
+
+    /**
+     * Mehr-Baustein-Modus: Das Ergebnis ersetzt den **ganzen Feldtext** —
+     * dieselbe Regel wie beim KI-Chat (`writeWholeFieldResult`). Formate werden
+     * auf den neuen Text übertragen, soweit sie passen. Grundlage ist der
+     * **sichtbare** Text (alle Blöcke), nicht der Feld-State: Der führt im
+     * Mehr-Baustein-Modus nur den aktiven Block.
+     */
+    const visibleText = blocks.map((block) => block.currentText).filter(Boolean).join('\n\n');
+    const nextFormats = remapRichTextRanges(
+      visibleText,
+      result,
+      getFieldRichTextFormats(field),
+    );
+    writeWholeFieldResult(field, result, nextFormats);
+  }, [
+    getFieldRichTextFormats,
+    setBeurteilung,
+    setMethodik,
+    setTranscript,
+    writeWholeFieldResult,
+  ]);
   const handleCustomActionResult = (result: string) => {
     applyCustomActionResult(mode === 'befund' ? activeField : 'befund', result);
   };

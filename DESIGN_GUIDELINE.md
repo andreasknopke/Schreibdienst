@@ -660,6 +660,14 @@ Anlegen- und Bearbeiten-Formular, Badge in der Liste:
 - Ausgewertet wird an **einer** Stelle: `deliverResult` in
   `CustomActionButtons.tsx`. Der freie KI-Chat übergeht den gespeicherten Modus
   und übernimmt immer (`autoApplyResult`).
+- **Wohin das Ergebnis geschrieben wird, entscheidet `writeWholeFieldResult`
+  in `app/page.tsx`** — dieselbe Regel für KI-Chat (Textfeld/Brief) und
+  Aktions-Knöpfe. Sie ersetzt die Blöcke des Feldes durch **einen**
+  Freitext-Block, macht ihn aktiv und führt den Feld-State nach. Grund: Im
+  Mehr-Baustein-Modus zeigt der Editor die Blöcke; ein Ergebnis, das nur im
+  Feld-State landet, bleibt unsichtbar (gemeldet 28.10.2026 — „immer
+  übernehmen“ tat nichts). Im **Einzelfeld** bleibt es beim Feld-State, dort
+  ist er der sichtbare Text.
 - Fehlt das Clipboard-Recht, fällt `copy` auf den Dialog zurück — lieber zeigen
   als verlieren. Nach dem Kopieren erscheint eine kurze Rückmeldung
   (`role="status"`).

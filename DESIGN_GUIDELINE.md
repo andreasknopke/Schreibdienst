@@ -695,9 +695,16 @@ entscheidet das Layout (`aiEditScopeOptionsForMode`):
   in der Kopfzeile des Funktions-Abschnitts.
 - Die Anfrage liest und schreibt den gewählten Bereich und wird **nicht**
   gespeichert.
-- Sie nutzt denselben Endpunkt wie gespeicherte Aktionen
-  (`POST /api/custom-actions/execute`) und zeigt das Ergebnis im gleichen Dialog
-  mit „✓ Übernehmen“.
+- **Das Ergebnis ersetzt sofort** (`autoApplyResult`): kein Dialog mit
+  „Kopieren / Schließen / Übernehmen“. Im Chat ist der Ablauf eindeutig, die
+  Rückfrage wäre nur ein zusätzlicher Klick. Bei den gespeicherten Aktionen
+  bleibt der Dialog — dort ist das Ergebnis oft ein Vorschlag zum Lesen.
+- Der Feld-State wird beim Übernehmen **immer** nachgeführt: Der Einzel-Modus
+  zeigt `value`, nicht `block.currentText`. Ohne das blieb „Übernehmen“ ohne
+  sichtbare Wirkung (gemeldet 28.10.2026).
+- Das Ziel wird beim Übernehmen **neu** aufgelöst (`resolveAiEditTarget`),
+  nicht aus dem Render-Stand: Zwischen Absenden und Übernehmen kann der Block
+  gewechselt haben.
 - **Nach der Ausführung** erscheint im Werkzeugleisten-Bereich die Rückfrage
   „Aktion für später speichern?“ mit `Ja`/`Nein`. `Ja` öffnet den
   Verwalten-Dialog mit vorbefülltem Prompt (`initialPrompt`), sodass nur noch
@@ -707,7 +714,8 @@ entscheidet das Layout (`aiEditScopeOptionsForMode`):
   (+ `customActionOpenaiModel`/`customActionMistralModel`), einstellbar in den
   System-Einstellungen unter „Aktionen (KI)“. Ohne Auswahl gilt die allgemeine
   KI-Korrektur-Konfiguration. Der Endpunkt meldet ein Anbieter-Limit (HTTP 429)
-  als verständlichen deutschen Satz inklusive Provider/Modell.- Neue Felder mit eigenen Aktionen: `CustomActionButtons` mit
+  als verständlichen deutschen Satz inklusive Provider/Modell.
+- Neue Felder mit eigenen Aktionen: `CustomActionButtons` mit
   `scope="field" currentField="…"` in den Feldkopf der Karte setzen und
   `getText`/`onResult` auf dieses Feld verdrahten.
 - Die Aktions-Buttons liegen im Diktatfeld nur im **Befund-Modus** (die drei

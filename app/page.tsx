@@ -7766,6 +7766,12 @@ export default function HomePage() {
    * „Ganzer Brief“ ist das Ergebnis der neue Gesamttext; die bisherigen Blöcke
    * werden durch **einen** Freitext-Block ersetzt (der Brief wird ja gerade als
    * Ganzes neu geschrieben).
+   *
+   * **Der Feld-State muss mit.** Im Einzel-Modus zeigt der Editor `value` (den
+   * Feld-State), nicht `block.currentText`. Wurde nur der Block geschrieben,
+   * blieb „Übernehmen“ ohne sichtbare Wirkung — genau das gemeldete „Ersetzen
+   * geht nicht“ (28.10.2026). Der Feld-State wird deshalb immer nachgeführt,
+   * außer ein **anderer** Block ist gerade aktiv (dann gehört er dorthin).
    */
   const writeAiEditResult = useCallback((
     target: AiEditTarget,
@@ -7782,7 +7788,17 @@ export default function HomePage() {
         ),
       };
       setEditorBlocksByField(editorBlocksByFieldRef.current);
-      if (activeBlockIdRef.current === target.blockId) {
+
+      const anotherBlockIsActive = showMultiBausteinModeRef.current
+        && activeBlockIdRef.current !== null
+        && activeBlockIdRef.current !== target.blockId;
+      if (!anotherBlockIsActive) {
+        // Zeigt der Editor diesen Block (Einzel-Modus, aktiver Block oder gar
+        // kein aktiver), ist der Feld-State seine Arbeitskopie.
+        if (activeBlockIdRef.current === null) {
+          activeBlockIdRef.current = target.blockId;
+          setActiveBlockId(target.blockId);
+        }
         setFieldTextWithFormats(target.field, nextText, nextFormats);
       }
       return;
@@ -8467,15 +8483,23 @@ export default function HomePage() {
   const aiEditTypedText = aiEditTarget
     ? (getAiEditBase(aiEditTarget)?.text ?? customActionText)
     : customActionText;
+  /**
+   * Übernimmt das Ergebnis der getippten Anfrage.
+   *
+   * Das Ziel wird hier **neu** aufgelöst (nicht der Render-Stand): Zwischen
+   * Absenden und Klick auf „Übernehmen“ kann der Arzt den Block gewechselt
+   * haben, und der Modellaufruf liest den Text ja auch erst beim Absenden.
+   */
   const handleAiEditTypedResult = (result: string) => {
-    const base = aiEditTarget ? getAiEditBase(aiEditTarget) : null;
-    if (!aiEditTarget || !base) {
+    const target = resolveAiEditTarget(aiEditKindRef.current);
+    const base = target ? getAiEditBase(target) : null;
+    if (!target || !base) {
       // Kein Text im gewählten Bereich (z. B. noch kein Block) — dann bleibt es
       // beim bisherigen Verhalten, statt das Ergebnis zu verwerfen.
       handleCustomActionResult(result);
       return;
     }
-    writeAiEditResult(aiEditTarget, result, remapRichTextRanges(base.text, result, base.formats));
+    writeAiEditResult(target, result, remapRichTextRanges(base.text, result, base.formats));
   };
 
   /**
@@ -10090,6 +10114,7 @@ export default function HomePage() {
                   onAskTextChange={updateAiChatText}
                   submitToken={aiChatSubmitToken}
                   onAskFocus={() => setDictationSink('aiChat')}
+                  autoApplyResult
                 />
               </div>
             </div>

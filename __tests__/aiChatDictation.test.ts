@@ -162,3 +162,40 @@ describe('Absenden per Sprachbefehl', () => {
     expect(page).toContain('„fertig“</strong> schickt');
   });
 });
+
+/**
+ * Ergebnis ohne Rückfrage (Wunsch 28.10.2026).
+ *
+ * Im KI-Chat ist der Ablauf eindeutig: Die Anweisung soll den gewählten Text
+ * ersetzen. Der Dialog „Kopieren / Schließen / Übernehmen“ wäre nur ein
+ * zusätzlicher Klick — und dort ging „Übernehmen“ ins Leere, weil der
+ * Einzel-Modus den Feld-State anzeigt, nicht den Blocktext.
+ */
+describe('Ergebnis ohne Dialog übernehmen', () => {
+  it('bietet den Auto-Übernehmen-Modus an', () => {
+    expect(buttons).toContain('autoApplyResult?: boolean;');
+    expect(buttons).toContain('if (autoApplyResult) {');
+    expect(buttons).toContain('onResult(data.result);');
+    // Kein Dialog in diesem Zweig.
+    const branch = buttons.slice(
+      buttons.indexOf('if (autoApplyResult) {'),
+      buttons.indexOf('const pseudAction: CustomAction'),
+    );
+    expect(branch).not.toContain('setResultModal');
+  });
+
+  it('schaltet ihn im KI-Chat ein', () => {
+    expect(page).toContain('autoApplyResult');
+  });
+
+  it('führt im Abschnitt den Feld-State nach', () => {
+    // Der Einzel-Modus zeigt `value`, nicht `block.currentText` — ohne die
+    // Nachführung blieb „Übernehmen“ wirkungslos.
+    const writer = page.slice(
+      page.indexOf('const writeAiEditResult = useCallback'),
+      page.indexOf('const resolveAiEditTarget = useCallback'),
+    );
+    expect(writer).toContain('anotherBlockIsActive');
+    expect(writer).toContain('setFieldTextWithFormats(target.field, nextText, nextFormats)');
+  });
+});

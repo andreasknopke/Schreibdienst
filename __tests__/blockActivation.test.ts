@@ -172,8 +172,30 @@ describe('Bearbeiten aus dem KI-Chat', () => {
     expect(writer).toContain('[field]: [newBlock]');
   });
 
-  it('schreibt das Ergebnis in den gewählten Bereich', () => {
-    expect(page).toContain('writeAiEditResult(aiEditTarget, result, remapRichTextRanges(');
+  it('führt im Abschnitt auch den Feld-State nach', () => {
+    // Der Einzel-Modus zeigt `value` (Feld-State), nicht `block.currentText`.
+    // Ohne diese Nachführung blieb „Übernehmen“ ohne sichtbare Wirkung
+    // (gemeldet 28.10.2026).
+    const writer = page.slice(
+      page.indexOf('const writeAiEditResult = useCallback'),
+      page.indexOf('const resolveAiEditTarget = useCallback'),
+    );
+    expect(writer).toContain('const anotherBlockIsActive');
+    expect(writer).toContain('setFieldTextWithFormats(target.field, nextText, nextFormats)');
+  });
+
+  it('löst das Ziel beim Übernehmen neu auf', () => {
+    // Zwischen Absenden und „Übernehmen“ kann der Block gewechselt haben.
+    const apply = page.slice(
+      page.indexOf('const handleAiEditTypedResult = (result: string) => {'),
+      page.indexOf('const bausteinAnzeigeZiel = bausteinAnzeige({'),
+    );
+    expect(apply).toContain('resolveAiEditTarget(aiEditKindRef.current)');
+    expect(apply).toContain('writeAiEditResult(target, result, remapRichTextRanges(');
+  });
+
+  it('übernimmt im KI-Chat ohne Ergebnis-Dialog', () => {
+    expect(page).toContain('autoApplyResult');
   });
 });
 

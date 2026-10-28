@@ -72,6 +72,16 @@ interface CustomActionButtonsProps {
    * Senden liegt hier, die Sprachpipeline kennt nur den Text.
    */
   submitToken?: number;
+  /**
+   * Ergebnis **sofort übernehmen**, ohne Ergebnis-Dialog (Default `false`).
+   *
+   * Im KI-Chat „Abschnitt/Brief bearbeiten“ ist der Ablauf eindeutig: Die
+   * Anweisung soll den gewählten Text ersetzen. Die Rückfrage „Kopieren /
+   * Schließen / Übernehmen“ wäre dort nur ein zusätzlicher Klick (Wunsch
+   * 28.10.2026). Bei gespeicherten Aktionen bleibt sie: Dort ist das Ergebnis
+   * oft ein Vorschlag, den man erst lesen will.
+   */
+  autoApplyResult?: boolean;
 }
 
 export default function CustomActionButtons({
@@ -90,7 +100,8 @@ export default function CustomActionButtons({
   askText: controlledAskText,
   onAskTextChange,
   onAskFocus,
-  submitToken = 0
+  submitToken = 0,
+  autoApplyResult = false
 }: CustomActionButtonsProps) {
   const { getAuthHeader, getDbTokenHeader, username } = useAuth();
   const [actions, setActions] = useState<CustomAction[]>([]);
@@ -266,6 +277,16 @@ export default function CustomActionButtons({
 
       if (!response.ok) {
         throw new Error(data.error || 'Fehler bei der Ausführung');
+      }
+
+      if (autoApplyResult) {
+        // Kein Dialog: Die Anweisung soll den gewählten Text ersetzen. Das
+        // Speichern-Angebot bleibt — es betrifft die **Anweisung**, nicht das
+        // Ergebnis.
+        onResult(data.result);
+        setSaveOffer(prompt);
+        setAskText('');
+        return;
       }
 
       const pseudAction: CustomAction = {

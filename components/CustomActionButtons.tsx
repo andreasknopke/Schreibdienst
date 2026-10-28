@@ -65,6 +65,13 @@ interface CustomActionButtonsProps {
    * nächste Diktat dann **dorthin** gehört statt in den Brief.
    */
   onAskFocus?: () => void;
+  /**
+   * Zähler: Bei jeder Erhöhung wird die aktuelle Anweisung **abgeschickt**.
+   *
+   * Gebraucht für den Sprachbefehl „fertig“ beim Diktat ins Chat-Feld — das
+   * Senden liegt hier, die Sprachpipeline kennt nur den Text.
+   */
+  submitToken?: number;
 }
 
 export default function CustomActionButtons({
@@ -82,7 +89,8 @@ export default function CustomActionButtons({
   askComposer = false,
   askText: controlledAskText,
   onAskTextChange,
-  onAskFocus
+  onAskFocus,
+  submitToken = 0
 }: CustomActionButtonsProps) {
   const { getAuthHeader, getDbTokenHeader, username } = useAuth();
   const [actions, setActions] = useState<CustomAction[]>([]);
@@ -285,6 +293,22 @@ export default function CustomActionButtons({
       onSavePrompt({ prompt, targetField: 'current' });
     }
   };
+
+  /**
+   * Sprachbefehl „fertig“: Die Seite erhöht `submitToken`, hier wird gesendet.
+   *
+   * Der Effekt läuft **nach** dem Render, sieht also den frisch diktierten Text.
+   * Über die Ref wird immer die aktuelle `askAi` aufgerufen (sie schließt über
+   * `askText` und die Auth-Header und wird bei jedem Render neu erzeugt).
+   */
+  const askAiRef = useRef(askAi);
+  askAiRef.current = askAi;
+  const lastSubmitTokenRef = useRef(submitToken);
+  useEffect(() => {
+    if (submitToken === lastSubmitTokenRef.current) return;
+    lastSubmitTokenRef.current = submitToken;
+    void askAiRef.current();
+  }, [submitToken]);
 
   // Nur die Aktionen anzeigen, die an diesen Ort gehören (siehe `scope`).
   const relevantActions = actions.filter(action => {

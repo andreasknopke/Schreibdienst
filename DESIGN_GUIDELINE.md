@@ -679,6 +679,14 @@ entscheidet das Layout (`aiEditScopeOptionsForMode`):
   Ziel wird beim Aufnahme-Start festgehalten und gilt für die ganze Aufnahme.
   Im Chat-Modus läuft **kein** Baustein-Lebenszyklus (keine Vorlagen, keine
   Klammern, keine Einarbeitung), der Textlauf ist direkt der Feldinhalt.
+- **Abgeschickt wird per Sprachbefehl „fertig“** (dieselbe Liste wie beim
+  Baustein: `isOnlyBausteinCloseCommand`). Bewusst **nicht** automatisch pro
+  Chunk: Der VAD schneidet an Sprechpausen (bei `VOXTRAL_LOCAL_URL2` nach
+  250 ms), eine längere Anweisung käme in Stücken an und jeder Teil löste einen
+  eigenen Modellaufruf aus. Das Befehlswort selbst wird **nicht** angehängt;
+  „fertig“ beendet außerdem die Aufnahme und setzt das Diktat-Ziel zurück.
+  Technisch: die Seite erhöht `submitToken`, `CustomActionButtons` sendet im
+  Effekt (dort liegt `askAi`).
 - Der runde Senden-Knopf nutzt `--primary-600`; solange das Feld leer ist, ist
   er deaktiviert. Umrahmt wird das Feld von einem `rounded-2xl`-Container, der
   bei Fokus blau aufleuchtet.

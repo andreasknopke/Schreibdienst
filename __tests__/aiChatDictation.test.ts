@@ -109,3 +109,56 @@ describe('Chat-Feld ist steuerbar', () => {
     expect(page).toContain('onAskTextChange={updateAiChatText}');
   });
 });
+
+/**
+ * Absenden per Sprachbefehl (Wunsch 28.10.2026).
+ *
+ * **Nicht** pro Chunk: Der VAD schneidet an Sprechpausen (bei
+ * `VOXTRAL_LOCAL_URL2` schon nach 250 ms) — eine längere Anweisung käme in
+ * Stücken an, und jeder Teil löste einen eigenen Modellaufruf aus. „fertig“
+ * ist der ausdrückliche Schluss, wie beim Baustein.
+ */
+describe('Absenden per Sprachbefehl', () => {
+  it('erkennt „fertig“ im Chat-Diktat', () => {
+    expect(drain).toContain('if (chatDictation && isOnlyBausteinCloseCommand(entry.text)) {');
+  });
+
+  it('schickt den diktierten Text ab, nicht das Befehlswort', () => {
+    const branch = drain.slice(
+      drain.indexOf('if (chatDictation && isOnlyBausteinCloseCommand(entry.text)) {'),
+      drain.indexOf('if (!chatDictation) {'),
+    );
+    // Der Textlauf bis hierher ist die Anweisung; „fertig“ wird nicht angehängt.
+    expect(branch).toContain('const readyText = combinedCommittedText.trim();');
+    expect(branch).toContain('updateAiChatText(combinedCommittedText);');
+    expect(branch).toContain('setAiChatSubmitToken((current) => current + 1);');
+    expect(branch).not.toContain('entry.text);\n        combinedCommittedText');
+  });
+
+  it('sendet nichts, wenn nichts diktiert wurde', () => {
+    expect(drain).toContain('if (readyText) {');
+  });
+
+  it('beendet Chat-Diktat und Aufnahme', () => {
+    const branch = drain.slice(
+      drain.indexOf('if (chatDictation && isOnlyBausteinCloseCommand(entry.text)) {'),
+      drain.indexOf('if (!chatDictation) {'),
+    );
+    // Weiteres Diktat gehört wieder ins Feld …
+    expect(branch).toContain("setDictationSink('editor')");
+    expect(branch).toContain('dictatingIntoChatRef.current = false;');
+    // … und „fertig“ beendet die Aufnahme wie beim Baustein.
+    expect(branch).toContain('void stopRecording();');
+  });
+
+  it('löst das Senden in der Chat-Komponente aus', () => {
+    expect(buttons).toContain('submitToken?: number;');
+    expect(buttons).toContain('const lastSubmitTokenRef = useRef(submitToken);');
+    expect(buttons).toContain('void askAiRef.current();');
+    expect(page).toContain('submitToken={aiChatSubmitToken}');
+  });
+
+  it('nennt den Befehl im Hinweis über dem Feld', () => {
+    expect(page).toContain('„fertig“</strong> schickt');
+  });
+});

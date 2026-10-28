@@ -1291,6 +1291,14 @@ export default function HomePage() {
   const [aiChatText, setAiChatText] = useState('');
   const aiChatTextRef = useRef('');
   /**
+   * Zähler für „gesprochene Anweisung abschicken“.
+   *
+   * Das Senden liegt in `CustomActionButtons` (dort läuft der Aufruf). Die
+   * Sprachpipeline kennt nur den Text, deshalb bekommt die Komponente über
+   * diesen Zähler das Signal „jetzt senden“.
+   */
+  const [aiChatSubmitToken, setAiChatSubmitToken] = useState(0);
+  /**
    * Wohin gehört das nächste Diktat? Klick ins Chat-Feld setzt `aiChat`, ein
    * Klick in ein Diktatfeld wieder `editor`.
    *
@@ -5991,6 +5999,8 @@ export default function HomePage() {
      * Diktat den Text nicht auf zwei Ziele verteilt.
      */
     const chatDictation = dictatingIntoChatRef.current;
+    /** Wurde in diesem Durchlauf „fertig“ gesagt und die Anweisung abgeschickt? */
+    let chatSubmitted = false;
 
     /** Hängt einen fertig gefüllten Baustein an den laufenden Text an. */
     const appendBlock = (inserted: string) => {
@@ -6040,6 +6050,40 @@ export default function HomePage() {
        * gibt es keine Bausteine und keine Klammern, die Äußerung ist reiner
        * Text (gemeldet 28.10.2026).
        */
+      if (chatDictation && isOnlyBausteinCloseCommand(entry.text)) {
+        /**
+         * **„fertig“ schickt die Anweisung ab.**
+         *
+         * Bewusst **nicht** pro Chunk: Der VAD schneidet an Sprechpausen (bei
+         * `VOXTRAL_LOCAL_URL2` schon nach 250 ms), eine längere Anweisung käme
+         * also in Stücken an und jeder Teil löste einen eigenen Modellaufruf
+         * aus. Das Befehlswort selbst gehört nicht in den Text.
+         */
+        const readyText = combinedCommittedText.trim();
+        appendAdminConsoleEntry(
+          'pipeline',
+          `VAD #${seq}: KI-Chat abschicken`,
+          formatPipelineDetails({ gesagt: entry.text, zeichen: readyText.length }),
+        );
+        updateAiChatText(combinedCommittedText);
+        chatSubmitted = true;
+        // Neu anfangen: Ab hier ist der Textlauf leer, ein späteres Diktat (falls
+        // die Aufnahme noch kurz läuft) beginnt nicht mit dem Chat-Text.
+        combinedCommittedText = '';
+        committedUtterancesRef.current = [];
+        setCommittedUtterances([]);
+        vadPromptContextRef.current = '';
+        // Das Chat-Diktat ist beendet: Weiteres Diktat gehört wieder ins Feld.
+        dictatingIntoChatRef.current = false;
+        setDictationSink('editor');
+        if (readyText) {
+          setAiChatSubmitToken((current) => current + 1);
+        }
+        // „fertig“ beendet auch die Aufnahme — wie beim Abschluss eines Bausteins.
+        setTimeout(() => { void stopRecording(); }, 0);
+        continue;
+      }
+
       if (!chatDictation) {
         const stateKnowsBaustein = Boolean(
           lifecycleRef.current.fillSession || lifecycleRef.current.activeBaustein,
@@ -6193,7 +6237,7 @@ export default function HomePage() {
       const lastTwo = committed.slice(-2).join(' ');
       vadPromptContextRef.current = lastTwo.length > 200 ? lastTwo.slice(-200) : lastTwo;
 
-      if (chatDictation) {
+      if (chatDictation && !chatSubmitted) {
         // Diktat ins KI-Chat-Feld: Der Textlauf **ist** der Feldinhalt. Kein
         // Block, kein Baustein, kein Feld-State — `combinedCommittedText` wurde
         // beim Aufnahme-Start aus dem Chat-Text aufgebaut.
@@ -6339,7 +6383,7 @@ export default function HomePage() {
         }
       }
     }
-  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, flushAnnotationIntegration, commitVoiceTemplate, publishFillRecognition, applyActiveOptionalSelections, finishBaustein, updateAiChatText]);
+  }, [mode, replaceTextAtEndOrInsertDelta, flushVoiceTemplateJobs, flushAnnotationIntegration, commitVoiceTemplate, publishFillRecognition, applyActiveOptionalSelections, finishBaustein, updateAiChatText, setDictationSink]);
 
   // VAD Utterance Handler: Reiht Utterance reihenfolgetreu ein, retried bei Fehlern.
   // GARANTIE: Eine Utterance geht NIE verloren – bei permanentem Fehler wird ein
@@ -10020,7 +10064,8 @@ export default function HomePage() {
                     className="mb-2 rounded bg-blue-50 px-2 py-1 text-[11px] text-blue-800 dark:bg-blue-900/30 dark:text-blue-200"
                     role="status"
                   >
-                    🎙️ Diktat geht in dieses Feld — für den Brief in ein Textfeld klicken
+                    🎙️ Diktat geht in dieses Feld — <strong>„fertig“</strong> schickt
+                    die Anweisung ab, für den Brief in ein Textfeld klicken
                   </p>
                 )}
                 {/* Freie Anfrage als Chat-Feld. Sie liest und schreibt den
@@ -10043,6 +10088,7 @@ export default function HomePage() {
                   askComposer
                   askText={aiChatText}
                   onAskTextChange={updateAiChatText}
+                  submitToken={aiChatSubmitToken}
                   onAskFocus={() => setDictationSink('aiChat')}
                 />
               </div>

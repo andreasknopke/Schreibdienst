@@ -643,6 +643,30 @@ Aktion (`components/CustomActionsManager.tsx`, Spalte `custom_actions.target_fie
   werden im scrollenden Dialog (`overflow-y-auto`) abgeschnitten.
 - Damit Emojis speicherbar sind, MUSS `custom_actions` auf `utf8mb4` stehen
   (`ensureUtf8mb4()` in `lib/customActionsDb.ts` rüstet das nach).
+
+**Ergebnis-Verhalten** (`resultMode`, Spalte `custom_actions.result_mode`):
+Der Arzt legt **je Knopf** fest, was nach dem Lauf passiert — Auswahl im
+Anlegen- und Bearbeiten-Formular, Badge in der Liste:
+
+| `resultMode` | Verhalten |
+|---|---|
+| `ask` (Default) | Ergebnis-Dialog „Kopieren / Schließen / Übernehmen“ |
+| `apply` | Ergebnis ohne Rückfrage in den Text schreiben |
+| `copy` | Ergebnis in die Zwischenablage, Text bleibt unverändert |
+
+- Typ, Beschriftungen und Normalisierung stehen in
+  `lib/customActionResultMode.ts` (`normalizeCustomActionResultMode` zieht
+  unbekannte Werte auf `ask`, also auf das bisherige Verhalten).
+- Ausgewertet wird an **einer** Stelle: `deliverResult` in
+  `CustomActionButtons.tsx`. Der freie KI-Chat übergeht den gespeicherten Modus
+  und übernimmt immer (`autoApplyResult`).
+- Fehlt das Clipboard-Recht, fällt `copy` auf den Dialog zurück — lieber zeigen
+  als verlieren. Nach dem Kopieren erscheint eine kurze Rückmeldung
+  (`role="status"`).
+- Neue Spalten brauchen **beide** Wege: `ensureResultModeColumn` in
+  `lib/customActionsDb.ts` (faul beim ersten Zugriff) und Schritt 6c in
+  `app/api/config/migrate/route.ts`. `CREATE TABLE IF NOT EXISTS` ergänzt bei
+  bestehenden Tabellen keine Spalten.
 #### Freie Anfrage: „Abschnitt/Brief bearbeiten…“
 
 Die freie Anfrage steht im **angepinnten Abschnitt „✨ Abschnitt/Brief
@@ -698,7 +722,9 @@ entscheidet das Layout (`aiEditScopeOptionsForMode`):
 - **Das Ergebnis ersetzt sofort** (`autoApplyResult`): kein Dialog mit
   „Kopieren / Schließen / Übernehmen“. Im Chat ist der Ablauf eindeutig, die
   Rückfrage wäre nur ein zusätzlicher Klick. Bei den gespeicherten Aktionen
-  bleibt der Dialog — dort ist das Ergebnis oft ein Vorschlag zum Lesen.
+  gilt der **je Knopf** eingestellte Modus `resultMode`:
+  `ask` (Dialog, Voreinstellung), `apply` (sofort übernehmen), `copy` (in die
+  Zwischenablage, Text bleibt unverändert).
 - Der Feld-State wird beim Übernehmen **immer** nachgeführt: Der Einzel-Modus
   zeigt `value`, nicht `block.currentText`. Ohne das blieb „Übernehmen“ ohne
   sichtbare Wirkung (gemeldet 28.10.2026).

@@ -174,14 +174,20 @@ describe('Absenden per Sprachbefehl', () => {
 describe('Ergebnis ohne Dialog übernehmen', () => {
   it('bietet den Auto-Übernehmen-Modus an', () => {
     expect(buttons).toContain('autoApplyResult?: boolean;');
-    expect(buttons).toContain('if (autoApplyResult) {');
-    expect(buttons).toContain('onResult(data.result);');
-    // Kein Dialog in diesem Zweig.
-    const branch = buttons.slice(
-      buttons.indexOf('if (autoApplyResult) {'),
-      buttons.indexOf('const pseudAction: CustomAction'),
+    // Der freie Chat übernimmt immer — der gespeicherte Modus gilt nur für
+    // eigene Aktions-Knöpfe.
+    expect(buttons).toContain("const mode = autoApplyResult ? 'apply' : normalizeCustomActionResultMode(action.resultMode);");
+    const deliver = buttons.slice(
+      buttons.indexOf('const deliverResult = useCallback'),
+      buttons.indexOf('const executeAction = async'),
     );
-    expect(branch).not.toContain('setResultModal');
+    expect(deliver).toContain('onResult(result);');
+    // Im apply-Zweig kein Dialog.
+    const applyBranch = deliver.slice(
+      deliver.indexOf("if (mode === 'apply') {"),
+      deliver.indexOf("if (mode === 'copy') {"),
+    );
+    expect(applyBranch).not.toContain('setResultModal');
   });
 
   it('schaltet ihn im KI-Chat ein', () => {

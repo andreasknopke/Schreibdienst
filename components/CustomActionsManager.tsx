@@ -2,6 +2,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from './AuthProvider';
 import Spinner from './Spinner';
+import {
+  CUSTOM_ACTION_RESULT_MODES,
+  normalizeCustomActionResultMode,
+  customActionResultModeLabel,
+  type CustomActionResultMode,
+} from '@/lib/customActionResultMode';
 
 interface CustomAction {
   id: number;
@@ -9,6 +15,7 @@ interface CustomAction {
   icon: string;
   prompt: string;
   targetField: 'current' | 'methodik' | 'befund' | 'beurteilung' | 'all';
+  resultMode: CustomActionResultMode;
 }
 
 // Symbol-Auswahl für Buttons (medizinisch + allgemein)
@@ -109,6 +116,7 @@ export default function CustomActionsManager({
   const [editIcon, setEditIcon] = useState('⚡');
   const [editPrompt, setEditPrompt] = useState('');
   const [editTargetField, setEditTargetField] = useState<CustomAction['targetField']>('current');
+  const [editResultMode, setEditResultMode] = useState<CustomActionResultMode>('ask');
   
   // New action state
   const [showNewForm, setShowNewForm] = useState(false);
@@ -116,6 +124,7 @@ export default function CustomActionsManager({
   const [newIcon, setNewIcon] = useState('⚡');
   const [newPrompt, setNewPrompt] = useState('');
   const [newTargetField, setNewTargetField] = useState<CustomAction['targetField']>('current');
+  const [newResultMode, setNewResultMode] = useState<CustomActionResultMode>('ask');
   
   const [showEmojiPicker, setShowEmojiPicker] = useState<'new' | 'edit' | null>(null);
   const [prefilled, setPrefilled] = useState(false);
@@ -178,7 +187,8 @@ export default function CustomActionsManager({
           name: newName.trim(),
           icon: newIcon,
           prompt: newPrompt.trim(),
-          targetField: newTargetField
+          targetField: newTargetField,
+          resultMode: newResultMode
         })
       });
       
@@ -192,6 +202,7 @@ export default function CustomActionsManager({
       setNewIcon('⚡');
       setNewPrompt('');
       setNewTargetField('current');
+      setNewResultMode('ask');
       setShowNewForm(false);
       await fetchActions();
       
@@ -226,7 +237,8 @@ export default function CustomActionsManager({
           name: editName.trim(),
           icon: editIcon,
           prompt: editPrompt.trim(),
-          targetField: editTargetField
+          targetField: editTargetField,
+          resultMode: editResultMode
         })
       });
       
@@ -286,6 +298,7 @@ export default function CustomActionsManager({
     setEditIcon(action.icon);
     setEditPrompt(action.prompt);
     setEditTargetField(action.targetField);
+    setEditResultMode(normalizeCustomActionResultMode(action.resultMode));
     setShowNewForm(false);
   };
 
@@ -295,6 +308,7 @@ export default function CustomActionsManager({
     setEditIcon('⚡');
     setEditPrompt('');
     setEditTargetField('current');
+    setEditResultMode('ask');
   };
 
   const getTargetFieldLabel = (field: CustomAction['targetField']) =>
@@ -377,6 +391,25 @@ export default function CustomActionsManager({
                             className="textarea text-sm w-full"
                             rows={3}
                           />
+                          {/* Was mit dem Ergebnis passieren soll — je Knopf
+                              einstellbar. „Immer fragen“ ist das bisherige
+                              Verhalten und bleibt die Voreinstellung. */}
+                          <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400">
+                            <span className="shrink-0 font-medium">Ergebnis:</span>
+                            <select
+                              value={editResultMode}
+                              onChange={e => setEditResultMode(normalizeCustomActionResultMode(e.target.value))}
+                              title="Was mit dem Ergebnis des Knopfes passiert"
+                              className="input input-sm flex-1"
+                            >
+                              {CUSTOM_ACTION_RESULT_MODES.map(option => (
+                                <option key={option.value} value={option.value}>{option.label}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <p className="text-xs text-gray-500 dark:text-gray-500">
+                            {CUSTOM_ACTION_RESULT_MODES.find(o => o.value === editResultMode)?.hint}
+                          </p>
                           <div className="flex justify-end gap-2">
                             <button onClick={cancelEdit} className="btn btn-sm btn-ghost">
                               Abbrechen
@@ -395,6 +428,20 @@ export default function CustomActionsManager({
                               <span className="font-medium">{action.name}</span>
                               <span className="text-xs px-1.5 py-0.5 bg-gray-100 dark:bg-gray-800 rounded">
                                 {getTargetFieldLabel(action.targetField)}
+                              </span>
+                              <span
+                                className={`text-xs px-1.5 py-0.5 rounded ${
+                                  normalizeCustomActionResultMode(action.resultMode) === 'apply'
+                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                    : normalizeCustomActionResultMode(action.resultMode) === 'copy'
+                                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                                      : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'
+                                }`}
+                                title={CUSTOM_ACTION_RESULT_MODES.find(
+                                  o => o.value === normalizeCustomActionResultMode(action.resultMode),
+                                )?.hint}
+                              >
+                                {customActionResultModeLabel(action.resultMode)}
                               </span>
                             </div>
                             <p className="text-sm text-gray-500 dark:text-gray-400 truncate mt-0.5">
@@ -486,8 +533,26 @@ export default function CustomActionsManager({
                     className="textarea text-sm w-full"
                     rows={4}
                   />
+                  {/* Ergebnis-Verhalten je Knopf. „Immer fragen“ = bisheriges
+                      Verhalten (Dialog mit Kopieren/Schließen/Übernehmen). */}
+                  <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400">
+                    <span className="shrink-0 font-medium">Ergebnis:</span>
+                    <select
+                      value={newResultMode}
+                      onChange={e => setNewResultMode(normalizeCustomActionResultMode(e.target.value))}
+                      title="Was mit dem Ergebnis des Knopfes passiert"
+                      className="input input-sm flex-1"
+                    >
+                      {CUSTOM_ACTION_RESULT_MODES.map(option => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <p className="text-xs text-gray-500 dark:text-gray-500">
+                    {CUSTOM_ACTION_RESULT_MODES.find(o => o.value === newResultMode)?.hint}
+                  </p>
                   <div className="flex justify-end gap-2">
-                    <button onClick={() => { setShowNewForm(false); setNewName(''); setNewIcon('⚡'); setNewPrompt(''); }} className="btn btn-sm btn-ghost">
+                    <button onClick={() => { setShowNewForm(false); setNewName(''); setNewIcon('⚡'); setNewPrompt(''); setNewResultMode('ask'); }} className="btn btn-sm btn-ghost">
                       Abbrechen
                     </button>
                     <button onClick={handleAdd} disabled={saving || !newName.trim() || !newPrompt.trim()} className="btn btn-sm btn-primary">

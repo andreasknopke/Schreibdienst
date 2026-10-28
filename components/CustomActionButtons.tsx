@@ -2,6 +2,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from './AuthProvider';
 import Spinner from './Spinner';
+import {
+  normalizeCustomActionResultMode,
+  type CustomActionResultMode,
+} from '@/lib/customActionResultMode';
 
 interface CustomAction {
   id: number;
@@ -9,6 +13,8 @@ interface CustomAction {
   icon: string;
   prompt: string;
   targetField: 'current' | 'methodik' | 'befund' | 'beurteilung' | 'all';
+  /** Was mit dem Ergebnis passiert (fragen / übernehmen / kopieren). */
+  resultMode?: CustomActionResultMode;
 }
 
 interface CustomActionButtonsProps {
@@ -108,6 +114,8 @@ export default function CustomActionButtons({
   const [loading, setLoading] = useState(true);
   const [executing, setExecuting] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Kurze Rückmeldung (z. B. „In die Zwischenablage kopiert“). */
+  const [notice, setNotice] = useState<string | null>(null);
   const [resultModal, setResultModal] = useState<{ action: CustomAction; result: string } | null>(null);
   // Freie Anfrage („Abschnitt/Brief bearbeiten…“) – wird nicht gespeichert.
   // `internalAskText` ist nur der Rückfall, wenn der Aufrufer den Text nicht
@@ -172,9 +180,39 @@ export default function CustomActionButtons({
   // sind aber unter 'befund' definiert.
   const mappedCurrentField = currentField === 'transcript' ? 'befund' : currentField;
 
+  /**
+   * Was passiert mit einem Ergebnis? Maßgeblich ist der **je Knopf** gespeicherte
+   * Modus (`resultMode`): fragen, übernehmen oder kopieren.
+   *
+   * Der freie KI-Chat kennt keinen gespeicherten Modus — er läuft über
+   * `autoApplyResult` und übernimmt immer, weil die Anweisung dort eindeutig
+   * den gewählten Text ersetzen soll.
+   */
+  const deliverResult = useCallback(async (action: CustomAction, result: string): Promise<'ask' | 'apply' | 'copy'> => {
+    const mode = autoApplyResult ? 'apply' : normalizeCustomActionResultMode(action.resultMode);
+    if (mode === 'apply') {
+      onResult(result);
+      return 'apply';
+    }
+    if (mode === 'copy') {
+      try {
+        await navigator.clipboard.writeText(result);
+        setNotice(`${action.icon ? action.icon + ' ' : ''}Ergebnis in die Zwischenablage kopiert`);
+      } catch {
+        // Ohne Clipboard-Recht bleibt nur der Dialog — lieber zeigen als verlieren.
+        setResultModal({ action, result });
+        return 'ask';
+      }
+      return 'copy';
+    }
+    setResultModal({ action, result });
+    return 'ask';
+  }, [autoApplyResult, onResult]);
+
   const executeAction = async (action: CustomAction) => {
     setExecuting(action.id);
     setError(null);
+    setNotice(null);
     
     try {
       let text = '';
@@ -222,7 +260,7 @@ export default function CustomActionButtons({
       }
       
       // Show result in modal
-      setResultModal({ action, result: data.result });
+      await deliverResult(action, data.result);
       
     } catch (err: any) {
       setError(err.message);
@@ -261,6 +299,7 @@ export default function CustomActionButtons({
     setAsking(true);
     setError(null);
     setSaveOffer(null);
+    setNotice(null);
 
     try {
       const response = await fetch('/api/custom-actions/execute', {
@@ -279,16 +318,6 @@ export default function CustomActionButtons({
         throw new Error(data.error || 'Fehler bei der Ausführung');
       }
 
-      if (autoApplyResult) {
-        // Kein Dialog: Die Anweisung soll den gewählten Text ersetzen. Das
-        // Speichern-Angebot bleibt — es betrifft die **Anweisung**, nicht das
-        // Ergebnis.
-        onResult(data.result);
-        setSaveOffer(prompt);
-        setAskText('');
-        return;
-      }
-
       const pseudAction: CustomAction = {
         id: -1,
         name: 'Abschnitt/Brief bearbeiten',
@@ -296,7 +325,9 @@ export default function CustomActionButtons({
         prompt,
         targetField: 'current',
       };
-      setResultModal({ action: pseudAction, result: data.result });
+      // Im KI-Chat immer übernehmen (`autoApplyResult`); sonst gilt der Modus
+      // des Pseudo-Eintrags, also „fragen“.
+      await deliverResult(pseudAction, data.result);
       // Nach der Ausführung anbieten, die Anweisung dauerhaft zu speichern.
       setSaveOffer(prompt);
       setAskText('');
@@ -499,6 +530,16 @@ export default function CustomActionButtons({
         {error && (
           <div className={`text-xs text-red-500 px-1 ${isHorizontal ? '' : 'mt-1'}`}>
             {error}
+          </div>
+        )}
+
+        {/* Kurze Rückmeldung — z. B. nach „In Zwischenablage kopieren“. */}
+        {notice && (
+          <div
+            className={`text-xs text-emerald-600 dark:text-emerald-400 px-1 ${isHorizontal ? '' : 'mt-1'}`}
+            role="status"
+          >
+            {notice}
           </div>
         )}
       </div>

@@ -114,7 +114,7 @@ describe('Chat-Feld ist steuerbar', () => {
  * Absenden per Sprachbefehl (Wunsch 28.10.2026).
  *
  * **Nicht** pro Chunk: Der VAD schneidet an Sprechpausen (bei
- * `VOXTRAL_LOCAL_URL2` schon nach 250 ms) — eine längere Anweisung käme in
+ * `VOXTRAL_LOCAL_URL2` nach 1500 ms) — eine längere Anweisung käme in
  * Stücken an, und jeder Teil löste einen eigenen Modellaufruf aus. „fertig“
  * ist der ausdrückliche Schluss, wie beim Baustein.
  */

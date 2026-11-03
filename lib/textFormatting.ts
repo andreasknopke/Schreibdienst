@@ -954,6 +954,11 @@ export function fixConcatenatedPunkt(
     'wolken',
   ]);
 
+  // Vollständige Wörter, die gesprochene Satzzeichen-Befehle sind und deren
+  // Stamm sonst fälschlich abgetrennt würde ("Doppelpunkt" → "Doppel. ").
+  // Diese übernimmt später applyOnlineDictationControlWords (→ ":").
+  const punctuationControlWords = new Set(['doppelpunkt']);
+
   // Regex: Wort das mit "punkt" endet (case-insensitive), aber mind. 3 Zeichen Stamm.
   // Gruppe 1: Wortstamm vor "punkt", Gruppe 2: nachfolgender Whitespace+Punkt oder Satzende.
   const concatenatedPunktRegex = /\b([A-ZÄÖÜa-zäöüß]{2,})punkt(\s*\.\s*|\s*\.$|$)/gi;
@@ -963,6 +968,9 @@ export function fixConcatenatedPunkt(
 
     // Überspringe legitime Zusammensetzungen mit "punkt"
     if (legitimatePunktWords.has(stemLower)) return match;
+
+    // Überspringe Satzzeichen-Befehle ("Doppelpunkt" → ":")
+    if (punctuationControlWords.has(stemLower + 'punkt')) return match;
 
     const hasTrailingPeriod = trailing.includes('.');
 

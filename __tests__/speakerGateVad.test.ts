@@ -464,14 +464,15 @@ describe('Auto-Chunking-Timing', () => {
     });
   });
 
-  it('finalisiert fuer den zweiten Voxtral-Endpoint nach sehr kurzen Pausen', async () => {
-    // ~100x Realtime: 250 ms Pause reicht, minSpeechMs muss mitskalieren,
-    // damit auch einzelne Woerter nicht als Misfire verworfen werden.
-    const { result } = setup({ enabled: false, utterancePauseMs: 250 });
+  it('finalisiert fuer den zweiten Voxtral-Endpoint erst nach 1,5 s Pause', async () => {
+    // Kuerzer (z. B. 250 ms) schnitt der VAD schon bei kleinem Zoegern – die
+    // Engine haengte an jeden Chunk einen Satzpunkt, das Ergebnis war
+    // punktdurchsetzt. 1500 ms schneiden nur an echten Sprechpausen.
+    const { result } = setup({ enabled: false, utterancePauseMs: 1500 });
     await startCapture(result);
     expect(captured.callbacks).toMatchObject({
-      redemptionMs: 250,
-      minSpeechMs: 150,
+      redemptionMs: 1500,
+      minSpeechMs: 400,
       preSpeechPadMs: 900,
     });
   });

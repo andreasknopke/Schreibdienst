@@ -41,8 +41,10 @@ function recDbg(msg: string, extra?: Record<string, unknown>) {
  * (Duplikate). Zudem erzeugt ein Auto-Chunk zusätzliche Schnitte/Punkte –
  * genau das Verhalten, das bei langen Sätzen stört. Segmentiert wird daher
  * ausschließlich über echte Sprachpausen (redemptionMs). Wie lang diese Pause
- * sein muss, steuert `utterancePauseMs`: Standard 1200 ms, für sehr schnelle
- * Endpoints (Voxtral über VOXTRAL_LOCAL_URL2) deutlich kürzer.
+ * sein muss, steuert `utterancePauseMs`: Standard 1200 ms. Für Voxtral über
+ * VOXTRAL_LOCAL_URL2 sind es 1500 ms – die Engine setzt an jedes Chunk-Ende
+ * einen Satzpunkt, und zu kurze Pausen (250 ms) schnitten schon beim Zögern ab,
+ * wodurch der Text mit Punkten durchsetzt war.
  */
 
 const PRE_SPEECH_PAD_FRAMES = 30; // ~900ms (30ms/Frame) – schützt das erste Wort
@@ -110,9 +112,10 @@ const MIN_SPEECH_MS_SHORT_PAUSE = 120;
 const PRE_SPEECH_PAD_MS = 900;
 
 /**
- * Timing-Parameter für vad-web. Eine kürzere Pause (`utterancePauseMs`) wird
- * für sehr schnelle Endpoints genutzt: dann dürfen auch Einzelwörter als
- * gültige Utterance durchgehen, deshalb skaliert `minSpeechMs` mit.
+ * Timing-Parameter für vad-web. `utterancePauseMs` erlaubt es, die
+ * Abschluss-Pause pro Endpoint zu setzen. Skaliert sie unter ~700 ms herunter,
+ * dürfen auch Einzelwörter als gültige Utterance durchgehen, deshalb skaliert
+ * `minSpeechMs` mit (nach oben bei `MIN_SPEECH_MS` gedeckelt).
  */
 function getChunkTiming(utterancePauseMs?: number): {
   redemptionMs: number;

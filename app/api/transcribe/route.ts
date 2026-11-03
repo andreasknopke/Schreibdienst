@@ -7,7 +7,7 @@ import { mergeDictionary, type MergedDictionaryEntry } from '@/lib/dictionaryMer
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { loadGroupDictionaryForUser } from '@/lib/groupDictionaryDb';
 import { getUserSettingsWithRequest, getUserUseVoxtralUrl2WithRequest } from '@/lib/usersDb';
-import { applyFormattingControlWords } from '@/lib/textFormatting';
+import { applyFormattingControlWords, stripAutoTrailingPeriod } from '@/lib/textFormatting';
 import { fetchPhonemize, phonemSidecarEnabled, phonemMode, phonemLogPhonesEnabled, type PhonemResult } from '@/lib/phonemSidecar';
 import { getConfusableDictEntries } from '@/lib/confusableDictionaryDb';
 import { correctConfusableWords, hasActiveConfusableWord, type ConfusableEntry } from '@/lib/confusableDictionary';
@@ -274,6 +274,19 @@ export async function POST(request: NextRequest) {
 
     const totalDuration = ((Date.now() - requestStart) / 1000).toFixed(2);
     console.log(`[Success] Provider: ${result.provider}, Total duration: ${totalDuration}s, Segments: ${result.segments?.length || 0}`);
+
+    // Engine #2 (VOXTRAL_LOCAL_URL2) beendet jeden Chunk mit einem Satzpunkt,
+    // obwohl mitten im Satz weitergesprochen wird. Der Punkt wird hier – am
+    // einzigen Ort, an dem die genutzte Engine autoritativ bekannt ist – vor
+    // aller weiteren Verarbeitung entfernt. Explizit diktierte Satzzeichen und
+    // "Punkt"/"Satzende" bleiben erhalten.
+    if (useVoxtralUrl2 && result.text) {
+      const withoutPeriod = stripAutoTrailingPeriod(result.text);
+      if (withoutPeriod !== result.text) {
+        console.log(`[Transcribe] Automatischer Satzpunkt entfernt (VOXTRAL_LOCAL_URL2): "${result.text}" -> "${withoutPeriod}"`);
+        result.text = withoutPeriod;
+      }
+    }
 
     // Apply user's custom formatting rules (e.g. "ist gleich" → "=")
     if (username && result.text) {

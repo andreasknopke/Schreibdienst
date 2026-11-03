@@ -4,14 +4,25 @@
  * Der Punkt wird für diese Nutzer entfernt, damit nicht nach jedem Chunk ein
  * Satz endet. Explizit diktierte Satzzeichen bleiben erhalten.
  *
- * `app/page.tsx` lässt sich nicht isoliert rendern; die Verdrahtung wird wie in
- * `activeTemplateOptionalSentences.test.ts` am Quelltext geprüft.
+ * Der Strip läuft serverseitig in `app/api/transcribe/route.ts`, weil dort die
+ * genutzte Engine autoritativ bekannt ist (Routing-Entscheidung). Eine
+ * clientseitige Kopie des Flags konnte davon abweichen, wodurch Punkte
+ * überlebten. Die Verdrahtung wird am Quelltext der Route geprüft.
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { applyOnlineUtteranceToText, stripAutoTrailingPeriod } from '@/lib/textFormatting';
+import {
+  applyOnlineDictationControlWords,
+  applyOnlineUtteranceToText,
+  fixConcatenatedPunkt,
+  stripAutoTrailingPeriod,
+} from '@/lib/textFormatting';
 
 const source = readFileSync(join(__dirname, '../app/page.tsx'), 'utf-8');
+const transcribeRoute = readFileSync(
+  join(__dirname, '../app/api/transcribe/route.ts'),
+  'utf-8',
+);
 
 describe('stripAutoTrailingPeriod', () => {
   it('entfernt den automatischen Satzpunkt am Chunk-Ende', () => {
@@ -119,27 +130,47 @@ describe('Doppelte Satzzeichen am Chunk-Übergang', () => {
 });
 
 describe('Automatischer Satzpunkt im VAD-Chunk', () => {
-  const handler = source.slice(
-    source.indexOf('const handleVadUtterance = useCallback'),
-    source.indexOf('// VAD Speech Start'),
-  );
-
-  it('entfernt den Punkt nur bei Nutzern mit VOXTRAL_LOCAL_URL2', () => {
-    expect(handler).toContain('if (useVoxtralUrl2) {');
-    expect(handler).toContain('stripAutoTrailingPeriod(text)');
+  it('entfernt den Punkt serverseitig nur bei VOXTRAL_LOCAL_URL2', () => {
+    // Der Strip läuft in der Transkriptions-Route, wo die genutzte Engine
+    // autoritativ bekannt ist – nicht clientseitig (dort konnte das Flag
+    // abweichen und Punkte überleben lassen).
+    expect(transcribeRoute).toContain('if (useVoxtralUrl2 && result.text) {');
+    expect(transcribeRoute).toContain('stripAutoTrailingPeriod(result.text)');
   });
 
-  it('entfernt den Punkt vor der Wörterbuch-Korrektur', () => {
-    // Sonst würde die Korrektur den Satzpunkt über `fixConcatenatedPunkt`
-    // erneut erzeugen („Befundpunkt.“ → „Befund.“).
-    const strip = handler.indexOf('stripAutoTrailingPeriod');
-    const dictionary = handler.indexOf('text = applyDictionaryToText(text)');
+  it('entfernt den Punkt vor der benutzerdefinierten Formatierung', () => {
+    // Sonst würde die Formatierung/Korrektur den Satzpunkt über
+    // `fixConcatenatedPunkt` erneut erzeugen („Befundpunkt." → „Befund.").
+    const strip = transcribeRoute.indexOf('stripAutoTrailingPeriod(result.text)');
+    const custom = transcribeRoute.indexOf('applyFormattingControlWords(result.text');
     expect(strip).toBeGreaterThan(0);
-    expect(dictionary).toBeGreaterThan(strip);
+    expect(custom).toBeGreaterThan(strip);
   });
 
-  it('hat das Flag in den Abhängigkeiten des Handlers', () => {
-    const deps = handler.match(/\}, \[([^\]]*)\]\);/);
-    expect(deps?.[1]).toContain('useVoxtralUrl2');
+  it('entfernt den Punkt nicht mehr clientseitig', () => {
+    // Der doppelte Strip wurde entfernt; die Zahlenumwandlung bleibt im Client.
+    expect(source).not.toContain('stripAutoTrailingPeriod(text)');
+    expect(source).toContain('convertGermanNumbersToDigits(text)');
+  });
+});
+
+describe('fixConcatenatedPunkt verschont Satzzeichen-Befehle', () => {
+  const known = new Set(['doppel', 'blutdruck']);
+
+  it('trennt "Doppelpunkt" nicht in "Doppel."', () => {
+    // Der Stamm "doppel" ist ein bekanntes Wörterbuchwort, trotzdem darf der
+    // Satzzeichen-Befehl nicht aufgespalten werden (Regression).
+    expect(fixConcatenatedPunkt('Doppelpunkt', known).text).toBe('Doppelpunkt');
+    expect(fixConcatenatedPunkt('Doppelpunkt.', known).text).toBe('Doppelpunkt.');
+  });
+
+  it('liefert über die Pipeline ein Doppelpunkt-Zeichen', () => {
+    const stripped = stripAutoTrailingPeriod('Blutdruck Doppelpunkt.');
+    const fixed = fixConcatenatedPunkt(stripped, known).text;
+    expect(applyOnlineDictationControlWords(fixed)).toBe('Blutdruck:');
+  });
+
+  it('trennt echte Zusammenziehungen weiterhin ab', () => {
+    expect(fixConcatenatedPunkt('stehenpunkt.', known).text).toBe('stehen. ');
   });
 });

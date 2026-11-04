@@ -225,6 +225,9 @@ export function applyOnlineDictationControlWords(text: string): string {
   // Cleanup: Entferne überflüssige Kommas, die nach Doppelpunkt, Semikolon, Frage- oder
   // Ausrufezeichen stehen (z.B. "Doppelpunkt Komma" → ":,", bereinigt zu ":").
   result = result.replace(/([:;?!])\s*,/g, '$1');
+  // Cleanup: Der automatische Satzpunkt der Engine nach einem diktierten
+  // Satzzeichen ist redundant ("Doppelpunkt." → ":." → ":").
+  result = result.replace(/([:;?!])\s*\./g, '$1');
 
   return cleanupFormattingPreserveEdgeBreaks(result);
 }
@@ -314,7 +317,99 @@ function repeatsTrailingPunctuation(currentText: string, textSegment: string): b
   if (!segment || !/^[.,;:!?]+$/.test(segment)) return false;
   const trailing = currentText.trimEnd().match(/[.,;:!?]+$/)?.[0];
   if (!trailing) return false;
-  return segment.charAt(0) === trailing.charAt(trailing.length - 1);
+  if (segment.charAt(0) === trailing.charAt(trailing.length - 1)) return true;
+  // Ein Punkt nach einem bereits gesetzten Satzzeichen ist immer redundant:
+  // „Befund Doppelpunkt“ ergibt „Befund:“, der Pausen-Chunk „.“ darf daraus
+  // kein „Befund:.“ machen.
+  return segment.charAt(0) === '.' && /[;:!?]/.test(trailing.charAt(trailing.length - 1));
+}
+
+/**
+ * Getrennt gesprochene Satzzeichen-Komposita.
+ *
+ * Die Engine liefert „Doppelpunkt“ nicht immer als ein Token. Bei „Doppel
+ * Punkt“ (oder verteilt auf zwei Chunks: „Doppel“ + „Punkt“) sieht der
+ * Befehls-Parser nur das eigenständige Wort „Punkt“ und machte daraus
+ * „Doppel.“. Die Zuordnung gehört deshalb an die Ausführung des Punkt-Befehls,
+ * wo der bereits aufgebaute Text bekannt ist.
+ */
+const PUNCTUATION_COMPOUNDS: Array<{ suffix: RegExp; char: string }> = [
+  { suffix: /(^|\s)doppel$/i, char: ':' },
+  { suffix: /(^|\s)strich$/i, char: ';' },
+  { suffix: /(^|\s)frage$/i, char: '?' },
+  { suffix: /(^|\s)ausrufe$/i, char: '!' },
+];
+
+/**
+ * Wandelt ein am Textende stehendes Wortstück („Doppel“, „Strich“) in das
+ * zugehörige Satzzeichen um. `null`, wenn kein Kompositum vorliegt.
+ */
+function replacePunctuationCompound(currentText: string): string | null {
+  const trimmed = currentText.replace(/[^\S\n]*$/, '');
+  for (const { suffix, char } of PUNCTUATION_COMPOUNDS) {
+    const match = trimmed.match(suffix);
+    if (!match || match.index === undefined) continue;
+    const head = trimmed.slice(0, match.index);
+    return cleanupFormatting(`${head}${char}`);
+  }
+  return null;
+}
+
+/**
+ * Endet der Text mit einem Punkt, der zu einer Abkürzung gehört?
+ *
+ * „z.B.“, „u.a.“, „Dr.“, „bzw.“ beenden keinen Satz – nach ihnen wird klein
+ * weitergeschrieben. Dieselbe Regel gilt beim Entfernen des automatischen
+ * Satzpunkts (`stripAutoTrailingPeriod`).
+ */
+function endsWithAbbreviationPeriod(text: string): boolean {
+  // Zwei Buchstaben mit Punkt dazwischen: „z.B.“ und „z. B.“, „u.a.“, „d.h.“
+  if (/\p{L}\.[ \t\u00A0]*\p{L}\.\s*$/u.test(text)) return true;
+  const lastWord = text.trimEnd().match(/(\p{L}{1,5})\.+$/u)?.[1];
+  return !!lastWord && TRAILING_PERIOD_ABBREVIATIONS.has(lastWord.toLowerCase());
+}
+
+/**
+ * Steht der Text an einer Stelle, an der ein neuer Satz beginnt?
+ *
+ * Das ist der Fall nach einem Satzzeichen (Punkt, Frage-, Ausrufezeichen,
+ * Ellipse) und an jedem Zeilenanfang – also nach „neue Zeile“, „neuer Absatz“
+ * und nach einem Aufzählungszeichen. Nach einem Komma, Doppelpunkt oder mitten
+ * im Satz bleibt alles klein.
+ */
+function endsWithSentenceStart(text: string): boolean {
+  const trimmed = text.replace(/[^\S\n]*$/, '');
+  if (!trimmed) return false;
+  // Zeilenanfang: Umbruch oder ein Aufzählungszeichen, das einen Eintrag öffnet.
+  if (/\n$/.test(trimmed)) return true;
+  if (/(^|\n)[^\S\n]*[-–•]$/.test(trimmed)) return true;
+  if (/[!?…]$/.test(trimmed)) return true;
+  if (!/\.$/.test(trimmed)) return false;
+  return !endsWithAbbreviationPeriod(trimmed);
+}
+
+/**
+ * Schreibt den ersten Buchstaben groß. Führende Leerzeichen, Umbrüche und
+ * Anführungszeichen bleiben erhalten, Ziffern und bereits große Buchstaben
+ * werden nicht angerührt.
+ */
+function capitalizeFirstLetter(text: string): string {
+  return text.replace(
+    /^([\s„“"'‚‘«»(\[]*)([a-zäöü])/,
+    (_match, lead: string, first: string) => `${lead}${first.toUpperCase()}`,
+  );
+}
+
+/**
+ * Schreibt jeden Zeilenanfang groß – auch mitten in der Äußerung, denn
+ * „neue Zeile“ wird in `app/page.tsx` schon vor dem Befehls-Parser durch einen
+ * echten Umbruch ersetzt. Ausnahmen: Aufzählungszeichen („- “) und Ziffern.
+ */
+function capitalizeAfterLineBreaks(text: string): string {
+  return text.replace(
+    /(\n[^\S\n]*(?:[-–•][^\S\n]*)?)([a-zäöü])/g,
+    (_match, lead: string, first: string) => `${lead}${first.toUpperCase()}`,
+  );
 }
 
 function appendOnlineText(currentText: string, textSegment: string): string {
@@ -323,7 +418,21 @@ function appendOnlineText(currentText: string, textSegment: string): string {
   const normalizedSegment = /\n$/.test(currentText) ? textSegment.replace(/^\s+/, '') : textSegment;
   const formattedSegment = applyOnlineDictationControlWords(normalizedSegment);
   if (!formattedSegment.trim()) return currentText;
-  return combineFormattedText(currentText, formattedSegment);
+
+  // Großschreibung am Satzanfang. Die Schreibung kommt sonst allein vom
+  // ASR-Modell – und das sieht ein gesprochenes „Punkt“ als Wort mitten im
+  // Satz, liefert also „… ist unauffällig. der Patient …“. Die Regel gehört
+  // deshalb an die Fuge beim Anhängen und nicht an die einzelnen Befehle:
+  // so gilt sie für „Punkt“, „neue Zeile“ und „neuer Absatz“ gleichermaßen,
+  // auch für den vorverarbeiteten Umbruch-Pfad (Segment beginnt mit „\n“).
+  const startsNewLine = /^[^\S\n]*\n/.test(textSegment);
+  let segmentToAppend = formattedSegment;
+  if (startsNewLine || endsWithSentenceStart(currentText)) {
+    segmentToAppend = capitalizeFirstLetter(segmentToAppend);
+  }
+  segmentToAppend = capitalizeAfterLineBreaks(segmentToAppend);
+
+  return combineFormattedText(currentText, segmentToAppend);
 }
 
 function applyOnlineCommand(currentText: string, type: OnlineCommandType, count?: number): string {
@@ -346,10 +455,18 @@ function applyOnlineCommand(currentText: string, type: OnlineCommandType, count?
       // Wiederholtes Komma ("…," + "," aus dem Pausen-Chunk) nicht verdoppeln.
       if (currentText.trimEnd().endsWith(',')) return currentText;
       return cleanupFormatting(`${currentText.replace(/[^\S\n]*$/, '')},`);
-    case 'period':
+    case 'period': {
+      // Getrennt gesprochenes Kompositum („Doppel Punkt“) → „:“ statt „Doppel.“
+      const compound = replacePunctuationCompound(currentText);
+      if (compound !== null) return compound;
+      const trimmedText = currentText.trimEnd();
       // Wiederholter Punkt ("…." + "." aus dem Pausen-Chunk) nicht verdoppeln.
-      if (currentText.trimEnd().endsWith('.')) return currentText;
+      if (trimmedText.endsWith('.')) return currentText;
+      // Nach einem bereits gesetzten Satzzeichen ist ein Punkt redundant
+      // („Befund:“ + „.“ wäre „Befund:.“).
+      if (/[;:!?]$/.test(trimmedText)) return currentText;
       return cleanupFormatting(`${currentText.replace(/[^\S\n]*$/, '')}.`);
+    }
     case 'dash':
       return cleanupFormattingPreserveTrailingBreaks(`${currentText}${currentText ? ' ' : ''}-`);
     default:
@@ -1037,9 +1154,7 @@ export function stripAutoTrailingPeriod(text: string): string {
   // Explizit diktiertes Satzende ("... Punkt", "... Satzende") bleibt stehen.
   if (/\b(punkt|satzende)\s*\.*\s*$/i.test(text)) return text;
   // Abkürzungen mit Punkt ("z.B.", "Dr.", "bzw.") behalten ihren Punkt.
-  if (/\p{L}\.\p{L}\.\s*$/u.test(text)) return text;
-  const lastWord = text.trimEnd().match(/(\p{L}{1,5})\.+$/u)?.[1];
-  if (lastWord && TRAILING_PERIOD_ABBREVIATIONS.has(lastWord.toLowerCase())) return text;
+  if (endsWithAbbreviationPeriod(text)) return text;
   return text.replace(/\.+\s*$/, '');
 }
 

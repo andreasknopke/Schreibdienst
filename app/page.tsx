@@ -1193,6 +1193,11 @@ export default function HomePage() {
   const vadSessionIdRef = useRef<number>(0);           // Trennt alte von neuen Aufnahme-Sessions
   // Ergebnisse, die auf vorherige Seq warten müssen, bevor sie committet werden können
   const vadPendingResultsRef = useRef<Map<number, { text: string; failed: boolean; blob: Blob; isContinuation: boolean }>>(new Map());
+  // Hat die zuletzt committete Äußerung ein Satzende ausdrücklich diktiert
+  // („Punkt“, „neue Zeile“, „neuer Absatz“, „Anstrich“)? Dann ist die nächste
+  // Äußerung ein NEUER Satz: die Fortsetzungs-Glättung darf weder das
+  // Satzzeichen entfernen noch den Anfang klein schreiben.
+  const lastCommitExplicitBreakRef = useRef<boolean>(false);
   // Audio-Blobs deren Transkription dauerhaft fehlgeschlagen ist (für manuelle Wiederholung)
   const [vadFailedUtterances, setVadFailedUtterances] = useState<Array<{ seq: number; blob: Blob; error: string }>>([]);
   // Der zuletzt aufgenommene Audio-Chunk (Online-/VAD-Modus). Wird dezent
@@ -6240,9 +6245,13 @@ export default function HomePage() {
       // Fortsetzung: Der vorherige Satz wurde per Stop-Flush mitten im Sprechen
       // beendet und bekam ein Satzzeichen. Wird nahtlos weitergesprochen, soll der
       // neue Text ohne Punkt/Großschreibung direkt an den laufenden Satz anknüpfen.
+      //
+      // Ausnahme: Wurde das Satzende ausdrücklich diktiert („Punkt“, „neue
+      // Zeile“), ist der nächste Abschnitt ein NEUER Satz. Dann bleibt das
+      // Satzzeichen stehen und der Anfang wird großgeschrieben.
       let baseText = combinedCommittedText;
       let utteranceToApply = preprocessedText;
-      if (entry.isContinuation && baseText.trim()) {
+      if (entry.isContinuation && baseText.trim() && !lastCommitExplicitBreakRef.current) {
         baseText = baseText.replace(/[.,;:!?…]+[\s]*$/, '');
         const trimmed = utteranceToApply.replace(/^\s+/, '');
         utteranceToApply = trimmed.charAt(0).toLowerCase() + trimmed.slice(1);
@@ -6268,6 +6277,18 @@ export default function HomePage() {
           .join(', ');
         console.warn(`[VAD] Commit utterance #${seq}: no visible text change (input="${getVadLogPreview(entry.text)}", steps=${stepsStr})`);
         appendAdminConsoleEntry('pipeline', `VAD #${seq}: KEINE Änderung`, formatPipelineDetails({ input: entry.text, schritte: stepsStr }));
+      }
+
+      // Für die Fortsetzungs-Entscheidung der nächsten Äußerung: Endete dieser
+      // Commit mit einem ausdrücklich diktierten Satzende, ist der Text dort
+      // fertig – die nächste Äußerung beginnt einen neuen Satz.
+      const lastStep = debugSteps[debugSteps.length - 1];
+      if (lastStep) {
+        lastCommitExplicitBreakRef.current = lastStep.kind === 'command'
+          && (lastStep.commandType === 'period'
+            || lastStep.commandType === 'lineBreak'
+            || lastStep.commandType === 'paragraphBreak'
+            || lastStep.commandType === 'bulletPoint');
       }
     }
 
@@ -6775,6 +6796,7 @@ export default function HomePage() {
     pendingAnnotationJobsRef.current = [];
     deferredBlocksRef.current.clear();
     committedUtterancesRef.current = [];
+    lastCommitExplicitBreakRef.current = false;
     setTentativeText('');
     vadPromptContextRef.current = '';
     vadSeqCounterRef.current = 0;
@@ -7168,6 +7190,9 @@ export default function HomePage() {
       setTentativeText('');
       templateAudioBufferRef.current = '';
       pendingTemplateIntegrationRef.current = false;
+      // Der Textlauf beginnt neu: Aussagen über ein diktiertes Satzende gelten
+      // nur für den gerade committeten Text, nicht für den übernommenen Feldtext.
+      lastCommitExplicitBreakRef.current = false;
       vadPromptContextRef.current = getVadPromptContext(existingVADText);
       // Sequenz-State für neue Session zurücksetzen (verhindert Verschlucken / falsche Reihenfolge)
       vadSeqCounterRef.current = 0;

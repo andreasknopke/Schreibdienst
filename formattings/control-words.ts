@@ -79,6 +79,9 @@ export const CONTROL_WORD_REPLACEMENTS: ControlWordEntry[] = [
   { commands: ['Komma', 'Beistrich'],      pattern: /\bbeistrich\b/gi, replacement: ',' },
   { commands: ['Doppelpunkt'],             pattern: /\bdoppelpunkt\b/gi, replacement: ':' },
   { commands: ['Semikolon', 'Strichpunkt'], pattern: /\bsemikolon\b/gi, replacement: ';' },
+  // „Strichpunkt“ steht in der Befehlsliste, hatte aber kein eigenes Muster –
+  // getrennt gesprochen („Strich Punkt“) wird es am Punkt-Befehl aufgelöst.
+  { commands: ['Semikolon', 'Strichpunkt'], pattern: /\bstrichpunkt\b/gi, replacement: ';' },
   { commands: ['Fragezeichen'],            pattern: /\bfragezeichen\b/gi, replacement: '?' },
   { commands: ['Ausrufezeichen'],          pattern: /\bausrufezeichen\b/gi, replacement: '!' },
 

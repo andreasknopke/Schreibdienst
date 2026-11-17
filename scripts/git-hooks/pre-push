@@ -1,0 +1,90 @@
+#!/bin/sh
+#
+# Pre-Push-Gate für die Versions-Richtlinie
+# (siehe .github/copilot-instructions.md, Abschnitt "Releases and versioning").
+#
+# Blockiert einen Push auf, wenn im hochgeladenen Bereich nutzer-sichtbare
+# Dateien geändert wurden, die App-Version in package.json aber unverändert
+# geblieben ist. Nutzer würden sonst die Release-Notes der Vorversion sehen.
+#
+# Umgehen (bewusst, z. B. für reine Refactor-/Doku-/Test-Änderungen):
+#   SKIP_VERSION_CHECK=1 git push
+# oder der Git-Standard:
+#   git push --no-verify
+#
+set -u
+
+if [ "${SKIP_VERSION_CHECK:-0}" = "1" ]; then
+  echo "[pre-push] Versions-Check per SKIP_VERSION_CHECK=1 uebersprungen."
+  exit 0
+fi
+
+# Pfade, deren Aenderung fuer Endnutzer sichtbar ist (App-Code, UI, Logik, Prompts).
+VISIBLE_REGEX='^(app|components|lib|prompts)/'
+ZERO="0000000000000000000000000000000000000000"
+
+# Liest die "version" aus package.json eines bestimmten Git-Revisions.
+extract_version() {
+  git show "$1:package.json" 2>/dev/null \
+    | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+    | head -n 1
+}
+
+blocked=0
+
+# pre-push uebergibt pro zu pushender Referenz eine Zeile:
+#   <local_ref> <local_oid> <remote_ref> <remote_oid>
+while read -r local_ref local_oid remote_ref remote_oid; do
+  # Geloeschte Referenz: nichts zu pruefen.
+  [ -z "$local_oid" ] && continue
+
+  if [ "$remote_oid" = "$ZERO" ]; then
+    # Neuer Branch: Basis gegen den Default-Branch ermitteln.
+    from=$(git merge-base HEAD origin/main 2>/dev/null || echo "")
+    [ -z "$from" ] && continue
+  else
+    from="$remote_oid"
+  fi
+
+  changed=$(git diff --name-only "$from" "$local_oid" 2>/dev/null)
+
+  # Nur pruefen, wenn nutzer-sichtbare Dateien betroffen sind.
+  printf '%s\n' "$changed" | grep -Eq "$VISIBLE_REGEX" || continue
+
+  v_from=$(extract_version "$from")
+  v_to=$(extract_version "$local_oid")
+
+  # Versionsaenderung liegt vor -> in Ordnung.
+  if [ -n "$v_to" ] && [ "$v_from" != "$v_to" ]; then
+    continue
+  fi
+
+  # Verstoss: sichtbare Aenderung ohne Versions-Bump.
+  blocked=1
+  echo ""
+  echo "======================================================================"
+  echo "  [pre-push] VERSIONS-BUMP FEHLT"
+  echo "----------------------------------------------------------------------"
+  echo "  In den zu pushenden Aenderungen sind nutzer-sichtbare Dateien"
+  echo "  (app/, components/, lib/, prompts/), aber die Version in"
+  echo "  package.json ist unveraendert (derzeit: ${v_to:-unbekannt})."
+  echo ""
+  echo "  Nutzer wuerden weiterhin die Release-Notes der Vorversion sehen."
+  echo ""
+  echo "  Bitte gemaess .github/copilot-instructions.md:"
+  echo "    1. package.json UND package-lock.json auf die neue Version bumpen"
+  echo "       (fix -> patch, Feature -> minor, Breaking -> major)."
+  echo "    2. GitHub-Release mit deutschen Release-Notes anlegen."
+  echo ""
+  echo "  Bewusst ohne Bump pushen (nur bei reinen Refactor-/Doku-/Test-"
+  echo "  Aenderungen, die Nutzer nichts sehen):"
+  echo "    SKIP_VERSION_CHECK=1 git push"
+  echo "======================================================================"
+  echo ""
+done
+
+if [ "$blocked" = "1" ]; then
+  exit 1
+fi
+
+exit 0

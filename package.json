@@ -9,7 +9,8 @@
     "start:next": "next start",
     "lint": "next lint",
     "test": "jest",
-    "postinstall": "next telemetry disable || true"
+    "postinstall": "next telemetry disable || true",
+    "prepare": "git config core.hooksPath scripts/git-hooks || true"
   },
   "dependencies": {
     "@lexical/plain-text": "^0.45.0",

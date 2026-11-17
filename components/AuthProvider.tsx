@@ -8,7 +8,7 @@ import {
   getDbTokenInfo,
   type DbTokenInfo 
 } from '@/lib/dbToken';
-import { USER_ACTIVITY_EVENT } from '@/lib/userActivity';
+import { USER_ACTIVITY_EVENT, AUTO_LOGOUT_SUPPRESS_EVENT, isAutoLogoutSuppressed } from '@/lib/userActivity';
 import { clearLiveDictationDraft } from '@/lib/liveDictationDraft';
 
 interface AuthContextType {
@@ -154,9 +154,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem(AUTH_STORAGE_KEY);
   };
 
-  // Auto-Logout nach 30 Minuten Inaktivität
+  // Auto-Logout nach 30 Minuten Inaktivität.
+  // Im aktiven Ziel-App-Modus wird die automatische Abmeldung unterdrückt
+  // (siehe lib/userActivity.ts), damit ein laufendes Diktat nicht beendet wird.
+  const [autoLogoutSuppressed, setAutoLogoutSuppressedState] = useState(
+    () => isAutoLogoutSuppressed()
+  );
+
+  useEffect(() => {
+    const onSuppress = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      setAutoLogoutSuppressedState(Boolean(detail?.suppressed));
+    };
+    window.addEventListener(AUTO_LOGOUT_SUPPRESS_EVENT, onSuppress);
+    return () => window.removeEventListener(AUTO_LOGOUT_SUPPRESS_EVENT, onSuppress);
+  }, []);
+
   useEffect(() => {
     if (!isLoggedIn) return;
+    if (autoLogoutSuppressed) return;
 
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
@@ -180,7 +196,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       );
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoggedIn]);
+  }, [isLoggedIn, autoLogoutSuppressed]);
 
   // Darstellung (Arztbrief/Befund) ändern und für den nächsten Login speichern
   const setDefaultMode = async (value: 'befund' | 'arztbrief'): Promise<boolean> => {

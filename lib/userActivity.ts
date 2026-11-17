@@ -15,3 +15,30 @@ export function notifyUserActivity(): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new Event(USER_ACTIVITY_EVENT));
 }
+
+export const AUTO_LOGOUT_SUPPRESS_EVENT = 'schreibdienst:auto-logout-suppress';
+
+let suppressAutoLogout = false;
+
+/**
+ * Automatische Abmeldung vorübergehend unterdrücken.
+ *
+ * Im aktiven Ziel-App-Modus diktiert der Nutzer fortlaufend in eine fremde
+ * Anwendung. Dabei entstehen weder Maus-/Tastatur-Events in dieser Ansicht noch
+ * zwingend erkannte Äußerungen im gleichen Takt – ein Auto-Logout würde mitten
+ * im Diktat die Sitzung beenden. Deshalb kann der Ziel-App-Modus die automatische
+ * Abmeldung komplett ausschalten, solange er aktiv ist.
+ */
+export function setAutoLogoutSuppressed(suppressed: boolean): void {
+  if (typeof window === 'undefined') return;
+  if (suppressAutoLogout === suppressed) return;
+  suppressAutoLogout = suppressed;
+  window.dispatchEvent(
+    new CustomEvent(AUTO_LOGOUT_SUPPRESS_EVENT, { detail: { suppressed } })
+  );
+}
+
+/** Aktuelle Unterdrückung der automatischen Abmeldung. */
+export function isAutoLogoutSuppressed(): boolean {
+  return suppressAutoLogout;
+}

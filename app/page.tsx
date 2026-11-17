@@ -9,7 +9,7 @@ import MicLevelMeter from '@/components/MicLevelMeter';
 import { useAuth } from '@/components/AuthProvider';
 import { fetchWithDbToken } from '@/lib/fetchWithDbToken';
 import { transcribeOnce, transcribeUtteranceWithRetry } from '@/lib/transcriptionClient';
-import { notifyUserActivity } from '@/lib/userActivity';
+import { notifyUserActivity, setAutoLogoutSuppressed } from '@/lib/userActivity';
 import { ChangeIndicator, ChangeWarningBanner } from '@/components/ChangeIndicator';
 import { applyDeleteCommands, applyFormattingControlWords, applyAbbreviations, applyOnlineDictationControlWords, applyOnlineUtteranceToText, combineFormattedText, fixConcatenatedPunkt, preprocessTranscription, spaceAfterPunctuation, type OnlineUtteranceApplicationDebugStep } from '@/lib/textFormatting';
 import { convertGermanNumbersToDigits } from '@/lib/germanNumbers';
@@ -1940,6 +1940,13 @@ export default function HomePage() {
   useEffect(() => {
     liveInjectEnabledRef.current = liveInjectEnabled;
     setLiveInjectStatus(liveInjectEnabled ? 'Bereit – Ziel-App wird automatisch erkannt und wieder in den Vordergrund geholt' : null);
+    // Im aktiven Ziel-App-Modus die automatische Abmeldung ausschalten.
+    setAutoLogoutSuppressed(liveInjectEnabled);
+    return () => {
+      // Beim Verlassen der Seite die Unterdrückung aufheben, damit der
+      // Inaktivitäts-Timer andernorts wieder greift.
+      setAutoLogoutSuppressed(false);
+    };
   }, [liveInjectEnabled]);
 
   // Ziel-Fenster-Pattern aus localStorage laden

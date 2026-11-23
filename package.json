@@ -9,17 +9,16 @@
     "start:next": "next start",
     "lint": "next lint",
     "test": "jest",
+    "sbom": "npm run sbom:app && npm run sbom:whisper && npm run sbom:image",
+    "sbom:app": "sh scripts/sbom-npm.sh . \"$PWD/sbom/schreibdienst-app.cdx.json\"",
+    "sbom:whisper": "sh scripts/sbom-python.sh whisper-service \"$PWD/sbom/schreibdienst-whisper.cdx.json\" schreibdienst-whisper \"$npm_package_version\"",
+    "sbom:image": "docker build -t schreibdienst:sbom . && npx --yes @cyclonedx/cdxgen@12.9.3 -t docker --spec-version 1.6 -o sbom/schreibdienst-container.cdx.json schreibdienst:sbom",
     "postinstall": "next telemetry disable || true",
     "prepare": "git config core.hooksPath scripts/git-hooks || true"
   },
   "dependencies": {
-    "@lexical/plain-text": "^0.45.0",
     "@lexical/react": "^0.45.0",
-    "@lexical/rich-text": "^0.45.0",
-    "@lexical/selection": "^0.45.0",
-    "@lexical/utils": "^0.45.0",
     "@ricky0123/vad-web": "^0.0.30",
-    "@types/diff": "^7.0.2",
     "clsx": "2.1.1",
     "diff": "^8.0.2",
     "docx": "8.5.0",
@@ -32,8 +31,7 @@
     "num-words-de": "^2.0.0",
     "pdf-parse": "^2.4.5",
     "react": "18.3.1",
-    "react-dom": "18.3.1",
-    "zod": "3.23.8"
+    "react-dom": "18.3.1"
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",
@@ -45,7 +43,6 @@
     "jest": "^30.5.1",
     "jest-environment-jsdom": "^30.5.1",
     "postcss": "8.4.49",
-    "prettier": "3.3.3",
     "tailwindcss": "3.4.13",
     "typescript": "5.6.3"
   }

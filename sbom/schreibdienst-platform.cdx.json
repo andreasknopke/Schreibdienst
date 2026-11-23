@@ -1,0 +1,267 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:8f3c2a61-4d7e-4b9a-9c15-2e6f0a7d4b83",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-11-23T09:45:48Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "schreibdienst-sbom-manifest",
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "component": {
+      "type": "application",
+      "name": "Schreibdienst platform dependencies",
+      "description": "Runtime and deployment platform components that are not fully described by the npm, Python and container SBOMs. Hand-maintained; see README.md in this directory.",
+      "properties": [
+        {
+          "name": "schreibdienst:sbom:scope",
+          "value": "deployment-platform"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "operating-system",
+      "name": "Alpine Linux",
+      "version": "3.23.4",
+      "description": "Base OS of the Next.js runtime image (node:20-alpine). OS packages are enumerated in schreibdienst-container.cdx.json.",
+      "properties": [
+        {
+          "name": "schreibdienst:shipped",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "framework",
+      "name": "Node.js",
+      "version": "20.20.2",
+      "description": "Application runtime of the Next.js server (node:20-alpine).",
+      "properties": [
+        {
+          "name": "schreibdienst:shipped",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "name": "npm",
+      "version": "10.8.2",
+      "description": "Package manager shipped in the runtime image; used only during the Docker build.",
+      "properties": [
+        {
+          "name": "schreibdienst:shipped",
+          "value": "true"
+        },
+        {
+          "name": "schreibdienst:deployment",
+          "value": "build-tool"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "FFmpeg",
+      "version": "8.0.1",
+      "description": "Audio conversion (Opus) in the runtime image, installed with apk. License GPL-2.0-or-later AND LGPL-2.1-or-later.",
+      "properties": [
+        {
+          "name": "schreibdienst:shipped",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "operating-system",
+      "name": "Debian GNU/Linux",
+      "version": "13.7 (trixie)",
+      "description": "Base OS of the WhisperX service image (python:3.10-slim).",
+      "properties": [
+        {
+          "name": "schreibdienst:shipped",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "framework",
+      "name": "Python",
+      "version": "3.10.22",
+      "description": "Runtime of the WhisperX service (python:3.10-slim).",
+      "properties": [
+        {
+          "name": "schreibdienst:shipped",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "framework",
+      "name": "NVIDIA CUDA",
+      "version": "12.1",
+      "description": "CUDA runtime wheels pulled by torch 2.1.0 in the GPU WhisperX image. The Railway build uses torch 2.1.0+cpu and excludes these packages.",
+      "properties": [
+        {
+          "name": "schreibdienst:shipped",
+          "value": "true"
+        },
+        {
+          "name": "schreibdienst:deployment",
+          "value": "gpu-image-only"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "name": "MySQL Server",
+      "version": "unpinned",
+      "description": "Database (multi-tenant), deployed as a separate container or managed service in the hospital network.",
+      "properties": [
+        {
+          "name": "schreibdienst:shipped",
+          "value": "false"
+        },
+        {
+          "name": "schreibdienst:deployment",
+          "value": "external-or-container"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "name": "Reverse proxy",
+      "version": "unpinned",
+      "description": "TLS-terminating reverse proxy in front of the Next.js app and the WhisperX service. Host-provided; not part of this repository.",
+      "properties": [
+        {
+          "name": "schreibdienst:shipped",
+          "value": "false"
+        },
+        {
+          "name": "schreibdienst:deployment",
+          "value": "host-provided"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "name": "Coolify",
+      "version": "unpinned",
+      "description": "Container deployment platform used for the hospital installation. Ships its own reverse proxy.",
+      "properties": [
+        {
+          "name": "schreibdienst:shipped",
+          "value": "false"
+        },
+        {
+          "name": "schreibdienst:deployment",
+          "value": "host-provided"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "name": "Docker Engine",
+      "version": "unpinned",
+      "description": "Container runtime for the Dockerfile and docker-compose setup.",
+      "properties": [
+        {
+          "name": "schreibdienst:shipped",
+          "value": "false"
+        },
+        {
+          "name": "schreibdienst:deployment",
+          "value": "host-provided"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "name": "Railway",
+      "version": "unpinned",
+      "description": "Optional PaaS target for the Next.js app and CPU-only WhisperX service.",
+      "properties": [
+        {
+          "name": "schreibdienst:shipped",
+          "value": "false"
+        },
+        {
+          "name": "schreibdienst:deployment",
+          "value": "paas"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "name": "Schreibdienst Injector",
+      "version": "unpinned",
+      "description": "Windows native host (native-host/), built from C++17 against user32, ws2_32 and shell32 only. No third-party libraries are linked.",
+      "properties": [
+        {
+          "name": "schreibdienst:shipped",
+          "value": "true"
+        },
+        {
+          "name": "schreibdienst:deployment",
+          "value": "windows-client"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "name": "Voxtral LoRA training stack",
+      "version": "unpinned",
+      "description": "Training-only image (training/dgx/start_training.sh) based on nvcr.io/nvidia/vllm:26.03-py3 with transformers, torch, accelerate, peft, datasets, tensorboard, soundfile, librosa, trl and jiwer. Resolved at image build time; not part of the production runtime.",
+      "properties": [
+        {
+          "name": "schreibdienst:shipped",
+          "value": "false"
+        },
+        {
+          "name": "schreibdienst:deployment",
+          "value": "training-only"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "FFmpeg (Debian package)",
+      "version": "unpinned",
+      "description": "Audio decoding in the WhisperX service image (whisper-service/Dockerfile). The Debian package version is resolved at image build time.",
+      "properties": [
+        {
+          "name": "schreibdienst:shipped",
+          "value": "true"
+        },
+        {
+          "name": "schreibdienst:deployment",
+          "value": "whisper-service-image"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "name": "Git",
+      "version": "unpinned",
+      "description": "Build-time dependency in the WhisperX service image (whisper-service/Dockerfile); not used at runtime.",
+      "properties": [
+        {
+          "name": "schreibdienst:shipped",
+          "value": "true"
+        },
+        {
+          "name": "schreibdienst:deployment",
+          "value": "build-tool"
+        }
+      ]
+    }
+  ]
+}

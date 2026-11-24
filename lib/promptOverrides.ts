@@ -26,6 +26,7 @@ import { CONTRADICTION_CHECK } from '@/prompts/templates/contradiction-check';
 import { CONTRADICTION_OPTIONEN } from '@/prompts/templates/contradiction-optionen';
 import { DOCUMENT_CONTRADICTION_ANALYZE } from '@/prompts/document-contradiction/analyze';
 import { DOCUMENT_CONTRADICTION_CHECK } from '@/prompts/document-contradiction/check';
+import { ICD10_SUGGEST_PROMPT } from '@/prompts/icd10/suggest';
 import { TEMPLATE_NIEMALS } from '@/prompts/templates/template-niemals';
 import { OPTIONAL_ANNOTATIONS_PROMPT } from '@/prompts/templates/optional-annotations';
 import { DICTATION_PROCESSOR_PROMPT } from '@/prompts/worker/dictation-processor-prompt';
@@ -158,6 +159,13 @@ const PROMPT_TEMPLATES: PromptTemplateMeta[] = [
     group: 'Worker',
     file: 'prompts/worker/dictation-processor-chunk-prompt.ts',
     defaultContent: DICTATION_PROCESSOR_CHUNK_PROMPT,
+  },
+  {
+    id: 'icd10/suggest',
+    label: 'ICD-10-Vorschläge',
+    group: 'Medizin',
+    file: 'prompts/icd10/suggest.ts',
+    defaultContent: ICD10_SUGGEST_PROMPT,
   },
 ];
 

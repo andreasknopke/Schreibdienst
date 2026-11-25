@@ -18,7 +18,9 @@ export async function GET(req: NextRequest) {
     const archivedBy = searchParams.get('archivedBy') || undefined;
     const patientName = searchParams.get('patientName') || undefined;
     const fromDate = searchParams.get('fromDate') || undefined;
-    const toDate = searchParams.get('toDate') || undefined;
+    // "Bis"-Datum (YYYY-MM-DD) bis zum Ende des Tages einschließen
+    const toDateRaw = searchParams.get('toDate') || undefined;
+    const toDate = toDateRaw && /^\d{4}-\d{2}-\d{2}$/.test(toDateRaw) ? `${toDateRaw} 23:59:59` : toDateRaw;
     
     const dictations = await getArchivedDictationsWithRequest(req, {
       username,

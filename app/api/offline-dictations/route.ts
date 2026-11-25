@@ -17,10 +17,13 @@ import {
   heartbeatEditingWithRequest,
   releaseEditingWithRequest,
   getEditingLockStateWithRequest,
+  autoArchiveOldDictationsWithRequest,
+  markDictationManuallyEditedWithRequest,
   DictationPriority,
   DictationStatus,
 } from '@/lib/offlineDictationDb';
 import { logManualCorrectionWithRequest, initCorrectionLogTableWithRequest } from '@/lib/correctionLogDb';
+import { getRuntimeConfigWithRequest } from '@/lib/configDb';
 import { calculateChangeScore } from '@/lib/changeScore';
 import { compressAudioForSpeech, getAudioDuration } from '@/lib/audioCompression';
 
@@ -39,6 +42,10 @@ export async function GET(req: NextRequest) {
     const statusFilter = searchParams.get('status') as DictationStatus | null;
     const userFilter = searchParams.get('user');
     const listUsers = searchParams.get('listUsers');
+    const fromDate = searchParams.get('fromDate') || undefined;
+    // "Bis"-Datum (YYYY-MM-DD) bis zum Ende des Tages einschließen
+    const toDateRaw = searchParams.get('toDate') || undefined;
+    const toDate = toDateRaw && /^\d{4}-\d{2}-\d{2}$/.test(toDateRaw) ? `${toDateRaw} 23:59:59` : toDateRaw;
     
     // Get list of users with dictations
     if (listUsers === 'true') {
@@ -100,9 +107,24 @@ export async function GET(req: NextRequest) {
       return NextResponse.json(dictation);
     }
     
+    // Auto-Archivierung: fertige Diktate, die älter als die konfigurierte Frist
+    // sind (Standard 90 Tage), vor dem Ausliefern der Liste ins Archiv verschieben.
+    try {
+      const runtimeConfig = await getRuntimeConfigWithRequest(req);
+      const days = runtimeConfig.autoArchiveAfterDays ?? 90;
+      if (days > 0) {
+        const archivedCount = await autoArchiveOldDictationsWithRequest(req, days);
+        if (archivedCount > 0) {
+          console.log(`[Offline Dictations] Auto-archiviert: ${archivedCount} Diktat(e) älter als ${days} Tage`);
+        }
+      }
+    } catch (autoArchiveError: any) {
+      console.warn('[Offline Dictations] Auto-Archivierung fehlgeschlagen:', autoArchiveError.message);
+    }
+
     // Get all dictations (for users with permission)
     if (all === 'true') {
-      const dictations = await getAllDictationsWithRequest(req, statusFilter || undefined, userFilter || undefined);
+      const dictations = await getAllDictationsWithRequest(req, statusFilter || undefined, userFilter || undefined, false, fromDate, toDate);
       return NextResponse.json(dictations);
     }
     
@@ -111,7 +133,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Username required' }, { status: 400 });
     }
     
-    const dictations = await getUserDictationsWithRequest(req, username);
+    const dictations = await getUserDictationsWithRequest(req, username, false, fromDate, toDate);
     return NextResponse.json(dictations);
   } catch (error: any) {
     console.error('[Offline Dictations] GET error:', error);
@@ -357,6 +379,12 @@ export async function PATCH(req: NextRequest) {
             console.log(`[Offline Dictations] ✓ Manual correction logged for #${id} by ${username} (score: ${manualChangeScore}%)`);
           } catch (logError: any) {
             console.warn(`[Offline Dictations] Failed to log manual correction: ${logError.message}`);
+          }
+          // Diktat als manuell bearbeitet markieren (Marker im Archivview)
+          try {
+            await markDictationManuallyEditedWithRequest(req, id);
+          } catch (markError: any) {
+            console.warn(`[Offline Dictations] Failed to mark dictation #${id} as manually edited: ${markError.message}`);
           }
         } else {
           console.log(`[Offline Dictations] No changes detected for #${id}, skipping log`);

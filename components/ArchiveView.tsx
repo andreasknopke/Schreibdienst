@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { fetchWithDbToken } from '@/lib/fetchWithDbToken';
 import { useAuth } from './AuthProvider';
 import Spinner from './Spinner';
@@ -7,6 +7,7 @@ import { ChangeIndicator } from './ChangeIndicator';
 import CorrectionLogViewer from './CorrectionLogViewer';
 import EditableTextWithMitlesen from './EditableTextWithMitlesen';
 import TrainingMarker from './TrainingMarker';
+import DateRangeFilter, { computeDateBounds, type DateRangePreset } from './DateRangeFilter';
 import { preprocessTranscription } from '@/lib/textFormatting';
 
 // Persists the last-opened archive dictation id so the user can re-find it
@@ -50,6 +51,8 @@ interface ArchivedDictation {
   change_score?: number;
   archived_at?: string;
   archived_by?: string;
+  auto_archived?: boolean;
+  manually_edited?: boolean;
   created_at: string;
   completed_at?: string;
 }
@@ -121,8 +124,14 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
   const [filterUsername, setFilterUsername] = useState<string>('');
   const [filterArchivedBy, setFilterArchivedBy] = useState<string>('');
   const [filterPatient, setFilterPatient] = useState<string>('');
-  const [filterFromDate, setFilterFromDate] = useState<string>('');
-  const [filterToDate, setFilterToDate] = useState<string>('');
+  // Datumsfilter (Standard: letzte zwei Wochen)
+  const [dateRangePreset, setDateRangePreset] = useState<DateRangePreset>('2wochen');
+  const [dateRangeFrom, setDateRangeFrom] = useState<string>('');
+  const [dateRangeTo, setDateRangeTo] = useState<string>('');
+  const dateBounds = useMemo(
+    () => computeDateBounds(dateRangePreset, dateRangeFrom, dateRangeTo),
+    [dateRangePreset, dateRangeFrom, dateRangeTo]
+  );
   
   const loadArchivedDictations = useCallback(async () => {
     try {
@@ -137,8 +146,8 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
       }
       if (filterArchivedBy) params.append('archivedBy', filterArchivedBy);
       if (filterPatient) params.append('patientName', filterPatient);
-      if (filterFromDate) params.append('fromDate', filterFromDate);
-      if (filterToDate) params.append('toDate', filterToDate);
+      if (dateBounds.fromDate) params.append('fromDate', dateBounds.fromDate);
+      if (dateBounds.toDate) params.append('toDate', dateBounds.toDate);
       
       const response = await fetchWithDbToken(`/api/archive?${params.toString()}`);
       
@@ -154,7 +163,7 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
     } finally {
       setLoading(false);
     }
-  }, [username, canViewAll, filterUsername, filterArchivedBy, filterPatient, filterFromDate, filterToDate]);
+  }, [username, canViewAll, filterUsername, filterArchivedBy, filterPatient, dateBounds]);
   
   useEffect(() => {
     loadArchivedDictations();
@@ -513,19 +522,13 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
               value={filterPatient}
               onChange={(e) => setFilterPatient(e.target.value)}
             />
-            <input
-              type="date"
-              className="input input-sm"
-              placeholder="Von Datum"
-              value={filterFromDate}
-              onChange={(e) => setFilterFromDate(e.target.value)}
-            />
-            <input
-              type="date"
-              className="input input-sm"
-              placeholder="Bis Datum"
-              value={filterToDate}
-              onChange={(e) => setFilterToDate(e.target.value)}
+            <DateRangeFilter
+              value={dateRangePreset}
+              customFrom={dateRangeFrom}
+              customTo={dateRangeTo}
+              onChange={setDateRangePreset}
+              onCustomFromChange={setDateRangeFrom}
+              onCustomToChange={setDateRangeTo}
             />
             <button
               className="btn btn-sm btn-outline"
@@ -533,8 +536,9 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
                 setFilterUsername('');
                 setFilterArchivedBy('');
                 setFilterPatient('');
-                setFilterFromDate('');
-                setFilterToDate('');
+                setDateRangePreset('2wochen');
+                setDateRangeFrom('');
+                setDateRangeTo('');
               }}
             >
               ✕ Filter zurücksetzen
@@ -571,6 +575,7 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
                   {canViewAll && <th className="px-3 py-2 text-left font-medium">Erstellt von</th>}
                   <th className="px-3 py-2 text-left font-medium">Archiviert</th>
                   <th className="px-3 py-2 text-left font-medium">Archiviert von</th>
+                  <th className="px-3 py-2 text-left font-medium">Übernahme</th>
                   <th className="px-3 py-2 text-left font-medium">Dauer</th>
                   <th className="px-3 py-2 text-left font-medium">Typ</th>
                   <th className="px-3 py-2 text-left font-medium">Score</th>
@@ -580,7 +585,7 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                 {dictations.length === 0 ? (
                   <tr>
-                    <td colSpan={canViewAll ? 9 : 8} className="px-3 py-8 text-center text-gray-500">
+                    <td colSpan={canViewAll ? 10 : 9} className="px-3 py-8 text-center text-gray-500">
                       Keine archivierten Diktate gefunden
                     </td>
                   </tr>
@@ -618,7 +623,27 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
                       <td className="px-3 py-2 text-xs text-gray-600">
                         {dict.archived_at ? formatDate(dict.archived_at) : '-'}
                       </td>
-                      <td className="px-3 py-2">{dict.archived_by || '-'}</td>
+                      <td className="px-3 py-2">
+                        {dict.archived_by || '-'}
+                        {dict.auto_archived && (
+                          <span
+                            className="ml-1 inline-block px-1.5 py-0.5 rounded text-xs bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300"
+                            title="Automatisch nach Ablauf der Frist archiviert"
+                          >
+                            ⏱ Auto
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2">
+                        {!dict.manually_edited && (
+                          <span
+                            className="inline-block px-1.5 py-0.5 rounded text-xs bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 whitespace-nowrap"
+                            title="Dieses Diktat wurde ohne manuelle Änderungen übernommen"
+                          >
+                            ✓ Ohne manuelle Änderungen
+                          </span>
+                        )}
+                      </td>
                       <td className="px-3 py-2 font-mono text-xs">
                         {formatDuration(dict.audio_duration_seconds)}
                       </td>
@@ -682,6 +707,16 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
               {selectedDictation.completed_at && <div><span className="text-gray-500">Fertig:</span> {formatDate(selectedDictation.completed_at)}</div>}
               <div><span className="text-gray-500">Archiviert:</span> {selectedDictation.archived_at ? formatDate(selectedDictation.archived_at) : '-'}</div>
               <div><span className="text-gray-500">Von:</span> {selectedDictation.archived_by || '-'}</div>
+              {selectedDictation.auto_archived && (
+                <div className="flex items-center gap-1">
+                  <span className="inline-block px-1.5 py-0.5 rounded text-xs bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300" title="Automatisch nach Ablauf der Frist archiviert">⏱ Auto-Archiviert</span>
+                </div>
+              )}
+              {!selectedDictation.manually_edited && (
+                <div className="flex items-center gap-1">
+                  <span className="inline-block px-1.5 py-0.5 rounded text-xs bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300" title="Dieses Diktat wurde ohne manuelle Änderungen übernommen">✓ Ohne manuelle Änderungen</span>
+                </div>
+              )}
               <div><span className="text-gray-500">Typ:</span> {selectedDictation.mode === 'befund' ? 'Befund' : 'Arztbrief'}</div>
               <div><span className="text-gray-500">Dauer:</span> {formatDuration(selectedDictation.audio_duration_seconds)}</div>
               {selectedDictation.change_score !== undefined && (

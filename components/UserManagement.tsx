@@ -20,6 +20,14 @@ function hasBadgeFlag(value: unknown): boolean {
   return value === true || value === 1 || value === '1' || value === 'true';
 }
 
+// Teilstringsuche (case-insensitive) über Benutzername und Fachabteilung
+function matchesListFilter(user: User, listFilter: string): boolean {
+  const needle = listFilter.trim().toLowerCase();
+  if (!needle) return true;
+  return user.username.toLowerCase().includes(needle)
+    || (user.department || '').toLowerCase().includes(needle);
+}
+
 export default function UserManagement() {
   const { isAdmin, getAuthHeader, getDbTokenHeader } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
@@ -42,6 +50,13 @@ export default function UserManagement() {
   const [editDepartment, setEditDepartment] = useState('');
   const [editUseVoxtralUrl2, setEditUseVoxtralUrl2] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
+
+  // Liste filtern (Benutzername oder Abteilung, Teilstringsuche) und
+  // Anlegen-Formular erst nach Klick auf "+" sichtbar
+  const [listFilter, setListFilter] = useState('');
+  const [showCreateForm, setShowCreateForm] = useState(false);
+
+  const filteredUsers = users.filter(user => matchesListFilter(user, listFilter));
 
   const fetchUsers = async () => {
     try {
@@ -378,87 +393,113 @@ export default function UserManagement() {
           </div>
         )}
 
-        {/* Create User Form */}
-        <form onSubmit={handleCreate} className="space-y-3 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg">
-          <h4 className="font-medium text-sm">Neuen Benutzer anlegen</h4>
-          <div className="grid grid-cols-2 gap-2">
-            <input
-              type="text"
-              className="input text-sm"
-              placeholder="Benutzername"
-              value={newUsername}
-              onChange={(e) => setNewUsername(e.target.value)}
-              required
-            />
-            <input
-              type="password"
-              className="input text-sm"
-              placeholder="Passwort"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              required
-            />
-          </div>
-          <PasswordRequirements password={newPassword} />
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-4">
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={newIsAdmin}
-                  onChange={(e) => {
-                    setNewIsAdmin(e.target.checked);
-                    if (e.target.checked) setNewCanViewAll(true);
-                  }}
-                  className="rounded"
-                />
-                Administrator
-              </label>
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={newCanViewAll || newIsAdmin}
-                  onChange={(e) => setNewCanViewAll(e.target.checked)}
-                  disabled={newIsAdmin}
-                  className="rounded"
-                />
-                Alle Diktate sehen
-              </label>
-              <input
-                type="text"
-                className="input text-sm max-w-[200px]"
-                placeholder="Fachabteilung"
-                value={newDepartment}
-                onChange={(e) => setNewDepartment(e.target.value)}
-              />
-            </div>
-            <button type="submit" className="btn btn-primary text-sm" disabled={creating}>
-              {creating ? 'Erstelle...' : 'Erstellen'}
-            </button>
-          </div>
-        </form>
-
         {/* Users List */}
         <div className="space-y-2">
-          <h4 className="font-medium text-sm">Benutzer</h4>
-          
-          {/* Root user (always shown) */}
-          <div className="flex items-center justify-between p-2 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-medium">root</span>
-              <span className="text-xs bg-blue-600 text-white px-2 py-0.5 rounded">Admin</span>
-              <span className="text-xs bg-purple-600 text-white px-2 py-0.5 rounded">Alle Diktate</span>
-              <span className="text-xs bg-green-600 text-white px-2 py-0.5 rounded">Befund</span>
-              <span className="text-xs text-gray-500">(System)</span>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <h4 className="font-medium text-sm">Benutzer</h4>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                className="input text-sm w-56"
+                placeholder="Name oder Abteilung suchen…"
+                value={listFilter}
+                onChange={(e) => setListFilter(e.target.value)}
+                aria-label="Benutzer nach Name oder Abteilung filtern"
+              />
+              <button
+                onClick={() => setShowCreateForm(v => !v)}
+                className="btn btn-primary text-sm px-2.5 py-1"
+                title={showCreateForm ? 'Formular zum Anlegen schließen' : 'Neuen Benutzer anlegen'}
+                aria-label={showCreateForm ? 'Formular zum Anlegen schließen' : 'Neuen Benutzer anlegen'}
+              >
+                {showCreateForm ? '✕' : '+'}
+              </button>
             </div>
           </div>
+
+          {/* Create User Form (eingeklappt, öffnet sich per "+") */}
+          {showCreateForm && (
+            <form onSubmit={handleCreate} className="space-y-3 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg">
+              <h4 className="font-medium text-sm">Neuen Benutzer anlegen</h4>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  className="input text-sm"
+                  placeholder="Benutzername"
+                  value={newUsername}
+                  onChange={(e) => setNewUsername(e.target.value)}
+                  required
+                />
+                <input
+                  type="password"
+                  className="input text-sm"
+                  placeholder="Passwort"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  required
+                />
+              </div>
+              <PasswordRequirements password={newPassword} />
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-4">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={newIsAdmin}
+                      onChange={(e) => {
+                        setNewIsAdmin(e.target.checked);
+                        if (e.target.checked) setNewCanViewAll(true);
+                      }}
+                      className="rounded"
+                    />
+                    Administrator
+                  </label>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={newCanViewAll || newIsAdmin}
+                      onChange={(e) => setNewCanViewAll(e.target.checked)}
+                      disabled={newIsAdmin}
+                      className="rounded"
+                    />
+                    Alle Diktate sehen
+                  </label>
+                  <input
+                    type="text"
+                    className="input text-sm max-w-[200px]"
+                    placeholder="Fachabteilung"
+                    value={newDepartment}
+                    onChange={(e) => setNewDepartment(e.target.value)}
+                  />
+                </div>
+                <button type="submit" className="btn btn-primary text-sm" disabled={creating}>
+                  {creating ? 'Erstelle...' : 'Erstellen'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Root user (System, wird nur bei passendem Filter angezeigt) */}
+          {'root'.includes(listFilter.trim().toLowerCase()) && (
+            <div className="flex items-center justify-between p-2 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-medium">root</span>
+                <span className="text-xs bg-blue-600 text-white px-2 py-0.5 rounded">Admin</span>
+                <span className="text-xs bg-purple-600 text-white px-2 py-0.5 rounded">Alle Diktate</span>
+                <span className="text-xs bg-green-600 text-white px-2 py-0.5 rounded">Befund</span>
+                <span className="text-xs text-gray-500">(System)</span>
+              </div>
+            </div>
+          )}
 
           {loading ? (
             <div className="text-sm text-gray-500">Lade...</div>
-          ) : users.length === 0 ? (
-            <div className="text-sm text-gray-500">Keine weiteren Benutzer</div>
+          ) : filteredUsers.length === 0 ? (
+            <div className="text-sm text-gray-500">
+              {listFilter.trim() ? 'Keine Benutzer gefunden für diese Suche' : 'Keine weiteren Benutzer'}
+            </div>
           ) : (
-            users.map((user) => (
+            filteredUsers.map((user) => (
               <div key={user.username}>
                 <div className="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded-lg">
                   <div className="flex items-center gap-2 flex-wrap">

@@ -10,6 +10,7 @@ import CustomActionsManager from './CustomActionsManager';
 import DiffHighlight, { DiffStats } from './DiffHighlight';
 import CorrectionLogViewer from './CorrectionLogViewer';
 import ArchiveView from './ArchiveView';
+import DateRangeFilter, { computeDateBounds, type DateRangePreset } from './DateRangeFilter';
 import EditableTextWithMitlesen from './EditableTextWithMitlesen';
 import {
   HID_MEDIA_CONTROL_EVENT,
@@ -320,6 +321,14 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [userFilter, setUserFilter] = useState<string>('');
   const [fachabteilungFilter, setFachabteilungFilter] = useState<string>('');
+  // Datumsfilter (Standard: letzte zwei Wochen)
+  const [dateRangePreset, setDateRangePreset] = useState<DateRangePreset>('2wochen');
+  const [dateRangeFrom, setDateRangeFrom] = useState<string>('');
+  const [dateRangeTo, setDateRangeTo] = useState<string>('');
+  const dateBounds = useMemo(
+    () => computeDateBounds(dateRangePreset, dateRangeFrom, dateRangeTo),
+    [dateRangePreset, dateRangeFrom, dateRangeTo]
+  );
   const [availableUsers, setAvailableUsers] = useState<string[]>([]);
   const [availableFachabteilungen, setAvailableFachabteilungen] = useState<string[]>([]);
   
@@ -461,6 +470,12 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
           url += `&status=${statusFilter}`;
         }
       }
+      if (dateBounds.fromDate) {
+        url += `&fromDate=${dateBounds.fromDate}`;
+      }
+      if (dateBounds.toDate) {
+        url += `&toDate=${dateBounds.toDate}`;
+      }
       
       const res = await fetchWithDbToken(url);
       if (!res.ok) throw new Error('Laden fehlgeschlagen');
@@ -480,7 +495,7 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
     } finally {
       setLoading(false);
     }
-  }, [username, viewMode, canViewAll, statusFilter, userFilter]);
+  }, [username, viewMode, canViewAll, statusFilter, userFilter, dateBounds]);
   
   // Gefilterte und sortierte Diktate
   const filteredAndSortedDictations = useMemo(() => {
@@ -1687,7 +1702,15 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                 )}
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <DateRangeFilter
+                value={dateRangePreset}
+                customFrom={dateRangeFrom}
+                customTo={dateRangeTo}
+                onChange={setDateRangePreset}
+                onCustomFromChange={setDateRangeFrom}
+                onCustomToChange={setDateRangeTo}
+              />
               {pendingCount > 0 && (
                 <button
                   className="btn btn-outline btn-sm"

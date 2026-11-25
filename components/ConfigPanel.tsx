@@ -43,6 +43,8 @@ interface RuntimeConfig {
   doublePrecisionEnabled?: boolean;
   doublePrecisionMode?: 'parallel' | 'sequential';
   voxtralLocalUseFinetune?: boolean;
+  // Auto-Archivierung (Tage, 0 = deaktiviert)
+  autoArchiveAfterDays?: number;
 }
 
 interface EnvInfo {
@@ -759,6 +761,43 @@ export default function ConfigPanel() {
             </p>
           </div>
         )}
+      </div>
+
+      {/* Auto-Archivierung der Warteschlange (nur root) */}
+      <div className="p-3 bg-gray-50 dark:bg-gray-800 rounded-lg space-y-2">
+        <div className="font-medium text-sm flex items-center gap-2">
+          <span>🗃️</span>
+          <span>Auto-Archivierung</span>
+        </div>
+        <p className="text-xs text-gray-500">
+          Fertige Diktate wandern automatisch ins Archiv, wenn ihr Abschluss länger als diese
+          Anzahl Tage zurückliegt – unabhängig davon, ob sie manuell bearbeitet wurden.
+          Auf 0 setzen zum Deaktivieren.
+        </p>
+        <div className="flex items-center gap-2">
+          <label className="text-xs text-gray-500">Frist (Tage):</label>
+          <input
+            type="number"
+            min={0}
+            max={3650}
+            step={1}
+            value={config.autoArchiveAfterDays ?? 90}
+            onChange={(e) => setConfig({ ...config, autoArchiveAfterDays: parseInt(e.target.value, 10) })}
+            onBlur={(e) => {
+              const days = parseInt(e.target.value, 10);
+              if (!Number.isNaN(days) && days >= 0 && days <= 3650 && days !== (config.autoArchiveAfterDays ?? 90)) {
+                updateConfig({ autoArchiveAfterDays: days });
+              }
+            }}
+            disabled={!isRoot || saving}
+            className="input text-sm w-24"
+          />
+          <span className="text-xs text-gray-400">
+            {(config.autoArchiveAfterDays ?? 90) === 0
+              ? 'Deaktiviert'
+              : `≈ ${Math.round((config.autoArchiveAfterDays ?? 90) / 30 * 10) / 10} Monate`}
+          </span>
+        </div>
       </div>
 
       {/* Status-Anzeige */}

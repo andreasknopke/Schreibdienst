@@ -245,6 +245,19 @@ export async function POST(request: NextRequest) {
     if (typeof body.voxtralLocalUseFinetune === 'boolean') {
       newConfig.voxtralLocalUseFinetune = body.voxtralLocalUseFinetune;
     }
+
+    // Auto-Archivierung (Tage, 0 = deaktiviert)
+    if (body.autoArchiveAfterDays !== undefined) {
+      const days = parseInt(String(body.autoArchiveAfterDays), 10);
+      if (!Number.isNaN(days) && days >= 0 && days <= 3650) {
+        newConfig.autoArchiveAfterDays = days;
+      } else {
+        return NextResponse.json(
+          { success: false, error: 'autoArchiveAfterDays muss eine ganze Zahl zwischen 0 und 3650 sein' },
+          { status: 400 }
+        );
+      }
+    }
     
     // ---- Unified Service Selections ----
     const validServiceIds = TRANSCRIPTION_SERVICES.map(s => s.id);

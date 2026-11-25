@@ -139,6 +139,11 @@ export interface RuntimeConfig {
   doublePrecisionMode?: 'parallel' | 'sequential';
   // Voxtral Local Finetune
   voxtralLocalUseFinetune?: boolean;
+
+  // --- Auto-Archivierung (nur root konfigurierbar) ---
+  // Anzahl Tage, nach denen fertige Diktate automatisch ins Archiv wandern.
+  // 0 = deaktiviert. Standard: 90 Tage (3 Monate).
+  autoArchiveAfterDays?: number;
 }
 
 /** Resolve the effective online service (new field → legacy fallback) */
@@ -198,7 +203,15 @@ const DEFAULT_CONFIG: RuntimeConfig = {
   doublePrecisionService: 'voxtral_local',
   doublePrecisionMode: 'parallel',
   voxtralLocalUseFinetune: false,
+  autoArchiveAfterDays: 90,
 };
+
+// Liest und validiert den autoArchiveAfterDays-Konfigwert (0 = deaktiviert)
+function parseAutoArchiveAfterDays(value: string): number | undefined {
+  const n = parseInt(value, 10);
+  if (Number.isNaN(n) || n < 0 || n > 3650) return undefined;
+  return n;
+}
 
 // Get runtime config from database
 export async function getRuntimeConfig(): Promise<RuntimeConfig> {
@@ -273,6 +286,11 @@ export async function getRuntimeConfig(): Promise<RuntimeConfig> {
         case 'voxtralLocalUseFinetune':
           config.voxtralLocalUseFinetune = row.config_value === 'true';
           break;
+        case 'autoArchiveAfterDays': {
+          const days = parseAutoArchiveAfterDays(row.config_value);
+          if (days !== undefined) config.autoArchiveAfterDays = days;
+          break;
+        }
         case 'autoGenerateLlmProvider':
           if (['openai', 'lmstudio', 'mistral'].includes(row.config_value)) {
             config.autoGenerateLlmProvider = row.config_value as any;
@@ -444,6 +462,11 @@ export async function getRuntimeConfigWithRequest(request: NextRequest): Promise
         case 'voxtralLocalUseFinetune':
           config.voxtralLocalUseFinetune = row.config_value === 'true';
           break;
+        case 'autoArchiveAfterDays': {
+          const days = parseAutoArchiveAfterDays(row.config_value);
+          if (days !== undefined) config.autoArchiveAfterDays = days;
+          break;
+        }
         case 'autoGenerateLlmProvider':
           if (['openai', 'lmstudio', 'mistral'].includes(row.config_value)) {
             config.autoGenerateLlmProvider = row.config_value as any;

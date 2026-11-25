@@ -39,6 +39,8 @@ export interface DictationSummary {
   archived?: boolean;
   archived_at?: Date;
   archived_by?: string;
+  auto_archived?: boolean;
+  manually_edited?: boolean;
   editing_by?: string;
   editing_at?: Date;
   created_at: Date;
@@ -70,7 +72,7 @@ const SUMMARY_COLUMNS = `
   patient_name, patient_dob, priority, status, mode,
   bemerkung, termin, fachabteilung, berechtigte,
   change_score, error_message,
-  archived, archived_at, archived_by,
+  archived, archived_at, archived_by, auto_archived, manually_edited,
   editing_by, editing_at,
   created_at, processing_started_at, completed_at
 `.replace(/\n/g, ' ').trim();
@@ -82,7 +84,7 @@ const DETAIL_COLUMNS = `
   d.bemerkung, d.termin, d.fachabteilung, d.berechtigte,
   d.raw_transcript, d.transcript, d.methodik, d.befund, d.beurteilung,
   d.corrected_text, d.change_score, d.error_message,
-  d.archived, d.archived_at, d.archived_by,
+  d.archived, d.archived_at, d.archived_by, d.auto_archived, d.manually_edited,
   d.editing_by, d.editing_at,
   d.created_at, d.processing_started_at, d.completed_at,
   s.segments
@@ -296,6 +298,8 @@ async function _doInitTables(db: mysql.Pool, poolKey: string): Promise<void> {
     { column: 'archived', sql: 'ADD COLUMN archived BOOLEAN DEFAULT FALSE' },
     { column: 'archived_at', sql: 'ADD COLUMN archived_at TIMESTAMP NULL' },
     { column: 'archived_by', sql: 'ADD COLUMN archived_by VARCHAR(255)' },
+    { column: 'auto_archived', sql: 'ADD COLUMN auto_archived BOOLEAN DEFAULT FALSE' },
+    { column: 'manually_edited', sql: 'ADD COLUMN manually_edited BOOLEAN DEFAULT FALSE' },
     { column: 'bemerkung', sql: 'ADD COLUMN bemerkung TEXT' },
     { column: 'termin', sql: 'ADD COLUMN termin DATETIME NULL' },
     { column: 'fachabteilung', sql: 'ADD COLUMN fachabteilung VARCHAR(255)' },
@@ -312,6 +316,19 @@ async function _doInitTables(db: mysql.Pool, poolKey: string): Promise<void> {
       } catch { /* ignore */ }
     }
   }
+
+  // ── Backfill: bereits manuell bearbeitete Diktate am Korrekturprotokoll erkennen ──
+  try {
+    await db.execute(`
+      UPDATE offline_dictations d
+      SET d.manually_edited = TRUE
+      WHERE (d.manually_edited IS NULL OR d.manually_edited = FALSE)
+        AND EXISTS (
+          SELECT 1 FROM correction_log cl
+          WHERE cl.dictation_id = d.id AND cl.correction_type = 'manual'
+        )
+    `);
+  } catch { /* ignore */ }
 
   // ── Duplicate guard: generated column + unique index on active order_number ──
   // active_order_key is non-NULL only while a dictation is pending/processing and
@@ -435,26 +452,34 @@ async function _findActiveDictationByOrderNumber(
 }
 
 async function _getUserDictations(
-  db: mysql.Pool, username: string, includeArchived: boolean
+  db: mysql.Pool, username: string, includeArchived: boolean,
+  fromDate?: string, toDate?: string
 ): Promise<DictationSummary[]> {
-  const archivedCond = includeArchived ? '' : 'AND (archived IS NULL OR archived = FALSE)';
+  const conditions: string[] = ['username = ?'];
+  const params: string[] = [username];
+  if (!includeArchived) conditions.push('(archived IS NULL OR archived = FALSE)');
+  if (fromDate) { conditions.push('created_at >= ?'); params.push(fromDate); }
+  if (toDate) { conditions.push('created_at <= ?'); params.push(toDate); }
   const [rows] = await db.execute(
     `SELECT ${SUMMARY_COLUMNS} FROM offline_dictations
-     WHERE username = ? ${archivedCond}
+     WHERE ${conditions.join(' AND ')}
      ORDER BY ${PRIORITY_ORDER}, created_at DESC`,
-    [username]
+    params
   );
   return rows as DictationSummary[];
 }
 
 async function _getAllDictations(
-  db: mysql.Pool, statusFilter?: DictationStatus, userFilter?: string, includeArchived: boolean = false
+  db: mysql.Pool, statusFilter?: DictationStatus, userFilter?: string, includeArchived: boolean = false,
+  fromDate?: string, toDate?: string
 ): Promise<DictationSummary[]> {
   const conditions: string[] = [];
   const params: string[] = [];
   if (!includeArchived) conditions.push('(archived IS NULL OR archived = FALSE)');
   if (statusFilter) { conditions.push('status = ?'); params.push(statusFilter); }
   if (userFilter) { conditions.push('username = ?'); params.push(userFilter); }
+  if (fromDate) { conditions.push('created_at >= ?'); params.push(fromDate); }
+  if (toDate) { conditions.push('created_at <= ?'); params.push(toDate); }
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
   const [rows] = await db.execute(
@@ -716,6 +741,31 @@ async function _archiveDictation(db: mysql.Pool, id: number, archivedBy: string)
   );
 }
 
+// Archiviert fertige Diktate automatisch, deren Abschluss (completed_at, sonst
+// created_at) länger als `days` Tage zurückliegt. "manually_edited" ist egal –
+// angefasste und unbearbeitete Diktate wandern gleichermaßen ins Archiv.
+async function _autoArchiveOldDictations(db: mysql.Pool, days: number): Promise<number> {
+  if (!days || days <= 0) return 0;
+  const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  const [result] = await db.execute(
+    `UPDATE offline_dictations
+     SET archived = TRUE, archived_at = NOW(), archived_by = 'auto', auto_archived = TRUE
+     WHERE (archived IS NULL OR archived = FALSE)
+       AND status = 'completed'
+       AND COALESCE(completed_at, created_at) < ?`,
+    [cutoff]
+  );
+  return (result as any).affectedRows ?? 0;
+}
+
+// Markiert ein Diktat als manuell bearbeitet (wird beim Speichern von Hand gesetzt).
+async function _markManuallyEdited(db: mysql.Pool, id: number): Promise<void> {
+  await db.execute(
+    `UPDATE offline_dictations SET manually_edited = TRUE WHERE id = ? AND (manually_edited IS NULL OR manually_edited = FALSE)`,
+    [id]
+  );
+}
+
 async function _unarchiveDictation(db: mysql.Pool, id: number): Promise<void> {
   await db.execute(
     `UPDATE offline_dictations SET archived = FALSE, archived_at = NULL, archived_by = NULL WHERE id = ?`, [id]
@@ -753,12 +803,12 @@ export async function createOfflineDictation(data: Parameters<typeof _createDict
   return _createDictation(await getPool(), data);
 }
 
-export async function getUserDictations(username: string, includeArchived = false): Promise<DictationSummary[]> {
-  return _getUserDictations(await getPool(), username, includeArchived);
+export async function getUserDictations(username: string, includeArchived = false, fromDate?: string, toDate?: string): Promise<DictationSummary[]> {
+  return _getUserDictations(await getPool(), username, includeArchived, fromDate, toDate);
 }
 
-export async function getAllDictations(statusFilter?: DictationStatus, userFilter?: string, includeArchived = false): Promise<DictationSummary[]> {
-  return _getAllDictations(await getPool(), statusFilter, userFilter, includeArchived);
+export async function getAllDictations(statusFilter?: DictationStatus, userFilter?: string, includeArchived = false, fromDate?: string, toDate?: string): Promise<DictationSummary[]> {
+  return _getAllDictations(await getPool(), statusFilter, userFilter, includeArchived, fromDate, toDate);
 }
 
 export async function getDictationUsers(): Promise<string[]> {
@@ -826,6 +876,14 @@ export async function archiveDictation(id: number, by: string): Promise<void> {
   return _archiveDictation(await getPool(), id, by);
 }
 
+export async function autoArchiveOldDictations(days: number): Promise<number> {
+  return _autoArchiveOldDictations(await getPool(), days);
+}
+
+export async function markDictationManuallyEdited(id: number): Promise<void> {
+  return _markManuallyEdited(await getPool(), id);
+}
+
 export async function unarchiveDictation(id: number): Promise<void> {
   return _unarchiveDictation(await getPool(), id);
 }
@@ -876,12 +934,12 @@ export async function releaseEditingWithRequest(
   return _releaseEditing(await getPoolForRequest(req), id, username, force);
 }
 
-export async function getUserDictationsWithRequest(req: NextRequest, username: string, includeArchived = false): Promise<DictationSummary[]> {
-  return _getUserDictations(await getPoolForRequest(req), username, includeArchived);
+export async function getUserDictationsWithRequest(req: NextRequest, username: string, includeArchived = false, fromDate?: string, toDate?: string): Promise<DictationSummary[]> {
+  return _getUserDictations(await getPoolForRequest(req), username, includeArchived, fromDate, toDate);
 }
 
-export async function getAllDictationsWithRequest(req: NextRequest, statusFilter?: DictationStatus, userFilter?: string, includeArchived = false): Promise<DictationSummary[]> {
-  return _getAllDictations(await getPoolForRequest(req), statusFilter, userFilter, includeArchived);
+export async function getAllDictationsWithRequest(req: NextRequest, statusFilter?: DictationStatus, userFilter?: string, includeArchived = false, fromDate?: string, toDate?: string): Promise<DictationSummary[]> {
+  return _getAllDictations(await getPoolForRequest(req), statusFilter, userFilter, includeArchived, fromDate, toDate);
 }
 
 export async function getDictationUsersWithRequest(req: NextRequest): Promise<string[]> {
@@ -947,6 +1005,14 @@ export async function updateAudioDataWithRequest(req: NextRequest, id: number, d
 
 export async function archiveDictationWithRequest(req: NextRequest, id: number, by: string): Promise<void> {
   return _archiveDictation(await getPoolForRequest(req), id, by);
+}
+
+export async function autoArchiveOldDictationsWithRequest(req: NextRequest, days: number): Promise<number> {
+  return _autoArchiveOldDictations(await getPoolForRequest(req), days);
+}
+
+export async function markDictationManuallyEditedWithRequest(req: NextRequest, id: number): Promise<void> {
+  return _markManuallyEdited(await getPoolForRequest(req), id);
 }
 
 export async function unarchiveDictationWithRequest(req: NextRequest, id: number): Promise<void> {

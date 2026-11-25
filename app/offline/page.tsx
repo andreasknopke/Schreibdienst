@@ -3,6 +3,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { useAuth } from '@/components/AuthProvider';
 import OfflineRecorder from '@/components/OfflineRecorder';
 import DictationQueue from '@/components/DictationQueue';
+import SchreibbueroNotifications from '@/components/SchreibbueroNotifications';
 import { fetchWithDbToken } from '@/lib/fetchWithDbToken';
 
 /** Icon wie in der linken Navigation, damit die Kopfzeile zu den übrigen
@@ -190,7 +191,7 @@ export default function OfflineDictationPage() {
             <div className="flex items-center justify-between flex-wrap gap-2">
               <h2 className="flex items-center gap-2">
                 <OfflineIcon />
-                Sekretariat - Diktat-Übersicht
+                Sekretariat / Schreibbüro - Diktat-Übersicht
               </h2>
               
               {/* File Import Section */}
@@ -236,6 +237,7 @@ export default function OfflineDictationPage() {
             )}
           </div>
         </div>
+        <SchreibbueroNotifications username={username} />
         <div className="flex-1 min-h-0 flex flex-col">
           <DictationQueue
             key={refreshKey}
@@ -272,6 +274,8 @@ export default function OfflineDictationPage() {
           </div>
         </div>
       </div>
+
+      <SchreibbueroNotifications username={username} />
 
       {/* Recorder (collapsible). OfflineRecorder rendert seine eigenen Karten,
           daher hier bewusst ohne zusätzliche card-Hülle (sonst doppelter Rahmen). */}

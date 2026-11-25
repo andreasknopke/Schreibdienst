@@ -4,7 +4,9 @@ import {
   unarchiveDictationWithRequest,
   getArchivedDictationsWithRequest,
   initOfflineDictationTableWithRequest,
+  createSchreibbueroNotificationWithRequest,
 } from '@/lib/offlineDictationDb';
+import { isSchreibbueroUserWithRequest } from '@/lib/usersDb';
 
 export const runtime = 'nodejs';
 
@@ -53,7 +55,20 @@ export async function POST(req: NextRequest) {
     }
     
     await archiveDictationWithRequest(req, parseInt(id), archivedBy);
-    
+
+    // Manuelle Archivierung durch einen Nicht-Schreibbüro-Nutzer: Das Schreibbüro
+    // muss das Diktat in seiner externen Liste nachpflegen -> Benachrichtigung.
+    if (archivedBy.toLowerCase() !== 'auto') {
+      try {
+        const archiverIsSchreibbuero = await isSchreibbueroUserWithRequest(req, archivedBy);
+        if (!archiverIsSchreibbuero) {
+          await createSchreibbueroNotificationWithRequest(req, parseInt(id), archivedBy);
+        }
+      } catch (notifyError: any) {
+        console.warn('[Archive] Schreibbüro-Benachrichtigung fehlgeschlagen:', notifyError.message);
+      }
+    }
+
     return NextResponse.json({ success: true });
   } catch (error: any) {
     console.error('[Archive] POST error:', error);

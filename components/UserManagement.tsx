@@ -49,6 +49,7 @@ export default function UserManagement() {
   const [editNewPassword, setEditNewPassword] = useState('');
   const [editDepartment, setEditDepartment] = useState('');
   const [editUseVoxtralUrl2, setEditUseVoxtralUrl2] = useState(false);
+  const [editSchreibbuero, setEditSchreibbuero] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
 
   // Liste filtern (Benutzername oder Abteilung, Teilstringsuche) und
@@ -282,6 +283,7 @@ export default function UserManagement() {
     setEditNewPassword('');
     setEditDepartment(user.department || '');
     setEditUseVoxtralUrl2(!!user.useVoxtralUrl2);
+    setEditSchreibbuero(hasBadgeFlag(user.canViewAllDictations));
     setError('');
     setSuccess('');
   };
@@ -292,6 +294,7 @@ export default function UserManagement() {
     setEditNewPassword('');
     setEditDepartment('');
     setEditUseVoxtralUrl2(false);
+    setEditSchreibbuero(false);
   };
 
   const handleDepartmentChange = async (username: string) => {
@@ -329,8 +332,42 @@ export default function UserManagement() {
     }
   };
 
-  const handleVoxtralUrl2Change = async (username: string, enabled: boolean) => {
+  const handleSchreibbueroChange = async (username: string, enabled: boolean) => {
     setError('');
+    setSuccess('');
+    setSavingEdit(true);
+
+    try {
+      const response = await fetch('/api/users', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': getAuthHeader(),
+          ...getDbTokenHeader()
+        },
+        body: JSON.stringify({
+          username,
+          permissions: { canViewAllDictations: enabled }
+        })
+      });
+
+      const data = await response.json();
+
+      if (data.success) {
+        setSuccess(`Schreibbüro für "${username}" ${enabled ? 'aktiviert' : 'deaktiviert'}`);
+        fetchUsers();
+        setTimeout(() => setSuccess(''), 3000);
+      } else {
+        setError(data.error || 'Fehler beim Speichern von Schreibbüro');
+      }
+    } catch {
+      setError('Verbindungsfehler');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleVoxtralUrl2Change = async (username: string, enabled: boolean) => {    setError('');
     setSuccess('');
     setSavingEdit(true);
 
@@ -462,7 +499,7 @@ export default function UserManagement() {
                       disabled={newIsAdmin}
                       className="rounded"
                     />
-                    Alle Diktate sehen
+                    Schreibbüro
                   </label>
                   <input
                     type="text"
@@ -485,7 +522,7 @@ export default function UserManagement() {
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-medium">root</span>
                 <span className="text-xs bg-blue-600 text-white px-2 py-0.5 rounded">Admin</span>
-                <span className="text-xs bg-purple-600 text-white px-2 py-0.5 rounded">Alle Diktate</span>
+                <span className="text-xs bg-purple-600 text-white px-2 py-0.5 rounded">Schreibbüro</span>
                 <span className="text-xs bg-green-600 text-white px-2 py-0.5 rounded">Befund</span>
                 <span className="text-xs text-gray-500">(System)</span>
               </div>
@@ -508,7 +545,7 @@ export default function UserManagement() {
                       <span className="text-xs bg-blue-600 text-white px-2 py-0.5 rounded">Admin</span>
                     )}
                     {hasBadgeFlag(user.canViewAllDictations) && (
-                      <span className="text-xs bg-purple-600 text-white px-2 py-0.5 rounded">Alle Diktate</span>
+                      <span className="text-xs bg-purple-600 text-white px-2 py-0.5 rounded">Schreibbüro</span>
                     )}
                     <select
                       value={user.defaultMode}
@@ -627,6 +664,28 @@ export default function UserManagement() {
                           onClick={() => handleDepartmentChange(user.username)}
                           className="btn btn-primary text-xs"
                           disabled={savingEdit || editDepartment === (user.department || '')}
+                        >
+                          {savingEdit ? '...' : 'Speichern'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="border-t dark:border-gray-600 pt-3">
+                      <label className="text-xs text-gray-500 block mb-1">Schreibbüro</label>
+                      <label className="flex items-center gap-2 text-sm cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={editSchreibbuero}
+                          onChange={(e) => setEditSchreibbuero(e.target.checked)}
+                          disabled={savingEdit}
+                        />
+                        Schreibbüro-Funktion (erhält Benachrichtigungen über manuell archivierte Diktate)
+                      </label>
+                      <div className="flex items-center gap-2 mt-2">
+                        <button
+                          onClick={() => handleSchreibbueroChange(user.username, editSchreibbuero)}
+                          className="btn btn-primary text-xs"
+                          disabled={savingEdit || editSchreibbuero === hasBadgeFlag(user.canViewAllDictations)}
                         >
                           {savingEdit ? '...' : 'Speichern'}
                         </button>

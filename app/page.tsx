@@ -8716,7 +8716,7 @@ export default function HomePage() {
                   <div className="min-w-0">
                     <p className="truncate text-base font-semibold text-gray-900 dark:text-gray-100">{username}</p>
                     <p className="text-xs text-gray-500 dark:text-gray-400">
-                      {isAdmin ? 'Administrator' : canViewAllDictations ? 'Sekretariat (Einsicht in alle Diktate)' : 'Benutzer'}
+                      {isAdmin ? 'Administrator' : canViewAllDictations ? 'Schreibbüro' : 'Benutzer'}
                     </p>
                   </div>
                 </div>
@@ -8730,8 +8730,8 @@ export default function HomePage() {
                     <dd className="font-medium text-gray-900 dark:text-gray-100">{isAdmin ? 'Admin' : 'Benutzer'}</dd>
                   </div>
                   <div className="flex justify-between gap-3 sm:block">
-                    <dt className="text-gray-500 dark:text-gray-400">Alle Diktate</dt>
-                    <dd className="font-medium text-gray-900 dark:text-gray-100">{canViewAllDictations ? 'sichtbar' : 'nur eigene'}</dd>
+                    <dt className="text-gray-500 dark:text-gray-400">Schreibbüro</dt>
+                    <dd className="font-medium text-gray-900 dark:text-gray-100">{canViewAllDictations ? 'aktiviert' : 'nicht aktiviert'}</dd>
                   </div>
                 </dl>
               </div>

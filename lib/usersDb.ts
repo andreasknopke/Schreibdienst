@@ -708,6 +708,27 @@ export async function renameUserWithRequest(
   }
 }
 
+// Prüft, ob ein Nutzer das Schreibbüro-Recht hat (darf alle Diktate sehen).
+// Root und Admins gelten immer als Schreibbüro.
+export async function isSchreibbueroUserWithRequest(request: NextRequest, username: string): Promise<boolean> {
+  if (!username) return false;
+  if (username.toLowerCase() === 'root') return true;
+  try {
+    const db = await getPoolForRequest(request);
+    const [rows] = await db.execute<any[]>(
+      'SELECT is_admin, can_view_all_dictations FROM users WHERE username = ?',
+      [username]
+    );
+    const u = (rows as any[])[0];
+    if (!u) return false;
+    return u.is_admin === true || Number(u.is_admin) === 1
+      || u.can_view_all_dictations === true || Number(u.can_view_all_dictations) === 1;
+  } catch (error) {
+    console.error('[Users] Schreibbüro check error:', error);
+    return false;
+  }
+}
+
 // Update permissions with Request context
 export async function updateUserPermissionsWithRequest(
   request: NextRequest,

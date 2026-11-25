@@ -198,6 +198,20 @@ async function _doInitTables(db: mysql.Pool, poolKey: string): Promise<void> {
     )
   `);
 
+  // ── Schreibbüro-Benachrichtigungen (manuell archivierte Diktate) ──
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS schreibbuero_notifications (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      dictation_id INT NOT NULL,
+      order_number VARCHAR(255),
+      patient_name VARCHAR(255),
+      archived_by VARCHAR(255) NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_created_at (created_at),
+      FOREIGN KEY (dictation_id) REFERENCES offline_dictations(id) ON DELETE CASCADE
+    )
+  `);
+
   // ── Correction log ──
   await db.execute(`
     CREATE TABLE IF NOT EXISTS correction_log (
@@ -766,6 +780,50 @@ async function _markManuallyEdited(db: mysql.Pool, id: number): Promise<void> {
   );
 }
 
+// ============================================================
+// Schreibbüro-Benachrichtigungen
+// ============================================================
+
+export interface SchreibbueroNotification {
+  id: number;
+  dictation_id: number;
+  order_number?: string;
+  patient_name?: string;
+  archived_by: string;
+  created_at: Date;
+}
+
+// Legt eine Benachrichtigung für das Schreibbüro an, wenn ein Diktat manuell
+// archiviert wurde. Auftragsnr. und Patient werden als Snapshot gespeichert,
+// damit die Info auch nach Änderungen am Diktat lesbar bleibt.
+async function _createSchreibbueroNotification(
+  db: mysql.Pool, dictationId: number, archivedBy: string
+): Promise<void> {
+  const [rows] = await db.execute<any[]>(
+    `SELECT order_number, patient_name FROM offline_dictations WHERE id = ?`,
+    [dictationId]
+  );
+  const d = rows[0];
+  if (!d) return;
+  await db.execute(
+    `INSERT INTO schreibbuero_notifications (dictation_id, order_number, patient_name, archived_by)
+     VALUES (?, ?, ?, ?)`,
+    [dictationId, d.order_number || null, d.patient_name || null, archivedBy]
+  );
+}
+
+async function _getSchreibbueroNotifications(db: mysql.Pool): Promise<SchreibbueroNotification[]> {
+  const [rows] = await db.execute(
+    `SELECT id, dictation_id, order_number, patient_name, archived_by, created_at
+     FROM schreibbuero_notifications ORDER BY created_at DESC LIMIT 200`
+  );
+  return rows as SchreibbueroNotification[];
+}
+
+async function _deleteSchreibbueroNotification(db: mysql.Pool, id: number): Promise<void> {
+  await db.execute(`DELETE FROM schreibbuero_notifications WHERE id = ?`, [id]);
+}
+
 async function _unarchiveDictation(db: mysql.Pool, id: number): Promise<void> {
   await db.execute(
     `UPDATE offline_dictations SET archived = FALSE, archived_at = NULL, archived_by = NULL WHERE id = ?`, [id]
@@ -882,6 +940,18 @@ export async function autoArchiveOldDictations(days: number): Promise<number> {
 
 export async function markDictationManuallyEdited(id: number): Promise<void> {
   return _markManuallyEdited(await getPool(), id);
+}
+
+export async function createSchreibbueroNotification(dictationId: number, archivedBy: string): Promise<void> {
+  return _createSchreibbueroNotification(await getPool(), dictationId, archivedBy);
+}
+
+export async function getSchreibbueroNotifications(): Promise<SchreibbueroNotification[]> {
+  return _getSchreibbueroNotifications(await getPool());
+}
+
+export async function deleteSchreibbueroNotification(id: number): Promise<void> {
+  return _deleteSchreibbueroNotification(await getPool(), id);
 }
 
 export async function unarchiveDictation(id: number): Promise<void> {
@@ -1013,6 +1083,18 @@ export async function autoArchiveOldDictationsWithRequest(req: NextRequest, days
 
 export async function markDictationManuallyEditedWithRequest(req: NextRequest, id: number): Promise<void> {
   return _markManuallyEdited(await getPoolForRequest(req), id);
+}
+
+export async function createSchreibbueroNotificationWithRequest(req: NextRequest, dictationId: number, archivedBy: string): Promise<void> {
+  return _createSchreibbueroNotification(await getPoolForRequest(req), dictationId, archivedBy);
+}
+
+export async function getSchreibbueroNotificationsWithRequest(req: NextRequest): Promise<SchreibbueroNotification[]> {
+  return _getSchreibbueroNotifications(await getPoolForRequest(req));
+}
+
+export async function deleteSchreibbueroNotificationWithRequest(req: NextRequest, id: number): Promise<void> {
+  return _deleteSchreibbueroNotification(await getPoolForRequest(req), id);
 }
 
 export async function unarchiveDictationWithRequest(req: NextRequest, id: number): Promise<void> {

@@ -489,15 +489,18 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
           Symbole nicht mehr sauber untereinander. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <nav className={`flex flex-col gap-1 py-4 ${collapsed ? 'px-2' : 'px-3'}`}>
-          <Link
-            href="/"
-            onClick={showDictation}
-            className={linkItemClass(pathname === '/' && centralView === 'diktat')}
-            title={collapsed ? 'Diktat' : undefined}
-          >
-            <MicIcon />
-            {!collapsed && <span className="truncate">Diktat</span>}
-          </Link>
+          {/* Schreibbüro-Nutzer (ohne Admin-Rechte) haben keinen Online-Diktat-Modus */}
+          {!(canViewAllDictations && !isAdmin) && (
+            <Link
+              href="/"
+              onClick={showDictation}
+              className={linkItemClass(pathname === '/' && centralView === 'diktat')}
+              title={collapsed ? 'Diktat' : undefined}
+            >
+              <MicIcon />
+              {!collapsed && <span className="truncate">Diktat</span>}
+            </Link>
+          )}
           <Link
             href="/offline"
             className={linkItemClass(pathname === '/offline')}

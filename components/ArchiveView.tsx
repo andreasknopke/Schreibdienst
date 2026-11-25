@@ -489,12 +489,27 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
         <div className="card-body py-3 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="font-medium">📦 Archivierte Diktate</h3>
-            <button
-              className="btn btn-outline btn-sm"
-              onClick={loadArchivedDictations}
-            >
-              🔄 Aktualisieren
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                className="btn btn-sm btn-outline"
+                onClick={() => {
+                  setFilterUsername('');
+                  setFilterArchivedBy('');
+                  setFilterPatient('');
+                  setDateRangePreset('2wochen');
+                  setDateRangeFrom('');
+                  setDateRangeTo('');
+                }}
+              >
+                ✕ Filter zurücksetzen
+              </button>
+              <button
+                className="btn btn-outline btn-sm"
+                onClick={loadArchivedDictations}
+              >
+                🔄 Aktualisieren
+              </button>
+            </div>
           </div>
           
           {/* Filters */}
@@ -530,19 +545,6 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
               onCustomFromChange={setDateRangeFrom}
               onCustomToChange={setDateRangeTo}
             />
-            <button
-              className="btn btn-sm btn-outline"
-              onClick={() => {
-                setFilterUsername('');
-                setFilterArchivedBy('');
-                setFilterPatient('');
-                setDateRangePreset('2wochen');
-                setDateRangeFrom('');
-                setDateRangeTo('');
-              }}
-            >
-              ✕ Filter zurücksetzen
-            </button>
           </div>
         </div>
       </div>

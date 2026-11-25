@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, useCallback, useMemo, type ReactNode, type SetStateAction } from 'react';
+import { useRouter } from 'next/navigation';
 import { diffWordsWithSpace } from 'diff';
 import { Tabs } from '@/components/Tabs';
 import { exportDocx } from '@/lib/formatMedical';
@@ -1090,6 +1091,22 @@ function CentralViewHeader({
 
 export default function HomePage() {
   const { username, isAdmin, defaultMode, logout, canViewAllDictations, getAuthHeader, getDbTokenHeader } = useAuth();
+  const router = useRouter();
+
+  // Schreibbüro-Nutzer (ohne Admin-Rechte) haben keinen Online-Diktat-Modus:
+  // Sie landen automatisch in der Offline-Ansicht. Ausnahmen: ein bewusst
+  // geöffnetes Panel (Einstellungen, Hilfe, Updates …) bleibt erreichbar.
+  useEffect(() => {
+    if (!username || !canViewAllDictations || isAdmin) return;
+    let pendingPanel: string | null = null;
+    try {
+      pendingPanel = window.sessionStorage.getItem('schreibdienst:open-panel');
+    } catch {
+      // sessionStorage nicht verfügbar
+    }
+    if (pendingPanel && pendingPanel !== 'diktat') return;
+    router.replace('/offline');
+  }, [username, canViewAllDictations, isAdmin, router]);
   const { micBoost, setMicBoost, deviceReady } = useMicrophone();
   // Einmalig beim Aufbau der Seite gelesen. Der Entwurf liegt im Arbeitsspeicher
   // des Moduls und überlebt deshalb einen Routenwechsel (z. B. ins Offline-Diktat),

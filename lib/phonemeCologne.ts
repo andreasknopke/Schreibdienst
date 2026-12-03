@@ -1,6 +1,14 @@
 /**
  * Kölner Phonetik für IPA-Phone.
  *
+ * @deprecated Der Verwechslungs-Pfad nutzt seit dem IPA-Alignment
+ * (`lib/germanG2p.ts` + `lib/ipaAlignment.ts` + `lib/phonemeMatcher.ts`) keine
+ * Kölner Codes mehr: die Projektion auf Ziffernklassen ist verlustreich und
+ * bringt genau die Unterscheidungsmerkmale zum Verschwinden, die subtile
+ * Verwechslungen trennen (siehe `docs/PHONEM_SIDECAR.md`). Diese Datei bleibt
+ * nur für die bestehenden Tests/Referenzen erhalten und wird vom
+ * Live-Pfad (`/api/transcribe`) nicht mehr aufgerufen.
+ *
  * Die bestehende Pipeline wandelt jedes Wort über `colognePhonetic()` in einen
  * Zifferncode um und schlägt im Wörterbuch-Index (`byPhoneticCode`) nach.
  *

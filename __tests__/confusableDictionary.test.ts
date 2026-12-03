@@ -119,3 +119,48 @@ describe('parseAlternatives', () => {
     expect(parseAlternatives('Gonalgie\nGonarthritis; Gonarthritis')).toEqual(['Gonalgie', 'Gonarthritis']);
   });
 });
+
+// ── Arteria ↔ Atria (der klassische Voxtral-Verwechsler) ──────────────────
+// Akustisch: "Stenose der Arteria carotis" – das IPA enthält das eingefügte
+// /ɐ/ + /eː/ (Koda-r + Fugenlaut), Atria hat nur 5 Phone.
+const ARTERIA_SENTENCE_PHONES =
+  'ʃ t eː n oː z ə d ɛ ɐ a ɐ t eː ʁ i a k a ʁ oː t ɪ s'.split(' ');
+const ATRIA_SENTENCE_PHONES = 'ʃ t eː n oː z ə d ɛ ɐ a t ʁ i a k a ʁ oː t ɪ s'.split(' ');
+
+const ARTERIA_ENTRY: ConfusableEntry = { word: 'Atria', alternatives: ['Arteria'] };
+const ATRIA_ENTRY: ConfusableEntry = { word: 'Arteria', alternatives: ['Atria'] };
+
+describe('Arteria/Atria (IPA-Matching)', () => {
+  it('schreibt Arteria, wenn die Akustik Arteria hört', () => {
+    const res = correctConfusableWords('Die Stenose der Atria carotis', ARTERIA_SENTENCE_PHONES, [ARTERIA_ENTRY]);
+    expect(res.text).toBe('Die Stenose der Arteria carotis');
+    expect(res.corrections).toEqual([{ from: 'Atria', to: 'Arteria' }]);
+  });
+
+  it('lässt Atria stehen, wenn die Akustik Atria bestätigt', () => {
+    const res = correctConfusableWords('Die Stenose der Atria carotis', ATRIA_SENTENCE_PHONES, [ARTERIA_ENTRY]);
+    expect(res.text).toBe('Die Stenose der Atria carotis');
+    expect(res.corrections).toEqual([]);
+  });
+
+  it('korrigiert auch in die Gegenrichtung (Arteria → Atria)', () => {
+    const res = correctConfusableWords('Die Stenose der Arteria carotis', ATRIA_SENTENCE_PHONES, [ATRIA_ENTRY]);
+    expect(res.text).toBe('Die Stenose der Atria carotis');
+    expect(res.corrections).toEqual([{ from: 'Arteria', to: 'Atria' }]);
+  });
+
+  it('ersetzt im Modus detect nichts, markiert aber die Alternative', () => {
+    const res = correctConfusableWords('Die Stenose der Atria carotis', ARTERIA_SENTENCE_PHONES, [ARTERIA_ENTRY], {
+      mode: 'detect',
+    });
+    // detect = Trockenlauf: keine stille Ersetzung, nur Klammer-Option.
+    expect(res.text).toBe('Die Stenose der [Atria/Arteria] carotis');
+    expect(res.corrections).toEqual([]);
+    expect(res.decisions?.some((d) => d.action === 'suggest' && d.alternative === 'Arteria')).toBe(true);
+  });
+
+  it('liefert die behandelten Textbereiche für Stufe B', () => {
+    const res = correctConfusableWords('Die Stenose der Atria carotis', ARTERIA_SENTENCE_PHONES, [ARTERIA_ENTRY]);
+    expect(res.coveredRanges).toEqual([{ start: 16, end: 21 }]);
+  });
+});

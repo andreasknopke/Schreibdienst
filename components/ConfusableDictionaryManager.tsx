@@ -141,6 +141,35 @@ export default function ConfusableDictionaryManager() {
         Wort oder eine der Alternativen gesprochen wurde.
       </div>
 
+      <div className="text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800 px-3 py-2 rounded-lg space-y-1">
+        <p className="font-medium text-gray-700 dark:text-gray-300">Wie geprüft wird (IPA-Abgleich)</p>
+        <p>
+          Beide Seiten werden in IPA-Lautschrift übersetzt und artikulatorisch verglichen (Länge,
+          Betonung, Vokalhöhe, Koda-r, Auslautvereinfachungen). Dadurch zählen „Arteria" und „Atria"
+          als klar verschieden, während z.&nbsp;B. „Gonarthrose"/„Gonalgie" sauber auseinanderfallen.
+        </p>
+        <p className="pt-1 font-medium text-gray-700 dark:text-gray-300">Was daraus folgt</p>
+        <ul className="list-disc list-inside space-y-0.5">
+          <li>
+            <span className="text-green-600 dark:text-green-400 font-medium">Sicher</span> (klarer
+            akustischer Beleg) → Wort wird still ersetzt.
+          </li>
+          <li>
+            <span className="text-orange-600 dark:text-orange-400 font-medium">Mittelmäßig</span> (nur
+            leichter Vorsprung) → Klammer-Option im Text, z.&nbsp;B.{' '}
+            <span className="font-mono">[Atria/Arteria]</span>. Sie entscheiden beim Lesen.
+          </li>
+          <li>
+            <span className="text-gray-500 font-medium">Unklar</span> → Text bleibt unverändert.
+          </li>
+        </ul>
+        <p className="pt-1">
+          Optional prüft Stufe B (<span className="font-mono">PHONEM_GENERAL_CHECK=1</span>) zusätzlich
+          alle Wörter des Transkripts gegen dieses Wörterbuch und ergänzt nur Klammer-Optionen – nie
+          stille Ersetzungen.
+        </p>
+      </div>
+
       <form onSubmit={handleAdd} className="space-y-3 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg">
         <h4 className="font-medium text-sm">Eintrag hinzufügen</h4>
         <div>
@@ -219,6 +248,7 @@ export default function ConfusableDictionaryManager() {
 
       <p className="text-xs text-gray-500">
         Gilt für alle Benutzer. Es wird nur geprüft, was der Phonem-Sidecar akustisch gehört hat.
+        Vorschläge in eckigen Klammern sind keine Fehler, sondern Optionen – Sie entscheiden.
       </p>
     </div>
   );

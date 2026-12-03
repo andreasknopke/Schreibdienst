@@ -151,15 +151,49 @@ function rangesOverlap(a: { start: number; end: number }, b: { start: number; en
   return a.start < b.end && b.start < a.end;
 }
 
-function applyDecisions(text: string, decisions: PhonemeDecision[]): string {
-  const applicable = decisions
-    .filter((d) => d.action !== 'keep' && d.replacement !== undefined)
-    .sort((a, b) => b.start - a.start);
-  let out = text;
-  for (const d of applicable) {
-    out = out.slice(0, d.start) + d.replacement + out.slice(d.end);
+/** Eine Textänderung an einer bekannten Position (Ersetzung oder Klammer-Option). */
+export interface PhonemeEdit {
+  start: number;
+  end: number;
+  replacement: string;
+}
+
+/**
+ * Wendet mehrere Text-Edits auf denselben Ausgangstext an.
+ *
+ * WICHTIG: Alle Offsets beziehen sich auf denselben (unveränderten) Text. Wird
+ * eine Änderung nämlich zuerst angewendet, verschieben sich alle folgenden
+ * Offsets – deshalb editieren Stufe A und Stufe B beide den ORIGINAL-Text und
+ * die Änderungen werden hier gemeinsam eingesetzt.
+ *
+ * Überlappende Edits werden übersprungen (der erste gewinnt). Das verhindert
+ * verschachtelte Klammern wie `[Atria/[Atria/Arteria]]`, falls beide Stufen
+dasselbe Wort behandeln wollten.
+ */
+export function applyPhonemeEdits(text: string, edits: PhonemeEdit[]): string {
+  const sorted = edits
+    .filter((e) => e.replacement !== undefined && e.end > e.start && e.start >= 0 && e.end <= text.length)
+    .sort((a, b) => a.start - b.start || b.end - a.end);
+
+  let out = '';
+  let cursor = 0;
+  let lastEnd = -1;
+  for (const edit of sorted) {
+    if (edit.start < lastEnd) continue; // Überlappung – überspringen
+    out += text.slice(cursor, edit.start) + edit.replacement;
+    cursor = edit.end;
+    lastEnd = edit.end;
   }
-  return out;
+  return out + text.slice(cursor);
+}
+
+function applyDecisions(text: string, decisions: PhonemeDecision[]): string {
+  return applyPhonemeEdits(
+    text,
+    decisions
+      .filter((d) => d.action !== 'keep' && d.replacement !== undefined)
+      .map((d) => ({ start: d.start, end: d.end, replacement: d.replacement as string })),
+  );
 }
 
 // ── Stufe A: Verwechslungs-Wörterbuch ────────────────────────────────────
@@ -327,6 +361,49 @@ export interface GeneralCheckResult {
   text: string;
 }
 
+interface PrefilteredTerm {
+  term: string;
+  variants: string[][];
+}
+
+/**
+ * Grobe Vorauswahl der Wörterbuchterme, bevor das teure Fenster-Scoring läuft.
+ *
+ * Anforderungen: ähnliche Wortlänge und genügend gemeinsame Laute der
+ * Primäraussprache (Multischnittmenge). Der Anfangsbuchstabe wird bewusst
+ * NICHT verlangt, weil genau dort die interessanten Verwechslungen liegen
+ * („Ödem/Atem“, „Zerebral/Cerebral“).
+ */
+function prefilterTerms(termIndex: Map<string, string>, token: TranscriptWordToken, maxCandidates: number): PrefilteredTerm[] {
+  const written = new Map<string, number>();
+  for (const p of token.primary) written.set(p, (written.get(p) ?? 0) + 1);
+  const needed = Math.min(3, Math.max(2, Math.floor(token.primary.length / 2)));
+
+  const out: PrefilteredTerm[] = [];
+  for (const [norm, term] of termIndex) {
+    if (norm === token.normalized) continue;
+    if (Math.abs(norm.length - token.normalized.length) > 4) continue;
+    const variants = wordToIpaVariants(term);
+    const primary = variants[0];
+    if (!primary || primary.length === 0) continue;
+
+    let shared = 0;
+    const remaining = new Map(written);
+    for (const p of primary) {
+      const available = remaining.get(p) ?? 0;
+      if (available > 0) {
+        remaining.set(p, available - 1);
+        shared += 1;
+      }
+    }
+    if (shared < needed) continue;
+
+    out.push({ term, variants });
+    if (out.length >= maxCandidates) break;
+  }
+  return out;
+}
+
 /**
  * Sucht Wörter, denen die Akustik klar widerspricht, und schlägt einen
  * phonetisch passenden Wörterbuchterm als Klammer-Option vor.
@@ -387,28 +464,29 @@ export function detectGeneralPhonemeDeviations(
     const writtenCost = writtenRegion.scores[0].normalizedCost;
     if (writtenCost < GENERAL_ANOMALY_MIN_COST) continue;
 
-    // Ankerpflicht: ein sicheres Nachbarwort muss existieren.
+    // Ankerpflicht: ein Wort muss von BEIDEN Seiten sicher verankert sein,
+    // damit die isolierte Phone-Spanne wirklich zu diesem Wort gehört. Nur am
+    // Satzrand (ein Nachbar fehlt) genügt der vorhandene Anker. Das ist die
+    // zentrale False-Positive-Bremse und verhindert das frühere, ungesteuerte
+    // Verrutschen der Phonem-Segmentierung.
     const prev = alignment.words[i - 1];
     const next = alignment.words[i + 1];
     const prevOk = !!prev && prev.cost <= GENERAL_ANCHOR_MAX_COST && prev.phoneStart != null;
     const nextOk = !!next && next.cost <= GENERAL_ANCHOR_MAX_COST && next.phoneStart != null;
-    if (!prevOk && !nextOk) continue;
-
-    // Wörterbuchkandidaten vorfiltern (gleicher Anfangsbuchstabe, ähnliche Länge).
-    const firstLetter = token.normalized[0];
-    const prefiltered: string[] = [];
-    for (const [norm, term] of termIndex) {
-      if (norm === token.normalized) continue;
-      if (norm[0] !== firstLetter) continue;
-      if (Math.abs(norm.length - token.normalized.length) > 4) continue;
-      prefiltered.push(term);
-      if (prefiltered.length >= maxCandidates) break;
+    if (prev && next) {
+      if (!prevOk || !nextOk) continue;
+    } else if (!prevOk && !nextOk) {
+      continue;
     }
+
+    // Wörterbuchkandidaten vorfiltern: ähnliche Länge und genügend gemeinsame
+    // Laute. Bewusst KEIN Anfangsbuchstabe – Verwechslungen wie „Ödem/Atem"
+    // oder „Zerebral/Cerebral" unterscheiden sich genau dort.
+    const prefiltered = prefilterTerms(termIndex, token, maxCandidates);
     if (prefiltered.length === 0) continue;
 
     // Schritt 2: Kandidaten nur auf dem bereits gefundenen Fenster bewerten.
-    const candidateVariants: string[][][] = prefiltered.map((term) => wordToIpaVariants(term));
-    if (candidateVariants.some((v) => v.length === 0)) continue;
+    const candidateVariants: string[][][] = prefiltered.map((c) => c.variants);
 
     const region = scoreCandidatesInRegion(
       candidateVariants,
@@ -432,7 +510,7 @@ export function detectGeneralPhonemeDeviations(
     const margin = writtenCost - bestCost;
     if (bestCost > GENERAL_CANDIDATE_MAX_COST || margin < GENERAL_MIN_MARGIN) continue;
 
-    const candidate = applyDictionaryReplacementCase(token.word, prefiltered[bestIdx]);
+    const candidate = applyDictionaryReplacementCase(token.word, prefiltered[bestIdx].term);
     suggestions.push({
       written: token.word,
       candidate,
@@ -448,9 +526,11 @@ export function detectGeneralPhonemeDeviations(
 
   if (suggestions.length === 0) return noop;
 
-  let out = text;
-  for (const s of [...suggestions].sort((a, b) => b.start - a.start)) {
-    out = out.slice(0, s.start) + s.replacement + out.slice(s.end);
-  }
-  return { suggestions, text: out };
+  return {
+    suggestions,
+    text: applyPhonemeEdits(
+      text,
+      suggestions.map((s) => ({ start: s.start, end: s.end, replacement: s.replacement })),
+    ),
+  };
 }

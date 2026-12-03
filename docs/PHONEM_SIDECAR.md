@@ -97,25 +97,39 @@ kuratiertes Schlüsselwort als Sicherheitsnetz existiert:
 - bricht ab bei weniger als 3 Wörtern oder Alignment-Qualität < 0.5,
 - ignoriert Wörter < 5 Zeichen, Funktionswörter (`COMMON_WORDS`) und alle
   Bereiche, die Stufe A schon behandelt hat (`coveredRanges`),
-- verlangt ein sicheres Nachbarwort als Anker (`cost ≤ 0.30`),
+- verlangt **beide** sicheren Nachbaranker (`cost ≤ 0.30`); nur am Satzrand
+  (ein Nachbar fehlt) genügt der vorhandene – das ist die zentrale
+  False-Positive-Bremse,
 - verlangt, dass das geschriebene Wort lokal auffällig ist
   (`writtenCost ≥ 0.16`), und bewertet Kandidaten **auf exakt demselben
   Fenster** (aus dem satzverankerten Alignment, nicht nachträglich gesucht),
-- Kandidaten nur mit gleichem Anfangsbuchstaben und ±4 Zeichen Länge,
+- Kandidaten-Vorfilter: ähnliche Wortlänge (±4 Zeichen) und genügend gemeinsame
+  Laute der Primäraussprache. Bewusst **kein** Anfangsbuchstabe – dorthin fallen
+  die interessanten Verwechslungen (`Ödem`/`Atem`, `Zerebral`/`Cerebral`),
 - maximal 3 Vorschläge pro Chunk, nie eine stille Ersetzung.
+
+**Kandidatenbasis** sind die Begriffe des tatsächlich aktiven Wörterbuchs
+(Standard, Abteilung, persönlich) – nicht das Verwechslungswörterbuch. Sonst
+könnte Stufe B nichts finden, was Stufe A nicht ohnehin schon abdeckt. Deshalb
+läuft sie nur im Set `medical` (im Alltags-Modus gibt es kein Fachwörterbuch).
 
 Aktivierung: `PHONEM_GENERAL_CHECK=1` (Default: aus).
 
 ## Ablauf im Request (`app/api/transcribe/route.ts`)
 
-1. Bei aktivem Sidecar **und** (`PHONEM_LOG_PHONES` oder `PHONEM_GENERAL_CHECK`)
-   wird `startPhonemize(file)` **parallel** zur Transkription gestartet
+1. Bei aktivem Sidecar **und** (`PHONEM_LOG_PHONES` oder
+   `PHONEM_GENERAL_CHECK` im Set `medical` mit gefülltem Wörterbuch) wird
+   `startPhonemize(file)` **parallel** zur Transkription gestartet
    (Phone-Kette ist textunabhängig → keine zusätzliche Stop-Verzögerung).
 2. Nach Voxtral: Stufe A über `correctConfusableWords(..., { mode: phonemMode() })`.
-3. Danach (wenn `PHONEM_GENERAL_CHECK=1`) Stufe B über
-   `detectGeneralPhonemeDeviations(...)` mit den Wörterbuchtermen und den
-   `coveredRanges` aus Stufe A.
-4. Antwort enthält zusätzlich `phoneticDebug` (Kurzstatistik) und – falls
+3. Danach (wenn aktiv) Stufe B – **auf dem unveränderten Transkript**, damit die
+   Zeichen-Offsets der `coveredRanges` aus Stufe A gültig bleiben.
+4. **Beide Stufen editieren denselben Originaltext.** Die Änderungen werden
+   gemeinsam über `applyPhonemeEdits()` eingesetzt; überlappende Edits werden
+   übersprungen. Würde Stufe B auf dem bereits von Stufe A geschriebenen Text
+   laufen, stimmten ihre Offsets nicht mehr – Folge wären doppelte oder
+   verschachtelte Klammern wie `[Atria/[Atria/Arteria]]`.
+5. Antwort enthält zusätzlich `phoneticDebug` (Kurzstatistik) und – falls
    vorhanden – `phoneticPhones` / `phoneticSuggestions` für die Diagnose.
 
 Ohne `PHONEM_LOG_PHONES`/`PHONEM_GENERAL_CHECK` bleibt das Performance-Gate
@@ -138,9 +152,11 @@ Strikt best-effort, niemals Voraussetzung:
 
 ## Sichtbarkeit / Diagnose
 
-- **Server-Log** (`[Confusable] …`): Phone-Kette sowie pro Entscheidung
-  `action`, `writtenCost`, `candidateCost`, `margin` und den bewerteten
-  Phone-Ausschnitt (`slice=[…]`).
+- **Server-Log** (`[Confusable] …`): Phone-Kette sowie **jede** Entscheidung –
+  auch `keep` – mit `written`, `candidate`, `margin` und dem bewerteten
+  Phone-Ausschnitt (`slice=[…]`). Genau daran lässt sich im Echtbetrieb
+  ablesen, *warum* eine Korrektur ausgeblieben ist, und die Schwellen lassen
+  sich datenbasiert nachjustieren.
 - **`[General] …`**: Klammer-Optionen aus Stufe B mit denselben Kennzahlen.
 - **Diagnose-Mode `PHONEM_LOG_PHONES=1`:** umgeht das Gate – die vollständige
   Phone-Kette erscheint bei jedem Chunk im Server-Log.

@@ -11,6 +11,7 @@
 import {
   matchConfusableWordsWithIpa,
   detectGeneralPhonemeDeviations,
+  applyPhonemeEdits,
   CONFUSABLE_REPLACE_MIN_MARGIN,
 } from '@/lib/phonemeMatcher';
 import { correctConfusableWords, type ConfusableEntry } from '@/lib/confusableDictionary';
@@ -115,6 +116,90 @@ describe('Stufe A – CTC-Rauschen', () => {
   });
 });
 
+describe('Stufe A – abgestufte Aktion im Modus full', () => {
+  // Deutlich verrauschte Akustik: die Alternative ist klar besser, aber nicht
+  // gut genug für eine stille Ersetzung -> Klammer-Option.
+  const GARBLED_ARTERIA = 'ʃ t eː n oː z ə d ɛ ɐ a ɐ t ə x i a k a ʁ oː t ɪ s'.split(' ');
+
+  it('erzeugt bei mittlerer Sicherheit eine Klammer statt einer stillen Ersetzung', () => {
+    const res = correctConfusableWords('Stenose der Atria carotis', GARBLED_ARTERIA, [ARTERIA_ENTRY]);
+    expect(res.corrections).toEqual([]);
+    expect(res.suggestions).toHaveLength(1);
+    expect(res.text).toBe('Stenose der [Atria/Arteria] carotis');
+    const d = res.decisions![0];
+    expect(d.action).toBe('suggest');
+    expect(d.margin).toBeLessThan(CONFUSABLE_REPLACE_MIN_MARGIN);
+  });
+
+  it('meldet auch keep-Entscheidungen mit Scores (Kalibrierungs-Diagnose)', () => {
+    const res = correctConfusableWords('Stenose der Atria carotis', ATRIA_SENTENCE, [ARTERIA_ENTRY]);
+    expect(res.decisions).toHaveLength(1);
+    const d = res.decisions![0];
+    expect(d.action).toBe('keep');
+    expect(d.writtenCost).toBeLessThan(d.candidateCost);
+    expect(d.slicePhones.length).toBeGreaterThan(0);
+  });
+});
+
+describe('Stufe A – Mehrfachvorkommen im selben Satz', () => {
+  it('behandelt jedes Vorkommen nach seiner eigenen Akustik', () => {
+    // Gesprochen: „Atria … und … Arteria".
+    const phones = [
+      ...'a t ʁ i a'.split(' '),
+      ...'ʊ n t ɛ'.split(' '),
+      ...'a ɐ t eː ʁ i a'.split(' '),
+    ];
+    const res = correctConfusableWords('Atria und Atria', phones, [ARTERIA_ENTRY]);
+    expect(res.text).toBe('Atria und Arteria');
+    expect(res.corrections).toEqual([{ from: 'Atria', to: 'Arteria' }]);
+  });
+});
+
+describe('applyPhonemeEdits – gemeinsame Anwendung beider Stufen', () => {
+  it('setzt Edits in Reihenfolge ein und verschiebt keine Offsets', () => {
+    const out = applyPhonemeEdits('Stenose der Atria carotis', [
+      { start: 12, end: 17, replacement: '[Atria/Arteria]' },
+      { start: 18, end: 25, replacement: 'und' },
+    ]);
+    expect(out).toBe('Stenose der [Atria/Arteria] und');
+  });
+
+  it('überspringt überlappende Edits (keine verschachtelten Klammern)', () => {
+    const out = applyPhonemeEdits('Stenose der Atria carotis', [
+      { start: 12, end: 17, replacement: '[Atria/Arteria]' },
+      { start: 14, end: 17, replacement: '[Atria/Aorta]' },
+    ]);
+    expect(out).toBe('Stenose der [Atria/Arteria] carotis');
+    expect(out).not.toContain('[Atria/[');
+  });
+
+  it('ignoriert Edits außerhalb des Textes', () => {
+    expect(applyPhonemeEdits('Atria', [{ start: 99, end: 104, replacement: 'X' }])).toBe('Atria');
+  });
+});
+
+describe('Stufe A + Stufe B zusammen (Verhalten der Transkriptions-Route)', () => {
+  it('erzeugt pro Wort höchstens eine Klammer, auch wenn beide Stufen treffen', () => {
+    const text = 'Stenose der Atria carotis';
+    // Stufe A auf dem Originaltext.
+    const stageA = correctConfusableWords(text, ARTERIA_SENTENCE, [ARTERIA_ENTRY], { mode: 'detect' });
+    // Stufe B ebenfalls auf dem ORIGINALtext, mit den Original-Offsets von A.
+    const stageB = detectGeneralPhonemeDeviations(text, ARTERIA_SENTENCE, {
+      terms: ['Arteria', 'Atria', 'Stenose', 'Carotis'],
+      coveredRanges: stageA.coveredRanges,
+    });
+    const merged = applyPhonemeEdits(text, [
+      ...stageA.decisions!
+        .filter((d) => d.action !== 'keep' && d.replacement)
+        .map((d) => ({ start: d.start, end: d.end, replacement: d.replacement! })),
+      ...stageB.suggestions.map((s) => ({ start: s.start, end: s.end, replacement: s.replacement })),
+    ]);
+    // Stufe B hat das von A behandelte Wort übersprungen -> genau eine Klammer.
+    expect(merged).toBe('Stenose der [Atria/Arteria] carotis');
+    expect(merged).not.toContain('[Atria/[');
+  });
+});
+
 describe('Stufe B – generelle Abweichung', () => {
   it('schlägt bei Arteria-Akustik eine Klammer für das geschriebene Atria vor', () => {
     const res = detectGeneralPhonemeDeviations('Stenose der Atria carotis', ARTERIA_SENTENCE, {
@@ -137,6 +222,16 @@ describe('Stufe B – generelle Abweichung', () => {
     // Nur ein Wort als Phone-Kette → keine Anker → Stufe B muss schweigen.
     const res = detectGeneralPhonemeDeviations('Stenose der Atria carotis', ['a', 't', 'ʁ', 'i', 'a'], {
       terms: ['Arteria'],
+    });
+    expect(res.suggestions).toEqual([]);
+  });
+
+  it('erzeugt keinen Vorschlag, wenn nur EINE Seite sicher verankert ist', () => {
+    // „der" ist hier unverständlich verrauscht -> die Spanne hinter „Atria"
+    // ist nicht mehr zuverlässig diesem Wort zuzuordnen.
+    const noisyLeft = 'ʃ t eː n oː z ə x y z ʊ a ɐ t eː ʁ i a k a ʁ oː t ɪ s'.split(' ');
+    const res = detectGeneralPhonemeDeviations('Stenose der Atria carotis', noisyLeft, {
+      terms: ['Arteria', 'Atria', 'Stenose', 'Carotis'],
     });
     expect(res.suggestions).toEqual([]);
   });

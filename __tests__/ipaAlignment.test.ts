@@ -190,4 +190,29 @@ describe('G2P + Distanz – weitere Paare', () => {
     const { a, b } = compare('Gonarthrose', 'Gonalgie', gonalgieAudio);
     expect(b).toBeLessThan(a);
   });
+
+  it('verwechselt Aorta nicht mit Arteria', () => {
+    // „Aorta" ist der häufigste Falsch-Kandidat auf Arteria-Akustik.
+    const { a, b } = compare('Aorta', 'Arteria', SPOKEN_ARTERIA);
+    expect(b).toBeLessThan(0.05);
+    expect(a).toBeGreaterThan(0.3);
+  });
+
+  it('hält Zyanose und Zoonose auseinander', () => {
+    const zyanoseAudio = wordToPrimaryIpa('Zyanose');
+    const { a, b } = compare('Zoonose', 'Zyanose', zyanoseAudio);
+    expect(b).toBeLessThan(a);
+  });
+
+  it('hält Hausarzt und Haushalt auseinander', () => {
+    const hausarztAudio = wordToPrimaryIpa('Hausarzt');
+    const { a, b } = compare('Haushalt', 'Hausarzt', hausarztAudio);
+    expect(b).toBeLessThan(a);
+  });
+
+  it('hält Ödem und Atem auseinander', () => {
+    const oedemAudio = wordToPrimaryIpa('Ödem');
+    const { a, b } = compare('Atem', 'Ödem', oedemAudio);
+    expect(b).toBeLessThan(a);
+  });
 });

@@ -9,6 +9,7 @@ import {
   phonemSidecarEnabled,
   phonemMode,
   phonemLogPhonesEnabled,
+  phonemGeneralCheckEnabled,
   fetchPhonemize,
   fetchPhonemHealth,
 } from '@/lib/phonemSidecar';
@@ -65,6 +66,27 @@ describe('phonemLogPhonesEnabled', () => {
     for (const v of ['0', 'false', 'off', '', 'nein']) {
       setEnv({ PHONEM_LOG_PHONES: v });
       expect(phonemLogPhonesEnabled()).toBe(false);
+    }
+  });
+});
+
+describe('phonemGeneralCheckEnabled (Stufe B)', () => {
+  it('ist standardmäßig aus', () => {
+    setEnv({ PHONEM_GENERAL_CHECK: undefined });
+    expect(phonemGeneralCheckEnabled()).toBe(false);
+  });
+
+  it('ist an bei 1/true/on (Groß-/Kleinschreibung egal)', () => {
+    for (const v of ['1', 'true', 'ON', 'Yes', ' on ']) {
+      setEnv({ PHONEM_GENERAL_CHECK: v });
+      expect(phonemGeneralCheckEnabled()).toBe(true);
+    }
+  });
+
+  it('ist aus bei sonstigen Werten', () => {
+    for (const v of ['0', 'false', 'off', '', 'nein']) {
+      setEnv({ PHONEM_GENERAL_CHECK: v });
+      expect(phonemGeneralCheckEnabled()).toBe(false);
     }
   });
 });

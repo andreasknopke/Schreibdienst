@@ -8,9 +8,10 @@ import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { loadGroupDictionaryForUser } from '@/lib/groupDictionaryDb';
 import { getUserSettingsWithRequest, getUserUseVoxtralUrl2WithRequest } from '@/lib/usersDb';
 import { applyFormattingControlWords, stripAutoTrailingPeriod } from '@/lib/textFormatting';
-import { fetchPhonemize, phonemSidecarEnabled, phonemMode, phonemLogPhonesEnabled, type PhonemResult } from '@/lib/phonemSidecar';
+import { fetchPhonemize, phonemSidecarEnabled, phonemMode, phonemLogPhonesEnabled, phonemGeneralCheckEnabled, type PhonemResult } from '@/lib/phonemSidecar';
 import { getConfusableDictEntries } from '@/lib/confusableDictionaryDb';
 import { correctConfusableWords, hasActiveConfusableWord, type ConfusableEntry } from '@/lib/confusableDictionary';
+import { detectGeneralPhonemeDeviations, type DeviationSuggestion } from '@/lib/phonemeMatcher';
 import { transcribe } from '@/lib/transcriptionPipeline';
 
 export const runtime = 'nodejs';
@@ -64,6 +65,8 @@ interface ConfusableOutcome {
   ran: boolean;
   /** Die akustisch erkannten Phone (IPA) – nur für Diagnose. */
   phones?: string[];
+  /** Stufe B: gesetzte Klammer-Optionen (nur Diagnose). */
+  suggestions?: DeviationSuggestion[];
 }
 
 /**
@@ -95,10 +98,11 @@ async function computeConfusableCorrection(
   if (!text) return { debug: 'kein Transkript-Text', ran: false };
 
   // Performance-Gate: Sidecar nur bei tatsächlich vorhandenem Verwechslungswort.
-  // Diagnose-Mode (PHONEM_LOG_PHONES=1) umgeht das Gate – dort wurde der
-  // Sidecar-Aufruf bereits parallel zur Transkription gestartet, die Phone-
-  // Kette jedes Chunks ist also ohne Extrazeit im Log sichtbar.
+  // Diagnose-Mode (PHONEM_LOG_PHONES=1) und Stufe B (PHONEM_GENERAL_CHECK=1)
+  // umgehen das Gate – dort wurde der Sidecar-Aufruf bereits parallel zur
+  // Transkription gestartet, die Phone-Kette kostet also keine Extrazeit.
   const hasKeyWord = hasActiveConfusableWord(text, entries);
+  const generalCheck = phonemGeneralCheckEnabled();
   const diagnose = !!prefetched;
   if (!hasKeyWord && !diagnose) {
     return { debug: `kein Verwechslungswort im Text (${entries.length} Einträge, Sidecar übersprungen)`, ran: false };
@@ -131,15 +135,66 @@ async function computeConfusableCorrection(
       `[Confusable] Phone (${result.phones.length}, dur=${result.dur?.toFixed(2)}s, rtf=${result.rtf?.toFixed(3) ?? '?'}): ${result.phones.join(' ')}`,
     );
 
-    const { text: correctedText, corrections } = correctConfusableWords(text, result.phones, entries);
+    const { text: correctedText, corrections, decisions, coveredRanges } = correctConfusableWords(
+      text,
+      result.phones,
+      entries,
+      // 'off' ist hier bereits ausgeschlossen (early return oben).
+      { mode: phonemMode() === 'detect' ? 'detect' : 'full' },
+    );
     if (corrections.length > 0) {
       console.log(`[Confusable] Ersetzungen: ${corrections.map((c) => `${c.from}→${c.to}`).join(', ')}`);
     }
+    const replaced = (decisions ?? []).filter((d) => d.action === 'replace');
+    const suggested = (decisions ?? []).filter((d) => d.action === 'suggest');
+    for (const d of decisions ?? []) {
+      if (d.action === 'keep') continue;
+      console.log(
+        `[Confusable] ${d.action}: "${d.written}"→"${d.alternative}" ` +
+          `written=${d.writtenCost.toFixed(3)} candidate=${d.candidateCost.toFixed(3)} margin=${d.margin.toFixed(3)} ` +
+          `slice=[${(d.slicePhones ?? []).join(' ')}]`,
+      );
+    }
+
+    // ── Stufe B: generelle Abweichungsprüfung ─────────────────────────────
+    // Prüft zusätzlich JEDES Wort (nicht nur die Schlüsselwörter) gegen die
+    // Akustik und schlägt bei Auffälligkeiten einen Wörterbuchterm als
+    // Klammer-Option vor – nie eine stille Ersetzung.
+    let finalText = correctedText;
+    let suggestions: DeviationSuggestion[] = [];
+    if (generalCheck) {
+      const terms = Array.from(
+        new Set(entries.flatMap((e) => [e.word, ...(e.alternatives ?? [])]).filter(Boolean)),
+      );
+      const general = detectGeneralPhonemeDeviations(correctedText, result.phones, {
+        terms,
+        coveredRanges,
+      });
+      suggestions = general.suggestions;
+      if (suggestions.length > 0) {
+        finalText = general.text;
+        for (const s of suggestions) {
+          console.log(
+            `[General] Klammer: "${s.written}"→"[${s.written}/${s.candidate}]" ` +
+              `written=${s.writtenCost.toFixed(3)} candidate=${s.candidateCost.toFixed(3)} margin=${s.margin.toFixed(3)} ` +
+              `slice=[${s.slicePhones.join(' ')}]`,
+          );
+        }
+      }
+    }
+
+    const parts = [`${corrections.length} Verwechslung(en) geprüft (phones=${result.phones.length}, ${took}ms)`];
+    if (replaced.length > 0) parts.push(`${replaced.length} ersetzt`);
+    if (suggested.length > 0) parts.push(`${suggested.length} Klammer-Vorschlag`);
+    if (generalCheck) parts.push(`Stufe B: ${suggestions.length} Vorschlag/Vorschläge`);
+    if (diagnose && !hasKeyWord) parts.push('Diagnose-Mode');
+
     return {
-      correctedText,
-      debug: `${corrections.length} Verwechslung(en) geprüft (phones=${result.phones.length}, ${took}ms)${diagnose && !hasKeyWord ? ', Diagnose-Mode' : ''}`,
+      correctedText: finalText,
+      debug: parts.join(', '),
       ran: true,
       phones: result.phones,
+      suggestions,
     };
   } catch (err: any) {
     console.warn('[Confusable] Fehler (ignoriert):', err?.message || err);
@@ -246,10 +301,11 @@ export async function POST(request: NextRequest) {
        speedModeParam === 'auto' ? 'auto' : 'turbo') as 'turbo' | 'precision' | 'auto';
     console.log(`[Config] Speed Mode: ${speedMode} (${speedModeParam ? 'from request' : 'default turbo for online'})`);
 
-    // Diagnose-Mode (PHONEM_LOG_PHONES=1): Sidecar parallel zur Transkription
-    // starten – die Phone-Kette ist textunabhängig, der Aufruf läuft damit
-    // praktisch nebenher (Sidecar-GPU) und kostet keine Stop-Verzögerung.
-    const phonemPrefetch = phonemSidecarEnabled() && phonemLogPhonesEnabled()
+    // Diagnose-Mode (PHONEM_LOG_PHONES=1) bzw. Stufe B (PHONEM_GENERAL_CHECK=1):
+    // Sidecar parallel zur Transkription starten – die Phone-Kette ist
+    // textunabhängig, der Aufruf läuft damit praktisch nebenher (Sidecar-GPU)
+    // und kostet keine Stop-Verzögerung.
+    const phonemPrefetch = phonemSidecarEnabled() && (phonemLogPhonesEnabled() || phonemGeneralCheckEnabled())
       ? startPhonemize(file)
       : undefined;
 
@@ -351,6 +407,8 @@ export async function POST(request: NextRequest) {
       // Die komplette Phone-Kette des Chunks – damit sie (v. a. im
       // Diagnose-Mode PHONEM_LOG_PHONES) auch in der Browser-Konsole sichtbar ist.
       phoneticPhones: phonemSidecarEnabled() ? confusableOutcome.phones : undefined,
+      // Stufe B: gesetzte Klammer-Optionen (Diagnose/Transparenz).
+      phoneticSuggestions: confusableOutcome.suggestions?.length ? confusableOutcome.suggestions : undefined,
     });
     
   } catch (err: any) {

@@ -10,9 +10,15 @@
  *        → {phones, frames, dur, infer_s, rtf}
  *        Während des Modell-Ladens: HTTP 503 {"error":"model loading"}.
  *
- * Es werden NUR die Phone abgefragt. Das Wörterbuch-Matching läuft lokal über
- * die Kölner Phonetik (siehe lib/phonemeCologne.ts); der optionale `words`-
- * Parameter des Sidecars (Kandidaten-Rangliste/G2P) wird nicht mehr verwendet.
+ * Es werden NUR die Phone abgefragt. Der Abgleich läuft komplett lokal
+ * (siehe docs/PHONEM_SIDECAR.md):
+ *   Stufe A – lib/phonemeMatcher.ts: Verwechslungswörterbuch, IPA-Abgleich
+ *             (germanG2p + ipaAlignment) mit abgestufter Aktion
+ *             (ersetzt / Klammer-Option / unverändert).
+ *   Stufe B – detectGeneralPhonemeDeviations(): prüft zusätzlich alle Wörter
+ *             des Transkripts gegen das Wörterbuch (nur Klammer-Optionen).
+ * Der optionale `words`-Parameter des Sidecars (Kandidaten-Rangliste/G2P) wird
+ * nicht verwendet.
  *
  * Steuerung ausschließlich über Umgebungsvariablen:
  *   PHONEM_SIDECAR_URL        z. B. http://192.168.188.185:8002  (leer = aus)
@@ -21,6 +27,10 @@
  *   PHONEM_LOG_PHONES         1/true/on = Diagnose: Sidecar bei JEDER Chunk-Zeile
  *                             fragen und die vollständige Phone-Kette loggen
  *                             (auch ohne Schlüsselwort aus dem Verwechslungswörterbuch)
+ *   PHONEM_GENERAL_CHECK      1/true/on = Stufe B: generelle Phonem-Abweichungs-
+ *                             erkennung über das gesamte Transkript (nur Klammer-
+ *                             Vorschläge, nie automatische Ersetzung).
+ *                             Default: aus.
  *
  * Siehe tickets/phonem-sidecar/README.md und docs/PHONEM_SIDECAR.md.
  */
@@ -69,6 +79,22 @@ export function phonemSidecarEnabled(): boolean {
  */
 export function phonemLogPhonesEnabled(): boolean {
   const raw = (process.env.PHONEM_LOG_PHONES || '').trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'on' || raw === 'yes';
+}
+
+/**
+ * Stufe B: generelle Phonem-Abweichungserkennung.
+ *
+ * Prüft – zusätzlich zum Verwechslungswörterbuch (Stufe A) – JEDES Wort des
+ * Transkripts gegen die akustische Phone-Kette und schlägt bei Auffälligkeiten
+ * die fachlich passende Alternative als Klammer vor (`[Atria/Arteria]`).
+ *
+ * Bewusst standardmäßig AUS: Stufe B ist ein weicher Kanal, der nur Vorschläge
+ * erzeugt, aber die Latenz erhöht (die Phone-Kette muss auch ohne Schlüsselwort
+ * geholt werden). Vor dem Aktivieren im Feld kalibrieren.
+ */
+export function phonemGeneralCheckEnabled(): boolean {
+  const raw = (process.env.PHONEM_GENERAL_CHECK || '').trim().toLowerCase();
   return raw === '1' || raw === 'true' || raw === 'on' || raw === 'yes';
 }
 

@@ -3,20 +3,24 @@
  * Verwechslungen des Live-Transkripts.
  *
  * Problem: Voxtral (Live) ersetzt unbekannte Wörter durch bekannte, klanglich
- * ähnliche (Realfall: „Gonalgie" → „Gonarthrose"). Der Phonem-Sidecar hört aber
- * das tatsächlich gesprochene Wort.
+ * ähnliche (Realfall: „Gonalgie" → „Gonarthrose", „Arteria" → „Atria").
+ * Der Phonem-Sidecar hört aber das tatsächlich gesprochene Wort.
  *
  * Lösung: Ein kleines, kuratiertes Wörterbuch `geschriebenesWort → [Alternativen]`.
  * NUR wenn ein solches Wort im Transkript steht, wird die Phone-Kette überhaupt
  * abgefragt – und dann ausschließlich dieses Wort und seine Alternativen geprüft.
- *   - Steht das geschriebene Wort selbst in der Akustik → bleibt unverändert.
- *   - Sonst wird die akustisch belegte Alternative gezogen (still, ohne Rückfrage).
  *
- * Das ist schnell (keine Ausrichtung der kompletten Phone-Kette auf alle Wörter)
- * und praktisch rauschfrei (winzige, explizit konfigurierte Kandidatenmenge).
+ * Die eigentliche Erkennung läuft in `lib/phonemeMatcher.ts` (G2P +
+ * artikulatorisches IPA-Alignment, siehe `lib/germanG2p.ts` und
+ * `lib/ipaAlignment.ts`). Dieses Modul bleibt die stabile, wörterbuchnahe
+ * Fassade: Aktivierungs-Gate, Wortgrenzen, Formatierung der Einträge.
+ *
+ *   - Stützt die Akustik das geschriebene Wort → bleibt unverändert.
+ *   - Stützt sie eine Alternative klar → wird ersetzt (still).
+ *   - Ist der Befund knapp → Klammer-Option `[geschrieben/alternative]`.
  */
 
-import { buildKpTermIndex, findTermMatches, type PhonemeDictMatch } from './phonemeCologne';
+import { matchConfusableWordsWithIpa, type PhonemeAction, type PhonemeDecision } from './phonemeMatcher';
 import { normalizeWord } from './audioPhoneticMatch';
 
 export interface ConfusableEntry {
@@ -36,17 +40,31 @@ export interface ConfusableCorrection {
 export interface ConfusableCorrectionResult {
   /** Korrigierter Text (unverändert, wenn nichts ersetzt wurde). */
   text: string;
-  /** Angewandte Ersetzungen (für Logging/Korrekturprotokoll). */
+  /** Angewandte stille Ersetzungen (für Logging/Korrekturprotokoll). */
   corrections: ConfusableCorrection[];
+  /** Alle Einzelentscheidungen inkl. Scores (Diagnose). */
+  decisions?: PhonemeDecision[];
+  /** Klammer-Vorschläge `[geschrieben/alternative]` (nur bei knappem Befund). */
+  suggestions?: PhonemeDecision[];
+  /** Behandelte Textbereiche (für Stufe B). */
+  coveredRanges?: { start: number; end: number }[];
+}
+
+export interface ConfusableCorrectionOptions {
+  /** `full` = Phonem gewinnt; `detect` = nur vorschlagen/markieren. */
+  mode?: 'full' | 'detect';
 }
 
 /**
  * Startbestand. Wird beim ersten Start in die DB übernommen; danach ist die
- * DB führend (Admin-UI). Beispiel:
+ * DB führend (Admin-UI). Beispiele:
  *   Voxtral schreibt „Gonarthrose", obwohl „Gonalgie" gesagt wurde.
+ *   Voxtral schreibt „Atria", obwohl „Arteria" gesagt wurde (und umgekehrt).
  */
 export const CONFUSABLE_DICTIONARY_SEED: ConfusableEntry[] = [
   { word: 'Gonarthrose', alternatives: ['Gonalgie'] },
+  { word: 'Atria', alternatives: ['Arteria'] },
+  { word: 'Arteria', alternatives: ['Atria'] },
 ];
 
 const WORD_RE = /[A-Za-zÄÖÜäöüß]+(?:-[A-Za-zÄÖÜäöüß]+)*/g;
@@ -110,65 +128,9 @@ export function findWordOccurrences(text: string, word: string): { start: number
   return out;
 }
 
-/** Kosten, ein Vorkommen unzugeordnet zu lassen (hoch → möglichst alle zuordnen). */
-const SKIP_OCCURRENCE = 1e6;
-
-/**
- * Ordnet Text-Vorkommen (in Reihenfolge) den Phone-Funden (in Zeitordnung) zu.
- *
- * Warum: ein Wort kann in einem Diktat mehrfach und gemischt vorkommen
- * („… eine Gonalgie … und eine Gonarthrose …"). Ein globaler Fund der Phone
- * darf dann NICHT alle gleich geschriebenen Wörter bestätigen. Deshalb wird
- * jedes Vorkommen seiner lokalen Phone-Region zugeordnet.
- *
- * Nicht-kreuzende Zuordnung per DP: jedes Vorkommen wird möglichst zugeordnet
- * (fehlende Zuordnung ist teuer), überschüssige Funde sind billig zu überspringen.
- * Distanz = Betrag zwischen geschätzter Phone-Position (Textanteil) und Fund.
- */
-function alignOccurrencesToMatches(
-  occurrences: { start: number; end: number }[],
-  matches: PhonemeDictMatch[],
-  textLen: number,
-  phoneLen: number,
-): (PhonemeDictMatch | null)[] {
-  const n = occurrences.length;
-  const m = matches.length;
-  const result: (PhonemeDictMatch | null)[] = new Array(n).fill(null);
-  if (n === 0 || m === 0) return result;
-
-  const estimate = (o: { start: number; end: number }) =>
-    textLen > 0 ? ((o.start + o.end) / 2 / textLen) * phoneLen : 0;
-
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
-  const back: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
-  for (let i = 1; i <= n; i++) { dp[i][0] = dp[i - 1][0] + SKIP_OCCURRENCE; back[i][0] = 1; }
-  for (let j = 1; j <= m; j++) { dp[0][j] = dp[0][j - 1]; back[0][j] = 2; }
-
-  for (let i = 1; i <= n; i++) {
-    const est = estimate(occurrences[i - 1]);
-    for (let j = 1; j <= m; j++) {
-      const assign = dp[i - 1][j - 1] + Math.abs(est - matches[j - 1].startPhoneIdx);
-      const skipOcc = dp[i - 1][j] + SKIP_OCCURRENCE;
-      const skipMatch = dp[i][j - 1];
-      let best = assign;
-      let b = 0;
-      if (skipOcc < best) { best = skipOcc; b = 1; }
-      if (skipMatch < best) { best = skipMatch; b = 2; }
-      dp[i][j] = best;
-      back[i][j] = b;
-    }
-  }
-
-  let i = n;
-  let j = m;
-  while (i > 0 && j > 0) {
-    const b = back[i][j];
-    if (b === 0) { result[i - 1] = matches[j - 1]; i--; j--; }
-    else if (b === 1) { i--; }
-    else { j--; }
-  }
-  return result;
-}
+/** Historischer Platzhalter – die frühere DP-Zuordnung wurde durch das
+ * satzverankerte IPA-Alignment in `lib/phonemeMatcher.ts` ersetzt. */
+export const LEGACY_ALIGNMENT_REMOVED = true;
 
 /**
  * Korrigiert akustisch belegte Verwechslungen – positionsgenau.
@@ -177,78 +139,31 @@ function alignOccurrencesToMatches(
  * Kommt kein Schlüsselwort vor, passiert nichts (und der Aufrufer ruft den
  * Sidecar gar nicht erst ab).
  *
- * Jedes Vorkommen wird einzeln über `alignOccurrencesToMatches` seiner lokalen
- * Phone-Region zugeordnet: bestätigt die Akustik dort das geschriebene Wort,
- * bleibt es; ist dort eine Alternative belegt, wird nur dieses Vorkommen ersetzt.
+ * Jedes Vorkommen erhält über das satzverankerte Alignment sein eigenes
+ * Phone-Fenster. Darin wird das geschriebene Wort gegen alle Alternativen
+ * gescort:
+ *
+ *  - klarer Vorteil der Alternative → stille Ersetzung (`mode = 'full'`)
+ *  - knapper Vorteil                → Klammer-Option `[geschrieben/alternative]`
+ *  - kein Vorteil                   → unverändert
+ *
+ * Im Modus `detect` wird nie still ersetzt: dort entstehen ausschließlich
+ * Klammer-Optionen (Trockenlauf/Diagnose).
  */
 export function correctConfusableWords(
   text: string,
   phones: string[],
   entries: ConfusableEntry[],
+  options: ConfusableCorrectionOptions = {},
 ): ConfusableCorrectionResult {
-  if (!text || !phones || phones.length === 0 || !entries || entries.length === 0) {
-    return { text, corrections: [] };
-  }
-
-  // Aktive Einträge samt ihrer Vorkommen im Text.
-  const active: { entry: ConfusableEntry; occurrences: { start: number; end: number }[] }[] = [];
-  for (const entry of entries) {
-    if (!entry.word) continue;
-    const occurrences = findWordOccurrences(text, entry.word);
-    if (occurrences.length === 0) continue;
-    active.push({ entry, occurrences });
-  }
-  if (active.length === 0) return { text, corrections: [] };
-
-  // Kandidaten = Schlüsselwörter + Alternativen der aktiven Einträge (Original-
-  // schreibweise zählt für die Ersetzung, Dubletten werden über die Norm erkannt).
-  const candidateTerms: string[] = [];
-  const seen = new Set<string>();
-  const addCandidate = (term: string) => {
-    const norm = normalizeWord(term);
-    if (!norm || seen.has(norm)) return;
-    seen.add(norm);
-    candidateTerms.push(term);
+  const result = matchConfusableWordsWithIpa(text, phones, entries, { mode: options.mode });
+  return {
+    text: result.text,
+    corrections: result.corrections,
+    decisions: result.decisions,
+    suggestions: result.suggestions,
+    coveredRanges: result.decisions
+      .filter((d: PhonemeDecision) => d.action !== 'keep')
+      .map((d: PhonemeDecision) => ({ start: d.start, end: d.end })),
   };
-  for (const { entry } of active) {
-    addCandidate(entry.word);
-    for (const alt of entry.alternatives) addCandidate(alt);
-  }
-
-  // Mehrere (nicht-überlappende) Funde je Term – für positionsgenaue Zuordnung.
-  const allMatches = findTermMatches(phones, buildKpTermIndex(candidateTerms));
-
-  const replacements: { start: number; end: number; replacement: string; from: string; to: string }[] = [];
-
-  for (const { entry, occurrences } of active) {
-    const keyNorm = normalizeWord(entry.word);
-    const candidateNorms = new Set<string>([keyNorm, ...entry.alternatives.map(normalizeWord)]);
-    const matches = allMatches.filter((m) => candidateNorms.has(normalizeWord(m.term)));
-    if (matches.length === 0) continue;
-
-    const assigned = alignOccurrencesToMatches(occurrences, matches, text.length, phones.length);
-    occurrences.forEach((occ, idx) => {
-      const match = assigned[idx];
-      if (!match) return;
-      // Geschriebenes Wort an dieser Stelle akustisch bestätigt → stehen lassen.
-      if (normalizeWord(match.term) === keyNorm) return;
-      replacements.push({
-        start: occ.start,
-        end: occ.end,
-        replacement: match.term,
-        from: entry.word,
-        to: match.term,
-      });
-    });
-  }
-
-  if (replacements.length === 0) return { text, corrections: [] };
-
-  // Von hinten nach vorne anwenden, damit die Offsets gültig bleiben.
-  let out = text;
-  for (const r of [...replacements].sort((a, b) => b.start - a.start)) {
-    out = out.slice(0, r.start) + r.replacement + out.slice(r.end);
-  }
-
-  return { text: out, corrections: replacements.map((r) => ({ from: r.from, to: r.to })) };
 }

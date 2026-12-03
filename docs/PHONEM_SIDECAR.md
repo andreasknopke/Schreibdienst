@@ -1,160 +1,176 @@
-# Phone-Kanal: Kölner Phonetik auf IPA-Phonemen
+# Phone-Kanal: IPA-Alignment auf akustischen Phonemen
 
 > Optionaler, additiver Kanal zur akustischen Gegenprüfung seltener Fachwörter.
-> Konzept/Messungen: `tickets/phonem-sidecar/`.
-> Umsetzung: `lib/phonemeCologne.ts`, `lib/phonemSidecar.ts`,
-> `app/api/transcribe/route.ts`, `lib/audioPhoneticMatch.ts`.
+> Konzept/Plan: `.scratch/phonem-ipa-matching/spec.md`.
+> Umsetzung: `lib/phonemSidecar.ts` (Client), `lib/germanG2p.ts` (Graphem→IPA),
+> `lib/ipaAlignment.ts` (artikulatorische Distanz + Alignment),
+> `lib/phonemeMatcher.ts` (Entscheidungslogik, Stufe A + B),
+> `lib/confusableDictionary.ts` (API-Fassade), `app/api/transcribe/route.ts`.
 
 ## Problem
 
 Voxtral-Mini-3B **interpretiert** seltene Fachwörter statt sie phonetisch zu
-schreiben: „Gonalgie" → „Gonarthrose", „Hausarzt" → „Haushalt". Das
-textbasierte Kölner-Phonetik-Matching kann das prinzipiell nicht auffangen –
-im geschriebenen Text ist die akustische Evidenz bereits verloren.
+schreiben: „Gonalgie" → „Gonarthrose", „Arteria" → „Atria", „Hausarzt" →
+„Haushalt". Das textbasierte Matching kann das prinzipiell nicht auffangen – im
+geschriebenen Text ist die akustische Evidenz bereits verloren.
 
-## Lösung: dieselbe Pipeline, nur auf die Akustik angewandt
+Der frühere Ansatz (Kölner Phonetik auf IPA, `lib/phonemeCologne.ts`) war zu
+grob: die KP wirft genau die Merkmale weg, die „Arteria" von „Atria"
+unterscheiden (Länge, Vokalzahl, Koda-r), und liefert gleichzeitig
+`code → Term`-Treffer über ein gleitendes Fenster, was zu vielen
+Falsch-Positiven führte. Der aktuelle Weg vergleicht deshalb **Phone gegen
+Phone** statt `Code gegen Code`.
 
-Die bestehende Pipeline wandelt jedes Voxtral-Wort über `colognePhonetic()` in
-einen Zifferncode um und schlägt im Wörterbuch-Index nach.
-
-Der Phone-Kanal macht **exakt dasselbe**, nur mit der akustischen Phonem-Kette:
-Ein CTC-Phonem-Modell (Sidecar) liefert die Phone des Chunks; diese werden über
-`cologneFromPhonemes()` in **denselben Kölner-Code** umgerechnet und im
-**selben Wörterbuch-Index** nachgeschlagen.
-
-```
-Chunk-Audio ──→ Voxtral (:8000)        → Text   ("Gonarthrose")
-             └→ Phonem-Sidecar (:8002) → Phone  (ɡ ɔ n aɪ l ɡ iː)
-                                            │
-                              cologneFromPhonemes()
-                                            ▼
-                                       Code "4654"
-                                            │
-                            Wörterbuch-Index (byPhoneticCode)
-                                            ▼
-                                    Treffer "Gonalgie"
-```
-
-**Beispiel:**
-
-| | Code |
-|---|---|
-| Audio-Phone `ɡ ɔ n aɪ l ɡ iː` | **4654** |
-| Wörterbuch „Gonalgie" (`colognePhonetic`) | **4654** ✔ |
-| Voxtral „Gonarthrose" | 467278 ✘ |
-
-Der Treffer „Gonalgie" wird dem geschriebenen „Gonarthrose" zugeordnet und
-**direkt ersetzt** – das Phonem gewinnt (siehe unten).
-
-## Grundregel: das Phonem gewinnt
-
-Wichtig: **beide** Begriffe stehen im phonetischen Wörterbuch (Gonalgie *und*
-Gonarthrose). Voxtral schreibt „Gonarthrose"; die Akustik ergibt „Gonalgie";
-als **letzter Schritt wird nicht ausgewählt, sondern das Phonem vorgezogen** –
-Ergebnis ist „Gonalgie".
+## Idee: beide Seiten in IPA, dann artikulatorisch vergleichen
 
 ```
-Wörterbuch: Gonalgie (4654), Gonarthrose (467278)
-Voxtral:    "Gonarthrose"
-Phone:      ɡ ɔ n aɪ l ɡ iː  → Code 4654 → Gonalgie
-Ergebnis:   Gonalgie          ← Phonem gewinnt, keine Nutzerauswahl
+Chunk-Audio ──→ Voxtral (:8000)        → Text   ("Atria")
+             └→ Phonem-Sidecar (:8002) → Phone  (ʃ t eː n oː z ə d ɛ ɐ a ɐ t eː ʁ i a …)
+Text ──germanG2p──→ IPA-Kandidaten ("Atria" → a t ʁ ɪ a)
+                                        │
+                          ipaAlignment: globales Alignment der Phone-Kette
+                          mit Wortgrenzen → Wortspanne für "Atria"
+                                        ▼
+                          phonemeMatcher: Distanz geschrieben vs. Alternativen
+                                        ▼
+                     ersetzt  |  Klammer-Option  |  unverändert
 ```
 
-- Findet der Phone-Kanal einen Term, der sich vom geschriebenen Wort
-  unterscheidet, wird er **ersetzt** (`action: 'replace'`).
-- Steht das richtige Wort schon im Text (Akustik und Text stimmen überein),
-  passiert nichts.
-- **Voraussetzung:** der *korrekte* Begriff muss im Wörterbuch stehen
-  (hier „Gonalgie"); der falsche kann ebenfalls drin sein, muss aber nicht.
+Zwei Bausteine machen das robust:
 
-## Warum kein G2P im Sidecar nötig ist
+1. **`lib/germanG2p.ts`** – regelbasierte deutsche G2P, speziell für
+   Fachwörter. Liefert pro Wort mehrere **Aussprachevarianten** (z. B.
+   Koda-`r` als `ʁ` *oder* `ɐ`, Diphthong-Splits wie `aɪ` → `a ɪ`,
+   `-tion` → `ts i oː n`). Genau diese Varianten erklären, warum ein
+   CTC-Modell „Arteria" manchmal als `a ɐ t eː ʁ i a` und manchmal als
+   `a r t eː ʁ i a` hört.
+2. **`lib/ipaAlignment.ts`** – artikulatorische Kostendistanz zwischen Phonemen
+   (Vokalhöhe/-länge/-rundung, Artikulationsort und -art, Koda-r-Familie) plus
+   ein Needleman-Wunsch-Alignment der **kompletten** Phone-Kette gegen den
+   Text. Das Alignment ist satzverankert: die Nachbarwörter liefern die
+   Referenz, in der das kritische Wort liegt.
 
-Der frühere Ansatz schickte Kandidatenwörter per `words` an den Sidecar und
-brauchte dort **G2P** (eSpeak) – der Container-Blocker
-(`libpcaudio.so.0` fehlt). Da der Code-Vergleich jetzt **lokal in Node**
-läuft, wird der Sidecar nur noch für die Phone gebraucht:
-`POST /v1/phonemize` **ohne** `words`. Damit entfällt die G2P-Abhängigkeit.
+## Grundregel: abgestuft nach Sicherheit
 
-## IPA → Kölner-Ziffern
+Es gibt keine „alles oder nichts"-Ersetzung mehr, sondern drei Stufen:
 
-`phoneToKpDigits()` bildet Phone auf die KP-Klassen ab:
+| Situation | Aktion | Text |
+|---|---|---|
+| Akustik belegt klar die Alternative | `replace` | Wort wird still ersetzt |
+| Akustik spricht leicht für die Alternative | `suggest` | Klammer-Option `[Atria/Arteria]` |
+| Akustik stützt das geschriebene Wort / unklar | `keep` | unverändert |
 
-| Klasse | Phone |
-|---|---|
-| 0 | Vokale/Diphthonge (a, ɔ, aɪ, iː, ə, …) |
-| 1 | p, b (auch pf) |
-| 2 | t, d |
-| 3 | f, v, ʋ |
-| 4 | k, ɡ, g, q; ç/x/χ → 4 (wie „ch") |
-| 5 | l |
-| 6 | m, n, ŋ, ɲ |
-| 7 | r, ɾ, ʁ |
-| 8 | s, z, ʃ, ʒ; ts/dz, tʃ/dʒ |
-| – | h, j (stumm, wie in der KP) |
+Schwellen (`lib/phonemeMatcher.ts`):
 
-Danach exakt dieselbe Nachbearbeitung wie `colognePhonetic()`:
-aufeinanderfolgende Duplikate entfernen, dann Nullen außer der ersten streichen.
+| Konstante | Wert | Bedeutung |
+|---|---|---|
+| `CONFUSABLE_REPLACE_MAX_COST` | 0.32 | Kandidat muss so nah an der Akustik liegen |
+| `CONFUSABLE_REPLACE_MIN_MARGIN` | 0.12 | … und so viel besser als das geschriebene Wort |
+| `CONFUSABLE_SUGGEST_MAX_COST` | 0.45 | Obergrenze für eine Klammer-Option |
+| `CONFUSABLE_SUGGEST_MIN_MARGIN` | 0.06 | Mindestvorsprung für eine Klammer-Option |
 
-## Ablauf im Request
+Wichtig: **beide** Begriffe (geschrieben *und* Alternative) werden auf
+demselben Phone-Fenster bewertet. Nur der Vorsprung (`margin`) entscheidet –
+nicht die absolute Distanz. Dadurch schlägt „Arteria" bei `a t ʁ ɪ a`-Akustik
+nicht an (das ist Atria), bei `a ɐ t eː ʁ i a` aber deutlich.
 
-1. `fetchPhonemize(audio, mime)` – nur Phone (best-effort, kein `words`).
-2. `buildKpTermIndex(terms)` – Kölner-Codes aller Wörterbuchterme.
-3. `scanPhonemesForTerms(phones, index, {frames})` – gleitendes Fenster
-   (4–18 Phone) → Code → Index-Lookup; pro Term der längste Fund.
-   Akronym-/Kurzterme (< 5 Buchstaben) werden übersprungen.
-4. `decisionsFromPhonemeMatches(text, matches, {mode})` – **das Phonem gewinnt**:
-   - Text enthält den Term bereits (Akustik = Text) → nichts.
-   - Sonst: Term ersetzt das geschriebene Wort (`replace`).
-   - Mehrere Terme für dasselbe Wort → der mit dem längsten gemeinsamen
-     Wortanfang (dann längstes Phonem-Fenster).
-5. `applyAudioPhoneticHints(text, operations)` – schreibt das Ergebnis.
+## Stufe A – Verwechslungswörterbuch
+
+`correctConfusableWords(text, phones, entries, { mode })`:
+
+1. Wörter des Textes tokenisieren (`tokenizeTranscriptWithG2p`).
+2. Nur Wörter prüfen, die als Schlüsselwort im Wörterbuch stehen
+   (`hasActiveConfusableWord` gated bereits den Sidecar-Aufruf).
+3. Für jedes Vorkommen: Wortspanne bestimmen (Alignment, sonst proportionale
+   Schätzung), geschriebene IPA-Varianten und die der Alternativen auf dem
+   Fenster scoren, Entscheidung nach obiger Tabelle.
+4. Ergebnis: `{ text, corrections, decisions, suggestions, coveredRanges }` –
+   `coveredRanges` markiert die behandelten Textbereiche für Stufe B.
+
+## Stufe B – generelle Abweichungsprüfung (optional)
+
+`detectGeneralPhonemeDeviations(text, phones, { terms, coveredRanges })`
+prüft **jedes** Wort – nicht nur die Schlüsselwörter – gegen die Akustik und
+ergänzt ausschließlich Klammer-Optionen. Bewusst konservativ, weil hier kein
+kuratiertes Schlüsselwort als Sicherheitsnetz existiert:
+
+- bricht ab bei weniger als 3 Wörtern oder Alignment-Qualität < 0.5,
+- ignoriert Wörter < 5 Zeichen, Funktionswörter (`COMMON_WORDS`) und alle
+  Bereiche, die Stufe A schon behandelt hat (`coveredRanges`),
+- verlangt ein sicheres Nachbarwort als Anker (`cost ≤ 0.30`),
+- verlangt, dass das geschriebene Wort lokal auffällig ist
+  (`writtenCost ≥ 0.16`), und bewertet Kandidaten **auf exakt demselben
+  Fenster** (aus dem satzverankerten Alignment, nicht nachträglich gesucht),
+- Kandidaten nur mit gleichem Anfangsbuchstaben und ±4 Zeichen Länge,
+- maximal 3 Vorschläge pro Chunk, nie eine stille Ersetzung.
+
+Aktivierung: `PHONEM_GENERAL_CHECK=1` (Default: aus).
+
+## Ablauf im Request (`app/api/transcribe/route.ts`)
+
+1. Bei aktivem Sidecar **und** (`PHONEM_LOG_PHONES` oder `PHONEM_GENERAL_CHECK`)
+   wird `startPhonemize(file)` **parallel** zur Transkription gestartet
+   (Phone-Kette ist textunabhängig → keine zusätzliche Stop-Verzögerung).
+2. Nach Voxtral: Stufe A über `correctConfusableWords(..., { mode: phonemMode() })`.
+3. Danach (wenn `PHONEM_GENERAL_CHECK=1`) Stufe B über
+   `detectGeneralPhonemeDeviations(...)` mit den Wörterbuchtermen und den
+   `coveredRanges` aus Stufe A.
+4. Antwort enthält zusätzlich `phoneticDebug` (Kurzstatistik) und – falls
+   vorhanden – `phoneticPhones` / `phoneticSuggestions` für die Diagnose.
+
+Ohne `PHONEM_LOG_PHONES`/`PHONEM_GENERAL_CHECK` bleibt das Performance-Gate
+aktiv: Der Sidecar wird nur gefragt, wenn ein Schlüsselwort im Text steht.
 
 ## Fallback
 
 Strikt best-effort, niemals Voraussetzung:
 
-- Kein `PHONEM_SIDECAR_URL` → Feature aus, keine Hinweise.
+- Kein `PHONEM_SIDECAR_URL` oder `PHONEM_MODE=off` → Feature aus.
 - Sidecar weg / Timeout / 503 → keine Phone, keine Hinweise.
 - Jeder Fehler ist gekapselt; der Textpfad bleibt unverändert.
 
 ## Modus
 
-- `full` (**Default**): das Phonem gewinnt – der akustisch gefundene Term
-  ersetzt das geschriebene Wort.
-- `detect`: Trockenlauf – gleiche Erkennung, aber nur markieren (`mark`),
-  keine Ersetzung. Zum Prüfen/Vergleichen.
+- `full` (**Default**): akustisch belegte Alternativen ersetzen das Wort.
+- `detect`: Trockenlauf – gleiche Erkennung, aber nur Klammer-Option
+  (`[Atria/Arteria]`) statt stiller Ersetzung. Zum Prüfen/Vergleichen.
 - `off`: Kanal aus.
 
 ## Sichtbarkeit / Diagnose
 
-- **Server-Log** (`[Confusable] …`): zeigt bei aktivem Sidecar-Aufruf
-  - die **Phone-Kette** (was akustisch gehört wurde),
-  - die angewendeten Ersetzungen.
-- **Standard:** Der Sidecar wird nur gefragt, wenn ein Schlüsselwort aus dem
-  Verwechslungswörterbuch im Text steht (Performance-Gate). Steht keins drin,
-  erscheint keine Phone-Zeile im Log.
-- **Diagnose-Mode `PHONEM_LOG_PHONES=1`:** umgeht das Gate – der Sidecar wird
-  bei jedem Chunk gefragt und die **vollständige Phone-Kette** erscheint immer
-  im Server-Log (`[Confusable] Phone (…): ɡ ɔ n aɪ l …`). Der Aufruf wird dabei
-  **parallel zur Transkription** gestartet (Phone-Kette ist textunabhängig),
-  kostet also praktisch keine zusätzliche Stop-Verzögerung.
+- **Server-Log** (`[Confusable] …`): Phone-Kette sowie pro Entscheidung
+  `action`, `writtenCost`, `candidateCost`, `margin` und den bewerteten
+  Phone-Ausschnitt (`slice=[…]`).
+- **`[General] …`**: Klammer-Optionen aus Stufe B mit denselben Kennzahlen.
+- **Diagnose-Mode `PHONEM_LOG_PHONES=1`:** umgeht das Gate – die vollständige
+  Phone-Kette erscheint bei jedem Chunk im Server-Log.
+- **Client:** `phoneticDebug`, `phoneticPhones`, `phoneticSuggestions` in der
+  Antwort (Browser-Konsole).
 
 ## Sidecar-API (verifiziert)
 
 - `GET /health` → `{"status":"loading"|"ok", "g2p": bool, "vocab_tokens": 388}`
-  (`g2p` ist für den Phone-Kanal **nicht** erforderlich).
+  (`g2p` ist nicht erforderlich).
 - `POST /v1/phonemize` (multipart: `file` [nur .wav, 16 kHz mono])
   → `{ "phones": [...], "frames": [...], "dur": 3.0, "infer_s": 0.78, "rtf": 0.26 }`
   `frames` sind **absolute** Sekunden (inkl. `start`), Schritt 0,02 s.
 
 Es wird **nur** `file` gesendet – kein `words`, keine Kandidaten, keine
-Wortliste (siehe „Warum kein G2P im Sidecar nötig ist").
+Wortliste. Die Sidecar-API bleibt damit unverändert; die gesamte Logik liegt
+im Repo (TypeScript).
 
 ## Grenzen
 
-- IPA→KP ist eine Abstraktion: nur der **Code** muss zum Wörterbuch passen,
-  nicht die exakte Phone-Folge. Für das Ziel (Fachwort-Verwechslung) reicht das.
-- Der Fenster-Scan findet Terme nur, wenn ihr Kölner-Code exakt im
-  Phonem-Verlauf auftaucht. Das ist gewollt streng – lieber kein Hinweis als
-  Unsinn.
-- Pflege der IPA-Zuordnung: neue Phone-Token in `phoneToKpDigits()` ergänzen.
+- Die G2P ist regelbasiert, kein Lexikon: exotische Terme können eine falsche
+  Variante erzeugen. Deshalb wird immer gegen **mehrere** Varianten gescort
+  und nur der Vorsprung gegenüber dem geschriebenen Wort bewertet.
+- Das Alignment braucht Kontext. Ein einzelnes Wort ohne Nachbarn hat keine
+  Anker – dann greift die proportionale Schätzung (Stufe A) bzw. Stufe B
+  schaltet sich ab.
+- Stufe B ist ein weicher Kanal: Sie kann nur Vorschläge machen, nie
+  entscheiden. Vor dem Feldeinsatz kalibrieren.
+- Pflege: neue Phone-Token in `lib/ipaAlignment.ts` (`CONSONANTS` / `VOWELS`)
+  und Buchstabenregeln in `lib/germanG2p.ts` ergänzen.
+- `lib/phonemeCologne.ts` und `lib/audioPhoneticMatch.ts` (Kölner Phonetik)
+  werden vom Verwechslungs-Pfad **nicht mehr** verwendet; sie bleiben für die
+  bestehenden Tests/Referenzen im Repo.

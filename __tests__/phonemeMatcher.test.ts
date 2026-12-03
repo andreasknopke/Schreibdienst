@@ -1,0 +1,178 @@
+/**
+ * Tests: Phonem-Matching-Engine (Stufe A + Stufe B).
+ *
+ * Kernfälle:
+ *  - „Arteria" vs. „Atria" in beide Richtungen (der gemeldete Realfall),
+ *  - abgestufte Aktion (replace / suggest / keep) und Modus `detect`,
+ *  - CTC-Rauschen (gesplittete Diphthonge, eingefügte/gelöschte Phone),
+ *  - Stufe B: Vorschlag nur mit sicheren Nachbarankern, keine False Positives.
+ */
+
+import {
+  matchConfusableWordsWithIpa,
+  detectGeneralPhonemeDeviations,
+  CONFUSABLE_REPLACE_MIN_MARGIN,
+} from '@/lib/phonemeMatcher';
+import { correctConfusableWords, type ConfusableEntry } from '@/lib/confusableDictionary';
+import { preparePhones } from '@/lib/ipaAlignment';
+
+const ARTERIA_SENTENCE =
+  'ʃ t eː n oː z ə d ɛ ɐ a ɐ t eː ʁ i a k a ʁ oː t ɪ s'.split(' ');
+const ARTERIA_SENTENCE_TRILL =
+  'ʃ t eː n oː z ə d ɛ ʁ a r t eː ʁ i a k a ʁ oː t ɪ s'.split(' ');
+const ATRIA_SENTENCE = 'ʃ t eː n oː z ə d ɛ ɐ a t ʁ i a k a ʁ oː t ɪ s'.split(' ');
+
+const ARTERIA_ENTRY: ConfusableEntry = { word: 'Atria', alternatives: ['Arteria'] };
+const ATRIA_ENTRY: ConfusableEntry = { word: 'Arteria', alternatives: ['Atria'] };
+
+describe('Stufe A – Arteria vs. Atria', () => {
+  it('ersetzt Atria durch Arteria, wenn die Akustik Arteria hört', () => {
+    for (const phones of [ARTERIA_SENTENCE, ARTERIA_SENTENCE_TRILL]) {
+      const res = correctConfusableWords('Stenose der Atria carotis', phones, [ARTERIA_ENTRY]);
+      expect(res.text).toBe('Stenose der Arteria carotis');
+      expect(res.corrections).toEqual([{ from: 'Atria', to: 'Arteria' }]);
+    }
+  });
+
+  it('lässt Atria stehen, wenn die Akustik Atria hört', () => {
+    const res = correctConfusableWords('Stenose der Atria carotis', ATRIA_SENTENCE, [ARTERIA_ENTRY]);
+    expect(res.text).toBe('Stenose der Atria carotis');
+    expect(res.corrections).toEqual([]);
+  });
+
+  it('ersetzt Arteria durch Atria in der Gegenrichtung', () => {
+    const res = correctConfusableWords('Stenose der Arteria carotis', ATRIA_SENTENCE, [ATRIA_ENTRY]);
+    expect(res.text).toBe('Stenose der Atria carotis');
+    expect(res.corrections).toEqual([{ from: 'Arteria', to: 'Atria' }]);
+  });
+
+  it('lässt Arteria stehen, wenn die Akustik Arteria hört', () => {
+    const res = correctConfusableWords('Stenose der Arteria carotis', ARTERIA_SENTENCE, [ATRIA_ENTRY]);
+    expect(res.text).toBe('Stenose der Arteria carotis');
+    expect(res.corrections).toEqual([]);
+  });
+
+  it('liefert Diagnose-Scores pro Entscheidung', () => {
+    const res = correctConfusableWords('Stenose der Atria carotis', ARTERIA_SENTENCE, [ARTERIA_ENTRY]);
+    expect(res.decisions).toHaveLength(1);
+    const d = res.decisions![0];
+    expect(d.action).toBe('replace');
+    expect(d.margin).toBeGreaterThanOrEqual(CONFUSABLE_REPLACE_MIN_MARGIN);
+    expect(d.candidateCost).toBeLessThan(d.writtenCost);
+    expect(d.slicePhones.length).toBeGreaterThan(0);
+  });
+});
+
+describe('Stufe A – Modi und Grenzen', () => {
+  it('ersetzt im Modus detect nie still, sondern schlägt eine Klammer vor', () => {
+    const res = correctConfusableWords('Stenose der Atria carotis', ARTERIA_SENTENCE, [ARTERIA_ENTRY], {
+      mode: 'detect',
+    });
+    expect(res.corrections).toEqual([]);
+    expect(res.text).toBe('Stenose der [Atria/Arteria] carotis');
+    expect(res.suggestions).toHaveLength(1);
+  });
+
+  it('wird nicht aktiv, wenn kein Schlüsselwort im Text steht', () => {
+    const res = correctConfusableWords('Der Patient hat Schmerzen', ARTERIA_SENTENCE, [ARTERIA_ENTRY]);
+    expect(res.text).toBe('Der Patient hat Schmerzen');
+    expect(res.corrections).toEqual([]);
+  });
+
+  it('bleibt bei leerer Phone-Kette unverändert', () => {
+    const res = correctConfusableWords('Stenose der Atria carotis', [], [ARTERIA_ENTRY]);
+    expect(res.text).toBe('Stenose der Atria carotis');
+    expect(res.corrections).toEqual([]);
+  });
+
+  it('meldet behandelte Bereiche für Stufe B', () => {
+    const res = correctConfusableWords('Stenose der Atria carotis', ARTERIA_SENTENCE, [ARTERIA_ENTRY]);
+    expect(res.coveredRanges).toEqual([{ start: 12, end: 17 }]);
+  });
+});
+
+describe('Stufe A – CTC-Rauschen', () => {
+  const GONALGIE_ENTRY: ConfusableEntry = { word: 'Gonarthrose', alternatives: ['Gonalgie'] };
+  const TEXT = 'Der Patient hat eine Gonarthrose des Knies';
+
+  it('erkennt Gonalgie auch bei gesplittetem Diphthong (a ɪ statt aɪ)', () => {
+    const phones = ['ɡ', 'ɔ', 'n', 'a', 'ɪ', 'l', 'ɡ', 'iː'];
+    const res = correctConfusableWords(TEXT, phones, [GONALGIE_ENTRY]);
+    expect(res.text).toContain('Gonalgie');
+  });
+
+  it('erkennt Gonalgie auch bei einem eingefügten Stör-Phone', () => {
+    const phones = ['ɡ', 'ɔ', 'n', 'aɪ', 'l', 'ɡ', 'iː', 'x'];
+    const res = correctConfusableWords(TEXT, phones, [GONALGIE_ENTRY]);
+    expect(res.text).toContain('Gonalgie');
+  });
+
+  it('lässt Gonarthrose stehen, wenn die Akustik Gonarthrose hört', () => {
+    const phones = ['ɡ', 'ɔ', 'n', 'a', 'ʁ', 't', 'ʁ', 'oː', 'z', 'ə'];
+    const res = correctConfusableWords(TEXT, phones, [GONALGIE_ENTRY]);
+    expect(res.text).toBe(TEXT);
+    expect(res.corrections).toEqual([]);
+  });
+});
+
+describe('Stufe B – generelle Abweichung', () => {
+  it('schlägt bei Arteria-Akustik eine Klammer für das geschriebene Atria vor', () => {
+    const res = detectGeneralPhonemeDeviations('Stenose der Atria carotis', ARTERIA_SENTENCE, {
+      terms: ['Arteria', 'Atria', 'Stenose', 'Carotis'],
+    });
+    expect(res.suggestions).toHaveLength(1);
+    expect(res.suggestions[0].candidate).toBe('Arteria');
+    expect(res.text).toBe('Stenose der [Atria/Arteria] carotis');
+  });
+
+  it('erzeugt keinen Vorschlag, wenn das Wort akustisch stimmt', () => {
+    const res = detectGeneralPhonemeDeviations('Stenose der Arteria carotis', ARTERIA_SENTENCE, {
+      terms: ['Arteria', 'Atria', 'Stenose', 'Carotis'],
+    });
+    expect(res.suggestions).toEqual([]);
+    expect(res.text).toBe('Stenose der Arteria carotis');
+  });
+
+  it('erzeugt keinen Vorschlag ohne sichere Nachbaranker', () => {
+    // Nur ein Wort als Phone-Kette → keine Anker → Stufe B muss schweigen.
+    const res = detectGeneralPhonemeDeviations('Stenose der Atria carotis', ['a', 't', 'ʁ', 'i', 'a'], {
+      terms: ['Arteria'],
+    });
+    expect(res.suggestions).toEqual([]);
+  });
+
+  it('ignoriert bereits von Stufe A behandelte Bereiche', () => {
+    const res = detectGeneralPhonemeDeviations('Stenose der Atria carotis', ARTERIA_SENTENCE, {
+      terms: ['Arteria'],
+      coveredRanges: [{ start: 12, end: 17 }],
+    });
+    expect(res.suggestions).toEqual([]);
+  });
+
+  it('erzeugt keine Vorschläge für normale, akustisch korrekte Sätze', () => {
+    const sentence = 'Der Patient hat eine Gonarthrose des rechten Kniegelenks';
+    const phones = preparePhones(
+      'd e ɐ p a ts i ɛ n t h a t aɪ n ə ɡ o n a ʁ t ʁ oː z ə d ɛ s ʁ ɛ ç t ə n k n iː ɡ ə l ɛ ŋ k s'.split(
+        ' ',
+      ),
+    );
+    const res = detectGeneralPhonemeDeviations(sentence, phones, {
+      terms: ['Gonarthrose', 'Gonalgie', 'Kniegelenk', 'Patient'],
+    });
+    expect(res.suggestions).toEqual([]);
+  });
+});
+
+describe('matchConfusableWordsWithIpa – API', () => {
+  it('liefert bei fehlenden Eingaben den Text unverändert', () => {
+    expect(matchConfusableWordsWithIpa('', [], [ARTERIA_ENTRY]).text).toBe('');
+    expect(matchConfusableWordsWithIpa('Atria', [], [ARTERIA_ENTRY]).text).toBe('Atria');
+    expect(matchConfusableWordsWithIpa('Atria', ARTERIA_SENTENCE, []).text).toBe('Atria');
+  });
+
+  it('ignoriert Einträge ohne Alternativen', () => {
+    const res = matchConfusableWordsWithIpa('Atria', ARTERIA_SENTENCE, [{ word: 'Atria', alternatives: [] }]);
+    expect(res.corrections).toEqual([]);
+    expect(res.text).toBe('Atria');
+  });
+});

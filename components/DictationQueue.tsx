@@ -3378,6 +3378,9 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                           <span className="truncate" title={group.keeper.patient_name}>
                             {group.keeper.patient_name || '-'}
                           </span>
+                          {group.keeper.manually_edited && (
+                            <span className="text-xs text-purple-700 dark:text-purple-300">✏️ manuell bearbeitet</span>
+                          )}
                           {group.keeper.archived && (
                             <span className="text-xs text-gray-500">📦 archiviert</span>
                           )}
@@ -3406,6 +3409,9 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                             <span className="truncate" title={duplicate.patient_name}>
                               {duplicate.patient_name || '-'}
                             </span>
+                            {duplicate.manually_edited && (
+                              <span className="text-xs text-purple-700 dark:text-purple-300">✏️ manuell bearbeitet</span>
+                            )}
                             {duplicate.archived && (
                               <span className="text-xs text-gray-500">📦 archiviert</span>
                             )}

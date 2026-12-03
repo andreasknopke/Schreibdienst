@@ -162,8 +162,9 @@ export function correctConfusableWords(
     corrections: result.corrections,
     decisions: result.decisions,
     suggestions: result.suggestions,
-    coveredRanges: result.decisions
-      .filter((d: PhonemeDecision) => d.action !== 'keep')
-      .map((d: PhonemeDecision) => ({ start: d.start, end: d.end })),
+    // Alle von Stufe A geprüften Vorkommen (auch 'keep') als abgedeckt melden:
+    // wenn Stufe A ein Schlüsselwort ausdrücklich als akustisch bestätigt
+    // behalten hat, soll Stufe B es nicht erneut anfechten.
+    coveredRanges: result.decisions.map((d: PhonemeDecision) => ({ start: d.start, end: d.end })),
   };
 }

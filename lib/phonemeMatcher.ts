@@ -51,7 +51,7 @@ export type PhonemeAction = 'keep' | 'replace' | 'suggest';
 export interface PhonemeDecision {
   /** Geschriebenes Wort (Original im Text). */
   written: string;
-  /** Bester Kandidat (bei `keep` leer). */
+  /** Bester geprüfter Kandidat (auch bei `keep` gefüllt, für Diagnose-Logs). */
   alternative: string;
   action: PhonemeAction;
   /** Normalisierte Kosten des geschriebenen Wortes im akustischen Fenster. */
@@ -287,10 +287,11 @@ export function matchConfusableWordsWithIpa(
     const candidateCost = bestScore;
     const margin = writtenCost - candidateCost;
     const slicePhones = prepared.slice(region.windowStart, region.windowEnd);
+    const bestAlternative = applyDictionaryReplacementCase(token.word, alternatives[bestIdx - 1]);
 
     const decision: PhonemeDecision = {
       written: token.word,
-      alternative: '',
+      alternative: bestAlternative,
       action: 'keep',
       writtenCost,
       candidateCost,
@@ -301,15 +302,12 @@ export function matchConfusableWordsWithIpa(
     };
 
     if (margin >= CONFUSABLE_SUGGEST_MIN_MARGIN && candidateCost <= CONFUSABLE_SUGGEST_MAX_COST) {
-      const alternative = alternatives[bestIdx - 1];
-      const casedAlternative = applyDictionaryReplacementCase(token.word, alternative);
-      decision.alternative = casedAlternative;
       if (mode === 'full' && margin >= CONFUSABLE_REPLACE_MIN_MARGIN && candidateCost <= CONFUSABLE_REPLACE_MAX_COST) {
         decision.action = 'replace';
-        decision.replacement = casedAlternative;
+        decision.replacement = bestAlternative;
       } else {
         decision.action = 'suggest';
-        decision.replacement = `[${token.word}/${casedAlternative}]`;
+        decision.replacement = `[${token.word}/${bestAlternative}]`;
       }
     }
 
@@ -367,19 +365,48 @@ interface PrefilteredTerm {
 }
 
 /**
+ * Grobe Lautklasse für die schnelle Vorauswahl (Stufe B).
+ *
+ * Legt Längenunterschiede (`iː`→`i`), Stimmhaftigkeitspaare (`t/d`, `p/b`,
+ * `k/ɡ`, `f/v`, `s/z`) und r-Allophone (`r/ʁ/ɐ`) zusammen, damit klangnahe
+ * Verwechslungen wie „Ödem/Atem“ oder „Vena/Fene“ den Vorfilter überstehen.
+ * Das eigentliche Scoring läuft danach weiter mit der feinen IPA-Distanz.
+ */
+function coarsePhoneBucket(raw: string): string {
+  const p = raw.replace(/ː/g, '');
+  switch (p) {
+    case 'b': case 'p': return 'P';
+    case 'd': case 't': return 'T';
+    case 'ɡ': case 'g': case 'k': case 'q': return 'K';
+    case 'v': case 'f': case 'ʋ': return 'F';
+    case 'z': case 's': case 'ʃ': case 'ʒ': return 'S';
+    case 'ç': case 'x': case 'χ': return 'X';
+    case 'r': case 'ɾ': case 'ʁ': case 'ʀ': case 'ɐ': return 'R';
+    case 'm': case 'n': case 'ŋ': case 'ɲ': return 'N';
+    case 'l': case 'ɫ': case 'ʎ': return 'L';
+    default: return 'V'; // Vokale/Diphthonge als grobe Silbenträger
+  }
+}
+
+/**
  * Grobe Vorauswahl der Wörterbuchterme, bevor das teure Fenster-Scoring läuft.
  *
- * Anforderungen: ähnliche Wortlänge und genügend gemeinsame Laute der
- * Primäraussprache (Multischnittmenge). Der Anfangsbuchstabe wird bewusst
- * NICHT verlangt, weil genau dort die interessanten Verwechslungen liegen
- * („Ödem/Atem“, „Zerebral/Cerebral“).
+ * Bewertet ALLE passenden Wörterbuchterme (Länge ±4, mindestens `needed`
+ * gemeinsame grobe Lautklassen) und liefert die **Top-`maxCandidates`** nach
+ * Überlappungsquote. So verdrängen bei großen Wörterbüchern (mehrere Tausend
+ * Einträge) frühe Zufallstreffer den eigentlichen Zielterm nicht.
  */
-function prefilterTerms(termIndex: Map<string, string>, token: TranscriptWordToken, maxCandidates: number): PrefilteredTerm[] {
+function prefilterTerms(
+  termIndex: Map<string, string>,
+  token: TranscriptWordToken,
+  maxCandidates: number,
+): PrefilteredTerm[] {
+  const writtenBuckets = preparePhones(token.primary).map(coarsePhoneBucket);
   const written = new Map<string, number>();
-  for (const p of token.primary) written.set(p, (written.get(p) ?? 0) + 1);
-  const needed = Math.min(3, Math.max(2, Math.floor(token.primary.length / 2)));
+  for (const b of writtenBuckets) written.set(b, (written.get(b) ?? 0) + 1);
+  const needed = Math.min(3, Math.max(2, Math.floor(writtenBuckets.length / 2)));
 
-  const out: PrefilteredTerm[] = [];
+  const scored: { term: string; variants: string[][]; ratio: number; shared: number }[] = [];
   for (const [norm, term] of termIndex) {
     if (norm === token.normalized) continue;
     if (Math.abs(norm.length - token.normalized.length) > 4) continue;
@@ -387,21 +414,24 @@ function prefilterTerms(termIndex: Map<string, string>, token: TranscriptWordTok
     const primary = variants[0];
     if (!primary || primary.length === 0) continue;
 
+    const candBuckets = preparePhones(primary).map(coarsePhoneBucket);
     let shared = 0;
     const remaining = new Map(written);
-    for (const p of primary) {
-      const available = remaining.get(p) ?? 0;
+    for (const b of candBuckets) {
+      const available = remaining.get(b) ?? 0;
       if (available > 0) {
-        remaining.set(p, available - 1);
+        remaining.set(b, available - 1);
         shared += 1;
       }
     }
     if (shared < needed) continue;
 
-    out.push({ term, variants });
-    if (out.length >= maxCandidates) break;
+    const ratio = shared / Math.max(writtenBuckets.length, candBuckets.length, 1);
+    scored.push({ term, variants, ratio, shared });
   }
-  return out;
+
+  scored.sort((a, b) => b.ratio - a.ratio || b.shared - a.shared);
+  return scored.slice(0, maxCandidates).map(({ term, variants }) => ({ term, variants }));
 }
 
 /**
@@ -432,9 +462,12 @@ export function detectGeneralPhonemeDeviations(
   const covered = opts.coveredRanges ?? [];
   const maxCandidates = opts.maxCandidates ?? 40;
 
-  // Kandidatenindex: normalisiertes Wort → Originalterm (dedupliziert).
+  // Kandidatenindex: normalisiertes Einzelwort → Originalterm (dedupliziert).
+  // Mehrwort-Einträge (z. B. „Arteria carotis“) werden übersprungen, weil
+  // Stufe B einzelne Wörter gegen das Alignment-Fenster prüft.
   const termIndex = new Map<string, string>();
   for (const term of terms) {
+    if (/\s/.test(term)) continue;
     const norm = normalizeWord(term);
     if (!norm || norm.length < 5) continue;
     if (!termIndex.has(norm)) termIndex.set(norm, term);

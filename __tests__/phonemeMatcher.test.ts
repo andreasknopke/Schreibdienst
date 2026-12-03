@@ -131,13 +131,16 @@ describe('Stufe A – abgestufte Aktion im Modus full', () => {
     expect(d.margin).toBeLessThan(CONFUSABLE_REPLACE_MIN_MARGIN);
   });
 
-  it('meldet auch keep-Entscheidungen mit Scores (Kalibrierungs-Diagnose)', () => {
+  it('meldet auch keep-Entscheidungen mit Scores und verglichener Alternative', () => {
     const res = correctConfusableWords('Stenose der Atria carotis', ATRIA_SENTENCE, [ARTERIA_ENTRY]);
     expect(res.decisions).toHaveLength(1);
     const d = res.decisions![0];
     expect(d.action).toBe('keep');
+    expect(d.alternative).toBe('Arteria');
     expect(d.writtenCost).toBeLessThan(d.candidateCost);
     expect(d.slicePhones.length).toBeGreaterThan(0);
+    // Auch ein keep-geprüftes Schlüsselwort gilt für Stufe B als abgedeckt.
+    expect(res.coveredRanges).toEqual([{ start: 12, end: 17 }]);
   });
 });
 
@@ -253,6 +256,25 @@ describe('Stufe B – generelle Abweichung', () => {
     );
     const res = detectGeneralPhonemeDeviations(sentence, phones, {
       terms: ['Gonarthrose', 'Gonalgie', 'Kniegelenk', 'Patient'],
+    });
+    expect(res.suggestions).toEqual([]);
+  });
+
+  it('findet den Zielterm auch am Ende einer großen Wörterbuchliste (Vorfilter-Ranking)', () => {
+    // 80 Füllwörter vor dem eigentlichen Zielterm -> ein ungerankter Cutoff
+    // bei maxCandidates=10 würde „Arteria“ nie erreichen.
+    const filler = Array.from({ length: 80 }, (_, idx) => `Antra${String.fromCharCode(97 + (idx % 26))}en`);
+    const res = detectGeneralPhonemeDeviations('Stenose der Atria carotis', ARTERIA_SENTENCE, {
+      terms: [...filler, 'Arteria'],
+      maxCandidates: 10,
+    });
+    expect(res.suggestions).toHaveLength(1);
+    expect(res.suggestions[0].candidate).toBe('Arteria');
+  });
+
+  it('ignoriert Mehrwort-Einträge im Wörterbuch', () => {
+    const res = detectGeneralPhonemeDeviations('Stenose der Atria carotis', ARTERIA_SENTENCE, {
+      terms: ['Arteria carotis', 'Stenose der Arteria'],
     });
     expect(res.suggestions).toEqual([]);
   });

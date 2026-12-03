@@ -166,8 +166,9 @@ async function computeConfusableCorrection(
     // Echtbetrieb ablesen, WARUM eine Korrektur ausgeblieben ist, und damit
     // lassen sich die Schwellen datenbasiert nachjustieren.
     for (const d of decisions ?? []) {
+      const target = d.alternative || d.written;
       console.log(
-        `[Confusable] ${d.action}: "${d.written}"${d.action === 'keep' ? '=' : '→'}"${d.alternative || d.written}" ` +
+        `[Confusable] ${d.action}: "${d.written}"${d.action === 'keep' ? ' vs ' : '→'}"${target}" ` +
           `written=${d.writtenCost.toFixed(3)} candidate=${d.candidateCost.toFixed(3)} margin=${d.margin.toFixed(3)} ` +
           `slice=[${(d.slicePhones ?? []).join(' ')}]`,
       );

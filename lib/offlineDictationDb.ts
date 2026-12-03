@@ -1,6 +1,13 @@
 import { NextRequest } from 'next/server';
 import { getPool, getPoolForRequest } from './db';
 import mysql from 'mysql2/promise';
+import {
+  deletableDuplicateIds,
+  filterDeletableIds,
+  groupDuplicateDictations,
+  type DeletableSelection,
+  type DuplicateGroup,
+} from './duplicateDictations';
 
 const CORRECTION_TYPE_ENUM = "ENUM('textFormatting', 'dictionary', 'standardDictionary', 'privateDictionary', 'llm', 'doublePrecision', 'manual')";
 
@@ -399,6 +406,33 @@ async function _doInitTables(db: mysql.Pool, poolKey: string): Promise<void> {
     console.warn(`[DB] Could not add uniq_active_order index: ${e.message}`);
   }
 
+  // ── Globaler Duplikatschutz: eine Auftragsnummer darf nur einmal existieren ──
+  // Der UNIQUE-Index kann erst angelegt werden, wenn bestehende Altdubletten
+  // bereinigt sind. Solange welche existieren, greift nur die Prüfung in den
+  // Upload-Routen. Nach dem Aufräumen über die Duplikat-Ansicht legt der
+  // nächste Serverstart den Index automatisch an.
+  try {
+    const [orderIdxRows] = await db.execute(`
+      SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'offline_dictations'
+        AND INDEX_NAME = 'uniq_order_number'
+    `) as any;
+    if (!orderIdxRows || orderIdxRows.length === 0) {
+      const [orderDupRows] = await db.execute(`
+        SELECT order_number FROM offline_dictations
+        GROUP BY order_number HAVING COUNT(*) > 1 LIMIT 1
+      `) as any;
+      if (!orderDupRows || orderDupRows.length === 0) {
+        await db.execute(`ALTER TABLE offline_dictations ADD UNIQUE INDEX uniq_order_number (order_number)`);
+        console.log(`[DB] ✓ Added uniq_order_number index (${poolKey})`);
+      } else {
+        console.log(`[DB] uniq_order_number noch nicht angelegt – bestehende Duplikate zuerst über die Duplikat-Ansicht bereinigen (${poolKey})`);
+      }
+    }
+  } catch (e: any) {
+    console.warn(`[DB] Could not add uniq_order_number index: ${e.message}`);
+  }
+
   console.log(`[DB] ✓ All tables ready (${poolKey})`);
 }
 
@@ -448,21 +482,98 @@ async function _createDictation(
   return id;
 }
 
-// Prüft, ob für eine Auftrags-ID bereits ein aktiver (pending/processing)
-// Eintrag existiert. Verhindert doppelte Audio-Uploads desselben Auftrags.
-async function _findActiveDictationByOrderNumber(
+// Prüft, ob für eine Auftragsnummer bereits ein Diktat existiert – unabhängig
+// von Status und Archiv-Flag. Ein erneuter Upload derselben Auftragsnummer ist
+// immer ein Duplikat, daher darf die Prüfung nicht auf aktive Einträge
+// beschränkt bleiben (früher: nur pending/processing).
+async function _findDictationByOrderNumber(
   db: mysql.Pool, orderNumber: string
-): Promise<{ id: number; status: DictationStatus } | null> {
+): Promise<{ id: number; status: DictationStatus; archived: boolean } | null> {
+  const normalized = (orderNumber || '').trim();
+  if (!normalized) return null;
+
   const [rows] = await db.execute(
-    `SELECT id, status FROM offline_dictations
-     WHERE order_number = ? AND status IN ('pending', 'processing')
-       AND (archived IS NULL OR archived = FALSE)
-     ORDER BY created_at DESC LIMIT 1`,
-    [orderNumber]
+    `SELECT id, status, archived FROM offline_dictations
+     WHERE order_number = ?
+     ORDER BY created_at DESC, id DESC LIMIT 1`,
+    [normalized]
   );
   const row = (rows as any[])[0];
   if (!row) return null;
-  return { id: row.id, status: row.status as DictationStatus };
+  return {
+    id: row.id,
+    status: row.status as DictationStatus,
+    archived: !!row.archived,
+  };
+}
+
+// ============================================================
+// Duplikate: finden und löschen
+// ============================================================
+
+/**
+ * Liefert alle Auftragsnummern mit mehr als einem Diktat, gruppiert und mit
+ * markiertem Keeper (siehe lib/duplicateDictations.ts). Die Zeilen sind
+ * Summary-Datensätze – Text- und Audio-Blobs werden bewusst nicht geladen.
+ *
+ * Mit `username` wird auf die Diktate dieses Benutzers eingeschränkt. Ein
+ * normaler Benutzer sieht so nur eigene Duplikate; das Sekretariat (ohne
+ * Filter) sieht alle.
+ */
+async function _findDuplicateDictations(
+  db: mysql.Pool, username?: string
+): Promise<DuplicateGroup<DictationSummary>[]> {
+  const userFilter = username ? 'AND username = ?' : '';
+  const params = username ? [username, username] : [];
+
+  const [rows] = await db.execute<any[]>(
+    `SELECT ${SUMMARY_COLUMNS} FROM offline_dictations
+     WHERE order_number IN (
+       SELECT order_number FROM (
+         SELECT order_number FROM offline_dictations
+         WHERE 1 = 1 ${userFilter}
+         GROUP BY order_number HAVING COUNT(*) > 1
+       ) AS duplicate_orders
+     )
+     ${username ? 'AND username = ?' : ''}
+     ORDER BY order_number ASC, id ASC`,
+    params
+  );
+  return groupDuplicateDictations(rows as DictationSummary[]);
+}
+
+async function _deleteDictationIds(db: mysql.Pool, ids: readonly number[]): Promise<void> {
+  if (ids.length === 0) return;
+  const placeholders = ids.map(() => '?').join(', ');
+  await db.execute(
+    `DELETE FROM offline_dictations WHERE id IN (${placeholders})`,
+    [...ids]
+  );
+}
+
+/**
+ * Löscht die angeforderten Duplikate, aber niemals den Keeper einer Gruppe.
+ * Die Prüfung erfolgt serverseitig anhand der aktuellen Datenbanklage, damit
+ * ein manipulierter Aufruf keine Nicht-Duplikate entfernen kann.
+ */
+async function _deleteDuplicateDictations(
+  db: mysql.Pool, ids: readonly number[], username?: string
+): Promise<DeletableSelection> {
+  const groups = await _findDuplicateDictations(db, username);
+  const selection = filterDeletableIds(ids, groups);
+  await _deleteDictationIds(db, selection.deletable);
+  return selection;
+}
+
+/** Löscht alle Duplikate (jeweils alle Nicht-Keeper) in einem Durchgang. */
+async function _deleteAllDuplicateDictations(
+  db: mysql.Pool, username?: string
+): Promise<DeletableSelection> {
+  const groups = await _findDuplicateDictations(db, username);
+  const ids = deletableDuplicateIds(groups);
+  const selection = filterDeletableIds(ids, groups);
+  await _deleteDictationIds(db, selection.deletable);
+  return selection;
 }
 
 async function _getUserDictations(
@@ -974,10 +1085,31 @@ export async function createOfflineDictationWithRequest(req: NextRequest, data: 
   return _createDictation(await getPoolForRequest(req), data);
 }
 
-export async function findActiveDictationByOrderNumberWithRequest(
+export async function findDictationByOrderNumberWithRequest(
   req: NextRequest, orderNumber: string
-): Promise<{ id: number; status: DictationStatus } | null> {
-  return _findActiveDictationByOrderNumber(await getPoolForRequest(req), orderNumber);
+): Promise<{ id: number; status: DictationStatus; archived: boolean } | null> {
+  return _findDictationByOrderNumber(await getPoolForRequest(req), orderNumber);
+}
+
+/** Alle Auftragsnummern mit mehreren Diktaten, inklusive Keeper-Markierung. */
+export async function findDuplicateDictationsWithRequest(
+  req: NextRequest, username?: string
+): Promise<DuplicateGroup<DictationSummary>[]> {
+  return _findDuplicateDictations(await getPoolForRequest(req), username);
+}
+
+/** Löscht ausgewählte Duplikate (Keeper bleiben geschützt). */
+export async function deleteDuplicateDictationsWithRequest(
+  req: NextRequest, ids: readonly number[], username?: string
+): Promise<DeletableSelection> {
+  return _deleteDuplicateDictations(await getPoolForRequest(req), ids, username);
+}
+
+/** Löscht alle Duplikate in einem Durchgang (Keeper bleiben geschützt). */
+export async function deleteAllDuplicateDictationsWithRequest(
+  req: NextRequest, username?: string
+): Promise<DeletableSelection> {
+  return _deleteAllDuplicateDictations(await getPoolForRequest(req), username);
 }
 
 export async function getEditingLockStateWithRequest(

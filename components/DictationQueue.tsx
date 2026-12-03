@@ -42,6 +42,10 @@ interface Dictation {
   corrected_text?: string;
   change_score?: number; // Änderungsscore für Ampelsystem
   error_message?: string;
+  archived?: boolean;
+  archived_at?: string;
+  auto_archived?: boolean;
+  manually_edited?: boolean;
   editing_by?: string; // User, der das Diktat gerade bearbeitet (Bearbeitungssperre)
   editing_at?: string; // Zeitpunkt des letzten Heartbeats der Bearbeitungssperre
   created_at: string;
@@ -58,6 +62,14 @@ interface TranscriptSegment {
     start: number;
     end: number;
   }[];
+}
+
+/** Antwort von GET /api/offline-dictations/duplicates */
+interface DuplicateGroup {
+  orderNumber: string;
+  count: number;
+  keeper: Dictation;
+  duplicates: Dictation[];
 }
 
 interface DictationQueueProps {
@@ -386,6 +398,14 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
   // Mehrfachauswahl für Sammelaktionen (Löschen / Erneut versuchen / Archivieren)
   const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<number>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
+
+  // Duplikat-Ansicht: Auftragsnummern mit mehreren Diktaten
+  const [showDuplicates, setShowDuplicates] = useState(false);
+  const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroup[]>([]);
+  const [duplicateSelection, setDuplicateSelection] = useState<Set<number>>(new Set());
+  const [duplicateLoading, setDuplicateLoading] = useState(false);
+  const [duplicateBusy, setDuplicateBusy] = useState(false);
+  const [duplicateError, setDuplicateError] = useState<string | null>(null);
 
   // Text selection for dictionary feature
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1206,6 +1226,95 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
     );
   };
 
+  // ---- Duplikat-Ansicht ----
+  // Ohne canViewAll nur die eigenen Diktate prüfen (Datenschutz), sonst alle.
+  const duplicatesUrl = canViewAll
+    ? '/api/offline-dictations/duplicates'
+    : `/api/offline-dictations/duplicates?username=${encodeURIComponent(username)}`;
+
+  const loadDuplicates = useCallback(async () => {
+    setDuplicateLoading(true);
+    setDuplicateError(null);
+    try {
+      const res = await fetchWithDbToken(duplicatesUrl);
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        throw new Error(err?.error || 'Duplikate konnten nicht geladen werden');
+      }
+      const data = await res.json();
+      const groups: DuplicateGroup[] = Array.isArray(data.groups) ? data.groups : [];
+      setDuplicateGroups(groups);
+      // Standardmäßig alle Duplikate auswählen (Keeper sind nie enthalten).
+      setDuplicateSelection(new Set(groups.flatMap(group => group.duplicates.map(d => d.id))));
+    } catch (err: any) {
+      setDuplicateGroups([]);
+      setDuplicateSelection(new Set());
+      setDuplicateError(err.message);
+    } finally {
+      setDuplicateLoading(false);
+    }
+  }, [duplicatesUrl]);
+
+  const openDuplicates = useCallback(() => {
+    setShowDuplicates(true);
+    void loadDuplicates();
+  }, [loadDuplicates]);
+
+  const closeDuplicates = useCallback(() => {
+    if (duplicateBusy) return;
+    setShowDuplicates(false);
+  }, [duplicateBusy]);
+
+  const toggleDuplicateSelection = useCallback((id: number) => {
+    setDuplicateSelection(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const postDuplicateDeletion = useCallback(async (body: Record<string, unknown>) => {
+    setDuplicateBusy(true);
+    setDuplicateError(null);
+    try {
+      const res = await fetchWithDbToken(duplicatesUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        throw new Error(err?.error || 'Duplikate konnten nicht gelöscht werden');
+      }
+      const result = await res.json();
+      await loadDuplicates();
+      await loadDictations();
+      return result as { deletedCount?: number };
+    } catch (err: any) {
+      setDuplicateError(err.message);
+      return null;
+    } finally {
+      setDuplicateBusy(false);
+    }
+  }, [duplicatesUrl, loadDuplicates, loadDictations]);
+
+  const handleDeleteSelectedDuplicates = async () => {
+    const ids = [...duplicateSelection];
+    if (ids.length === 0) return;
+    if (!confirm(`${ids.length} Duplikat(e) endgültig löschen? Audio und Text werden unwiderruflich entfernt.`)) return;
+    await postDuplicateDeletion({ ids });
+  };
+
+  const handleDeleteAllDuplicates = async () => {
+    const total = duplicateGroups.reduce((sum, group) => sum + group.duplicates.length, 0);
+    if (total === 0) return;
+    if (!confirm(
+      `Alle ${total} Duplikat(e) endgültig löschen?\n\nPro Auftragsnummer bleibt jeweils der fortgeschrittenste Datensatz erhalten.`
+    )) return;
+    await postDuplicateDeletion({ deleteAll: true });
+  };
+
   // Copy text to clipboard
   const handleCopy = async (text: string, id: number) => {
     await navigator.clipboard.writeText(text);
@@ -1732,6 +1841,13 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                 onClick={loadDictations}
               >
                 🔄
+              </button>
+              <button
+                className="btn btn-outline btn-sm"
+                onClick={openDuplicates}
+                title="Diktate mit identischer Auftragsnummer anzeigen und bereinigen"
+              >
+                🧹 Duplikate
               </button>
             </div>
           </div>
@@ -3191,6 +3307,164 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
           dictationId={selectedId}
           onClose={() => setShowCorrectionLog(false)}
         />
+      )}
+
+      {/* Duplikat-Ansicht: gleiche Auftragsnummer, mehrere Diktate */}
+      {showDuplicates && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={closeDuplicates}
+        >
+          <div
+            className="card w-full max-w-5xl max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="card-body flex-1 min-h-0 flex flex-col gap-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-medium">🧹 Duplikate bereinigen</h3>
+                  <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                    Diktate mit identischer Auftragsnummer. Pro Auftragsnummer bleibt der
+                    fortgeschrittenste Datensatz (<em>Behalten</em>) stehen, alle anderen
+                    können gelöscht werden.
+                  </p>
+                </div>
+                <button
+                  className="btn btn-sm btn-outline"
+                  onClick={closeDuplicates}
+                  disabled={duplicateBusy}
+                  title="Schließen"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {duplicateError && <div className="alert alert-error">{duplicateError}</div>}
+
+              <div className="flex-1 min-h-0 overflow-auto space-y-3">
+                {duplicateLoading ? (
+                  <div className="flex items-center justify-center py-8 text-gray-500">
+                    <Spinner size={20} />
+                    <span className="ml-2">Lade Duplikate...</span>
+                  </div>
+                ) : duplicateGroups.length === 0 ? (
+                  <div className="py-8 text-center text-green-700 dark:text-green-300">
+                    ✓ Keine Duplikate gefunden.
+                  </div>
+                ) : (
+                  duplicateGroups.map((group) => (
+                    <div
+                      key={group.orderNumber}
+                      className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden"
+                    >
+                      <div className="px-3 py-2 bg-gray-50 dark:bg-gray-800 flex items-center justify-between gap-2">
+                        <span className="font-mono text-sm font-medium truncate" title={group.orderNumber}>
+                          {group.orderNumber}
+                        </span>
+                        <span className="text-xs text-gray-600 dark:text-gray-400 whitespace-nowrap">
+                          {group.count} Diktate
+                        </span>
+                      </div>
+                      <div className="divide-y divide-gray-200 dark:divide-gray-700">
+                        <div className="px-3 py-2 flex items-center gap-2 flex-wrap text-sm bg-green-50 dark:bg-green-900/20">
+                          <span className="px-2 py-0.5 rounded-full text-xs bg-green-200 text-green-900 dark:bg-green-800 dark:text-green-100">
+                            ✓ Behalten
+                          </span>
+                          <span className="text-gray-500">#{group.keeper.id}</span>
+                          <StatusBadge status={group.keeper.status} />
+                          <span className="text-gray-600 dark:text-gray-400">
+                            {formatDate(group.keeper.created_at)}
+                          </span>
+                          <span className="truncate" title={group.keeper.patient_name}>
+                            {group.keeper.patient_name || '-'}
+                          </span>
+                          {group.keeper.manually_edited && (
+                            <span className="text-xs text-purple-700 dark:text-purple-300">✏️ manuell bearbeitet</span>
+                          )}
+                          {group.keeper.archived && (
+                            <span className="text-xs text-gray-500">📦 archiviert</span>
+                          )}
+                        </div>
+                        {group.duplicates.map((duplicate) => (
+                          <label
+                            key={duplicate.id}
+                            className="px-3 py-2 flex items-center gap-2 flex-wrap text-sm cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                          >
+                            <input
+                              type="checkbox"
+                              className="h-4 w-4 cursor-pointer accent-red-600"
+                              checked={duplicateSelection.has(duplicate.id)}
+                              onChange={() => toggleDuplicateSelection(duplicate.id)}
+                              disabled={duplicateBusy}
+                              aria-label={`Diktat ${duplicate.order_number} (#${duplicate.id}) löschen`}
+                            />
+                            <span className="px-2 py-0.5 rounded-full text-xs bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200">
+                              Löschen
+                            </span>
+                            <span className="text-gray-500">#{duplicate.id}</span>
+                            <StatusBadge status={duplicate.status} />
+                            <span className="text-gray-600 dark:text-gray-400">
+                              {formatDate(duplicate.created_at)}
+                            </span>
+                            <span className="truncate" title={duplicate.patient_name}>
+                              {duplicate.patient_name || '-'}
+                            </span>
+                            {duplicate.manually_edited && (
+                              <span className="text-xs text-purple-700 dark:text-purple-300">✏️ manuell bearbeitet</span>
+                            )}
+                            {duplicate.archived && (
+                              <span className="text-xs text-gray-500">📦 archiviert</span>
+                            )}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-3 flex-wrap border-t border-gray-200 dark:border-gray-700 pt-3">
+                <span className="text-sm text-gray-600 dark:text-gray-400">
+                  {duplicateGroups.length > 0
+                    ? `${duplicateGroups.length} Auftragsnummer(n), ${duplicateGroups.reduce((sum, g) => sum + g.duplicates.length, 0)} Duplikat(e)`
+                    : ''}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    className="btn btn-sm btn-outline"
+                    onClick={loadDuplicates}
+                    disabled={duplicateBusy || duplicateLoading}
+                  >
+                    🔄 Neu laden
+                  </button>
+                  <button
+                    className="btn btn-sm btn-outline text-red-600"
+                    onClick={handleDeleteSelectedDuplicates}
+                    disabled={duplicateBusy || duplicateSelection.size === 0}
+                    title="Ausgewählte Duplikate löschen"
+                  >
+                    🗑️ Auswahl löschen ({duplicateSelection.size})
+                  </button>
+                  {duplicateGroups.length > 0 && (
+                    <button
+                      className="btn btn-sm btn-outline text-red-600"
+                      onClick={handleDeleteAllDuplicates}
+                      disabled={duplicateBusy}
+                      title="Alle Duplikate löschen – Keeper bleiben erhalten"
+                    >
+                      🧹 Alle Duplikate löschen
+                    </button>
+                  )}
+                  {duplicateBusy && (
+                    <span className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
+                      <Spinner size={14} /> Lösche...
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -308,6 +308,69 @@ Retry oder manuelle Speicherung.
 - `?id=<dictationId>`: ganzes Diktat löschen
 - `?id=<dictationId>&audioOnly=true`: nur Audio löschen
 
+#### Duplikatsschutz
+`POST` wird mit **HTTP 409** abgelehnt, wenn für die Auftragsnummer bereits ein
+Diktat existiert – unabhängig davon, ob es wartend, in Bearbeitung, fertig,
+fehlerhaft oder archiviert ist. Die Antwort enthält `existingDictationId`,
+`existingStatus` und `existingArchived`. Sobald keine Altdubletten mehr in der
+Datenbank stehen, legt der Server zusätzlich einen UNIQUE-Index auf
+`order_number` an.
+
+### `/api/offline-dictations/duplicates`
+
+#### `GET`
+Listet alle Auftragsnummern mit mehr als einem Diktat.
+
+Query-Parameter:
+- `username` (optional): beschränkt die Prüfung auf die Diktate dieses
+  Benutzers. Ohne Filter (Sekretariat) werden alle Diktate geprüft.
+
+**Response**
+```json
+{
+  "groupCount": 2,
+  "duplicateCount": 3,
+  "groups": [
+    {
+      "orderNumber": "266037/0f3e326e-...",
+      "count": 2,
+      "keeper": { "id": 41, "status": "completed", "...": "..." },
+      "duplicates": [{ "id": 57, "status": "pending", "...": "..." }]
+    }
+  ]
+}
+```
+
+Der `keeper` ist der Datensatz, der behalten wird (`completed` > `processing` >
+`pending` > `error`, dann `manually_edited`, dann neuere ID). `duplicates`
+enthält alle übrigen Datensätze.
+
+#### `POST`
+Löscht Duplikate. Der Keeper einer Gruppe kann nie gelöscht werden, auch wenn
+seine ID mitgeschickt wird. Der optionale Query-Parameter `username`
+beschränkt die Prüfung wie bei `GET` auf einen Benutzer.
+
+**Body (Auswahl)**
+```json
+{ "ids": [57, 58] }
+```
+
+**Body (alle Duplikate)**
+```json
+{ "deleteAll": true }
+```
+
+**Response**
+```json
+{
+  "deleted": [57],
+  "skippedKeepers": [41],
+  "unknown": [],
+  "deletedCount": 1,
+  "message": "1 Duplikat(e) gelöscht."
+}
+```
+
 ### `POST /api/offline-dictations/worker`
 Batch-Verarbeitung starten.
 
@@ -338,6 +401,10 @@ SpeaKING-Import.
 **Body (`multipart/form-data`)**
 - `xml` (`.dictation` / XML)
 - `audio` (Audio-Datei)
+
+Die Auftragsnummer wird aus `<subjectid>` und `<uid>` gebildet
+(`subjectid/uid`). Existiert sie bereits, antwortet die Route mit **HTTP 409**
+und derselben Fehlerstruktur wie `/api/offline-dictations`.
 
 ---
 

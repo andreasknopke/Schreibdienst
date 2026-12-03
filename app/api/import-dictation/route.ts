@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createOfflineDictationWithRequest, findActiveDictationByOrderNumberWithRequest } from '@/lib/offlineDictationDb';
+import { createOfflineDictationWithRequest, findDictationByOrderNumberWithRequest } from '@/lib/offlineDictationDb';
+import { describeDuplicateUpload } from '@/lib/duplicateDictations';
 import { compressAudioForSpeech, getAudioDuration } from '@/lib/audioCompression';
 import { XMLParser } from 'fast-xml-parser';
 import { processDictation } from '@/lib/dictationProcessor';
@@ -170,17 +171,19 @@ export async function POST(request: NextRequest) {
       actualAudio: audioFile.name,
     });
 
-    // Duplikatsschutz: ablehnen, wenn für diese Auftrags-ID bereits ein
-    // aktiver (pending/processing) Eintrag existiert.
+    // Duplikatsschutz: eine Auftragsnummer darf nur einmal existieren –
+    // unabhängig davon, ob der vorhandene Eintrag noch aktiv, fertig,
+    // fehlgeschlagen oder archiviert ist.
     if (metadata.orderNumber) {
-      const existing = await findActiveDictationByOrderNumberWithRequest(request, metadata.orderNumber);
+      const existing = await findDictationByOrderNumberWithRequest(request, metadata.orderNumber);
       if (existing) {
-        console.warn(`[Import] Duplicate upload rejected for order ${metadata.orderNumber} (existing #${existing.id}, status ${existing.status})`);
+        console.warn(`[Import] Duplicate upload rejected for order ${metadata.orderNumber} (existing #${existing.id}, status ${existing.status}, archived ${existing.archived})`);
         return NextResponse.json(
           {
-            error: 'Für diese Auftrags-ID existiert bereits ein Diktat in der Warteschlange.',
+            error: describeDuplicateUpload(existing),
             existingDictationId: existing.id,
             existingStatus: existing.status,
+            existingArchived: existing.archived,
           },
           { status: 409 }
         );
@@ -275,7 +278,7 @@ export async function POST(request: NextRequest) {
     if (error?.code === 'ER_DUP_ENTRY') {
       console.warn('[Import] Duplicate upload rejected (unique index)');
       return NextResponse.json(
-        { error: 'Für diese Auftrags-ID existiert bereits ein Diktat in der Warteschlange.' },
+        { error: 'Für diese Auftragsnummer existiert bereits ein Diktat. Bitte den bestehenden Eintrag löschen oder die Duplikat-Ansicht verwenden.' },
         { status: 409 }
       );
     }

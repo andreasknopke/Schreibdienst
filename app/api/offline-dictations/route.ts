@@ -12,7 +12,7 @@ import {
   initOfflineDictationTableWithRequest,
   getQueueStatsWithRequest,
   getDictationUsersWithRequest,
-  findActiveDictationByOrderNumberWithRequest,
+  findDictationByOrderNumberWithRequest,
   claimEditingWithRequest,
   heartbeatEditingWithRequest,
   releaseEditingWithRequest,
@@ -23,6 +23,7 @@ import {
   DictationStatus,
 } from '@/lib/offlineDictationDb';
 import { logManualCorrectionWithRequest, initCorrectionLogTableWithRequest } from '@/lib/correctionLogDb';
+import { describeDuplicateUpload } from '@/lib/duplicateDictations';
 import { getRuntimeConfigWithRequest } from '@/lib/configDb';
 import { calculateChangeScore } from '@/lib/changeScore';
 import { compressAudioForSpeech, getAudioDuration } from '@/lib/audioCompression';
@@ -169,16 +170,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Duplikatsschutz: ablehnen, wenn für diese Auftrags-ID bereits ein
-    // aktiver (pending/processing) Eintrag existiert.
-    const existing = await findActiveDictationByOrderNumberWithRequest(req, orderNumber);
+    // Duplikatsschutz: eine Auftragsnummer darf nur einmal existieren –
+    // unabhängig vom Status des vorhandenen Eintrags.
+    const existing = await findDictationByOrderNumberWithRequest(req, orderNumber);
     if (existing) {
-      console.warn(`[Offline Dictations] Duplicate upload rejected for order ${orderNumber} (existing #${existing.id}, status ${existing.status})`);
+      console.warn(`[Offline Dictations] Duplicate upload rejected for order ${orderNumber} (existing #${existing.id}, status ${existing.status}, archived ${existing.archived})`);
       return NextResponse.json(
         {
-          error: 'Für diese Auftrags-ID existiert bereits ein Diktat in der Warteschlange.',
+          error: describeDuplicateUpload(existing),
           existingDictationId: existing.id,
           existingStatus: existing.status,
+          existingArchived: existing.archived,
         },
         { status: 409 }
       );
@@ -244,7 +246,7 @@ export async function POST(req: NextRequest) {
     if (error?.code === 'ER_DUP_ENTRY') {
       console.warn('[Offline Dictations] Duplicate upload rejected (unique index)');
       return NextResponse.json(
-        { error: 'Für diese Auftrags-ID existiert bereits ein Diktat in der Warteschlange.' },
+        { error: 'Für diese Auftragsnummer existiert bereits ein Diktat. Bitte den bestehenden Eintrag löschen oder die Duplikat-Ansicht verwenden.' },
         { status: 409 }
       );
     }

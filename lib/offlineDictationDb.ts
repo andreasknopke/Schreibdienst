@@ -699,10 +699,19 @@ async function _completeDictation(
   }
 }
 
-async function _markProcessing(db: mysql.Pool, id: number): Promise<void> {
-  await db.execute(
-    `UPDATE offline_dictations SET status = 'processing', processing_started_at = NOW() WHERE id = ?`, [id]
+/**
+ * Beansprucht ein wartendes Diktat für die Verarbeitung – atomar und nur,
+ * wenn es tatsächlich noch auf 'pending' steht. Rückgabe `false` bedeutet:
+ * Ein anderer Worker (ggf. anderer Prozess) hat es bereits übernommen.
+ */
+async function _markProcessing(db: mysql.Pool, id: number): Promise<boolean> {
+  const [result] = await db.execute(
+    `UPDATE offline_dictations
+        SET status = 'processing', processing_started_at = NOW()
+      WHERE id = ? AND status = 'pending'`,
+    [id]
   );
+  return ((result as any).affectedRows ?? 0) > 0;
 }
 
 async function _markError(db: mysql.Pool, id: number, errorMessage: string): Promise<void> {
@@ -719,8 +728,9 @@ async function _markError(db: mysql.Pool, id: number, errorMessage: string): Pro
  * damit es in der Warteschlange sichtbar ist und per Retry erneut gestartet
  * werden kann.
  *
- * Eine laufende Verarbeitung (Parallelität ist auf 2 begrenzt) dauert nie
- * annähernd so lange wie das Intervall, daher ist die Heuristik sicher.
+ * Eine laufende Verarbeitung (Parallelität ist standardmäßig auf 1 begrenzt)
+ * dauert nie annähernd so lange wie das Intervall, daher ist die Heuristik
+ * sicher.
  */
 async function _resetStaleProcessingDictations(
   db: mysql.Pool, staleAfterMinutes = 60
@@ -1040,7 +1050,7 @@ export async function completeDictation(id: number, results: Parameters<typeof _
   return _completeDictation(await getPool(), id, results);
 }
 
-export async function markDictationProcessing(id: number): Promise<void> {
+export async function markDictationProcessing(id: number): Promise<boolean> {
   return _markProcessing(await getPool(), id);
 }
 
@@ -1204,7 +1214,7 @@ export async function completeDictationWithRequest(req: NextRequest, id: number,
   return _completeDictation(await getPoolForRequest(req), id, results);
 }
 
-export async function markDictationProcessingWithRequest(req: NextRequest, id: number): Promise<void> {
+export async function markDictationProcessingWithRequest(req: NextRequest, id: number): Promise<boolean> {
   return _markProcessing(await getPoolForRequest(req), id);
 }
 

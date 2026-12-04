@@ -373,7 +373,7 @@ beschränkt die Prüfung wie bei `GET` auf einen Benutzer.
 
 ### `POST /api/offline-dictations/worker`
 Startet einen Worker-Zyklus (reiht wartende Diktate ein). Die tatsächliche
-Parallelität ist serverseitig begrenzt (`DICTATION_MAX_CONCURRENCY`, Default 2);
+Parallelität ist serverseitig begrenzt (`DICTATION_MAX_CONCURRENCY`, Default 1);
 weitere Diktate bleiben auf `pending`.
 
 **Response**
@@ -381,9 +381,9 @@ weitere Diktate bleiben auf `pending`.
 {
   "message": "Worker triggered",
   "isProcessing": true,
-  "active": 2,
+  "active": 1,
   "queued": 5,
-  "maxConcurrent": 2
+  "maxConcurrent": 1
 }
 ```
 

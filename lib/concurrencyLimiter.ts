@@ -68,12 +68,12 @@ export function createConcurrencyLimiter(maxConcurrent: number): ConcurrencyLimi
   };
 }
 
-export const DEFAULT_MAX_CONCURRENT = 2;
+export const DEFAULT_MAX_CONCURRENT = 1;
 export const HARD_MAX_CONCURRENT = 8;
 
 /**
  * Liest die erlaubte Parallelität aus einer Env-Variable. Ungültige oder
- * fehlende Werte fallen auf `DEFAULT_MAX_CONCURRENT` (2) zurück. Der Wert wird
+ * fehlende Werte fallen auf `DEFAULT_MAX_CONCURRENT` (1) zurück. Der Wert wird
  * auf 1..`HARD_MAX_CONCURRENT` begrenzt, damit ein Tippfehler den Server nicht
  * ungebremst macht.
  */
@@ -81,4 +81,39 @@ export function resolveMaxConcurrent(raw: string | number | undefined | null): n
   const parsed = typeof raw === 'number' ? raw : parseInt(String(raw ?? ''), 10);
   if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_MAX_CONCURRENT;
   return Math.min(HARD_MAX_CONCURRENT, Math.max(1, Math.floor(parsed)));
+}
+
+/**
+ * Ablage im globalen Objekt, damit geteilte Limiter auch über mehrere
+ * Modul-Instanzen hinweg existieren (siehe unten).
+ */
+const SHARED_LIMITERS_KEY = Symbol.for('schreibdienst.sharedConcurrencyLimiters');
+
+/**
+ * Liefert einen prozessweit geteilten Limiter.
+ *
+ * Wichtig: Next.js kompiliert Route-Handler und `instrumentation.ts` in
+ * getrennte Bundles. Ein auf Modulebene erzeugter Limiter existiert dadurch
+ * mehrfach – jedes Bundle hat seine eigene Warteschlange und sein eigenes
+ * `active`-Zähler. Das Limit von z. B. 1 wurde so zu 2, 3 oder 4 parallelen
+ * Verarbeitungen. Der Zustand muss deshalb in `globalThis` liegen; beim ersten
+ * Aufruf wird der Limiter erzeugt, alle weiteren Aufrufe (auch aus anderen
+ * Bundles) bekommen dieselbe Instanz.
+ */
+export function getSharedConcurrencyLimiter(
+  name: string,
+  maxConcurrent: number
+): ConcurrencyLimiter {
+  const store = globalThis as unknown as Record<
+    symbol,
+    Record<string, ConcurrencyLimiter> | undefined
+  >;
+  const existing = store[SHARED_LIMITERS_KEY]?.[name];
+  if (existing) return existing;
+
+  const created = createConcurrencyLimiter(maxConcurrent);
+  const limiters = store[SHARED_LIMITERS_KEY] ?? {};
+  limiters[name] = created;
+  store[SHARED_LIMITERS_KEY] = limiters;
+  return created;
 }

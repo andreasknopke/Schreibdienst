@@ -9,7 +9,7 @@ import { processAllPending } from '@/lib/dictationProcessor';
 const POLL_INTERVAL_MS = 8_000;   // Check for new work every 8 seconds
 // Es werden bis zu BATCH_SIZE wartende Diktate in die Verarbeitungs-
 // Warteschlange gestellt. Wie viele davon gleichzeitig laufen, begrenzt der
-// Scheduler in lib/dictationProcessor (DICTATION_MAX_CONCURRENCY, Default 2).
+// Scheduler in lib/dictationProcessor (DICTATION_MAX_CONCURRENCY, Default 1).
 // Doppelt eingereihte Diktate werden dort dedupliziert; ein größerer Batch
 // füllt die Warteschlange nur vor.
 const BATCH_SIZE = 20;

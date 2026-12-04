@@ -327,7 +327,12 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [lastOpenedDictationId, setLastOpenedDictationId] = useState<number | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<number | null>(null);
-  const [workerStatus, setWorkerStatus] = useState<{ isProcessing: boolean } | null>(null);
+  const [workerStatus, setWorkerStatus] = useState<{
+    isProcessing: boolean;
+    active?: number;
+    queued?: number;
+    maxConcurrent?: number;
+  } | null>(null);
   // Users with canViewAll start with 'all', regular users start with 'mine'
   const [viewMode, setViewMode] = useState<'mine' | 'all'>(canViewAll ? 'all' : 'mine');
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -1807,6 +1812,7 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                   <span className="text-blue-600 dark:text-blue-400 flex items-center gap-1">
                     <Spinner size={12} />
                     {processingCount} in Bearbeitung
+                    {workerStatus?.maxConcurrent ? ` (max ${workerStatus.maxConcurrent})` : ''}
                   </span>
                 )}
               </div>

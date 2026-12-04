@@ -3,7 +3,7 @@ import { createOfflineDictationWithRequest, findDictationByOrderNumberWithReques
 import { describeDuplicateUpload } from '@/lib/duplicateDictations';
 import { compressAudioForSpeech, getAudioDuration } from '@/lib/audioCompression';
 import { XMLParser } from 'fast-xml-parser';
-import { processDictation } from '@/lib/dictationProcessor';
+import { enqueueDictationProcessing } from '@/lib/dictationProcessor';
 
 export const runtime = 'nodejs';
 
@@ -256,9 +256,10 @@ export async function POST(request: NextRequest) {
     
     console.log(`[Import] ✓ Created dictation #${dictationId} for user ${metadata.username}, order ${metadata.orderNumber}, duration: ${actualDuration.toFixed(1)}s`);
     
-    // Process the dictation directly in the background (fire and forget)
-    // We don't await this - it runs asynchronously after the response is sent
-    processDictation(request, dictationId)
+    // Verarbeitung einreihen (nicht direkt starten): Der Scheduler lässt nur
+    // eine begrenzte Anzahl Diktate gleichzeitig laufen, der Rest bleibt auf
+    // 'pending' und zeigt in der Warteschlange „wartend“.
+    enqueueDictationProcessing(request, dictationId)
       .then(() => console.log(`[Import] ✓ Dictation #${dictationId} processed successfully`))
       .catch(err => console.error(`[Import] ✗ Dictation #${dictationId} processing failed: ${err.message}`));
     

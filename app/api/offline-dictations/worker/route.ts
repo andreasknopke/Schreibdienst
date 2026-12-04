@@ -11,14 +11,19 @@ export const maxDuration = 60; // Only needs a short timeout now – no heavy pr
  */
 export async function POST(req: NextRequest) {
   try {
-    const { isProcessing, lastProcessTime } = getWorkerState();
+    const { isProcessing, active, queued, maxConcurrent, lastProcessTime } = getWorkerState();
 
-    // Signal the background worker to run a cycle immediately
-    nudgeWorker();
+    // Signal the background worker to run a cycle immediately (auf der
+    // Datenbank dieses Requests, damit auch Mandanten mit DB-Token bedient
+    // werden). Die Parallelität begrenzt der Scheduler.
+    nudgeWorker(req);
 
     return NextResponse.json({
       message: isProcessing ? 'Worker already processing – nudged' : 'Worker triggered',
       isProcessing,
+      active,
+      queued,
+      maxConcurrent,
       lastProcessTime,
       lastProcessTimeAgo: lastProcessTime
         ? `${Math.round((Date.now() - lastProcessTime) / 1000)}s ago`
@@ -34,9 +39,12 @@ export async function POST(req: NextRequest) {
  * GET: Return current worker status.
  */
 export async function GET() {
-  const { isProcessing, lastProcessTime } = getWorkerState();
+  const { isProcessing, active, queued, maxConcurrent, lastProcessTime } = getWorkerState();
   return NextResponse.json({
     isProcessing,
+    active,
+    queued,
+    maxConcurrent,
     lastProcessTime,
     lastProcessTimeAgo: lastProcessTime
       ? `${Math.round((Date.now() - lastProcessTime) / 1000)}s ago`

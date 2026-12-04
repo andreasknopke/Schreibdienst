@@ -372,20 +372,24 @@ beschränkt die Prüfung wie bei `GET` auf einen Benutzer.
 ```
 
 ### `POST /api/offline-dictations/worker`
-Batch-Verarbeitung starten.
+Startet einen Worker-Zyklus (reiht wartende Diktate ein). Die tatsächliche
+Parallelität ist serverseitig begrenzt (`DICTATION_MAX_CONCURRENCY`, Default 2);
+weitere Diktate bleiben auf `pending`.
 
 **Response**
 ```json
 {
-  "message": "Worker completed",
-  "processed": 3,
-  "errors": 0,
-  "remaining": 0
+  "message": "Worker triggered",
+  "isProcessing": true,
+  "active": 2,
+  "queued": 5,
+  "maxConcurrent": 2
 }
 ```
 
 ### `GET /api/offline-dictations/worker`
-Worker-Status.
+Worker-Status: `isProcessing`, `active`, `queued`, `maxConcurrent`,
+`lastProcessTime`.
 
 ### `POST /api/offline-dictations/recorrect`
 Abgeschlossenes Diktat neu korrigieren.

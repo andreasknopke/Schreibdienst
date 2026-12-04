@@ -120,6 +120,16 @@ function poolKeyFromRequest(request?: NextRequest): string {
   return 'default';
 }
 
+/**
+ * Stabiler Schlüssel der Datenbank-Zielinstanz eines Requests (Mandant).
+ * Wird vom Verarbeitungs-Scheduler genutzt, um Aufträge desselben Mandanten
+ * zu deduplizieren. Öffentlich, damit andere Module den Schlüssel nicht
+ * selbst aus dem DB-Token zusammensetzen müssen.
+ */
+export function getDbPoolKey(request?: NextRequest): string {
+  return poolKeyFromRequest(request);
+}
+
 async function _initTables(db: mysql.Pool, poolKey: string): Promise<void> {
   // Deduplicate: if init is already running or done for this pool, reuse that Promise
   const existing = tableInitPromises.get(poolKey);
@@ -702,6 +712,31 @@ async function _markError(db: mysql.Pool, id: number, errorMessage: string): Pro
   );
 }
 
+/**
+ * Räumt verwaiste 'processing'-Zeilen auf. Nach einem Server-Neustart oder
+ * harten Absturz bleibt ein Diktat sonst dauerhaft auf „in Bearbeitung“
+ * stehen, obwohl niemand mehr daran arbeitet. Es wird auf 'error' gesetzt,
+ * damit es in der Warteschlange sichtbar ist und per Retry erneut gestartet
+ * werden kann.
+ *
+ * Eine laufende Verarbeitung (Parallelität ist auf 2 begrenzt) dauert nie
+ * annähernd so lange wie das Intervall, daher ist die Heuristik sicher.
+ */
+async function _resetStaleProcessingDictations(
+  db: mysql.Pool, staleAfterMinutes = 60
+): Promise<number> {
+  const minutes = Math.max(10, Math.floor(staleAfterMinutes) || 60);
+  const [result] = await db.execute(
+    `UPDATE offline_dictations
+     SET status = 'error',
+         error_message = 'Verarbeitung wurde unterbrochen (z. B. Server-Neustart). Bitte erneut versuchen.',
+         completed_at = NOW()
+     WHERE status = 'processing'
+       AND COALESCE(processing_started_at, created_at) < DATE_SUB(NOW(), INTERVAL ${minutes} MINUTE)`
+  );
+  return (result as any).affectedRows ?? 0;
+}
+
 async function _deleteAudioData(db: mysql.Pool, id: number): Promise<void> {
   await db.execute(`DELETE FROM dictation_audio WHERE dictation_id = ?`, [id]);
 }
@@ -1175,6 +1210,13 @@ export async function markDictationProcessingWithRequest(req: NextRequest, id: n
 
 export async function markDictationErrorWithRequest(req: NextRequest, id: number, msg: string): Promise<void> {
   return _markError(await getPoolForRequest(req), id, msg);
+}
+
+/** Verwaiste 'processing'-Zeilen (abgebrochene Verarbeitung) auf 'error' setzen. */
+export async function resetStaleProcessingDictationsWithRequest(
+  req: NextRequest, staleAfterMinutes = 60
+): Promise<number> {
+  return _resetStaleProcessingDictations(await getPoolForRequest(req), staleAfterMinutes);
 }
 
 export async function deleteAudioDataWithRequest(req: NextRequest, id: number): Promise<void> {

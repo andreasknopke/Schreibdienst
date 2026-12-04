@@ -259,13 +259,24 @@ Minimal-Konfiguration in `.env.local`:
 **Wie umgesetzt**
 - Erfassung über `app/offline/page.tsx`.
 - Speicherung per `/api/offline-dictations` (inkl. Audio-Kompression, Dauerermittlung).
-- Verarbeitung über `/api/offline-dictations/worker`.
+- Verarbeitung über einen Scheduler in `lib/dictationProcessor.ts`:
+  - höchstens `DICTATION_MAX_CONCURRENCY` Diktate gleichzeitig `processing`
+    (Default **2**, erlaubt 1–8, Env-Variable).
+  - alle weiteren bleiben in der Datenbank auf `pending` („wartend“) und warten
+    in einer In-Memory-FIFO-Warteschlange.
+  - doppelt eingereihte Diktate werden dedupliziert.
+- Angestoßen wird der Scheduler durch `/api/offline-dictations/worker`
+  (HTTP-Nudge) und den Hintergrund-Poller (`lib/backgroundWorker.ts`, alle 8 s).
+- Verwaiste `processing`-Zeilen (Absturz/Neustart) werden nach 60 Minuten
+  automatisch auf `error` gesetzt und können per Retry neu starten.
+- Das Limit gilt pro Server-Prozess; bei mehreren Instanzen hat jede eigene
+  Grenze.
 - Nachkorrektur über `/api/offline-dictations/recorrect`.
 
 **Relevante Dateien**
 - UI: `app/offline/page.tsx`, `components/OfflineRecorder.tsx`, `components/DictationQueue.tsx`
 - API: `app/api/offline-dictations/route.ts`, `app/api/offline-dictations/worker/route.ts`, `app/api/offline-dictations/recorrect/route.ts`
-- Lib: `lib/offlineDictationDb.ts`, `lib/audioCompression.ts`, `lib/correctionLogDb.ts`, `lib/doublePrecision.ts`
+- Lib: `lib/dictationProcessor.ts`, `lib/backgroundWorker.ts`, `lib/concurrencyLimiter.ts`, `lib/offlineDictationDb.ts`, `lib/audioCompression.ts`, `lib/correctionLogDb.ts`, `lib/doublePrecision.ts`
 
 **Test-Szenarien**
 1. Offline-Diktat aufnehmen, Queue-Eintrag prüfen.
@@ -284,7 +295,8 @@ Minimal-Konfiguration in `.env.local`:
 - Upload via `/api/import-dictation`.
 - XML Parsing mit `fast-xml-parser`.
 - Mapping auf interne Offline-Diktat-Struktur.
-- Direkter Start von `processDictation` nach Import.
+- Import reiht die Verarbeitung nur ein (`enqueueDictationProcessing`) – es gilt
+  dieselbe Parallelitätsgrenze wie bei allen Offline-Diktaten.
 
 **Relevante Dateien**
 - UI: `app/offline/page.tsx`

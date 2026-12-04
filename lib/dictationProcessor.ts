@@ -9,6 +9,8 @@ import {
   getAudioDataWithRequest,
   initOfflineDictationTableWithRequest,
   updateAudioDataWithRequest,
+  getDbPoolKey,
+  resetStaleProcessingDictationsWithRequest,
 } from '@/lib/offlineDictationDb';
 import {
   initCorrectionLogTableWithRequest,
@@ -32,54 +34,145 @@ import { DICTATION_PROCESSOR_CHUNK_PROMPT } from '@/prompts/worker/dictation-pro
 import { getEffectivePrompt } from '@/lib/promptOverrides';
 import { chat, resolveConfig } from '@/lib/llmClient';
 import { correctDictation } from '@/lib/korrektur';
+import { createConcurrencyLimiter, resolveMaxConcurrent } from '@/lib/concurrencyLimiter';
 
-// Worker state - avoid concurrent processing
-let isProcessing = false;
+// ============================================================
+// Verarbeitungs-Scheduler
+// ============================================================
+//
+// Es dürfen höchstens DICTATION_MAX_CONCURRENCY Diktate gleichzeitig den
+// Status 'processing' haben (Default: 2). Weitere Diktate bleiben in der
+// Datenbank auf 'pending' und warten in einer In-Memory-Warteschlange. So
+// zeigt die Warteschlange ehrlich „wartend“ vs. „in Bearbeitung“ und der
+// KI-Server wird nicht durch parallele Uploads überlastet.
+
+const maxConcurrentDictations = resolveMaxConcurrent(process.env.DICTATION_MAX_CONCURRENCY);
+const processingLimiter = createConcurrencyLimiter(maxConcurrentDictations);
+
+/** Noch nicht abgeschlossene Aufträge, um Doppelverarbeitung zu vermeiden. */
+const inFlight = new Map<string, Promise<void>>();
+
+/** Drosselung für das Aufräumen verwaister 'processing'-Zeilen. */
+const STALE_CLEANUP_INTERVAL_MS = 10 * 60 * 1000;
+const STALE_PROCESSING_AFTER_MINUTES = 60;
+let lastStaleCleanup = 0;
+
 let lastProcessTime = 0;
+
+/** Erlaubte Parallelität (für Status-Anzeigen und Tests). */
+export function getMaxConcurrentDictations(): number {
+  return processingLimiter.stats().maxConcurrent;
+}
 
 /** Current processing state (read-only for status endpoint) */
 export function getWorkerState() {
-  return { isProcessing, lastProcessTime };
+  const stats = processingLimiter.stats();
+  return {
+    isProcessing: stats.active > 0 || stats.queued > 0,
+    active: stats.active,
+    queued: stats.queued,
+    maxConcurrent: stats.maxConcurrent,
+    lastProcessTime,
+  };
 }
 
 /**
- * Process all pending dictations (up to `limit`).
- * Returns immediately if already processing.
+ * Stellt ein Diktat in die Verarbeitungs-Warteschlange. Mehrfache Aufrufe für
+ * dasselbe Diktat (z. B. Import-Nudge + Worker-Poll) liefern dieselbe Promise
+ * und verarbeiten es nur einmal.
+ *
+ * Der Aufruf blockiert nicht: Ist die Parallelität erreicht, bleibt das Diktat
+ * in der Datenbank auf 'pending', bis ein Platz frei wird.
  */
-export async function processAllPending(request: NextRequest, limit = 5): Promise<{ processed: number; errors: number }> {
-  if (isProcessing) return { processed: 0, errors: 0 };
+export function enqueueDictationProcessing(
+  request: NextRequest,
+  dictationId: number
+): Promise<void> {
+  const key = `${getDbPoolKey(request)}#${dictationId}`;
+  const existing = inFlight.get(key);
+  if (existing) return existing;
 
-  isProcessing = true;
-  lastProcessTime = Date.now();
+  const job = processingLimiter.run(async () => {
+    lastProcessTime = Date.now();
+    await processDictation(request, dictationId);
+  });
 
-  try {
-    await initOfflineDictationTableWithRequest(request);
-    await initCorrectionLogTableWithRequest(request);
-    const pending = await getPendingDictationsWithRequest(request, limit);
-    if (pending.length === 0) return { processed: 0, errors: 0 };
+  let tracked: Promise<void>;
+  tracked = job.finally(() => {
+    inFlight.delete(key);
+  });
+  inFlight.set(key, tracked);
 
-    console.log(`[Worker] Found ${pending.length} pending dictations`);
-    let processed = 0;
-    let errors = 0;
-
-    for (const dictation of pending) {
-      try {
-        await processDictation(request, dictation.id);
-        processed++;
-      } catch (error: any) {
-        console.error(`[Worker] Failed to process #${dictation.id}:`, error.message);
-        errors++;
-      }
-    }
-
-    console.log(`[Worker] Batch complete: ${processed} processed, ${errors} errors`);
-    return { processed, errors };
-  } finally {
-    isProcessing = false;
+  const stats = processingLimiter.stats();
+  if (stats.queued > 0) {
+    console.log(
+      `[Worker] Dictation #${dictationId} queued (active ${stats.active}/${stats.maxConcurrent}, waiting ${stats.queued})`
+    );
   }
+  return tracked;
 }
 
-// Process a single dictation - exported for direct use from other handlers
+/**
+ * Verarbeitet wartende Diktate eines Mandanten. Es werden bis zu `limit`
+ * wartende Diktate in die Warteschlange gestellt und deren Abschluss
+ * abgewartet – die Parallelität begrenzt der Scheduler auf
+ * `DICTATION_MAX_CONCURRENCY`.
+ */
+export async function processAllPending(request: NextRequest, limit = 5): Promise<{ processed: number; errors: number }> {
+  await initOfflineDictationTableWithRequest(request);
+  await initCorrectionLogTableWithRequest(request);
+
+  // Verwaiste 'processing'-Zeilen (Absturz/Neustart) gelegentlich aufräumen,
+  // damit sie nicht dauerhaft als „in Bearbeitung“ hängen bleiben.
+  if (Date.now() - lastStaleCleanup > STALE_CLEANUP_INTERVAL_MS) {
+    lastStaleCleanup = Date.now();
+    try {
+      const cleaned = await resetStaleProcessingDictationsWithRequest(
+        request,
+        STALE_PROCESSING_AFTER_MINUTES
+      );
+      if (cleaned > 0) {
+        console.warn(`[Worker] ${cleaned} verwaiste 'processing'-Diktat(e) auf 'error' gesetzt`);
+      }
+    } catch (err: any) {
+      console.warn('[Worker] Aufräumen verwaister Verarbeitungen fehlgeschlagen:', err?.message);
+    }
+  }
+
+  const pending = await getPendingDictationsWithRequest(request, limit);
+  if (pending.length === 0) return { processed: 0, errors: 0 };
+
+  console.log(`[Worker] Found ${pending.length} pending dictations`);
+
+  const results = await Promise.allSettled(
+    pending.map(dictation => enqueueDictationProcessing(request, dictation.id))
+  );
+
+  let processed = 0;
+  let errors = 0;
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled') {
+      processed++;
+    } else {
+      errors++;
+      const reason = result.reason;
+      console.error(
+        `[Worker] Failed to process #${pending[index].id}:`,
+        reason instanceof Error ? reason.message : reason
+      );
+    }
+  });
+
+  console.log(
+    `[Worker] Batch complete: ${processed} processed, ${errors} errors ` +
+    `(max ${getMaxConcurrentDictations()} parallel)`
+  );
+  return { processed, errors };
+}
+
+// Verarbeitet ein einzelnes Diktat sofort. Wird über
+// `enqueueDictationProcessing` aufgerufen und sollte nicht direkt aus Routen
+// verwendet werden, damit die Parallelitätsgrenze eingehalten wird.
 export async function processDictation(request: NextRequest, dictationId: number): Promise<void> {
   console.log(`[Worker] Processing dictation #${dictationId}`);
   await initCorrectionLogTableWithRequest(request);
@@ -88,6 +181,13 @@ export async function processDictation(request: NextRequest, dictationId: number
   const dictation = await getDictationByIdWithRequest(request, dictationId);
   if (!dictation) {
     throw new Error(`Dictation #${dictationId} not found`);
+  }
+
+  // Nur wartende Diktate verarbeiten – schützt vor Doppelverarbeitung, wenn
+  // zwei Worker-Zyklen dasselbe Diktat gleichzeitig einreihen.
+  if (dictation.status !== 'pending') {
+    console.log(`[Worker] Skipping #${dictationId} – status is '${dictation.status}', not 'pending'`);
+    return;
   }
   
   // Load audio from separate table

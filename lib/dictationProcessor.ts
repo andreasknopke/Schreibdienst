@@ -34,30 +34,57 @@ import { DICTATION_PROCESSOR_CHUNK_PROMPT } from '@/prompts/worker/dictation-pro
 import { getEffectivePrompt } from '@/lib/promptOverrides';
 import { chat, resolveConfig } from '@/lib/llmClient';
 import { correctDictation } from '@/lib/korrektur';
-import { createConcurrencyLimiter, resolveMaxConcurrent } from '@/lib/concurrencyLimiter';
+import { getSharedConcurrencyLimiter, resolveMaxConcurrent } from '@/lib/concurrencyLimiter';
 
 // ============================================================
 // Verarbeitungs-Scheduler
 // ============================================================
 //
 // Es dürfen höchstens DICTATION_MAX_CONCURRENCY Diktate gleichzeitig den
-// Status 'processing' haben (Default: 2). Weitere Diktate bleiben in der
-// Datenbank auf 'pending' und warten in einer In-Memory-Warteschlange. So
-// zeigt die Warteschlange ehrlich „wartend“ vs. „in Bearbeitung“ und der
-// KI-Server wird nicht durch parallele Uploads überlastet.
+// Status 'processing' haben (Default: 1). Weitere Diktate bleiben in der
+// Datenbank auf 'pending' und warten in einer Warteschlange. So zeigt die
+// Warteschlange ehrlich „wartend“ vs. „in Bearbeitung“ und der KI-Server wird
+// nicht durch parallele Uploads überlastet.
+//
+// WICHTIG: Der Zustand (Limiter, In-Flight-Map, Zeitstempel) liegt in
+// `globalThis`. Next.js kompiliert Route-Handler und instrumentation.ts in
+// getrennte Bundles – Modul-Level-Variablen würden dadurch mehrfach existieren
+// und das Limit vervielfachen (Limit 2 → 4 parallele Diktate).
 
 const maxConcurrentDictations = resolveMaxConcurrent(process.env.DICTATION_MAX_CONCURRENCY);
-const processingLimiter = createConcurrencyLimiter(maxConcurrentDictations);
-
-/** Noch nicht abgeschlossene Aufträge, um Doppelverarbeitung zu vermeiden. */
-const inFlight = new Map<string, Promise<void>>();
+const processingLimiter = getSharedConcurrencyLimiter('dictation-processing', maxConcurrentDictations);
 
 /** Drosselung für das Aufräumen verwaister 'processing'-Zeilen. */
 const STALE_CLEANUP_INTERVAL_MS = 10 * 60 * 1000;
 const STALE_PROCESSING_AFTER_MINUTES = 60;
-let lastStaleCleanup = 0;
 
-let lastProcessTime = 0;
+interface SchedulerRuntimeState {
+  /** Noch nicht abgeschlossene Aufträge, um Doppelverarbeitung zu vermeiden. */
+  inFlight: Map<string, Promise<void>>;
+  lastStaleCleanup: number;
+  lastProcessTime: number;
+  announced: boolean;
+}
+
+const RUNTIME_STATE_KEY = Symbol.for('schreibdienst.dictationSchedulerState');
+
+function getRuntimeState(): SchedulerRuntimeState {
+  const store = globalThis as unknown as Record<symbol, SchedulerRuntimeState | undefined>;
+  const existing = store[RUNTIME_STATE_KEY];
+  if (existing) return existing;
+
+  const created: SchedulerRuntimeState = {
+    inFlight: new Map<string, Promise<void>>(),
+    lastStaleCleanup: 0,
+    lastProcessTime: 0,
+    announced: true,
+  };
+  store[RUNTIME_STATE_KEY] = created;
+  console.log(
+    `[Worker] Scheduler aktiv: maximal ${processingLimiter.stats().maxConcurrent} Diktat(e) parallel`
+  );
+  return created;
+}
 
 /** Erlaubte Parallelität (für Status-Anzeigen und Tests). */
 export function getMaxConcurrentDictations(): number {
@@ -72,7 +99,7 @@ export function getWorkerState() {
     active: stats.active,
     queued: stats.queued,
     maxConcurrent: stats.maxConcurrent,
-    lastProcessTime,
+    lastProcessTime: getRuntimeState().lastProcessTime,
   };
 }
 
@@ -88,20 +115,21 @@ export function enqueueDictationProcessing(
   request: NextRequest,
   dictationId: number
 ): Promise<void> {
+  const runtime = getRuntimeState();
   const key = `${getDbPoolKey(request)}#${dictationId}`;
-  const existing = inFlight.get(key);
+  const existing = runtime.inFlight.get(key);
   if (existing) return existing;
 
   const job = processingLimiter.run(async () => {
-    lastProcessTime = Date.now();
+    runtime.lastProcessTime = Date.now();
     await processDictation(request, dictationId);
   });
 
   let tracked: Promise<void>;
   tracked = job.finally(() => {
-    inFlight.delete(key);
+    runtime.inFlight.delete(key);
   });
-  inFlight.set(key, tracked);
+  runtime.inFlight.set(key, tracked);
 
   const stats = processingLimiter.stats();
   if (stats.queued > 0) {
@@ -124,8 +152,9 @@ export async function processAllPending(request: NextRequest, limit = 5): Promis
 
   // Verwaiste 'processing'-Zeilen (Absturz/Neustart) gelegentlich aufräumen,
   // damit sie nicht dauerhaft als „in Bearbeitung“ hängen bleiben.
-  if (Date.now() - lastStaleCleanup > STALE_CLEANUP_INTERVAL_MS) {
-    lastStaleCleanup = Date.now();
+  const runtime = getRuntimeState();
+  if (Date.now() - runtime.lastStaleCleanup > STALE_CLEANUP_INTERVAL_MS) {
+    runtime.lastStaleCleanup = Date.now();
     try {
       const cleaned = await resetStaleProcessingDictationsWithRequest(
         request,
@@ -189,19 +218,25 @@ export async function processDictation(request: NextRequest, dictationId: number
     console.log(`[Worker] Skipping #${dictationId} – status is '${dictation.status}', not 'pending'`);
     return;
   }
-  
-  // Load audio from separate table
-  const audioResult = await getAudioDataWithRequest(request, dictationId);
-  if (!audioResult) {
-    throw new Error(`Dictation #${dictationId} has no audio data`);
+
+  // Atomar beanspruchen: Der UPDATE greift nur, wenn die Zeile noch auf
+  // 'pending' steht. Dadurch kann dasselbe Diktat auch bei mehreren Prozessen
+  // oder mehreren Modul-Instanzen (Next.js-Bundles) nie doppelt laufen.
+  const claimed = await markDictationProcessingWithRequest(request, dictationId);
+  if (!claimed) {
+    console.log(`[Worker] Skipping #${dictationId} – bereits von einem anderen Worker beansprucht`);
+    return;
   }
-  
-  console.log(`[Worker] Dictation #${dictationId} loaded: audio_data=${audioResult.audio_data.length} bytes, mime=${audioResult.audio_mime_type}`);
-  
-  // Mark as processing
-  await markDictationProcessingWithRequest(request, dictationId);
-  
+
   try {
+    // Load audio from separate table
+    const audioResult = await getAudioDataWithRequest(request, dictationId);
+    if (!audioResult) {
+      throw new Error(`Dictation #${dictationId} has no audio data`);
+    }
+
+    console.log(`[Worker] Dictation #${dictationId} loaded: audio_data=${audioResult.audio_data.length} bytes, mime=${audioResult.audio_mime_type}`);
+
     // Step 1: Transcribe audio
     console.log(`[Worker] Transcribing dictation #${dictationId}...`);
     // Convert Buffer to Uint8Array for Blob compatibility

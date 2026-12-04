@@ -8,6 +8,7 @@
 import {
   createConcurrencyLimiter,
   DEFAULT_MAX_CONCURRENT,
+  getSharedConcurrencyLimiter,
   HARD_MAX_CONCURRENT,
   resolveMaxConcurrent,
 } from '@/lib/concurrencyLimiter';
@@ -16,10 +17,11 @@ import {
 const flush = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
 describe('resolveMaxConcurrent', () => {
-  it('nutzt standardmäßig 2', () => {
-    expect(resolveMaxConcurrent(undefined)).toBe(DEFAULT_MAX_CONCURRENT);
-    expect(resolveMaxConcurrent(null)).toBe(2);
-    expect(resolveMaxConcurrent('')).toBe(2);
+  it('nutzt standardmäßig 1 (nacheinander verarbeiten)', () => {
+    expect(DEFAULT_MAX_CONCURRENT).toBe(1);
+    expect(resolveMaxConcurrent(undefined)).toBe(1);
+    expect(resolveMaxConcurrent(null)).toBe(1);
+    expect(resolveMaxConcurrent('')).toBe(1);
   });
 
   it('liest gültige Zahlen aus Strings', () => {
@@ -28,10 +30,10 @@ describe('resolveMaxConcurrent', () => {
     expect(resolveMaxConcurrent(4)).toBe(4);
   });
 
-  it('fällt bei ungültigen oder negativen Werten auf 2 zurück', () => {
-    expect(resolveMaxConcurrent('abc')).toBe(2);
-    expect(resolveMaxConcurrent('0')).toBe(2);
-    expect(resolveMaxConcurrent('-5')).toBe(2);
+  it('fällt bei ungültigen oder negativen Werten auf 1 zurück', () => {
+    expect(resolveMaxConcurrent('abc')).toBe(1);
+    expect(resolveMaxConcurrent('0')).toBe(1);
+    expect(resolveMaxConcurrent('-5')).toBe(1);
   });
 
   it('begrenzt auf 1..HARD_MAX_CONCURRENT', () => {
@@ -123,5 +125,53 @@ describe('createConcurrencyLimiter', () => {
   it('behandelt maxConcurrent < 1 als 1', () => {
     const limiter = createConcurrencyLimiter(0);
     expect(limiter.stats().maxConcurrent).toBe(1);
+  });
+});
+
+describe('getSharedConcurrencyLimiter', () => {
+  it('liefert für denselben Namen immer dieselbe Instanz', () => {
+    const first = getSharedConcurrencyLimiter('test-shared', 2);
+    const second = getSharedConcurrencyLimiter('test-shared', 7);
+
+    // Zweiter Aufruf darf die Grenze nicht überschreiben – sonst würden
+    // mehrere Module (Next.js-Bundles) jeweils eigene Limits erzeugen.
+    expect(second).toBe(first);
+    expect(second.stats().maxConcurrent).toBe(2);
+  });
+
+  it('trennt unterschiedliche Namen', () => {
+    const a = getSharedConcurrencyLimiter('test-a', 1);
+    const b = getSharedConcurrencyLimiter('test-b', 1);
+    expect(a).not.toBe(b);
+  });
+
+  it('setzt die Grenze auch über mehrere Aufrufe hinweg durch', async () => {
+    const limiter = getSharedConcurrencyLimiter('test-limit-1', 1);
+    const started: number[] = [];
+    const resolvers = new Map<number, () => void>();
+    const makeTask = (id: number) => () => {
+      started.push(id);
+      return new Promise<void>(resolve => resolvers.set(id, resolve));
+    };
+
+    void limiter.run(makeTask(1));
+    void limiter.run(makeTask(2));
+    void limiter.run(makeTask(3));
+
+    await flush();
+    expect(started).toEqual([1]);
+    expect(limiter.stats()).toEqual({ active: 1, queued: 2, maxConcurrent: 1 });
+
+    resolvers.get(1)!();
+    await flush();
+    expect(started).toEqual([1, 2]);
+
+    resolvers.get(2)!();
+    await flush();
+    expect(started).toEqual([1, 2, 3]);
+
+    resolvers.get(3)!();
+    await flush();
+    expect(limiter.stats().active).toBe(0);
   });
 });

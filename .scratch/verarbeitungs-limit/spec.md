@@ -23,7 +23,7 @@ unübersichtlich.
     bereits laufende/wartende IDs (Key: DB-Pool + ID).
   - `processAllPending` reiht wartende Diktate ein; der Limiter startet sie.
 - Import-Route ruft nur noch `enqueueDictationProcessing` auf.
-- `DICTATION_MAX_CONCURRENCY` (Default 2, 1–8) steuert die Grenze.
+- `DICTATION_MAX_CONCURRENCY` (Default 1, 1–8) steuert die Grenze.
 - Worker-Nudge übernimmt den Request (inkl. `x-db-token`), damit auch
   Mandanten-Datenbanken verarbeitet werden.
 - Verwaiste `processing`-Zeilen (Absturz/Neustart) werden nach 60 Minuten auf

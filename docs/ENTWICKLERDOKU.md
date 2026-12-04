@@ -261,10 +261,15 @@ Minimal-Konfiguration in `.env.local`:
 - Speicherung per `/api/offline-dictations` (inkl. Audio-Kompression, Dauerermittlung).
 - Verarbeitung über einen Scheduler in `lib/dictationProcessor.ts`:
   - höchstens `DICTATION_MAX_CONCURRENCY` Diktate gleichzeitig `processing`
-    (Default **2**, erlaubt 1–8, Env-Variable).
+    (Default **1**, erlaubt 1–8, Env-Variable).
   - alle weiteren bleiben in der Datenbank auf `pending` („wartend“) und warten
     in einer In-Memory-FIFO-Warteschlange.
   - doppelt eingereihte Diktate werden dedupliziert.
+  - Limiter und Warteschlange liegen in `globalThis` (`getSharedConcurrencyLimiter`),
+    weil Next.js Route-Handler in eigene Bundles kompiliert. Ein Limiter auf
+    Modulebene existierte sonst mehrfach und das Limit vervielfachte sich.
+  - Das Beanspruchen eines Diktats ist ein atomarer `UPDATE … WHERE status = 'pending'`;
+    ein bereits übernommenes Diktat wird übersprungen.
 - Angestoßen wird der Scheduler durch `/api/offline-dictations/worker`
   (HTTP-Nudge) und den Hintergrund-Poller (`lib/backgroundWorker.ts`, alle 8 s).
 - Verwaiste `processing`-Zeilen (Absturz/Neustart) werden nach 60 Minuten

@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import { fetchWithDbToken } from '@/lib/fetchWithDbToken';
 import { useAuth } from './AuthProvider';
 import Spinner from './Spinner';
@@ -9,6 +9,16 @@ import EditableTextWithMitlesen from './EditableTextWithMitlesen';
 import TrainingMarker from './TrainingMarker';
 import DateRangeFilter, { computeDateBounds, type DateRangePreset } from './DateRangeFilter';
 import { preprocessTranscription } from '@/lib/textFormatting';
+import {
+  useColumnConfig,
+  ConfigurableTh,
+  ColumnSettingsMenu,
+} from './ConfigurableTableHeader';
+import {
+  type TableColumnDef,
+  type SortAccessor,
+  makeComparator,
+} from '@/lib/tableColumnConfig';
 
 // Persists the last-opened archive dictation id so the user can re-find it
 // after closing the detail panel or reloading. Separate from the queue's key
@@ -61,6 +71,36 @@ interface ArchiveViewProps {
   username: string;
   canViewAll?: boolean;
 }
+
+// Konfigurierbare Spalten der Archiv-Tabelle (verschiebbar, ausblendbar,
+// Klick sortiert – wie in Excel). Die Aktions-Spalte ist fest. Die IDs sind
+// zugleich die Sortierfelder.
+type ArchiveColumnId =
+  | 'order_number'
+  | 'patient_name'
+  | 'username'
+  | 'archived_at'
+  | 'archived_by'
+  | 'manually_edited'
+  | 'audio_duration_seconds'
+  | 'mode'
+  | 'change_score';
+
+type ArchiveSortField = ArchiveColumnId;
+
+// Sortierwerte pro Feld: fehlende Werte (null/undefined) landen beim Sortieren
+// immer am Ende, unabhängig von der Richtung.
+const ARCHIVE_SORT_ACCESSORS: Record<ArchiveSortField, SortAccessor<ArchivedDictation>> = {
+  order_number: d => d.order_number,
+  patient_name: d => d.patient_name,
+  username: d => d.username,
+  archived_at: d => (d.archived_at ? new Date(d.archived_at).getTime() : null),
+  archived_by: d => d.archived_by,
+  manually_edited: d => Number(d.manually_edited),
+  audio_duration_seconds: d => d.audio_duration_seconds,
+  mode: d => d.mode,
+  change_score: d => d.change_score ?? null,
+};
 
 export default function ArchiveView({ username, canViewAll = false }: ArchiveViewProps) {
   const { username: authedUsername, getAuthHeader } = useAuth();
@@ -132,6 +172,52 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
     () => computeDateBounds(dateRangePreset, dateRangeFrom, dateRangeTo),
     [dateRangePreset, dateRangeFrom, dateRangeTo]
   );
+
+  // Konfigurierbare Spalten: Reihenfolge + Sichtbarkeit, persistent.
+  // „Erstellt von“ gibt es nur für Nutzer mit canViewAll.
+  const archiveColumnDefs = useMemo<TableColumnDef[]>(() => {
+    const defs: TableColumnDef[] = [
+      { id: 'order_number', label: 'Auftragsnr.', sortable: true },
+      { id: 'patient_name', label: 'Patient', sortable: true },
+    ];
+    if (canViewAll) {
+      defs.push({ id: 'username', label: 'Erstellt von', sortable: true });
+    }
+    defs.push(
+      { id: 'archived_at', label: 'Archiviert', sortable: true },
+      { id: 'archived_by', label: 'Archiviert von', sortable: true },
+      { id: 'manually_edited', label: 'Übernahme', sortable: true },
+      { id: 'audio_duration_seconds', label: 'Dauer', sortable: true },
+      { id: 'mode', label: 'Typ', sortable: true },
+      { id: 'change_score', label: 'Score', sortable: true },
+    );
+    return defs;
+  }, [canViewAll]);
+
+  const columnConfig = useColumnConfig('schreibdienst:offline-archive-columns', archiveColumnDefs);
+
+  // Sortierung per Header-Klick. Standard: keine Sortierung (Serverreihenfolge).
+  const [sortField, setSortField] = useState<ArchiveSortField | null>(null);
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
+
+  /** Excel-Verhalten: Klick auf einen inaktiven Header sortiert aufsteigend,
+      ein zweiter Klick auf denselben Header dreht die Richtung. */
+  const handleHeaderSort = useCallback((id: string) => {
+    const field = id as ArchiveSortField;
+    if (sortField === field) {
+      setSortDirection(d => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      setSortDirection('asc');
+    }
+  }, [sortField]);
+
+  const sortedDictations = useMemo(() => {
+    if (!sortField) return dictations;
+    const accessor = ARCHIVE_SORT_ACCESSORS[sortField];
+    if (!accessor) return dictations;
+    return [...dictations].sort(makeComparator(accessor, sortDirection));
+  }, [dictations, sortField, sortDirection]);
   
   const loadArchivedDictations = useCallback(async () => {
     try {
@@ -475,6 +561,72 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
     const secs = Math.floor(seconds % 60);
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
+
+  // Zellinhalte pro Spalten-ID. Die konfigurierbare Kopfzeile liefert
+  // (siehe columnConfig.columns) dieselben IDs in konfigurierter Reihenfolge –
+  // so bleiben Header und Zellen beim Verschieben/Ausblenden immer synchron.
+  // Die Aktions-Spalte ist fest und steht nicht in dieser Map.
+  const archiveCellRenderers: Record<string, (dict: ArchivedDictation) => ReactNode> = {
+    order_number: dict => <td className="px-3 py-2 font-mono text-xs">{dict.order_number}</td>,
+    patient_name: dict => (
+      <td className="px-3 py-2">
+        {dict.patient_name || '-'}
+        {dict.patient_dob && (
+          <div className="text-xs text-gray-500">
+            {new Date(dict.patient_dob).toLocaleDateString('de-DE')}
+          </div>
+        )}
+      </td>
+    ),
+    username: dict => <td className="px-3 py-2">{dict.username}</td>,
+    archived_at: dict => (
+      <td className="px-3 py-2 text-xs text-gray-600">
+        {dict.archived_at ? formatDate(dict.archived_at) : '-'}
+      </td>
+    ),
+    archived_by: dict => (
+      <td className="px-3 py-2">
+        {dict.archived_by || '-'}
+        {dict.auto_archived && (
+          <span
+            className="ml-1 inline-block px-1.5 py-0.5 rounded text-xs bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300"
+            title="Automatisch nach Ablauf der Frist archiviert"
+          >
+            ⏱ Auto
+          </span>
+        )}
+      </td>
+    ),
+    manually_edited: dict => (
+      <td className="px-3 py-2">
+        {!dict.manually_edited && (
+          <span
+            className="inline-block px-1.5 py-0.5 rounded text-xs bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 whitespace-nowrap"
+            title="Dieses Diktat wurde ohne manuelle Änderungen übernommen"
+          >
+            ✓ Ohne manuelle Änderungen
+          </span>
+        )}
+      </td>
+    ),
+    audio_duration_seconds: dict => (
+      <td className="px-3 py-2 font-mono text-xs">
+        {formatDuration(dict.audio_duration_seconds)}
+      </td>
+    ),
+    mode: dict => (
+      <td className="px-3 py-2 text-xs">
+        {dict.mode === 'befund' ? '📋 Befund' : '📄 Brief'}
+      </td>
+    ),
+    change_score: dict => (
+      <td className="px-3 py-2">
+        {dict.change_score !== undefined && (
+          <ChangeIndicator score={dict.change_score} size="sm" />
+        )}
+      </td>
+    ),
+  };
   
   const selectedDictation = dictations.find(d => d.id === selectedId);
   const selectedCorrectedText =
@@ -568,31 +720,47 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
       {/* Results Table */}
       {!loading && !error && (
         <div className="card overflow-hidden">
+          {/* Spalten-Konfiguration: ausblenden/verschieben; Klick sortiert im Header */}
+          <div className="flex items-center justify-between gap-2 border-b border-gray-200 dark:border-gray-700 px-3 py-1.5">
+            <span className="text-xs text-gray-500 dark:text-gray-400">
+              Klick in einen Spaltennamen sortiert · Ziehen verschiebt die Spalte
+            </span>
+            <ColumnSettingsMenu
+              columns={columnConfig.allColumns}
+              state={columnConfig.state}
+              onToggle={columnConfig.toggleHidden}
+              onMove={columnConfig.moveBy}
+              onReset={columnConfig.reset}
+            />
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
                 <tr>
-                  <th className="px-3 py-2 text-left font-medium">Auftragsnr.</th>
-                  <th className="px-3 py-2 text-left font-medium">Patient</th>
-                  {canViewAll && <th className="px-3 py-2 text-left font-medium">Erstellt von</th>}
-                  <th className="px-3 py-2 text-left font-medium">Archiviert</th>
-                  <th className="px-3 py-2 text-left font-medium">Archiviert von</th>
-                  <th className="px-3 py-2 text-left font-medium">Übernahme</th>
-                  <th className="px-3 py-2 text-left font-medium">Dauer</th>
-                  <th className="px-3 py-2 text-left font-medium">Typ</th>
-                  <th className="px-3 py-2 text-left font-medium">Score</th>
-                  <th className="px-3 py-2 text-right font-medium">Aktionen</th>
+                  {columnConfig.columns.map(col => (
+                    <ConfigurableTh
+                      key={col.id}
+                      column={col}
+                      sortField={sortField}
+                      sortDirection={sortDirection}
+                      onSort={handleHeaderSort}
+                      dragProps={columnConfig.dragHandlers.getProps(col.id)}
+                      isDragging={columnConfig.dragHandlers.draggingId === col.id}
+                      isOver={columnConfig.dragHandlers.overId === col.id}
+                    />
+                  ))}
+                  <th className="px-3 py-2 text-right font-medium text-gray-600 dark:text-gray-400">Aktionen</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                 {dictations.length === 0 ? (
                   <tr>
-                    <td colSpan={canViewAll ? 10 : 9} className="px-3 py-8 text-center text-gray-500">
+                    <td colSpan={columnConfig.columns.length + 1} className="px-3 py-8 text-center text-gray-500">
                       Keine archivierten Diktate gefunden
                     </td>
                   </tr>
                 ) : (
-                  dictations.map((dict) => (
+                  sortedDictations.map((dict) => (
                     <tr
                       key={dict.id}
                       className={`cursor-pointer transition-colors ${
@@ -612,51 +780,7 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
                         }
                       }}
                     >
-                      <td className="px-3 py-2 font-mono text-xs">{dict.order_number}</td>
-                      <td className="px-3 py-2">
-                        {dict.patient_name || '-'}
-                        {dict.patient_dob && (
-                          <div className="text-xs text-gray-500">
-                            {new Date(dict.patient_dob).toLocaleDateString('de-DE')}
-                          </div>
-                        )}
-                      </td>
-                      {canViewAll && <td className="px-3 py-2">{dict.username}</td>}
-                      <td className="px-3 py-2 text-xs text-gray-600">
-                        {dict.archived_at ? formatDate(dict.archived_at) : '-'}
-                      </td>
-                      <td className="px-3 py-2">
-                        {dict.archived_by || '-'}
-                        {dict.auto_archived && (
-                          <span
-                            className="ml-1 inline-block px-1.5 py-0.5 rounded text-xs bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300"
-                            title="Automatisch nach Ablauf der Frist archiviert"
-                          >
-                            ⏱ Auto
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2">
-                        {!dict.manually_edited && (
-                          <span
-                            className="inline-block px-1.5 py-0.5 rounded text-xs bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 whitespace-nowrap"
-                            title="Dieses Diktat wurde ohne manuelle Änderungen übernommen"
-                          >
-                            ✓ Ohne manuelle Änderungen
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2 font-mono text-xs">
-                        {formatDuration(dict.audio_duration_seconds)}
-                      </td>
-                      <td className="px-3 py-2 text-xs">
-                        {dict.mode === 'befund' ? '📋 Befund' : '📄 Brief'}
-                      </td>
-                      <td className="px-3 py-2">
-                        {dict.change_score !== undefined && (
-                          <ChangeIndicator score={dict.change_score} size="sm" />
-                        )}
-                      </td>
+                      {columnConfig.columns.map(col => archiveCellRenderers[col.id]?.(dict))}
                       <td className="px-3 py-2 text-right">
                         <div className="flex gap-1 justify-end">
                           <button

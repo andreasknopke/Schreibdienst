@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react';
 import Spinner from './Spinner';
 import { fetchWithDbToken } from '@/lib/fetchWithDbToken';
 import { useAuth } from './AuthProvider';
@@ -12,6 +12,16 @@ import CorrectionLogViewer from './CorrectionLogViewer';
 import ArchiveView from './ArchiveView';
 import DateRangeFilter, { computeDateBounds, type DateRangePreset } from './DateRangeFilter';
 import EditableTextWithMitlesen from './EditableTextWithMitlesen';
+import {
+  useColumnConfig,
+  ConfigurableTh,
+  ColumnSettingsMenu,
+} from './ConfigurableTableHeader';
+import {
+  type TableColumnDef,
+  type SortAccessor,
+  makeComparator,
+} from '@/lib/tableColumnConfig';
 import {
   HID_MEDIA_CONTROL_EVENT,
   type HidMediaControlAction,
@@ -88,6 +98,52 @@ interface TimestampedWord {
 }
 
 const LAST_OPENED_DICTATION_STORAGE_KEY = 'offline-last-opened-dictation-id';
+
+// Konfigurierbare Spalten der Warteschlangen-Tabelle (verschiebbar,
+// ausblendbar, Klick sortiert – wie in Excel). Checkbox- und Aktions-Spalte
+// sind fest und bewusst nicht konfigurierbar. Die IDs sind zugleich die
+// Sortierfelder.
+const QUEUE_COLUMN_DEFS: TableColumnDef[] = [
+  { id: 'order_number', label: 'Auftrag', sortable: true },
+  { id: 'username', label: 'Benutzer', sortable: true },
+  { id: 'status', label: 'Status', sortable: true },
+  { id: 'priority', label: 'Priorität', sortable: true },
+  { id: 'fachabteilung', label: 'Abteilung', sortable: true },
+  { id: 'termin', label: 'Termin', sortable: true },
+  { id: 'patient_name', label: 'Patient', sortable: true },
+  { id: 'created_at', label: 'Erstellt', sortable: true },
+  { id: 'audio_duration_seconds', label: 'Dauer', sortable: true },
+  { id: 'bemerkung', label: 'Bemerkung', sortable: true },
+];
+
+type QueueColumnId =
+  | 'order_number'
+  | 'username'
+  | 'status'
+  | 'priority'
+  | 'fachabteilung'
+  | 'termin'
+  | 'patient_name'
+  | 'created_at'
+  | 'audio_duration_seconds'
+  | 'bemerkung';
+
+type QueueSortField = QueueColumnId;
+
+// Sortierwerte pro Feld. Bestehendes Verhalten bleibt erhalten: fehlende
+// Termine zählen als 0, fehlende Fachabteilungen als leerer String.
+const QUEUE_SORT_ACCESSORS: Record<QueueSortField, SortAccessor<Dictation>> = {
+  order_number: d => d.order_number,
+  username: d => d.username,
+  status: d => d.status,
+  priority: d => ({ stat: 0, urgent: 1, normal: 2 })[d.priority],
+  fachabteilung: d => d.fachabteilung || '',
+  termin: d => (d.termin ? new Date(d.termin).getTime() : 0),
+  patient_name: d => d.patient_name,
+  created_at: d => new Date(d.created_at).getTime(),
+  audio_duration_seconds: d => d.audio_duration_seconds,
+  bemerkung: d => d.bemerkung,
+};
 
 /**
  * Maps timestamps from original transcription to corrected text using word matching.
@@ -349,9 +405,24 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
   const [availableUsers, setAvailableUsers] = useState<string[]>([]);
   const [availableFachabteilungen, setAvailableFachabteilungen] = useState<string[]>([]);
   
-  // Sortierung
-  const [sortField, setSortField] = useState<'created_at' | 'termin' | 'priority' | 'fachabteilung' | 'username'>('created_at');
+  // Sortierung (Klick im Header oder Dropdown in der Filterleiste)
+  const [sortField, setSortField] = useState<QueueSortField>('created_at');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
+
+  // Konfigurierbare Spalten: Reihenfolge + Sichtbarkeit, persistent
+  const columnConfig = useColumnConfig('schreibdienst:offline-queue-columns', QUEUE_COLUMN_DEFS);
+
+  /** Excel-Verhalten: Klick auf einen inaktiven Header sortiert aufsteigend,
+      ein zweiter Klick auf denselben Header dreht die Richtung. */
+  const handleHeaderSort = useCallback((id: string) => {
+    const field = id as QueueSortField;
+    if (sortField === field) {
+      setSortDirection(d => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      setSortDirection('asc');
+    }
+  }, [sortField]);
   
   // View toggle: queue or archive
   const [currentView, setCurrentView] = useState<'queue' | 'archive'>('queue');
@@ -531,33 +602,8 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
       result = result.filter(d => d.fachabteilung === fachabteilungFilter);
     }
     
-    // Sortierung
-    result.sort((a, b) => {
-      let comparison = 0;
-      
-      switch (sortField) {
-        case 'created_at':
-          comparison = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
-          break;
-        case 'termin':
-          const aTermin = a.termin ? new Date(a.termin).getTime() : 0;
-          const bTermin = b.termin ? new Date(b.termin).getTime() : 0;
-          comparison = aTermin - bTermin;
-          break;
-        case 'priority':
-          const priorityOrder = { stat: 0, urgent: 1, normal: 2 };
-          comparison = priorityOrder[a.priority] - priorityOrder[b.priority];
-          break;
-        case 'fachabteilung':
-          comparison = (a.fachabteilung || '').localeCompare(b.fachabteilung || '');
-          break;
-        case 'username':
-          comparison = a.username.localeCompare(b.username);
-          break;
-      }
-      
-      return sortDirection === 'asc' ? comparison : -comparison;
-    });
+    // Sortierung – Accessors siehe QUEUE_SORT_ACCESSORS (verhalten wie zuvor)
+    result.sort(makeComparator(QUEUE_SORT_ACCESSORS[sortField], sortDirection));
     
     return result;
   }, [dictations, fachabteilungFilter, sortField, sortDirection]);
@@ -1653,6 +1699,53 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
     );
   };
 
+  // Zellinhalte pro Spalten-ID. Die konfigurierbare Kopfzeile liefert
+  // (siehe columnConfig.columns) dieselben IDs in konfigurierter Reihenfolge –
+  // so bleiben Header und Zellen beim Verschieben/Ausblenden immer synchron.
+  // Checkbox- und Aktions-Spalte sind fest und stehen nicht in dieser Map.
+  const queueCellRenderers: Record<string, (d: Dictation) => ReactNode> = {
+    order_number: d => <td className="px-3 py-2 font-medium">{d.order_number}</td>,
+    username: d => (
+      <td className="px-3 py-2">
+        <span className="px-2 py-0.5 rounded-full text-xs bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
+          {d.username}
+        </span>
+      </td>
+    ),
+    status: d => (
+      <td className="px-3 py-2">
+        <div className="flex items-center gap-1">
+          <StatusBadge status={d.status} />
+          {isActivelyEdited(d) && (
+            <span
+              className="px-2 py-0.5 rounded-full text-xs bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+              title={`In Bearbeitung von ${d.editing_by}`}
+            >
+              ✏️ {d.editing_by}
+            </span>
+          )}
+        </div>
+      </td>
+    ),
+    priority: d => <td className="px-3 py-2"><PriorityBadge priority={d.priority} /></td>,
+    fachabteilung: d => <td className="px-3 py-2">{d.fachabteilung || '-'}</td>,
+    termin: d => (
+      <td className="px-3 py-2">
+        {d.termin ? new Date(d.termin).toLocaleString('de-DE', {
+          day: '2-digit',
+          month: '2-digit',
+          year: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit'
+        }) : '-'}
+      </td>
+    ),
+    patient_name: d => <td className="px-3 py-2 max-w-32 truncate" title={d.patient_name}>{d.patient_name || '-'}</td>,
+    created_at: d => <td className="px-3 py-2 whitespace-nowrap">{formatDate(d.created_at)}</td>,
+    audio_duration_seconds: d => <td className="px-3 py-2">{formatDuration(d.audio_duration_seconds)}</td>,
+    bemerkung: d => <td className="px-3 py-2 max-w-40 truncate" title={d.bemerkung}>{d.bemerkung || '-'}</td>,
+  };
+
   // Initialize edited texts when selected dictation changes
   // Use ref to track previous selectedId to avoid resetting on polling updates
   const prevSelectedIdRef = useRef<number | null>(null);
@@ -1940,13 +2033,11 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                     <select
                       className="input py-1 text-sm"
                       value={sortField}
-                      onChange={(e) => setSortField(e.target.value as any)}
+                      onChange={(e) => setSortField(e.target.value as QueueSortField)}
                     >
-                      <option value="created_at">Erstelldatum</option>
-                      <option value="termin">Termin</option>
-                      <option value="priority">Priorität</option>
-                      <option value="fachabteilung">Fachabteilung</option>
-                      <option value="username">Benutzer</option>
+                      {QUEUE_COLUMN_DEFS.map(col => (
+                        <option key={col.id} value={col.id}>{col.label}</option>
+                      ))}
                     </select>
                     <button
                       className="btn btn-sm btn-outline"
@@ -2030,6 +2121,19 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
         /* Sekretariat: Tabellenansicht */
         <>
         <div className="card overflow-hidden flex-1 flex flex-col min-h-0">
+          {/* Spalten-Konfiguration: ausblenden/verschieben; Klick sortiert im Header */}
+          <div className="flex items-center justify-between gap-2 border-b border-gray-200 dark:border-gray-700 px-3 py-1.5">
+            <span className="text-xs text-gray-500 dark:text-gray-400">
+              Klick in einen Spaltennamen sortiert · Ziehen verschiebt die Spalte
+            </span>
+            <ColumnSettingsMenu
+              columns={columnConfig.allColumns}
+              state={columnConfig.state}
+              onToggle={columnConfig.toggleHidden}
+              onMove={columnConfig.moveBy}
+              onReset={columnConfig.reset}
+            />
+          </div>
           <div className="flex-1 overflow-auto">
             <table className="w-full text-sm">
               <thead className="bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
@@ -2044,16 +2148,18 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                       aria-label="Alle sichtbaren Diktate auswählen"
                     />
                   </th>
-                  <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Auftrag</th>
-                  <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Benutzer</th>
-                  <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Status</th>
-                  <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Priorität</th>
-                  <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Abteilung</th>
-                  <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Termin</th>
-                  <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Patient</th>
-                  <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Erstellt</th>
-                  <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Dauer</th>
-                  <th className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Bemerkung</th>
+                  {columnConfig.columns.map(col => (
+                    <ConfigurableTh
+                      key={col.id}
+                      column={col}
+                      sortField={sortField}
+                      sortDirection={sortDirection}
+                      onSort={handleHeaderSort}
+                      dragProps={columnConfig.dragHandlers.getProps(col.id)}
+                      isDragging={columnConfig.dragHandlers.draggingId === col.id}
+                      isOver={columnConfig.dragHandlers.overId === col.id}
+                    />
+                  ))}
                   <th className="px-3 py-2 text-center font-medium text-gray-600 dark:text-gray-400">Aktion</th>
                 </tr>
               </thead>
@@ -2089,40 +2195,7 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                         aria-label={`Diktat ${d.order_number} auswählen`}
                       />
                     </td>
-                    <td className="px-3 py-2 font-medium">{d.order_number}</td>
-                    <td className="px-3 py-2">
-                      <span className="px-2 py-0.5 rounded-full text-xs bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
-                        {d.username}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="flex items-center gap-1">
-                        <StatusBadge status={d.status} />
-                        {isActivelyEdited(d) && (
-                          <span
-                            className="px-2 py-0.5 rounded-full text-xs bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
-                            title={`In Bearbeitung von ${d.editing_by}`}
-                          >
-                            ✏️ {d.editing_by}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2"><PriorityBadge priority={d.priority} /></td>
-                    <td className="px-3 py-2">{d.fachabteilung || '-'}</td>
-                    <td className="px-3 py-2">
-                      {d.termin ? new Date(d.termin).toLocaleString('de-DE', {
-                        day: '2-digit',
-                        month: '2-digit',
-                        year: '2-digit',
-                        hour: '2-digit',
-                        minute: '2-digit'
-                      }) : '-'}
-                    </td>
-                    <td className="px-3 py-2 max-w-32 truncate" title={d.patient_name}>{d.patient_name || '-'}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">{formatDate(d.created_at)}</td>
-                    <td className="px-3 py-2">{formatDuration(d.audio_duration_seconds)}</td>
-                    <td className="px-3 py-2 max-w-40 truncate" title={d.bemerkung}>{d.bemerkung || '-'}</td>
+                    {columnConfig.columns.map(col => queueCellRenderers[col.id]?.(d))}
                     <td className="px-3 py-2 text-center" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-center gap-1">
                         {d.status === 'completed' && (

@@ -39,8 +39,8 @@ const MAX_WIDTH = 420;
 const DRAG_THRESHOLD = 4;
 const WIDTH_STORAGE_KEY = 'schreibdienst:sidebar-width';
 const COLLAPSED_STORAGE_KEY = 'schreibdienst:sidebar-collapsed';
-/** Intervall für die Badge-Aktualisierung (anzahl wartender Offline-Diktate). */
-const PENDING_POLL_INTERVAL_MS = 30_000;
+/** Intervall für die Badge-Aktualisierung (anzahl fertiger Offline-Diktate). */
+const COMPLETED_POLL_INTERVAL_MS = 30_000;
 
 function clampWidth(value: number): number {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(value)));
@@ -234,10 +234,12 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
     return () => window.removeEventListener(CENTRAL_VIEW_CHANGED_EVENT, handleViewChanged);
   }, []);
 
-  // Anzahl wartender Offline-Diktate für das Badge hinter "Offline-Diktat"
-  // (wie die ungelesene-Zahl in einem E-Mail-Programm). Reichweite wie die
-  // Warteschlange auf /offline: Schreibbüro/Admin sehen alle, sonst nur eigene.
-  const [pendingCount, setPendingCount] = useState(0);
+  // Anzahl fertiger (transkribierter, noch nicht archivierter) Offline-Diktate
+  // für das Badge hinter "Offline-Diktat" – wie die ungelesene-Zahl in einem
+  // E-Mail-Programm: die Diktate, die auf die Abholung durch den Nutzer warten.
+  // Reichweite wie die Warteschlange auf /offline: Schreibbüro/Admin sehen alle,
+  // sonst nur eigene.
+  const [completedCount, setCompletedCount] = useState(0);
   useEffect(() => {
     if (!username) return;
     let cancelled = false;
@@ -248,15 +250,15 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
         const res = await fetchWithDbToken(`/api/offline-dictations?${params.toString()}`);
         if (!res.ok) return;
         const data = await res.json();
-        if (!cancelled && typeof data.pending === 'number') {
-          setPendingCount(data.pending);
+        if (!cancelled && typeof data.completed === 'number') {
+          setCompletedCount(data.completed);
         }
       } catch {
         // Stillschweigend ignorieren: beim nächsten Poll erneut versuchen
       }
     };
     load();
-    const timer = setInterval(load, PENDING_POLL_INTERVAL_MS);
+    const timer = setInterval(load, COMPLETED_POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
       clearInterval(timer);
@@ -536,23 +538,23 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
           <Link
             href="/offline"
             className={linkItemClass(pathname === '/offline')}
-            title={collapsed ? `Offline-Diktat${pendingCount > 0 ? ` – ${pendingCount} wartend` : ''}` : undefined}
+            title={collapsed ? `Offline-Diktat${completedCount > 0 ? ` – ${completedCount} fertig` : ''}` : undefined}
           >
             <span className="relative shrink-0">
               <FolderIcon />
-              {collapsed && pendingCount > 0 && (
+              {collapsed && completedCount > 0 && (
                 <span
-                  className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-yellow-500 px-0.5 text-[9px] font-bold leading-none text-white ring-2 ring-white dark:ring-zinc-900"
+                  className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-green-500 px-0.5 text-[9px] font-bold leading-none text-white ring-2 ring-white dark:ring-zinc-900"
                   aria-hidden="true"
                 >
-                  {pendingCount > 99 ? '99+' : pendingCount}
+                  {completedCount > 99 ? '99+' : completedCount}
                 </span>
               )}
             </span>
             {!collapsed && <span className="min-w-0 truncate">Offline-Diktat</span>}
-            {!collapsed && pendingCount > 0 && (
-              <span className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-yellow-100 px-1.5 text-[11px] font-bold text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
-                {pendingCount > 99 ? '99+' : pendingCount}
+            {!collapsed && completedCount > 0 && (
+              <span className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-green-100 px-1.5 text-[11px] font-bold text-green-800 dark:bg-green-900 dark:text-green-200">
+                {completedCount > 99 ? '99+' : completedCount}
               </span>
             )}
           </Link>

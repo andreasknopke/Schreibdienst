@@ -194,7 +194,13 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
     return defs;
   }, [canViewAll]);
 
-  const columnConfig = useColumnConfig('schreibdienst:offline-archive-columns', archiveColumnDefs);
+  // Spaltenkonfiguration des angemeldeten Nutzers (pro Nutzer auf diesem Geraet);
+  // der fruehere browserweite Schluessel dient nur als Migrationsquelle.
+  const columnConfig = useColumnConfig(
+    `schreibdienst:offline-archive-columns:${username}`,
+    archiveColumnDefs,
+    'schreibdienst:offline-archive-columns'
+  );
 
   // Sortierung per Header-Klick. Standard: keine Sortierung (Serverreihenfolge).
   const [sortField, setSortField] = useState<ArchiveSortField | null>(null);

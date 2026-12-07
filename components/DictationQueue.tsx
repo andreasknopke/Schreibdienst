@@ -410,7 +410,13 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
 
   // Konfigurierbare Spalten: Reihenfolge + Sichtbarkeit, persistent
-  const columnConfig = useColumnConfig('schreibdienst:offline-queue-columns', QUEUE_COLUMN_DEFS);
+  // Spaltenkonfiguration des angemeldeten Nutzers (pro Nutzer auf diesem Geraet);
+  // der fruehere browserweite Schluessel dient nur als Migrationsquelle.
+  const columnConfig = useColumnConfig(
+    `schreibdienst:offline-queue-columns:${username}`,
+    QUEUE_COLUMN_DEFS,
+    'schreibdienst:offline-queue-columns'
+  );
 
   /** Excel-Verhalten: Klick auf einen inaktiven Header sortiert aufsteigend,
       ein zweiter Klick auf denselben Header dreht die Richtung. */

@@ -10,6 +10,7 @@ import {
   loadColumnState,
   saveColumnState,
   clearColumnState,
+  migrateColumnConfig,
   reorderColumn,
   toggleColumnHidden,
   moveColumnBy,
@@ -19,19 +20,26 @@ import {
 /**
  * Zustand + Aktionen für konfigurierbare Tabellenspalten: Reihenfolge per
  * Drag & Drop im Header, Sichtbarkeit per Menü, beides persistent in
- * localStorage. `storageKey` pro Tabelle eindeutig wählen, z. B.
- * 'schreibdienst:offline-queue-columns'.
+ * localStorage. `storageKey` pro Tabelle und Nutzer eindeutig wählen, z. B.
+ * 'schreibdienst:offline-queue-columns:max'. `legacyKey` (optional) ist der
+ * alte browserweite Schluessel, von dem die Einstellung einmalig
+ * uebernommen wird.
  */
-export function useColumnConfig(storageKey: string, defs: TableColumnDef[]) {
+export function useColumnConfig(storageKey: string, defs: TableColumnDef[], legacyKey?: string) {
   // Initial = Standard (SSR-kompatibel); der gespeicherte Zustand wird erst
   // nach dem Mount geladen – so wie bei den übrigen localStorage-Einstellungen
   // dieser App (kein Hydration-Mismatch).
   const [rawState, setRawState] = useState<TableColumnState>(() => defaultColumnState(defs));
 
+  // Bei Schluesselwechsel (z. B. Nutzerwechsel ohne Seiten-Reload) die
+  // Konfiguration des jeweiligen Nutzers nachladen.
   useEffect(() => {
+    if (legacyKey) {
+      migrateColumnConfig(legacyKey, storageKey);
+    }
     setRawState(loadColumnState(storageKey, defs));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [storageKey]);
 
   // Gespeicherter Zustand kann veraltet sein (Spalten später ergänzt/entfernt)
   // – bei jedem Render gegen die aktuellen Definitionen normalisieren.

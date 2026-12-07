@@ -97,6 +97,24 @@ export function clearColumnState(storageKey: string): void {
   }
 }
 
+/**
+ * Uebertraegt eine alte browserweite Einstellung einmalig auf den
+ * nutzerspezifischen Schluessel, wenn dort noch keine existiert – fuer
+ * Nutzer, die die Konfiguration vor dem Wechsel auf nutzerspezifische
+ * Schluessel bereits angepasst haben.
+ */
+export function migrateColumnConfig(legacyKey: string, storageKey: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!window.localStorage.getItem(storageKey) && window.localStorage.getItem(legacyKey)) {
+      window.localStorage.setItem(storageKey, window.localStorage.getItem(legacyKey)!);
+      window.localStorage.removeItem(legacyKey);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
 /** Verschiebt `fromId` an die Position von `toId` (Drag & Drop im Header). */
 export function reorderColumn(state: TableColumnState, fromId: string, toId: string): TableColumnState {
   const order = [...state.order];

@@ -18,7 +18,9 @@ const archiveSource = readFileSync(join(__dirname, '../components/ArchiveView.ts
 describe('Warteschlange: konfigurierbare Header', () => {
   it('nutzt die gemeinsame Column-Config-Komponente', () => {
     expect(queueSource).toContain("from './ConfigurableTableHeader'");
-    expect(queueSource).toMatch(/useColumnConfig\('schreibdienst:offline-queue-columns'/);
+    // Nutzerspezifischer Schluessel (Username im Key) + Migration des alten browserweiten Keys
+    expect(queueSource).toMatch(/useColumnConfig\(\s*`schreibdienst:offline-queue-columns:\$\{username\}`/);
+    expect(queueSource).toContain("'schreibdienst:offline-queue-columns'");
   });
 
   it('rendert Header aus der Spalten-Konfiguration (nicht statisch)', () => {
@@ -47,7 +49,9 @@ describe('Warteschlange: konfigurierbare Header', () => {
 describe('Archiv: konfigurierbare Header', () => {
   it('nutzt die gemeinsame Column-Config-Komponente', () => {
     expect(archiveSource).toContain("from './ConfigurableTableHeader'");
-    expect(archiveSource).toMatch(/useColumnConfig\('schreibdienst:offline-archive-columns'/);
+    // Nutzerspezifischer Schluessel (Username im Key) + Migration des alten browserweiten Keys
+    expect(archiveSource).toMatch(/useColumnConfig\(\s*`schreibdienst:offline-archive-columns:\$\{username\}`/);
+    expect(archiveSource).toContain("'schreibdienst:offline-archive-columns'");
   });
 
   it('rendert Header aus der Spalten-Konfiguration (nicht statisch)', () => {

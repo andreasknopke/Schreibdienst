@@ -11,6 +11,7 @@ import {
   loadColumnState,
   saveColumnState,
   clearColumnState,
+  migrateColumnConfig,
   reorderColumn,
   toggleColumnHidden,
   moveColumnBy,
@@ -192,5 +193,49 @@ describe('localStorage-Persistenz', () => {
   it('beschädigter JSON-Inhalt fällt auf den Standard zurück', () => {
     store.set(KEY, '{kein json');
     expect(loadColumnState(KEY, DEFS)).toEqual({ order: ['a', 'b', 'c'], hidden: [] });
+  });
+});
+
+describe('migrateColumnConfig (browserweit → nutzerspezifisch)', () => {
+  const store = new Map<string, string>();
+  const LEGACY = 'test-columns-legacy';
+  const USER_KEY = 'test-columns:max';
+
+  beforeAll(() => {
+    (globalThis as any).window = {
+      localStorage: {
+        getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+        setItem: (k: string, v: string) => { store.set(k, v); },
+        removeItem: (k: string) => { store.delete(k); },
+      },
+    };
+  });
+
+  afterAll(() => {
+    delete (globalThis as any).window;
+    store.clear();
+  });
+
+  it('uebernimmt die alte browserweite Einstellung, wenn noch keine nutzerspezifische existiert', () => {
+    const state: TableColumnState = { order: ['c', 'b', 'a'], hidden: ['a'] };
+    store.set(LEGACY, JSON.stringify(state));
+    migrateColumnConfig(LEGACY, USER_KEY);
+    expect(loadColumnState(USER_KEY, DEFS)).toEqual(state);
+    expect(store.has(LEGACY)).toBe(false); // alter Key wird aufgeraeumt
+  });
+
+  it('ueberschreibt eine vorhandene nutzerspezifische Einstellung nicht', () => {
+    const own: TableColumnState = { order: ['a', 'b', 'c'], hidden: [] };
+    store.set(USER_KEY, JSON.stringify(own));
+    store.set(LEGACY, JSON.stringify({ order: ['c', 'a', 'b'], hidden: [] }));
+    migrateColumnConfig(LEGACY, USER_KEY);
+    expect(loadColumnState(USER_KEY, DEFS)).toEqual(own);
+  });
+
+  it('ist ein No-op, wenn keine alte Einstellung vorhanden ist', () => {
+    store.delete(USER_KEY);
+    store.delete(LEGACY);
+    migrateColumnConfig(LEGACY, USER_KEY);
+    expect(store.has(USER_KEY)).toBe(false);
   });
 });

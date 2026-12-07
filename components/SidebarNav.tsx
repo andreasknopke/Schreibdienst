@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
 import { useIsNarrowViewport } from '@/lib/useNarrowViewport';
+import { fetchWithDbToken } from '@/lib/fetchWithDbToken';
 
 const OPEN_PANEL_STORAGE_KEY = 'schreibdienst:open-panel';
 export const OPEN_PANEL_NOW_EVENT = 'schreibdienst:open-panel-now';
@@ -38,6 +39,8 @@ const MAX_WIDTH = 420;
 const DRAG_THRESHOLD = 4;
 const WIDTH_STORAGE_KEY = 'schreibdienst:sidebar-width';
 const COLLAPSED_STORAGE_KEY = 'schreibdienst:sidebar-collapsed';
+/** Intervall für die Badge-Aktualisierung (anzahl wartender Offline-Diktate). */
+const PENDING_POLL_INTERVAL_MS = 30_000;
 
 function clampWidth(value: number): number {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(value)));
@@ -230,6 +233,35 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
     window.addEventListener(CENTRAL_VIEW_CHANGED_EVENT, handleViewChanged);
     return () => window.removeEventListener(CENTRAL_VIEW_CHANGED_EVENT, handleViewChanged);
   }, []);
+
+  // Anzahl wartender Offline-Diktate für das Badge hinter "Offline-Diktat"
+  // (wie die ungelesene-Zahl in einem E-Mail-Programm). Reichweite wie die
+  // Warteschlange auf /offline: Schreibbüro/Admin sehen alle, sonst nur eigene.
+  const [pendingCount, setPendingCount] = useState(0);
+  useEffect(() => {
+    if (!username) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const params = new URLSearchParams({ stats: 'true' });
+        if (!canViewAllDictations) params.set('username', username);
+        const res = await fetchWithDbToken(`/api/offline-dictations?${params.toString()}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled && typeof data.pending === 'number') {
+          setPendingCount(data.pending);
+        }
+      } catch {
+        // Stillschweigend ignorieren: beim nächsten Poll erneut versuchen
+      }
+    };
+    load();
+    const timer = setInterval(load, PENDING_POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [username, canViewAllDictations, pathname]);
 
   // "Diktat" ist bereits die Route "/", daher reicht ein Klick, um aus einer
   // offenen Vorlagen-/Wörterbuch-Ansicht zurück zum Diktat zu wechseln.
@@ -504,10 +536,25 @@ export default function SidebarNav({ pathname }: SidebarNavProps) {
           <Link
             href="/offline"
             className={linkItemClass(pathname === '/offline')}
-            title={collapsed ? 'Offline-Diktat' : undefined}
+            title={collapsed ? `Offline-Diktat${pendingCount > 0 ? ` – ${pendingCount} wartend` : ''}` : undefined}
           >
-            <FolderIcon />
-            {!collapsed && <span className="truncate">Offline-Diktat</span>}
+            <span className="relative shrink-0">
+              <FolderIcon />
+              {collapsed && pendingCount > 0 && (
+                <span
+                  className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-yellow-500 px-0.5 text-[9px] font-bold leading-none text-white ring-2 ring-white dark:ring-zinc-900"
+                  aria-hidden="true"
+                >
+                  {pendingCount > 99 ? '99+' : pendingCount}
+                </span>
+              )}
+            </span>
+            {!collapsed && <span className="min-w-0 truncate">Offline-Diktat</span>}
+            {!collapsed && pendingCount > 0 && (
+              <span className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-yellow-100 px-1.5 text-[11px] font-bold text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
+                {pendingCount > 99 ? '99+' : pendingCount}
+              </span>
+            )}
           </Link>
           <button
             type="button"

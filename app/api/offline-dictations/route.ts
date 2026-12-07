@@ -56,7 +56,9 @@ export async function GET(req: NextRequest) {
     
     // Get queue statistics
     if (stats === 'true') {
-      const queueStats = await getQueueStatsWithRequest(req);
+      // Ohne username: globale Zählung. Mit username: nur dieser Nutzer –
+      // Grundlage für das Badge im Seitenmenü (siehe SidebarNav).
+      const queueStats = await getQueueStatsWithRequest(req, username || undefined);
       return NextResponse.json(queueStats);
     }
     

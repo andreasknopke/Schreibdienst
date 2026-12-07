@@ -858,9 +858,20 @@ async function _deleteDictation(db: mysql.Pool, id: number): Promise<void> {
   await db.execute(`DELETE FROM offline_dictations WHERE id = ?`, [id]);
 }
 
-async function _getQueueStats(db: mysql.Pool) {
+async function _getQueueStats(db: mysql.Pool, username?: string) {
+  // Ohne username: globale Zählung (Schreibbüro/Admin). Mit username: nur
+  // die Diktate dieses Nutzers – damit das Seitenmenü-Badge dieselbe
+  // Reichweite zeigt wie die Warteschlange auf /offline.
+  const conditions = ['(archived IS NULL OR archived = FALSE)'];
+  const params: Array<string | number> = [];
+  if (username) {
+    conditions.push('username = ?');
+    params.push(username);
+  }
   const [rows] = await db.execute<any[]>(
-    `SELECT status, COUNT(*) as count FROM offline_dictations WHERE (archived IS NULL OR archived = FALSE) GROUP BY status`
+    `SELECT status, COUNT(*) as count FROM offline_dictations
+     WHERE ${conditions.join(' AND ')} GROUP BY status`,
+    params
   );
   const stats = { pending: 0, processing: 0, completed: 0, error: 0 };
   for (const row of rows) stats[row.status as DictationStatus] = row.count;
@@ -1070,8 +1081,8 @@ export async function deleteDictation(id: number): Promise<void> {
   return _deleteDictation(await getPool(), id);
 }
 
-export async function getQueueStats() {
-  return _getQueueStats(await getPool());
+export async function getQueueStats(username?: string) {
+  return _getQueueStats(await getPool(), username);
 }
 
 export async function retryDictation(id: number): Promise<void> {
@@ -1241,8 +1252,8 @@ export async function deleteDictationWithRequest(req: NextRequest, id: number): 
   return _deleteDictation(await getPoolForRequest(req), id);
 }
 
-export async function getQueueStatsWithRequest(req: NextRequest) {
-  return _getQueueStats(await getPoolForRequest(req));
+export async function getQueueStatsWithRequest(req: NextRequest, username?: string) {
+  return _getQueueStats(await getPoolForRequest(req), username);
 }
 
 export async function retryDictationWithRequest(req: NextRequest, id: number): Promise<void> {

@@ -1701,6 +1701,13 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
     return d.corrected_text || d.transcript || '';
   };
 
+  // Extrahiert die caseid aus der order_number (Format: "caseid/uid" oder nur "uid")
+  // für die Header-Anzeige. Der volle String bleibt in der Tabelle sichtbar.
+  const getCaseIdFromOrderNumber = (orderNumber: string): string => {
+    const parts = orderNumber.split('/');
+    return parts.length > 1 ? parts[0] : orderNumber;
+  };
+
   // Format date
   const formatDate = (dateStr: string) => {
     const date = new Date(dateStr);
@@ -2491,7 +2498,7 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
               )}
               <div className="flex items-start justify-between">
                 <div>
-                  <h3 className="font-medium text-lg">{selectedDictation.order_number}</h3>
+                  <h3 className="font-medium text-lg">{getCaseIdFromOrderNumber(selectedDictation.order_number)}</h3>
                   <div className="flex items-center gap-2 mt-1">
                     <PriorityBadge priority={selectedDictation.priority} />
                     <StatusBadge status={selectedDictation.status} />
@@ -3077,7 +3084,7 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                 )}
                 <div className="flex items-start justify-between">
                   <div>
-                    <h3 className="font-medium text-lg">{selectedDictation.order_number}</h3>
+                    <h3 className="font-medium text-lg">{getCaseIdFromOrderNumber(selectedDictation.order_number)}</h3>
                     <div className="flex items-center gap-2 mt-1">
                       <PriorityBadge priority={selectedDictation.priority} />
                       <StatusBadge status={selectedDictation.status} />

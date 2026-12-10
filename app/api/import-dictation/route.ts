@@ -111,9 +111,9 @@ function parseSpeaKINGXml(xmlContent: string): {
     berechtigte = normalizedTypist ? [normalizedTypist] : undefined;
   }
 
-  const subjectId = getDataValue('subjectid');
+  const caseId = getDataValue('caseid');
   const uid = normalizeXmlValue(dictation.uid) || '';
-  const orderNumber = subjectId ? `${subjectId}/${uid}` : uid;
+  const orderNumber = caseId ? `${caseId}/${uid}` : uid;
   
   return {
     orderNumber,

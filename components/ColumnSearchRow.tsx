@@ -80,7 +80,7 @@ export default function ColumnSearchRow<T>({
   ariaLabel = 'Pro Spalte suchen',
 }: ColumnSearchRowProps<T>) {
   return (
-    <tr className="bg-gray-50 dark:bg-gray-800/60 border-b border-gray-200 dark:border-gray-700">
+    <tr className="sticky top-[37px] z-10 bg-gray-50 dark:bg-gray-800/60 border-b border-gray-200 dark:border-gray-700">
       {leadingCells}
       {columnIds.map(id => {
         const def = searchDefs[id];

@@ -2188,7 +2188,7 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
           </div>
           <div className="flex-1 overflow-auto">
             <table className="w-full text-sm">
-              <thead className="bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+              <thead className="sticky top-0 z-10 bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
                 <tr>
                   <th className="w-10 px-2 py-2 text-center font-medium text-gray-600 dark:text-gray-400">
                     <input

@@ -185,7 +185,7 @@ export default function OfflineDictationPage() {
   // Sekretariat view - only queue, no recording
   if (isSecretariat) {
     return (
-      <div className="flex min-h-[calc(100vh-170px)] flex-col space-y-4">
+      <div className="flex h-[calc(100vh-170px)] flex-col space-y-4 overflow-hidden">
         <div className="card shrink-0">
           <div className="card-body py-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
@@ -252,7 +252,7 @@ export default function OfflineDictationPage() {
 
   // Regular user view - recording and own queue (same table UI as Sekretariat)
   return (
-    <div className="flex min-h-[calc(100vh-170px)] flex-col space-y-4">
+    <div className="flex h-[calc(100vh-170px)] flex-col space-y-4 overflow-hidden">
       {/* Header with tabs */}
       <div className="card shrink-0">
         <div className="card-body py-3">

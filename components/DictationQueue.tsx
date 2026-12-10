@@ -2375,6 +2375,8 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
               onClick={() => { setIsFullscreen(false); }}
             />
             <div className="card-body flex h-full min-h-0 flex-col gap-4">
+              {/* Sticky Header-Bereich: Patienteninfo, caseid, Audio-Player */}
+              <div className="sticky top-0 z-20 bg-white dark:bg-gray-900 pb-4 -mx-6 px-6">
               {selectedDictation.status === 'completed' && (
                 <div className="shrink-0 bg-gray-100 dark:bg-gray-800 rounded-lg p-3">
                   <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400 mb-2">
@@ -2488,14 +2490,7 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                   )}
                 </div>
               )}
-              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
-              {/* Loading indicator for details */}
-              {detailsLoading && (
-                <div className="flex items-center justify-center py-4">
-                  <Spinner size={20} />
-                  <span className="ml-2 text-sm text-gray-500">Lade Details...</span>
-                </div>
-              )}
+              {/* Patienteninfo + Schließen-Button (sticky) */}
               <div className="flex items-start justify-between">
                 <div>
                   <h3 className="font-medium text-lg">{getCaseIdFromOrderNumber(selectedDictation.order_number)}</h3>
@@ -2516,6 +2511,18 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                   </button>
                 </div>
               </div>
+              </div>
+              {/* Ende sticky Header-Bereich */}
+              
+              {/* Scrollbarer Inhalt: Details, Text, etc. */}
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+              {/* Loading indicator for details */}
+              {detailsLoading && (
+                <div className="flex items-center justify-center py-4">
+                  <Spinner size={20} />
+                  <span className="ml-2 text-sm text-gray-500">Lade Details...</span>
+                </div>
+              )}
 
               {/* Metadata */}
               <div className="text-sm text-gray-600 dark:text-gray-400 grid grid-cols-2 gap-x-4 gap-y-1">

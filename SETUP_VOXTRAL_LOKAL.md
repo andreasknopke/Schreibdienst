@@ -448,7 +448,21 @@ curl -s http://localhost:8000/v1/audio/transcriptions \
 
 ### Schritt 3: In Schreibdienst nutzen
 
-In der UI den Provider **"Voxtral Lokal (vLLM/GPU)"** wählen. Schreibdienst sendet die Audio-Chunks im Chunk-Modus per HTTP an `POST /v1/audio/transcriptions` (Template `{"text": ...}` als JSON-Antwort, `response_format=json`).
+In der UI den Provider **"Voxtral Lokal (vLLM/GPU)"** wählen. Schreibdienst sendet die Audio-Chunks im Chunk-Modus per HTTP an `POST /v1/audio/transcriptions` mit `response_format=verbose_json` und `timestamp_granularities[]=segment|word`, damit die Zeitstempel für das Mitlesen ankommen. Lehnt der Server `verbose_json` ab (HTTP 400/422), wird automatisch einmal mit `response_format=json` wiederholt – dann gibt es Text, aber kein Mitlesen.
+
+### Zeitstempel-Formate der Lane
+
+Der Adapter akzeptiert beide vLLM-Varianten und normalisiert sie auf `Segment[]`:
+
+```json
+// Variante A: segments[] (Whisper/Voxtral) – words[] optional
+{"text":"…","segments":[{"start":0,"end":2.5,"text":"…","words":[{"word":"Das","start":0,"end":0.3}]}]}
+
+// Variante B: nur words[] auf oberster Ebene (z. B. Cohere Transcribe) – segments[] ist leer
+{"text":"…","segments":[],"words":[{"word":"Das","start":0,"end":0.3}]}
+```
+
+Bei Variante B werden die Wörter serverseitig zu Segmenten gruppiert (Satzende, Pause ≥ 1 s oder 30 s Segmentlänge). Fehlen Zeitstempel komplett, bleibt `segments` leer und das Frontend meldet „Mitlesen nicht verfügbar (keine Wort-Zeitstempel)“.
 
 ### Funktionsweise (Chunk-Modus)
 

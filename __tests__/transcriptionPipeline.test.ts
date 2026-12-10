@@ -290,10 +290,85 @@ describe('transcribe – Voxtral lokal', () => {
     expect(captured[0].url).toBe('http://localhost:8000/v1/audio/transcriptions');
     const form = captured[0].init.body as FormData;
     expect(form.get('model')).toBe('mocked-voxtral-model');
-    expect(form.get('response_format')).toBe('json');
+    expect(form.get('response_format')).toBe('verbose_json');
+    expect(form.getAll('timestamp_granularities[]')).toEqual(['segment', 'word']);
     expect(form.get('temperature')).toBe('0.0');
     expect(result.provider).toBe('voxtral_local');
     expect(result.text).toBe('Befund unauffällig');
+    expect(result.segments).toEqual([]);
+  });
+
+  it('baut Segmente aus words[] (Cohere Transcribe liefert keine segments[])', async () => {
+    process.env.VOXTRAL_LOCAL_URL = 'http://localhost:8000';
+    const captured: Captured[] = [];
+    const body = {
+      text: 'Erster Satz. Zweiter Satz.',
+      language: 'de',
+      segments: [],
+      words: [
+        { word: 'Erster', start: 0, end: 0.5 },
+        { word: 'Satz.', start: 0.5, end: 1.0 },
+        { word: 'Zweiter', start: 1.2, end: 1.7 },
+        { word: 'Satz.', start: 1.7, end: 2.2 },
+      ],
+    };
+    const fetchImpl = fakeFetch([jsonRes(body)], captured);
+
+    const result = await transcribe(makeAudio(), {
+      filename: 'audio.webm',
+      provider: 'voxtral_local',
+      fetch: fetchImpl,
+    });
+
+    expect(result.segments).toHaveLength(2);
+    expect(result.segments[0]).toMatchObject({ text: 'Erster Satz.', start: 0, end: 1.0 });
+    expect(result.segments[0].words).toEqual([
+      { word: 'Erster', start: 0, end: 0.5 },
+      { word: 'Satz.', start: 0.5, end: 1.0 },
+    ]);
+    expect(result.segments[1].start).toBe(1.2);
+  });
+
+  it('verteilt fehlende Wort-Timestamps innerhalb gelieferter Segmente', async () => {
+    process.env.VOXTRAL_LOCAL_URL = 'http://localhost:8000';
+    const captured: Captured[] = [];
+    const body = {
+      text: 'Zeile eins',
+      language: 'de',
+      segments: [{ text: 'Zeile eins', start: 0, end: 2 }],
+    };
+    const fetchImpl = fakeFetch([jsonRes(body)], captured);
+
+    const result = await transcribe(makeAudio(), {
+      filename: 'audio.webm',
+      provider: 'voxtral_local',
+      fetch: fetchImpl,
+    });
+
+    expect(result.segments).toHaveLength(1);
+    expect(result.segments[0].words).toEqual([
+      { word: 'Zeile', start: 0, end: 1 },
+      { word: 'eins', start: 1, end: 2 },
+    ]);
+  });
+
+  it('fällt bei abgelehntem verbose_json auf response_format=json zurück', async () => {
+    process.env.VOXTRAL_LOCAL_URL = 'http://localhost:8000';
+    const captured: Captured[] = [];
+    const fetchImpl = fakeFetch(
+      [jsonRes({ error: 'unsupported response_format' }, 400), jsonRes({ text: 'Nur Text', language: 'de' })],
+      captured,
+    );
+
+    const result = await transcribe(makeAudio(), {
+      filename: 'audio.webm',
+      provider: 'voxtral_local',
+      fetch: fetchImpl,
+    });
+
+    expect(captured).toHaveLength(2);
+    expect((captured[1].init.body as FormData).get('response_format')).toBe('json');
+    expect(result.text).toBe('Nur Text');
     expect(result.segments).toEqual([]);
   });
 

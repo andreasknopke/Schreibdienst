@@ -340,6 +340,106 @@ function synthesizeWords(
   }));
 }
 
+/** Segmentlänge/Pausen, an denen eine Wortliste in Segmente zerlegt wird. */
+const SEGMENT_MAX_DURATION_S = 30;
+const SEGMENT_PAUSE_S = 1.0;
+
+/** Roh-Wort einer OpenAI-kompatiblen Antwort (je nach Backend `word` oder `text`). */
+interface RawWord {
+  word?: string;
+  text?: string;
+  start?: number;
+  end?: number;
+}
+
+function toSegmentWords(raw: unknown): SegmentWord[] {
+  if (!Array.isArray(raw)) return [];
+  const words: SegmentWord[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const w = item as RawWord;
+    const word = (w.word ?? w.text ?? '').trim();
+    const start = Number(w.start);
+    const end = Number(w.end);
+    if (!word || !Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
+    words.push({ word, start, end });
+  }
+  return words;
+}
+
+/**
+ * Zerlegt eine reine Wortliste in Segmente (Satzende, Pause > 1 s oder
+ * Segmentlänge > 30 s). Nötig für Backends, die nur `words[]` liefern
+ * (z. B. Cohere Transcribe), weil die App Segmente mit `words[]` erwartet.
+ */
+function groupWordsIntoSegments(words: SegmentWord[]): Segment[] {
+  const segments: Segment[] = [];
+  let current: SegmentWord[] = [];
+
+  const flush = () => {
+    if (current.length === 0) return;
+    segments.push({
+      text: current.map((w) => w.word).join(' '),
+      start: current[0].start,
+      end: current[current.length - 1].end,
+      words: current,
+      score: null,
+    });
+    current = [];
+  };
+
+  for (let i = 0; i < words.length; i++) {
+    current.push(words[i]);
+    const next = words[i + 1];
+    const sentenceEnd = /[.!?…]["'»“)\]]*$/.test(words[i].word);
+    const longPause = next ? next.start - words[i].end >= SEGMENT_PAUSE_S : false;
+    const tooLong = words[i].end - current[0].start >= SEGMENT_MAX_DURATION_S;
+    if (!next || sentenceEnd || longPause || tooLong) flush();
+  }
+
+  return segments;
+}
+
+/**
+ * Normalisiert die Zeitstempel einer OpenAI-kompatiblen Transkriptionsantwort
+ * (`verbose_json`) auf das `Segment[]`-Format der Pipeline.
+ *
+ * Backends unterscheiden sich:
+ *  - WhisperX/Voxtral: `segments[]` (mit oder ohne `words[]`)
+ *  - Cohere Transcribe: nur `words[]` auf oberster Ebene, `segments` ist leer
+ *
+ * Fehlen Zeitstempel komplett, ist das Ergebnis `[]` (Mitlesen nicht möglich).
+ */
+export function normalizeTranscriptSegments(data: any): Segment[] {
+  const rawSegments = Array.isArray(data?.segments) ? data.segments : [];
+
+  if (rawSegments.length > 0) {
+    const segments: Segment[] = [];
+    for (const seg of rawSegments) {
+      const text = typeof seg?.text === 'string' ? seg.text : '';
+      let words = toSegmentWords(seg?.words);
+      const start = Number(seg?.start);
+      const end = Number(seg?.end);
+      const hasRange = Number.isFinite(start) && Number.isFinite(end) && end > start;
+      if (words.length === 0 && text.trim() && hasRange) {
+        words = synthesizeWords(text, start, end);
+      }
+      const finalText = text.trim() || words.map((w) => w.word).join(' ');
+      if (!finalText) continue;
+      segments.push({
+        text: finalText,
+        start: hasRange ? start : (words[0]?.start ?? 0),
+        end: hasRange ? end : (words[words.length - 1]?.end ?? 0),
+        score: typeof seg?.score === 'number' ? seg.score : null,
+        words,
+      });
+    }
+    if (segments.length > 0) return segments;
+  }
+
+  return groupWordsIntoSegments(toSegmentWords(data?.words));
+}
+
 interface WhisperXOptions extends TranscribeOptions {
   provider: 'whisperx';
 }
@@ -698,24 +798,47 @@ async function transcribeWithVoxtralLocal(
   }
 
   // vLLM OpenAI-kompatible API: POST /v1/audio/transcriptions
-  const formData = new FormData();
-  const audioFile = new File([audioBuffer], 'audio.wav', { type: mimeType });
-  formData.append('file', audioFile);
-  // Modell muss exakt dem vLLM-Modellnamen entsprechen
-  formData.append('model', modelName);
-  formData.append('language', 'de');
-  // Chunk-Modus: nur Text benötigt, keine Segmente/Timestamps
-  formData.append('response_format', 'json');
-  // temperature 0.0: Greedy-Decoding (deterministisch, keine Sampling-Varianz)
-  formData.append('temperature', '0.0');
+  //
+  // Zeitstempel (Mitlesen) gibt es nur mit response_format=verbose_json.
+  // Je nach Backend kommen sie als segments[] (Voxtral/Whisper) oder nur als
+  // words[] (Cohere Transcribe) zurück – normalizeTranscriptSegments()
+  // vereinheitlicht beides.
+  const buildForm = (responseFormat: 'json' | 'verbose_json') => {
+    const form = new FormData();
+    const audioFile = new File([audioBuffer], 'audio.wav', { type: mimeType });
+    form.append('file', audioFile);
+    // Modell muss exakt dem vLLM-Modellnamen entsprechen
+    form.append('model', modelName);
+    form.append('language', 'de');
+    form.append('response_format', responseFormat);
+    if (responseFormat === 'verbose_json') {
+      form.append('timestamp_granularities[]', 'segment');
+      form.append('timestamp_granularities[]', 'word');
+    }
+    // temperature 0.0: Greedy-Decoding (deterministisch, keine Sampling-Varianz)
+    form.append('temperature', '0.0');
+    return form;
+  };
 
   // Wörterbuch-Begriffe werden bewusst NICHT gesendet: Bei Voxtral Mini 3B
   // verursacht das prompt-Feld Halluzinationen und Kommentare.
 
-  const res = await fetchImpl(`${baseUrl}/v1/audio/transcriptions`, {
+  let res = await fetchImpl(`${baseUrl}/v1/audio/transcriptions`, {
     method: 'POST',
-    body: formData,
+    body: buildForm('verbose_json'),
   });
+
+  if (!res.ok && (res.status === 400 || res.status === 422)) {
+    // Ältere vLLM-Builds ohne verbose_json/Zeitstempel: Text ohne Timestamps retten.
+    const errText = await res.text();
+    console.warn(
+      `[Voxtral-Local] verbose_json abgelehnt (${res.status}): ${errText.slice(0, 200)} – Fallback auf response_format=json`,
+    );
+    res = await fetchImpl(`${baseUrl}/v1/audio/transcriptions`, {
+      method: 'POST',
+      body: buildForm('json'),
+    });
+  }
 
   if (!res.ok) {
     const text = await res.text();
@@ -724,12 +847,10 @@ async function transcribeWithVoxtralLocal(
 
   const data = await res.json();
   const transcriptionText = data.text || '';
-
-  // Im Chunk-Modus wird response_format=json gesendet, daher keine Segmente erwartet
-  const segments: Segment[] = [];
+  const segments = normalizeTranscriptSegments(data);
 
   const duration = ((Date.now() - startTime) / 1000).toFixed(2);
-  console.log(`[Voxtral-Local] ✓ Transcription complete - Duration: ${duration}s, Text length: ${transcriptionText.length} chars`);
+  console.log(`[Voxtral-Local] ✓ Transcription complete - Duration: ${duration}s, Text length: ${transcriptionText.length} chars, Segments: ${segments.length}`);
 
   return {
     text: transcriptionText,

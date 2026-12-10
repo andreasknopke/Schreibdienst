@@ -9,6 +9,7 @@ import EditableTextWithMitlesen from './EditableTextWithMitlesen';
 import TrainingMarker from './TrainingMarker';
 import DateRangeFilter, { computeDateBounds, type DateRangePreset } from './DateRangeFilter';
 import { preprocessTranscription } from '@/lib/textFormatting';
+import ColumnSearchRow, { matchesSearch, type ColumnSearchDef } from './ColumnSearchRow';
 import {
   useColumnConfig,
   ConfigurableTh,
@@ -102,6 +103,45 @@ const ARCHIVE_SORT_ACCESSORS: Record<ArchiveSortField, SortAccessor<ArchivedDict
   change_score: d => d.change_score ?? null,
 };
 
+// Suchwerte pro Spalte für die pro Spaltensuche (ColumnSearchRow).
+// Termine/Daten werden als lokal formatierter String durchsucht, damit die
+// Suche dem sichtbaren Zelltext entspricht.
+const ARCHIVE_SEARCH_DEFS: Record<string, ColumnSearchDef> = {
+  order_number: { id: 'order_number', label: 'Auftragsnr.', matches: d => d.order_number },
+  patient_name: { id: 'patient_name', label: 'Patient', matches: d => d.patient_name ?? '' },
+  username: { id: 'username', label: 'Erstellt von', matches: d => d.username },
+  archived_at: {
+    id: 'archived_at',
+    label: 'Archiviert',
+    matches: d => (d.archived_at ? new Date(d.archived_at).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''),
+  },
+  archived_by: { id: 'archived_by', label: 'Archiviert von', matches: d => d.archived_by ?? '' },
+  manually_edited: {
+    id: 'manually_edited',
+    label: 'Übernahme',
+    matches: d => (d.manually_edited ? 'Manuell geändert' : 'Ohne manuelle Änderungen'),
+  },
+  audio_duration_seconds: {
+    id: 'audio_duration_seconds',
+    label: 'Dauer',
+    matches: d => {
+      const mins = Math.floor(d.audio_duration_seconds / 60);
+      const secs = Math.floor(d.audio_duration_seconds % 60);
+      return `${mins}:${secs.toString().padStart(2, '0')}`;
+    },
+  },
+  mode: {
+    id: 'mode',
+    label: 'Typ',
+    matches: d => (d.mode === 'befund' ? 'Befund' : 'Brief'),
+  },
+  change_score: {
+    id: 'change_score',
+    label: 'Score',
+    matches: d => (d.change_score !== undefined ? String(d.change_score) : ''),
+  },
+};
+
 export default function ArchiveView({ username, canViewAll = false }: ArchiveViewProps) {
   const { username: authedUsername, getAuthHeader } = useAuth();
   const isRoot = (authedUsername || '').toLowerCase() === 'root';
@@ -164,6 +204,8 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
   const [filterUsername, setFilterUsername] = useState<string>('');
   const [filterArchivedBy, setFilterArchivedBy] = useState<string>('');
   const [filterPatient, setFilterPatient] = useState<string>('');
+  // Pro Spaltensuche: Suchbegriffe je Spalten-ID (leer = keine Suche)
+  const [columnSearches, setColumnSearches] = useState<Record<string, string>>({});
   // Datumsfilter (Standard: letzte zwei Wochen)
   const [dateRangePreset, setDateRangePreset] = useState<DateRangePreset>('2wochen');
   const [dateRangeFrom, setDateRangeFrom] = useState<string>('');
@@ -219,11 +261,22 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
   }, [sortField]);
 
   const sortedDictations = useMemo(() => {
-    if (!sortField) return dictations;
+    let result = dictations;
+    // Pro Spaltensuche: nur Zeilen behalten, in jeder aktiven Suchspalte
+    // der Suchbegriff (case-insensitive, Umlaut-tolerant) vorkommt.
+    const activeSearches = Object.entries(columnSearches).filter(([, term]) => term.trim() !== '');
+    if (activeSearches.length > 0) {
+      result = result.filter(d =>
+        activeSearches.every(([colId, term]) =>
+          matchesSearch(ARCHIVE_SEARCH_DEFS[colId]?.matches(d), term)
+        )
+      );
+    }
+    if (!sortField) return result;
     const accessor = ARCHIVE_SORT_ACCESSORS[sortField];
-    if (!accessor) return dictations;
-    return [...dictations].sort(makeComparator(accessor, sortDirection));
-  }, [dictations, sortField, sortDirection]);
+    if (!accessor) return result;
+    return [...result].sort(makeComparator(accessor, sortDirection));
+  }, [dictations, columnSearches, sortField, sortDirection]);
   
   const loadArchivedDictations = useCallback(async () => {
     try {
@@ -757,6 +810,29 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
                   ))}
                   <th className="px-3 py-2 text-right font-medium text-gray-600 dark:text-gray-400">Aktionen</th>
                 </tr>
+                {/* Pro Spaltensuche: Suchfeld je Spalte unter der Kopfzeile */}
+                <ColumnSearchRow<ArchivedDictation>
+                  columnIds={columnConfig.columns.map(col => col.id)}
+                  searchDefs={ARCHIVE_SEARCH_DEFS}
+                  values={columnSearches}
+                  onChange={(colId, value) =>
+                    setColumnSearches(prev => ({ ...prev, [colId]: value }))
+                  }
+                  trailingCells={
+                    <td className="px-3 py-1.5 text-right">
+                      {Object.values(columnSearches).some(v => v.trim() !== '') && (
+                        <button
+                          className="btn btn-xs btn-ghost text-gray-500"
+                          onClick={() => setColumnSearches({})}
+                          title="Alle Suchbegriffe löschen"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </td>
+                  }
+                  ariaLabel="Archiv durchsuchen"
+                />
               </thead>
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                 {dictations.length === 0 ? (

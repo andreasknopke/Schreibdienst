@@ -12,6 +12,7 @@ import CorrectionLogViewer from './CorrectionLogViewer';
 import ArchiveView from './ArchiveView';
 import DateRangeFilter, { computeDateBounds, type DateRangePreset } from './DateRangeFilter';
 import EditableTextWithMitlesen from './EditableTextWithMitlesen';
+import ColumnSearchRow, { matchesSearch, type ColumnSearchDef } from './ColumnSearchRow';
 import {
   useColumnConfig,
   ConfigurableTh,
@@ -143,6 +144,46 @@ const QUEUE_SORT_ACCESSORS: Record<QueueSortField, SortAccessor<Dictation>> = {
   created_at: d => new Date(d.created_at).getTime(),
   audio_duration_seconds: d => d.audio_duration_seconds,
   bemerkung: d => d.bemerkung,
+};
+
+// Suchwerte pro Spalte für die pro Spaltensuche (ColumnSearchRow).
+// Termine/Daten werden als lokal formatierter String durchsucht, damit die
+// Suche dem sichtbaren Zelltext entspricht.
+const QUEUE_SEARCH_DEFS: Record<string, ColumnSearchDef> = {
+  order_number: { id: 'order_number', label: 'Auftrag', matches: d => d.order_number },
+  username: { id: 'username', label: 'Benutzer', matches: d => d.username },
+  status: {
+    id: 'status',
+    label: 'Status',
+    matches: d => (({ pending: 'Wartend', processing: 'In Bearbeitung', completed: 'Fertig', error: 'Fehler' } as Record<string, string>)[d.status]) ?? d.status,
+  },
+  priority: {
+    id: 'priority',
+    label: 'Priorität',
+    matches: d => (({ stat: 'STAT', urgent: 'Dringend', normal: 'Normal' } as Record<string, string>)[d.priority]) ?? d.priority,
+  },
+  fachabteilung: { id: 'fachabteilung', label: 'Abteilung', matches: d => d.fachabteilung ?? '' },
+  termin: {
+    id: 'termin',
+    label: 'Termin',
+    matches: d => (d.termin ? new Date(d.termin).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''),
+  },
+  patient_name: { id: 'patient_name', label: 'Patient', matches: d => d.patient_name ?? '' },
+  created_at: {
+    id: 'created_at',
+    label: 'Erstellt',
+    matches: d => new Date(d.created_at).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+  },
+  audio_duration_seconds: {
+    id: 'audio_duration_seconds',
+    label: 'Dauer',
+    matches: d => {
+      const mins = Math.floor(d.audio_duration_seconds / 60);
+      const secs = Math.floor(d.audio_duration_seconds % 60);
+      return `${mins}:${secs.toString().padStart(2, '0')}`;
+    },
+  },
+  bemerkung: { id: 'bemerkung', label: 'Bemerkung', matches: d => d.bemerkung ?? '' },
 };
 
 /**
@@ -394,6 +435,8 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [userFilter, setUserFilter] = useState<string>('');
   const [fachabteilungFilter, setFachabteilungFilter] = useState<string>('');
+  // Pro Spaltensuche: Suchbegriffe je Spalten-ID (leer = keine Suche)
+  const [columnSearches, setColumnSearches] = useState<Record<string, string>>({});
   // Datumsfilter (Standard: letzte zwei Wochen)
   const [dateRangePreset, setDateRangePreset] = useState<DateRangePreset>('2wochen');
   const [dateRangeFrom, setDateRangeFrom] = useState<string>('');
@@ -608,11 +651,22 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
       result = result.filter(d => d.fachabteilung === fachabteilungFilter);
     }
     
+    // Pro Spaltensuche: nur Zeilen behalten, in jeder aktiven Suchspalte
+    // der Suchbegriff (case-insensitive, Umlaut-tolerant) vorkommt.
+    const activeSearches = Object.entries(columnSearches).filter(([, term]) => term.trim() !== '');
+    if (activeSearches.length > 0) {
+      result = result.filter(d =>
+        activeSearches.every(([colId, term]) =>
+          matchesSearch(QUEUE_SEARCH_DEFS[colId]?.matches(d), term)
+        )
+      );
+    }
+    
     // Sortierung – Accessors siehe QUEUE_SORT_ACCESSORS (verhalten wie zuvor)
     result.sort(makeComparator(QUEUE_SORT_ACCESSORS[sortField], sortDirection));
     
     return result;
-  }, [dictations, fachabteilungFilter, sortField, sortDirection]);
+  }, [dictations, fachabteilungFilter, columnSearches, sortField, sortDirection]);
 
   // Check worker status
   const checkWorkerStatus = useCallback(async () => {
@@ -2168,6 +2222,30 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                   ))}
                   <th className="px-3 py-2 text-center font-medium text-gray-600 dark:text-gray-400">Aktion</th>
                 </tr>
+                {/* Pro Spaltensuche: Suchfeld je Spalte unter der Kopfzeile */}
+                <ColumnSearchRow<Dictation>
+                  columnIds={columnConfig.columns.map(col => col.id)}
+                  searchDefs={QUEUE_SEARCH_DEFS}
+                  values={columnSearches}
+                  onChange={(colId, value) =>
+                    setColumnSearches(prev => ({ ...prev, [colId]: value }))
+                  }
+                  leadingCells={
+                    <td className="px-2 py-1.5">
+                      {Object.values(columnSearches).some(v => v.trim() !== '') && (
+                        <button
+                          className="btn btn-xs btn-ghost text-gray-500"
+                          onClick={() => setColumnSearches({})}
+                          title="Alle Suchbegriffe löschen"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </td>
+                  }
+                  trailingCells={<td className="px-3 py-1.5" />}
+                  ariaLabel="Diktat-Warteschlange durchsuchen"
+                />
               </thead>
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                 {filteredAndSortedDictations.map((d) => (

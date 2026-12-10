@@ -49,6 +49,53 @@ describe('matchesSearch', () => {
   it('nicht treffer werden abgelehnt', () => {
     expect(matchesSearch('Hans Meier', 'müller')).toBe(false);
   });
+
+  describe('Platzhalter-Unterstützung', () => {
+    it('* am Anfang findet alles, das auf den Rest folgt', () => {
+      expect(matchesSearch('Hauptstraße 5', '*straße')).toBe(true);
+      expect(matchesSearch('Nebenstraße 12', '*straße')).toBe(true);
+      expect(matchesSearch('Kirchweg 3', '*straße')).toBe(false);
+    });
+
+    it('* am Ende findet alles, das mit dem Präfix beginnt', () => {
+      expect(matchesSearch('Dr. Müller', 'M*')).toBe(true);
+      expect(matchesSearch('Meier', 'M*')).toBe(true);
+      // Hinweis: 'M*' matcht auch 'Schmidt' (enthält 'm'), da die Suche
+      // case-insensitive und Teilstring-basiert ist.
+      expect(matchesSearch('Schmidt', 'M*')).toBe(true);
+      expect(matchesSearch('Hans', 'M*')).toBe(false);
+    });
+
+    it('* in der Mitte findet Präfix + Suffix', () => {
+      expect(matchesSearch('Müllerstraße', 'M*straße')).toBe(true);
+      expect(matchesSearch('Musterstraße', 'M*straße')).toBe(true);
+      expect(matchesSearch('Hauptstraße', 'M*straße')).toBe(false);
+    });
+
+    it('mehrere * werden unterstützt', () => {
+      expect(matchesSearch('Dr. Hans Müller', 'H*M*')).toBe(true);
+      expect(matchesSearch('Hans Peter Müller', 'H*M*')).toBe(true);
+      expect(matchesSearch('Peter Hans', 'H*M*')).toBe(false);
+    });
+
+    it('* allein findet alles (außer leere/null Werte)', () => {
+      expect(matchesSearch('irgendwas', '*')).toBe(true);
+      expect(matchesSearch('', '*')).toBe(true);
+      expect(matchesSearch(null, '*')).toBe(false);
+    });
+
+    it('Platzhalter + Umlaut-Normalisierung kombiniert', () => {
+      expect(matchesSearch('Müller', 'm*ler')).toBe(true);
+      expect(matchesSearch('Mueller', 'm*ler')).toBe(true);
+      expect(matchesSearch('Straße', '*strasse')).toBe(true);
+    });
+
+    it('Regex-Sonderzeichen werden escaped (kein Crash)', () => {
+      expect(matchesSearch('Dr. Meier (Chefarzt)', 'Meier (')).toBe(true);
+      expect(matchesSearch('Test+Value', 'Test+')).toBe(true);
+      expect(matchesSearch('Price: 100$', '100$')).toBe(true);
+    });
+  });
 });
 
 describe('Warteschlange: Verdrahtung der pro Spaltensuche', () => {

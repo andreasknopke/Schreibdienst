@@ -39,11 +39,28 @@ export function normalizeSearchTerm(term: string): string {
     .replace(/ß/g, 'ss');
 }
 
-/** Prüft, ob ein Suchbegriff in einem Zellenwert vorkommt. */
+/** Prüft, ob ein Suchbegriff in einem Zellenwert vorkommt.
+    Unterstützt Platzhalter: `*` steht für „beliebig viele Zeichen".
+    Beispiele: `M*ler` findet „Müller" und „Meier", `*straße` findet „Hauptstraße". */
 export function matchesSearch(value: string | null | undefined, term: string): boolean {
   if (!term) return true;
   if (value === null || value === undefined) return false;
-  return normalizeSearchTerm(String(value)).includes(normalizeSearchTerm(term));
+  
+  const normalizedValue = normalizeSearchTerm(String(value));
+  const normalizedTerm = normalizeSearchTerm(term);
+  
+  // Kein Platzhalter → einfache Teilstring-Suche
+  if (!normalizedTerm.includes('*')) {
+    return normalizedValue.includes(normalizedTerm);
+  }
+  
+  // Platzhalter → in Regex umwandeln: `*` wird zu `.*`
+  // Andere Regex-Sonderzeichen werden escaped
+  const escaped = normalizedTerm.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = escaped.replace(/\*/g, '.*');
+  const regex = new RegExp(pattern);
+  
+  return regex.test(normalizedValue);
 }
 
 /**

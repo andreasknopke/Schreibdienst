@@ -23,7 +23,8 @@
  * Steuerung ausschließlich über Umgebungsvariablen:
  *   PHONEM_SIDECAR_URL        z. B. http://192.168.188.185:8002  (leer = aus)
  *   PHONEM_MODE               off | detect | full   (Default: full)
- *   PHONEM_SIDECAR_TIMEOUT_MS Default 2000
+ *   PHONEM_SIDECAR_TIMEOUT_MS Default 2000 (Online-Chunks)
+ *   PHONEM_OFFLINE_TIMEOUT_MS Default 30000 (pro Offline-Chunk, 30 s Audio)
  *   PHONEM_LOG_PHONES         1/true/on = Diagnose: Sidecar bei JEDER Chunk-Zeile
  *                             fragen und die vollständige Phone-Kette loggen
  *                             (auch ohne Schlüsselwort aus dem Verwechslungswörterbuch)
@@ -101,6 +102,17 @@ export function phonemGeneralCheckEnabled(): boolean {
 function sidecarTimeoutMs(): number {
   const n = Number(process.env.PHONEM_SIDECAR_TIMEOUT_MS);
   return Number.isFinite(n) && n > 0 ? n : 2000;
+}
+
+/**
+ * Timeout je Sidecar-Aufruf im Offline-Modus (pro Audio-Chunk, z. B. 30 s).
+ * Online braucht harte 2 s Latenzgrenze; offline verarbeiten wir längere
+ * Diktate (2–15 min) in Chunks und dürfen pro Chunk deutlich mehr Zeit geben.
+ * Default: 30000 ms (überschreibbar via PHONEM_OFFLINE_TIMEOUT_MS).
+ */
+export function phonemOfflineTimeoutMs(): number {
+  const n = Number(process.env.PHONEM_OFFLINE_TIMEOUT_MS);
+  return Number.isFinite(n) && n > 0 ? n : 30000;
 }
 
 /**

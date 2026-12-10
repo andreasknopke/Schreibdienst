@@ -20,16 +20,31 @@ interface DictionaryOperation {
   groupName?: string;
 }
 
+interface PhonemCorrectionItem {
+  from: string;
+  to: string;
+}
+
+interface PhonemSuggestionItem {
+  written: string;
+  candidate: string;
+  replacement: string;
+}
+
 interface CorrectionLogMetadata {
   version?: number;
   targetUsername?: string;
   dictionaryOperations?: DictionaryOperation[];
+  debug?: string;
+  mode?: string;
+  corrections?: PhonemCorrectionItem[];
+  suggestions?: PhonemSuggestionItem[];
 }
 
 interface CorrectionLogEntry {
   id: number;
   dictation_id: number;
-  correction_type: 'textFormatting' | 'dictionary' | 'standardDictionary' | 'privateDictionary' | 'llm' | 'doublePrecision' | 'manual';
+  correction_type: 'textFormatting' | 'dictionary' | 'standardDictionary' | 'privateDictionary' | 'llm' | 'doublePrecision' | 'phonem' | 'manual';
   model_name?: string;
   model_provider?: string;
   username?: string;
@@ -64,6 +79,7 @@ const correctionTypeLabels: Record<string, string> = {
   privateDictionary: '📗 Privates Wörterbuch',
   llm: '🤖 KI-Korrektur',
   doublePrecision: '🔍 Double Precision Merge',
+  phonem: '🎵 Phonem-Korrektur',
   manual: '✏️ Manuelle Korrektur'
 };
 
@@ -74,6 +90,7 @@ const correctionTypeDescriptions: Record<string, string> = {
   privateDictionary: 'Deterministische Korrektur durch das private Wörterbuch',
   llm: 'KI-gestützte Grammatik- und Rechtschreibkorrektur',
   doublePrecision: 'Vergleich und Zusammenführung zweier Transkriptionen durch LLM',
+  phonem: 'Akustische Gegenprüfung über den Phonem-Sidecar (IPA-Alignment) als finaler Schritt',
   manual: 'Manuelle Korrektur durch Benutzer'
 };
 
@@ -107,6 +124,11 @@ const correctionTypeStyles: Record<string, { container: string; header: string; 
     container: 'border-cyan-200 dark:border-cyan-800',
     header: 'bg-cyan-50 dark:bg-cyan-900/20 hover:bg-cyan-100 dark:hover:bg-cyan-900/30',
     label: 'text-cyan-800 dark:text-cyan-300',
+  },
+  phonem: {
+    container: 'border-teal-200 dark:border-teal-800',
+    header: 'bg-teal-50 dark:bg-teal-900/20 hover:bg-teal-100 dark:hover:bg-teal-900/30',
+    label: 'text-teal-800 dark:text-teal-300',
   },
   manual: {
     container: 'border-rose-200 dark:border-rose-800',
@@ -442,6 +464,43 @@ export default function CorrectionLogViewer({ dictationId, onClose }: Correction
                           </div>
 
                           {renderDictionaryOperations(log)}
+
+                          {log.correction_type === 'phonem' && (log.metadata?.corrections?.length || log.metadata?.suggestions?.length || log.metadata?.debug) ? (
+                            <div className="bg-teal-50 dark:bg-teal-900/20 border border-teal-200 dark:border-teal-800 rounded-lg p-3 space-y-2">
+                              <div className="text-xs font-medium text-teal-800 dark:text-teal-300">
+                                🎵 Phonem-Befund{log.metadata?.mode ? ` (Modus: ${log.metadata.mode})` : ''}:
+                              </div>
+                              {log.metadata?.corrections && log.metadata.corrections.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {log.metadata.corrections.map((c, idx) => (
+                                    <span
+                                      key={`${log.id}-ph-corr-${idx}`}
+                                      className="rounded-full border border-teal-300 dark:border-teal-700 bg-white dark:bg-teal-950/40 px-2.5 py-0.5 text-xs text-teal-900 dark:text-teal-200"
+                                    >
+                                      <span className="font-medium">{c.from}</span> → <span className="font-semibold">{c.to}</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              {log.metadata?.suggestions && log.metadata.suggestions.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {log.metadata.suggestions.map((s, idx) => (
+                                    <span
+                                      key={`${log.id}-ph-sug-${idx}`}
+                                      className="rounded-full border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 px-2.5 py-0.5 text-xs text-amber-900 dark:text-amber-200"
+                                    >
+                                      {s.replacement}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              {log.metadata?.debug && (
+                                <div className="text-[11px] text-teal-700 dark:text-teal-400 font-mono">
+                                  {log.metadata.debug}
+                                </div>
+                              )}
+                            </div>
+                          ) : null}
 
                           {/* Original Text */}
                           <div>

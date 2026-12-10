@@ -6,9 +6,9 @@ import mysql from 'mysql2/promise';
 // Types
 // ============================================================
 
-export type CorrectionType = 'textFormatting' | 'dictionary' | 'standardDictionary' | 'privateDictionary' | 'llm' | 'doublePrecision' | 'manual';
+export type CorrectionType = 'textFormatting' | 'dictionary' | 'standardDictionary' | 'privateDictionary' | 'llm' | 'doublePrecision' | 'phonem' | 'manual';
 
-const CORRECTION_TYPE_ENUM = "ENUM('textFormatting', 'dictionary', 'standardDictionary', 'privateDictionary', 'llm', 'doublePrecision', 'manual')";
+const CORRECTION_TYPE_ENUM = "ENUM('textFormatting', 'dictionary', 'standardDictionary', 'privateDictionary', 'llm', 'doublePrecision', 'phonem', 'manual')";
 
 export interface CorrectionLogEntry {
   id: number;
@@ -171,6 +171,10 @@ export function logDoublePrecisionCorrection(dictationId: number, textBefore: st
   return getPool().then(db => _logCorrection(db, dictationId, 'doublePrecision', textBefore, textAfter, { modelName, modelProvider, changeScore, metadata }));
 }
 
+export function logPhonemCorrection(dictationId: number, textBefore: string, textAfter: string, changeScore?: number, metadata?: unknown) {
+  return getPool().then(db => _logCorrection(db, dictationId, 'phonem', textBefore, textAfter, { changeScore, metadata }));
+}
+
 export function logManualCorrection(dictationId: number, textBefore: string, textAfter: string, username: string, changeScore?: number) {
   return getPool().then(db => _logCorrection(db, dictationId, 'manual', textBefore, textAfter, { username, changeScore }));
 }
@@ -213,6 +217,10 @@ export function logLLMCorrectionWithRequest(req: NextRequest, dictationId: numbe
 
 export function logDoublePrecisionCorrectionWithRequest(req: NextRequest, dictationId: number, textBefore: string, textAfter: string, modelName: string, modelProvider: string, changeScore?: number, metadata?: unknown) {
   return getPoolForRequest(req).then(db => _logCorrection(db, dictationId, 'doublePrecision', textBefore, textAfter, { modelName, modelProvider, changeScore, metadata }));
+}
+
+export function logPhonemCorrectionWithRequest(req: NextRequest, dictationId: number, textBefore: string, textAfter: string, changeScore?: number, metadata?: unknown) {
+  return getPoolForRequest(req).then(db => _logCorrection(db, dictationId, 'phonem', textBefore, textAfter, { changeScore, metadata }));
 }
 
 export function logManualCorrectionWithRequest(req: NextRequest, dictationId: number, textBefore: string, textAfter: string, username: string, changeScore?: number) {

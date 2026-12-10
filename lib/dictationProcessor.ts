@@ -17,6 +17,7 @@ import {
   logTextFormattingCorrectionWithRequest,
   logLLMCorrectionWithRequest,
   logDoublePrecisionCorrectionWithRequest,
+  logPhonemCorrectionWithRequest,
 } from '@/lib/correctionLogDb';
 import { getRuntimeConfigWithRequest, getWhisperOfflineModelPath, getEffectiveOfflineService, getEffectiveDoublePrecisionService } from '@/lib/configDb';
 import { loadDictionaryWithRequest } from '@/lib/dictionaryDb';
@@ -35,6 +36,9 @@ import { getEffectivePrompt } from '@/lib/promptOverrides';
 import { chat, resolveConfig } from '@/lib/llmClient';
 import { correctDictation } from '@/lib/korrektur';
 import { getSharedConcurrencyLimiter, resolveMaxConcurrent } from '@/lib/concurrencyLimiter';
+import { phonemSidecarEnabled, phonemMode, phonemGeneralCheckEnabled } from '@/lib/phonemSidecar';
+import { getConfusableDictEntries } from '@/lib/confusableDictionaryDb';
+import { startPhonemPrefetch, applyFinalPhonemCorrection } from '@/lib/phonemCorrection';
 
 // ============================================================
 // Verarbeitungs-Scheduler
@@ -243,6 +247,15 @@ export async function processDictation(request: NextRequest, dictationId: number
     const audioData = new Uint8Array(audioResult.audio_data);
     const audioBlob = new Blob([audioData], { type: audioResult.audio_mime_type });
     console.log(`[Worker] Audio blob created: size=${audioBlob.size}, type=${audioBlob.type}, originalMime=${audioResult.audio_mime_type}`);
+
+    // Phonem-Sidecar: Phone-Kette früh parallel starten (textunabhängig).
+    // Die finale Korrektur läuft GANZ AM ENDE – nach Double-Precision-Judge
+    // und LLM-Korrektur –, damit auch ein vom Judge falsch gewähltes Wort
+    // noch akustisch korrigiert werden kann.
+    const phonemPrefetch = phonemSidecarEnabled()
+      ? startPhonemPrefetch(audioData, audioResult.audio_mime_type)
+      : undefined;
+
     // Offline-Diktate haben keinen UI-Toggle für das Wörterbuch-Set –
     // wir verwenden immer den Medical-Modus mit allen Wörterbüchern.
     // Kein DB-Lookup, um veraltete/stale Werte zu vermeiden (session-lokal wie im Frontend).
@@ -392,12 +405,65 @@ export async function processDictation(request: NextRequest, dictationId: number
       }
     }
     
+    // ── Finale Phonem-Korrektur (letzter Schritt) ─────────────────────────
+    // Läuft nach Double-Precision-Judge und LLM-Korrektur: Auch wenn ein STT
+    // das Wort korrekt erkannt hat, das Judge-LLM aber die falsche Variante
+    // gewählt hat, korrigiert hier noch die Akustik. Best-effort: bei jedem
+    // Fehler (Sidecar aus/Timeout/Netz) bleibt der Text unverändert.
+    let finalText = correctedText;
+    if (phonemPrefetch) {
+      try {
+        const confusableEntries = await getConfusableDictEntries(request).catch((e) => {
+          console.warn('[Worker Phonem] Laden fehlgeschlagen:', e?.message || e);
+          return [];
+        });
+        const generalCheckActive = phonemGeneralCheckEnabled() && dictionaryEntries.length > 0;
+        const generalTerms = generalCheckActive
+          ? Array.from(new Set(dictionaryEntries.map((e) => (e.correct || '').trim()).filter(Boolean)))
+          : [];
+        const phonemOutcome = await applyFinalPhonemCorrection(
+          correctedText,
+          confusableEntries,
+          phonemPrefetch,
+          { generalCheck: { enabled: generalCheckActive, terms: generalTerms } },
+        );
+        if (phonemOutcome.changed) {
+          console.log(`[Worker Phonem] ✓ Finale Phonem-Korrektur angewendet: ${phonemOutcome.debug}`);
+          try {
+            const phonemChangeScore = calculateChangeScore(correctedText, phonemOutcome.text);
+            await logPhonemCorrectionWithRequest(
+              request,
+              dictationId,
+              correctedText,
+              phonemOutcome.text,
+              phonemChangeScore,
+              {
+                version: 1,
+                debug: phonemOutcome.debug,
+                corrections: phonemOutcome.corrections,
+                suggestions: phonemOutcome.suggestions,
+                mode: phonemMode(),
+              }
+            );
+          } catch (logError: any) {
+            console.warn(`[Worker Phonem] Failed to log phonem correction: ${logError.message}`);
+          }
+          finalText = phonemOutcome.text;
+        } else {
+          console.log(`[Worker Phonem] Keine Änderung: ${phonemOutcome.debug}`);
+        }
+      } catch (phonemError: any) {
+        // Nie die Pipeline gefährden – der Text bleibt, wie er ist.
+        console.warn('[Worker Phonem] Fehler (ignoriert):', phonemError?.message || phonemError);
+      }
+    }
+
     // Berechne Änderungsscore für Ampelsystem (compare with raw transcript)
-    const changeScore = calculateChangeScore(rawTranscript, correctedText);
+    const changeScore = calculateChangeScore(rawTranscript, finalText);
     console.log(`[Worker] Change score for #${dictationId}: ${changeScore}%`);
     
     // DEBUG: Log what we're saving to DB
-    console.log(`[Worker] Saving to DB: rawTranscript=${rawTranscript?.length || 0} chars, segments=${segments?.length || 0} items, correctedText=${correctedText?.length || 0} chars`);
+    console.log(`[Worker] Saving to DB: rawTranscript=${rawTranscript?.length || 0} chars, segments=${segments?.length || 0} items, correctedText=${finalText?.length || 0} chars`);
     if (segments && segments.length > 0) {
       console.log(`[Worker] Segments JSON preview: ${JSON.stringify(segments).substring(0, 300)}...`);
     }
@@ -406,7 +472,7 @@ export async function processDictation(request: NextRequest, dictationId: number
       rawTranscript: rawTranscript,
       segments: segments, // Word-level timestamps for "Mitlesen" highlighting
       transcript: rawTranscript, // Keep for backwards compatibility
-      correctedText: correctedText,
+      correctedText: finalText,
       changeScore: changeScore,
     });
     

@@ -9,7 +9,7 @@ import {
   type DuplicateGroup,
 } from './duplicateDictations';
 
-const CORRECTION_TYPE_ENUM = "ENUM('textFormatting', 'dictionary', 'standardDictionary', 'privateDictionary', 'llm', 'doublePrecision', 'manual')";
+const CORRECTION_TYPE_ENUM = "ENUM('textFormatting', 'dictionary', 'standardDictionary', 'privateDictionary', 'llm', 'doublePrecision', 'phonem', 'manual')";
 
 // Bearbeitungssperre: ein Claim gilt als verwaist, wenn er länger als diese
 // Zeit nicht per Heartbeat erneuert wurde. Client erneuert alle ~30s.

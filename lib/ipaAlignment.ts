@@ -358,7 +358,16 @@ export interface TranscriptAlignment {
   quality: number;
 }
 
-const MAX_DP_CELLS = 4_000_000;
+/**
+ * Ab dieser Zellenanzahl (n * m) wechselt das globale Alignment in den
+ * gebandeten Modus. Bis 500 000 Zellen (typische Online-Chunks bis ~45 s)
+ * bleibt das volle Needleman-Wunsch-DP exakt unverändert; bei längeren
+ * Offline-Diktaten (2–15 min, 2 000–15 000 Phone) hält das Band Speicher
+ * und Rechenzeit linear in der Diktatlänge.
+ */
+const FULL_DP_MAX_CELLS = 500_000;
+/** Maximale Zellenzahl auch im gebandeten Modus (~30 MB Backpointer-Puffer). */
+const BANDED_MAX_CELLS = 30_000_000;
 
 /** Ab dieser Substitutionskosten gilt ein Phone-Paar als „sauber verankert". */
 export const ANCHOR_GOOD_COST = 0.3;
@@ -375,6 +384,192 @@ function emptyAlignment(tokens: TranscriptWordToken[], audioLength: number): Tra
     audioLength,
     quality: 0,
   };
+}
+
+/**
+ * Berechnet eine vorberechnete Indel-/Substitutions-Tabelle für alle im
+ * aktuellen Lauf vorkommenden Phone-Symbole. Das beschleunigt lange
+ * Offline-Alignments (2–15 min) um Größenordnungen, ohne das Ergebnis
+ * gegenüber `phoneSubstitutionCost`/`phoneIndelCost` zu verändern.
+ */
+function buildPhoneLookup(ref: string[], audio: string[]): {
+  refIds: Int32Array;
+  audioIds: Int32Array;
+  indel: Float64Array;
+  sub: Float64Array;
+  vocabSize: number;
+} {
+  const symToId = new Map<string, number>();
+  const symbols: string[] = [];
+  const intern = (s: string): number => {
+    const existing = symToId.get(s);
+    if (existing !== undefined) return existing;
+    const id = symbols.length;
+    symToId.set(s, id);
+    symbols.push(s);
+    return id;
+  };
+
+  const refIds = new Int32Array(ref.length);
+  for (let i = 0; i < ref.length; i++) refIds[i] = intern(ref[i]);
+  const audioIds = new Int32Array(audio.length);
+  for (let j = 0; j < audio.length; j++) audioIds[j] = intern(audio[j]);
+
+  const V = symbols.length;
+  const indel = new Float64Array(V);
+  const sub = new Float64Array(V * V);
+  for (let a = 0; a < V; a++) {
+    indel[a] = phoneIndelCost(symbols[a]);
+    for (let b = 0; b < V; b++) {
+      sub[a * V + b] = phoneSubstitutionCost(symbols[a], symbols[b]);
+    }
+  }
+  return { refIds, audioIds, indel, sub, vocabSize: V };
+}
+
+/**
+ * Gebandetes Needleman-Wunsch-Alignment für lange Offline-Diktate (2–15 min).
+ *
+ * Um die skalierten Diagonale `center(i) = round(i * m / n)` wird ein Band
+ * der halben Breite `halfBand` geführt. Das fängt sowohl systematische
+ * Längenunterschiede (z. B. LLM-Überschriften oder eingefügte Abkürzungen) als
+ * auch lokale Sprechtempo-Schwankungen ab und benötigt dabei nur
+ * `O(n * 2 * halfBand)` Zeit und Speicher statt `O(n * m)`.
+ */
+function alignBanded(
+  ref: string[],
+  audio: string[],
+): { matchedAudioForRef: Int32Array; refMoveCost: Float64Array; goodRef: number } | null {
+  const n = ref.length;
+  const m = audio.length;
+  // Halbe Bandbreite: mindestens 300 Phone (~20 s), bei langen Diktaten ~12 %
+  // der Audiolänge (max. 1200 Phone ≈ ±80 s Drift), zusätzlich Längen-Delta.
+  const lenDelta = Math.abs(m - n);
+  const halfBand = Math.min(m, Math.max(300, Math.min(1200, Math.ceil(Math.max(n, m) * 0.12)) + lenDelta));
+  const bandWidth = 2 * halfBand + 1;
+  if ((n + 1) * bandWidth > BANDED_MAX_CELLS) return null;
+
+  const { refIds, audioIds, indel, sub, vocabSize: V } = buildPhoneLookup(ref, audio);
+  const INF = 1e15;
+
+  const back = new Uint8Array((n + 1) * bandWidth);
+  const rowStarts = new Int32Array(n + 1);
+  const rowEnds = new Int32Array(n + 1);
+
+  let prev = new Float64Array(bandWidth);
+  let cur = new Float64Array(bandWidth);
+  prev.fill(INF);
+
+  // Zeile 0: j = 0 .. min(m, halfBand)
+  rowStarts[0] = 0;
+  rowEnds[0] = Math.min(m, halfBand);
+  prev[0] = 0;
+  for (let j = 1; j <= rowEnds[0]; j++) {
+    prev[j] = prev[j - 1] + indel[audioIds[j - 1]];
+    back[j] = 2;
+  }
+
+  const ratio = m / n;
+  for (let i = 1; i <= n; i++) {
+    const center = Math.round(i * ratio);
+    const jMin = Math.max(0, center - halfBand);
+    const jMax = Math.min(m, center + halfBand);
+    rowStarts[i] = jMin;
+    rowEnds[i] = jMax;
+
+    const prevMin = rowStarts[i - 1];
+    const prevMax = rowEnds[i - 1];
+    const rId = refIds[i - 1];
+    const rIndel = indel[rId];
+    const rSubBase = rId * V;
+    const backRow = i * bandWidth;
+
+    cur.fill(INF);
+
+    for (let j = jMin; j <= jMax; j++) {
+      const idx = j - jMin;
+      let best = INF;
+      let move = 1;
+
+      if (j === 0) {
+        if (0 >= prevMin && 0 <= prevMax) {
+          best = prev[0 - prevMin] + rIndel;
+          move = 1;
+        }
+      } else {
+        // Match / Substitution aus (i-1, j-1)
+        if (j - 1 >= prevMin && j - 1 <= prevMax) {
+          const cand = prev[j - 1 - prevMin] + sub[rSubBase + audioIds[j - 1]];
+          if (cand < best) {
+            best = cand;
+            move = 0;
+          }
+        }
+        // Deletion ref aus (i-1, j)
+        if (j >= prevMin && j <= prevMax) {
+          const cand = prev[j - prevMin] + rIndel;
+          if (cand < best) {
+            best = cand;
+            move = 1;
+          }
+        }
+        // Insertion audio aus (i, j-1)
+        if (j - 1 >= jMin) {
+          const cand = cur[idx - 1] + indel[audioIds[j - 1]];
+          if (cand < best) {
+            best = cand;
+            move = 2;
+          }
+        }
+      }
+
+      cur[idx] = best;
+      back[backRow + idx] = move;
+    }
+
+    const tmp = prev;
+    prev = cur;
+    cur = tmp;
+  }
+
+  // Zielzelle (n, m) muss im Band der letzten Zeile liegen (garantiert, da center(n) = m).
+  if (m < rowStarts[n] || m > rowEnds[n] || prev[m - rowStarts[n]] >= INF / 2) {
+    return null;
+  }
+
+  const matchedAudioForRef = new Int32Array(n).fill(-1);
+  const refMoveCost = new Float64Array(n);
+  let goodRef = 0;
+  let i = n;
+  let j = m;
+  while (i > 0 || j > 0) {
+    if (i === 0) {
+      j -= 1;
+      continue;
+    }
+    if (j === 0) {
+      refMoveCost[i - 1] += indel[refIds[i - 1]];
+      i -= 1;
+      continue;
+    }
+    const jMin = rowStarts[i];
+    const move = back[i * bandWidth + (j - jMin)];
+    if (move === 0) {
+      const cost = sub[refIds[i - 1] * V + audioIds[j - 1]];
+      refMoveCost[i - 1] += cost;
+      matchedAudioForRef[i - 1] = j - 1;
+      if (cost <= ANCHOR_GOOD_COST) goodRef += 1;
+      i -= 1;
+      j -= 1;
+    } else if (move === 1) {
+      refMoveCost[i - 1] += indel[refIds[i - 1]];
+      i -= 1;
+    } else {
+      j -= 1;
+    }
+  }
+
+  return { matchedAudioForRef, refMoveCost, goodRef };
 }
 
 /**
@@ -411,74 +606,85 @@ export function alignTranscriptToPhones(
   const n = ref.length;
   const m = audio.length;
   if (n === 0) return emptyAlignment(tokens, audio.length);
-  if (n * m > MAX_DP_CELLS) return emptyAlignment(tokens, audio.length);
 
-  const width = m + 1;
-  const back = new Uint8Array((n + 1) * width);
-  let prev = new Float64Array(width);
-  let cur = new Float64Array(width);
+  let matchedAudioForRef: Int32Array;
+  let refMoveCost: Float64Array;
+  let goodRef: number;
 
-  for (let j = 1; j <= m; j++) {
-    prev[j] = prev[j - 1] + phoneIndelCost(audio[j - 1]);
-    back[j] = 2; // Audio-Phone eingefügt
-  }
+  if (n * m > FULL_DP_MAX_CELLS) {
+    const banded = alignBanded(ref, audio);
+    if (!banded) return emptyAlignment(tokens, audio.length);
+    matchedAudioForRef = banded.matchedAudioForRef;
+    refMoveCost = banded.refMoveCost;
+    goodRef = banded.goodRef;
+  } else {
+    const width = m + 1;
+    const back = new Uint8Array((n + 1) * width);
+    let prev = new Float64Array(width);
+    let cur = new Float64Array(width);
 
-  for (let i = 1; i <= n; i++) {
-    cur[0] = prev[0] + phoneIndelCost(ref[i - 1]);
-    back[i * width] = 1; // Referenz-Phone fehlt
-    const refPhone = ref[i - 1];
     for (let j = 1; j <= m; j++) {
-      const sub = prev[j - 1] + phoneSubstitutionCost(refPhone, audio[j - 1]);
-      const del = prev[j] + phoneIndelCost(refPhone);
-      const ins = cur[j - 1] + phoneIndelCost(audio[j - 1]);
-      let best = sub;
-      let move = 0; // 0 = match/sub, 1 = del ref, 2 = ins audio
-      if (del < best) {
-        best = del;
-        move = 1;
-      }
-      if (ins < best) {
-        best = ins;
-        move = 2;
-      }
-      cur[j] = best;
-      back[i * width + j] = move;
+      prev[j] = prev[j - 1] + phoneIndelCost(audio[j - 1]);
+      back[j] = 2; // Audio-Phone eingefügt
     }
-    const tmp = prev;
-    prev = cur;
-    cur = tmp;
-  }
 
-  // Traceback.
-  const matchedAudioForRef = new Int32Array(n).fill(-1);
-  const refMoveCost = new Float64Array(n);
-  let goodRef = 0;
-  let i = n;
-  let j = m;
-  while (i > 0 || j > 0) {
-    if (i === 0) {
-      j -= 1;
-      continue;
+    for (let i = 1; i <= n; i++) {
+      cur[0] = prev[0] + phoneIndelCost(ref[i - 1]);
+      back[i * width] = 1; // Referenz-Phone fehlt
+      const refPhone = ref[i - 1];
+      for (let j = 1; j <= m; j++) {
+        const sub = prev[j - 1] + phoneSubstitutionCost(refPhone, audio[j - 1]);
+        const del = prev[j] + phoneIndelCost(refPhone);
+        const ins = cur[j - 1] + phoneIndelCost(audio[j - 1]);
+        let best = sub;
+        let move = 0; // 0 = match/sub, 1 = del ref, 2 = ins audio
+        if (del < best) {
+          best = del;
+          move = 1;
+        }
+        if (ins < best) {
+          best = ins;
+          move = 2;
+        }
+        cur[j] = best;
+        back[i * width + j] = move;
+      }
+      const tmp = prev;
+      prev = cur;
+      cur = tmp;
     }
-    if (j === 0) {
-      refMoveCost[i - 1] += phoneIndelCost(ref[i - 1]);
-      back[i * width] = 1;
-      i -= 1;
-      continue;
-    }
-    const move = back[i * width + j];
-    if (move === 0) {
-      const cost = phoneSubstitutionCost(ref[i - 1], audio[j - 1]);
-      refMoveCost[i - 1] += cost;
-      matchedAudioForRef[i - 1] = j - 1;
-      if (cost <= ANCHOR_GOOD_COST) goodRef += 1;
-      i -= 1;
-      j -= 1;
-    } else if (move === 1) {
-      refMoveCost[i - 1] += phoneIndelCost(ref[i - 1]);
-      i -= 1;
-    } else {
-      j -= 1;
+
+    // Traceback.
+    matchedAudioForRef = new Int32Array(n).fill(-1);
+    refMoveCost = new Float64Array(n);
+    goodRef = 0;
+    let i = n;
+    let j = m;
+    while (i > 0 || j > 0) {
+      if (i === 0) {
+        j -= 1;
+        continue;
+      }
+      if (j === 0) {
+        refMoveCost[i - 1] += phoneIndelCost(ref[i - 1]);
+        back[i * width] = 1;
+        i -= 1;
+        continue;
+      }
+      const move = back[i * width + j];
+      if (move === 0) {
+        const cost = phoneSubstitutionCost(ref[i - 1], audio[j - 1]);
+        refMoveCost[i - 1] += cost;
+        matchedAudioForRef[i - 1] = j - 1;
+        if (cost <= ANCHOR_GOOD_COST) goodRef += 1;
+        i -= 1;
+        j -= 1;
+      } else if (move === 1) {
+        refMoveCost[i - 1] += phoneIndelCost(ref[i - 1]);
+        i -= 1;
+      } else {
+        j -= 1;
+      }
     }
   }
 

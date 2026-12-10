@@ -135,6 +135,43 @@ Aktivierung: `PHONEM_GENERAL_CHECK=1` (Default: aus).
 Ohne `PHONEM_LOG_PHONES`/`PHONEM_GENERAL_CHECK` bleibt das Performance-Gate
 aktiv: Der Sidecar wird nur gefragt, wenn ein Schlüsselwort im Text steht.
 
+## Offline-Modus (Double-Precision + Re-Correct)
+
+Dieselben `PHONEM_*`-Variablen und dieselbe Engine gelten für die
+Offline-Diktatverarbeitung – mit einem entscheidenden Unterschied im
+Zeitpunkt: Die Phonem-Korrektur läuft dort als **allerletzter Schritt** –
+nach dem Double-Precision-Judge (Merge zweier STTs durch das LLM) und nach
+der finalen LLM-Korrektur.
+
+Warum? Im Double-Precision-Modus (WhisperX + Voxtral) kann ein STT das Wort
+korrekt erkannt haben, das Judge-LLM beim Merge aber trotzdem die falsche
+Variante wählen. Im Text ist die akustische Evidenz dann schon verloren –
+erst der Abgleich gegen die Phone-Kette am Ende kann den Fehler noch
+korrigieren.
+
+Umsetzung:
+
+- `lib/phonemCorrection.ts` – `startPhonemPrefetch()` startet die
+  Phone-Kette früh parallel zur Transkription (textunabhängig);
+  `applyFinalPhonemCorrection()` wendet Stufe A (+ optional Stufe B) auf den
+  finalen Text an. Best-effort wie online: jeder Fehler → Text unverändert.
+- Lange Diktate (2–15 min):
+  - Nach der FFmpeg-Normalisierung zerlegt `splitPcmWavIntoChunks()` die
+    PCM-WAV-Datei in überlappende 30-s-Chunks (1 s Überlappung) und ruft den
+    Sidecar mit eigenem Offline-Timeout (`PHONEM_OFFLINE_TIMEOUT_MS`, Default
+    30 000 ms je Chunk) ab; `mergeChunkPhonemResults()` fügt die Phone über
+    `frames`-Zeitstempel überlappungsfrei wieder zusammen.
+  - Ab 500 000 DP-Zellen schaltet `alignTranscriptToPhones()` automatisch in
+    ein gebandetes Needleman-Wunsch-Alignment (`alignBanded`) mit
+    vorberechneter Kosten-Tabelle – skaliert linear bis >15 min Diktatlänge.
+- `lib/dictationProcessor.ts` – Prefetch direkt nach dem Audio-Load, finale
+  Korrektur nach `correctText`, ChangeScore wird erst danach berechnet.
+- `app/api/offline-dictations/recorrect/route.ts` – gleiche Logik in der
+  Nachkorrektur, damit ein Re-Correct die Phonem-Ersetzungen nicht zurücksetzt.
+- Protokoll: neuer `correction_type 'phonem'` in `correction_log`
+  (nur bei tatsächlicher Textänderung), sichtbar im Korrekturprotokoll-Viewer
+  inkl. Ersetzungen, Klammer-Vorschlägen und Debug-Kurztext.
+
 ## Fallback
 
 Strikt best-effort, niemals Voraussetzung:

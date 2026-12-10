@@ -25,6 +25,12 @@ export interface MergedResult {
   provider2: string;
   hasDifferences: boolean;
   autoResolvedDifferences: number;
+  /**
+   * Die einzelnen Teile des gemergten Textes (unverändert, marker-sicher).
+   * Wird für das adaptive Chunking des Merge-Prompts verwendet: Segmente
+   * werden zu Chunks gruppiert, ohne `<<<A: … | B: …>>>`-Marker zu zerschneiden.
+   */
+  segments: string[];
 }
 
 export interface MergeNovelWordGuardResult {
@@ -177,6 +183,7 @@ export function mergeTranscriptionsWithMarkers(
       provider2: result2.provider,
       hasDifferences: false,
       autoResolvedDifferences: 0,
+      segments: [text1],
     };
   }
   
@@ -277,6 +284,7 @@ export function mergeTranscriptionsWithMarkers(
     provider2: result2.provider,
     hasDifferences: unresolvedDifferences > 0,
     autoResolvedDifferences,
+    segments: mergedParts,
   };
 }
 
@@ -387,6 +395,235 @@ FINALER TEXT:`;
  */
 export function createMergeUserMessage(merged: MergedResult): string {
   return merged.mergedTextWithMarkers;
+}
+
+/**
+ * Gruppiert die Merge-Segmente zu Chunks, die unterhalb eines Zeichen-Limits
+ * bleiben. Marker (`<<<A: … | B: …>>>`) werden nie zerschnitten: ein Segment,
+ * das einen Marker enthält, bleibt als Ganzes in einem Chunk. Überlange
+ * Segmente (größer als das Limit) werden per `splitTextIntoChunksByCharLimit`
+ * geteilt, damit auch sie in den Chunk-Pfad passen.
+ *
+ * @param segments  Die einzelnen Teile des gemergten Textes (aus MergedResult.segments).
+ * @param maxChars  Maximale Zeichen pro Chunk.
+ * @returns         Array von Chunks, die zusammengesetzt den Original-Text ergeben.
+ */
+export function groupMergeSegments(segments: string[], maxChars: number): string[] {
+  if (!segments || segments.length === 0) return [];
+  const limit = Math.max(1, Math.floor(maxChars));
+  if (segments.length === 1 && segments[0].length <= limit) return segments;
+
+  const chunks: string[] = [];
+  let currentChunk = '';
+
+  for (const segment of segments) {
+    // Überlanges Segment: marker-sicher teilen, damit es in den Chunk-Pfad passt.
+    if (segment.length > limit) {
+      if (currentChunk.trim()) {
+        chunks.push(currentChunk);
+        currentChunk = '';
+      }
+      for (const part of splitMergeTextMarkerSafe(segment, limit)) {
+        chunks.push(part);
+      }
+      continue;
+    }
+
+    // Normales Segment: zum aktuellen Chunk hinzufügen, wenn es passt.
+    if (currentChunk.length + segment.length > limit && currentChunk.trim()) {
+      chunks.push(currentChunk);
+      currentChunk = '';
+    }
+    currentChunk += segment;
+  }
+
+  if (currentChunk.trim()) {
+    chunks.push(currentChunk);
+  }
+
+  return chunks.length > 0 ? chunks : [segments.join('')];
+}
+
+/** Marker-Range im Text: `[start, end)` inklusive `<<<A: … | B: …>>>`. */
+interface MarkerRange {
+  start: number;
+  end: number;
+}
+
+/** Findet alle `<<<A: … | B: …>>>`-Ranges im Text. */
+function findMarkerRanges(text: string): MarkerRange[] {
+  const ranges: MarkerRange[] = [];
+  const pattern = /<<<A:[\s\S]*?>>>/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    ranges.push({ start: match.index, end: match.index + match[0].length });
+  }
+  return ranges;
+}
+
+function isInsideMarker(index: number, ranges: MarkerRange[]): boolean {
+  return ranges.some((range) => index >= range.start && index < range.end);
+}
+
+/**
+ * Teilt einen Merge-Text an Whitespace-Grenzen, ohne `<<<A: … | B: …>>>`-Marker
+ * zu zerschneiden. Die Teile enthalten ihren abschließenden Whitespace, sodass
+ * `parts.join('') === text` gilt (exakte Rekonstruktion möglich).
+ */
+export function splitMergeTextMarkerSafe(text: string, maxChars: number): string[] {
+  const limit = Math.max(1, Math.floor(maxChars));
+  if (text.length <= limit) return [text];
+
+  const ranges = findMarkerRanges(text);
+  const parts: string[] = [];
+  let pos = 0;
+
+  while (pos < text.length) {
+    if (text.length - pos <= limit) {
+      parts.push(text.slice(pos));
+      break;
+    }
+
+    const target = pos + limit;
+
+    // Letzte Whitespace-Position außerhalb eines Markers suchen.
+    let cut = -1;
+    for (let i = Math.min(target, text.length - 1); i > pos; i--) {
+      if (/\s/.test(text[i]) && !isInsideMarker(i, ranges)) {
+        cut = i;
+        break;
+      }
+    }
+
+    if (cut === -1) {
+      // Kein Whitespace gefunden: Marker nicht zerschneiden – hinter den Marker gehen.
+      const containing = ranges.find((range) => target >= range.start && target < range.end);
+      cut = containing ? containing.end : target;
+      if (cut <= pos) cut = pos + limit;
+    } else {
+      // Whitespace mit in den Teil aufnehmen (exakte Rekonstruktion).
+      cut += 1;
+    }
+
+    parts.push(text.slice(pos, cut));
+    pos = cut;
+  }
+
+  return parts.length > 0 ? parts : [text];
+}
+
+/**
+ * Fügt korrigierte Teile zusammen und stellt den Separator aus den Originalteilen
+ * wieder her (Absatzumbrüche bleiben erhalten, harte Schnitte kleben korrekt).
+ */
+export function joinMergeParts(originalParts: string[], correctedParts: string[]): string {
+  if (correctedParts.length === 0) return '';
+
+  let out = correctedParts[0].trim();
+  for (let i = 1; i < correctedParts.length; i++) {
+    const gap = originalParts[i - 1]?.match(/\s+$/)?.[0] ?? '';
+    out += gap + correctedParts[i].trim();
+  }
+  return out;
+}
+
+/**
+ * Erstellt den System-Prompt für einen einzelnen Merge-Chunk.
+ *
+ * Im Gegensatz zum vollen `createMergePrompt` enthält dieser Prompt nur den
+ * übergebenen Textausschnitt (`chunkText`) + Wörterbuch/Kontext, aber NICHT die
+ * vollständigen Transkripte A/B. Das reduziert die Token-Zahl drastisch und
+ * ermöglicht das Chunking bei kleinen Modellen.
+ *
+ * @param chunkText Der konkrete Ausschnitt (aus `groupMergeSegments` oder durch
+ *                  Verkleinern entstanden). Wird wörtlich als markierter Text
+ *                  in den Prompt eingesetzt.
+ */
+export function createMergeChunkPrompt(
+  context: MergeContext | undefined,
+  chunkText: string,
+): string {
+  const dictionaryEntries = context?.dictionaryEntries;
+  const patientName = context?.patientName;
+  const patientDob = context?.patientDob;
+  const doctorName = context?.doctorName;
+
+  // Build dictionary section if entries exist with useInPrompt=true
+  let dictionarySection = '';
+  if (dictionaryEntries && dictionaryEntries.length > 0) {
+    const promptEntries = dictionaryEntries.filter(e => e.useInPrompt);
+    if (promptEntries.length > 0) {
+      const dictLines = promptEntries.map(e => `"${e.wrong}" → "${e.correct}"`).join(', ');
+      dictionarySection = `
+
+WÖRTERBUCH (HÖCHSTE PRIORITÄT - immer anwenden):
+${dictLines}`;
+    }
+  }
+
+  // Build context section for patient and doctor
+  let contextSection = '';
+  const contextParts: string[] = [];
+  if (patientName) contextParts.push(`Patient: ${patientName}`);
+  if (patientDob) contextParts.push(`Geb.: ${patientDob}`);
+  if (doctorName) contextParts.push(`Arzt: Dr. ${doctorName}`);
+  if (contextParts.length > 0) {
+    contextSection = `
+
+DIKTAT-KONTEXT:
+${contextParts.join(', ')}
+Korrigiere phonetisch ähnliche Namen zu diesen korrekten Schreibweisen.`;
+  }
+
+  return `Du bist ein medizinischer Transkriptions-Experte. Zwei Whisper-Modelle haben dasselbe Diktat transkribiert. Wähle bei jedem Unterschied die KORREKTE Version.${dictionarySection}${contextSection}
+
+DEINE AUFGABE - NUR DIESE KORREKTUREN:
+• Korrigiere AUSSCHLIESSLICH Whisper-Fehler (phonetische Fehler, Verhörer)
+• Korrigiere Rechtschreibung und Zeichensetzung
+• Ändere NIEMALS den Satzbau oder die Satzstruktur
+• Ersetze NIEMALS medizinische Fachbegriffe durch Synonyme
+• Füge NIEMALS neue Wörter hinzu, die in keiner der beiden Transkriptionen vorkommen
+• Wenn ein Wort in beiden Versionen unklar/unverständlich ist, markiere es mit [?]
+• BEHALTE ALLE ALPHANUMERISCHEN CODES WIE R004998-26, P12345, ICD-10-Codes, Labor- und Histologie-Nummern UNVERÄNDERT BEI – auch dann, wenn sie für dich wie Tippfehler oder kryptische Zeichenketten aussehen. Diese Codes sind medizinisch relevant und dürfen NIEMALS gekürzt, getrennt oder gelöscht werden.
+
+INHALTSERHALT (KRITISCH - kein gesprochener Inhalt darf verloren gehen):
+• Text AUSSERHALB von <<<A: ... | B: ...>>> MUSS exakt und vollständig übernommen werden – auch dann, wenn er nur in einer der beiden Transkriptionen vorkam.
+• Alphanumerische Codes (z. B. R004998, R004998-26, C34.9, J45.0, ICD-10-Codes, Histologie- und Labor-Nummern) sind MEDIZINISCHE DATEN, keine Tippfehler. DU DARFST SIE NIEMALS verändern, kürzen, trennen oder entfernen. Wenn ein Buchstaben-Ziffern-Code in einer oder beiden Transkriptionen steht, MUSS er unverändert im finalen Text erscheinen.
+• Wenn innerhalb eines <<<A: ... | B: ...>>>-Markers eine Seite deutlich mehr medizinisch sinnvollen Inhalt enthält als die andere (z. B. ein ganzer Satz vs. ein einzelnes Wort), übernimm die längere Version VOLLSTÄNDIG. Es ist davon auszugehen, dass das andere Modell diese Passage einfach nicht verstanden hat.
+• Lasse niemals ganze Sätze, Diagnosen, Befunde oder Anweisungen weg, die in einer der beiden Versionen klar enthalten sind.
+
+MARKIERTE UNTERSCHIEDE (AUSZUG – bearbeite NUR diesen Ausschnitt):
+${chunkText}
+
+Gib ausschließlich diesen Ausschnitt korrigiert zurück. Ergänze nichts davor oder dahinter.
+
+ENTSCHEIDUNGSREGELN für <<<A: ... | B: ...>>>:
+
+1. WÖRTERBUCH/KONTEXT ZUERST: Nutze Wörterbuch und Diktat-Kontext (Patientenname, Arztname).
+
+2. ECHTE WÖRTER BEVORZUGEN:
+   ✓ "Gelenkbefall" statt "Gelenkbüffel"
+   ✓ "Vaskulitis" statt "Voskulitis"
+   ✓ "Daktylitis" statt "Dachlitiden"
+   ✓ "Arthralgien" statt "Atragien"
+
+3. MEDIZINISCHE FACHBEGRIFFE (alle Fachgebiete):
+   RHEUMATOLOGIE: Psoriasis, Skyrizi, Celecoxib, MTX, IL-17, JAK-Inhibitoren, Biologika, HLA-B27
+   KARDIOLOGIE: Myokardinfarkt, Koronarangiographie, Ejektionsfraktion, Vorhofflimmern, Stent
+   CHIRURGIE: Laparoskopie, Cholezystektomie, Appendektomie, Anastomose, Drainage
+   INNERE: Gastroskopie, Koloskopie, Sonographie, Aszites, Hepatomegalie, Splenomegalie
+   GYNÄKOLOGIE: Hysterektomie, Adnexe, Zervix, Endometriose, Mammographie
+
+VERBOTEN:
+• KEINE Änderung des Satzbaus oder der Wortreihenfolge
+• KEINE Ersetzung von Fachbegriffen durch Synonyme (z.B. NICHT "Arthralgien" → "Gelenkschmerzen")
+• KEINE Markdown-Formatierung (**fett**, *kursiv*, # Überschriften)
+• KEINE Erklärungen oder Kommentare
+• KEINE Veränderung, Kürzung oder Löschung von alphanumerischen Codes (Buchstaben+Ziffern-Kombinationen wie R004998-26, C34.9, ICD-Codes, Histologie-/Labor-Nummern) – diese müssen BUCHSTABENGETREU und VOLLSTÄNDIG erhalten bleiben
+
+AUSGABE: NUR den korrigierten Text. Reiner, unformatierter Fließtext.
+
+FINALER TEXT:`;
 }
 
 /**

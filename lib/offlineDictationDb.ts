@@ -676,18 +676,26 @@ async function _completeDictation(
   const segmentsJson = results.segments ? JSON.stringify(results.segments) : null;
   console.log(`[DB] completeDictation: id=${id}, segments=${results.segments?.length || 0} items`);
 
-  await db.execute(
+  // Status-Guard: nur aktualisieren, wenn das Diktat noch auf 'processing' steht.
+  // Verhindert, dass ein verspäteter Abschluss einen Watchdog-Fehler überschreibt.
+  const [result] = await db.execute(
     `UPDATE offline_dictations 
      SET status = 'completed', raw_transcript = ?, transcript = ?,
          methodik = ?, befund = ?, beurteilung = ?,
          corrected_text = ?, change_score = ?, completed_at = NOW()
-     WHERE id = ?`,
+     WHERE id = ? AND status = 'processing'`,
     [
       results.rawTranscript || null, results.transcript || null,
       results.methodik || null, results.befund || null, results.beurteilung || null,
       results.correctedText || null, results.changeScore ?? null, id,
     ]
   );
+
+  const affected = (result as any).affectedRows ?? 0;
+  if (affected === 0) {
+    console.warn(`[DB] completeDictation: id=${id} ist nicht mehr auf 'processing' — Abschluss übersprungen`);
+    return;
+  }
 
   // Save segments into separate table
   if (segmentsJson) {
@@ -719,6 +727,24 @@ async function _markError(db: mysql.Pool, id: number, errorMessage: string): Pro
     `UPDATE offline_dictations SET status = 'error', error_message = ?, completed_at = NOW() WHERE id = ?`,
     [errorMessage, id]
   );
+}
+
+/**
+ * Setzt ein Diktat auf 'error', NUR wenn es noch auf 'processing' steht.
+ * Idempotent und sicher für den `finally`-Block in `processDictation`:
+ * wenn der Abschluss bereits erfolgreich war (Status 'completed'), bleibt
+ * er erhalten. Verhindert, dass ein Diktat nach einem Watchdog-Timeout
+ * oder einem verspäteten Fehler fälschlich auf 'error' landet.
+ */
+async function _markErrorIfProcessing(db: mysql.Pool, id: number, errorMessage: string): Promise<boolean> {
+  const truncated = String(errorMessage ?? '').slice(0, 4000);
+  const [result] = await db.execute(
+    `UPDATE offline_dictations
+        SET status = 'error', error_message = ?, completed_at = NOW()
+      WHERE id = ? AND status = 'processing'`,
+    [truncated, id]
+  );
+  return ((result as any).affectedRows ?? 0) > 0;
 }
 
 /**
@@ -1231,6 +1257,14 @@ export async function markDictationProcessingWithRequest(req: NextRequest, id: n
 
 export async function markDictationErrorWithRequest(req: NextRequest, id: number, msg: string): Promise<void> {
   return _markError(await getPoolForRequest(req), id, msg);
+}
+
+/**
+ * Setzt ein Diktat auf 'error', NUR wenn es noch auf 'processing' steht.
+ * Idempotent und sicher für den `finally`-Block in `processDictation`.
+ */
+export async function markDictationErrorIfProcessingWithRequest(req: NextRequest, id: number, msg: string): Promise<boolean> {
+  return _markErrorIfProcessing(await getPoolForRequest(req), id, msg);
 }
 
 /** Verwaiste 'processing'-Zeilen (abgebrochene Verarbeitung) auf 'error' setzen. */

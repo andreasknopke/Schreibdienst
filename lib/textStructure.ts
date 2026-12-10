@@ -79,6 +79,31 @@ export function splitTextIntoChunks(text: string, maxSentences: number): string[
   return chunks.length > 0 ? chunks : [text];
 }
 
+/**
+ * Hartes Splitten am Zeichen-Limit: sucht die letzte Whitespace-Position vor
+ * `pos + maxChars` und schneidet dort. Findet sich kein Whitespace, wird hart
+ * am Limit geschnitten (z. B. bei einer sehr langen Zeichenkette ohne
+ * Trennzeichen). Rückgabe ist getrimmt und ohne leere Chunks.
+ */
+function hardSplitTextByChars(text: string, maxChars: number): string[] {
+  const limit = Math.max(1, Math.floor(maxChars));
+  const chunks: string[] = [];
+  let pos = 0;
+
+  while (pos < text.length) {
+    if (pos + limit >= text.length) {
+      chunks.push(trimHorizontalWhitespace(text.slice(pos)));
+      break;
+    }
+    let splitAt = text.lastIndexOf(' ', pos + limit);
+    if (splitAt <= pos) splitAt = pos + limit;
+    chunks.push(trimHorizontalWhitespace(text.slice(pos, splitAt)));
+    pos = splitAt;
+  }
+
+  return chunks.filter((c) => c.length > 0);
+}
+
 /** Teilt Text in Chunks unterhalb eines Zeichen-Limits, an Satzgrenzen. */
 export function splitTextIntoChunksByCharLimit(text: string, maxChars: number = CLOUD_LLM_MAX_CHARS): string[] {
   if (!text || text.trim().length === 0) return [''];
@@ -88,31 +113,21 @@ export function splitTextIntoChunksByCharLimit(text: string, maxChars: number = 
 
   // Kein Satztrenner gefunden: harter Split am Zeichen-Limit auf Whitespace.
   if (sentences.length === 0) {
-    const chunks: string[] = [];
-    let pos = 0;
-    while (pos < text.length) {
-      if (pos + maxChars >= text.length) {
-        chunks.push(trimHorizontalWhitespace(text.slice(pos)));
-        break;
-      }
-      let splitAt = text.lastIndexOf(' ', pos + maxChars);
-      if (splitAt <= pos) splitAt = pos + maxChars;
-      chunks.push(trimHorizontalWhitespace(text.slice(pos, splitAt)));
-      pos = splitAt;
-    }
-    return chunks.filter((c) => c.length > 0);
+    return hardSplitTextByChars(text, maxChars);
   }
 
   const chunks: string[] = [];
   let currentChunk = '';
 
   for (const sentence of sentences) {
+    // Überlanger Satz: hart an Whitespace teilen, damit das Verkleinern
+    // (z. B. bei Token-Limit) immer echten Fortschritt macht.
     if (sentence.length > maxChars) {
       if (currentChunk.trim()) {
         chunks.push(trimHorizontalWhitespace(currentChunk));
         currentChunk = '';
       }
-      chunks.push(trimHorizontalWhitespace(sentence));
+      chunks.push(...hardSplitTextByChars(sentence, maxChars));
       continue;
     }
 
@@ -289,6 +304,11 @@ export function removeAdjacentDuplicateSentences(text: string): string {
  * @param opts.maxChars      Zeichen-Limit-Chunking (Cloud).
  * @param opts.correctChunk  Der injizierte LLM-Schritt; `null`/Wurf ⇒ Original-Chunk.
  * @param opts.dedupeAdjacentSentences  Zusätzliche Dedup-Passage (Chunk-Grenz-Duplikate).
+ * @param opts.isRetryableChunkError  Prädikat: Fehler, für den der Chunk verkleinert
+ *   und erneut versucht wird (z. B. Token-Limit). Andere Fehler ⇒ Original-Chunk.
+ * @param opts.minChunkChars  Kleinste Chunk-Größe, bis zu der noch geteilt wird.
+ *   Ein Chunk, der diese Größe unterschreitet oder nicht mehr teilbar ist, wird
+ *   bei einem retryable Fehler nicht weiter verkleinert — der Fehler propagiert.
  */
 export async function correctInChunks(
   text: string,
@@ -297,9 +317,11 @@ export async function correctInChunks(
     maxChars?: number;
     correctChunk: (chunk: string) => Promise<string | null>;
     dedupeAdjacentSentences?: boolean;
+    isRetryableChunkError?: (error: unknown) => boolean;
+    minChunkChars?: number;
   },
 ): Promise<string> {
-  const { maxSentences, maxChars, correctChunk, dedupeAdjacentSentences } = opts;
+  const { maxSentences, maxChars, correctChunk, dedupeAdjacentSentences, isRetryableChunkError, minChunkChars } = opts;
 
   const chunks =
     maxSentences != null
@@ -308,16 +330,7 @@ export async function correctInChunks(
 
   const correctedChunks: string[] = [];
   for (const chunk of chunks) {
-    let corrected: string | null;
-    try {
-      corrected = await correctChunk(chunk);
-    } catch {
-      corrected = null;
-    }
-    if (corrected === null || !corrected.trim()) {
-      corrected = chunk;
-    }
-    correctedChunks.push(restoreLineBreaks(chunk, corrected));
+    correctedChunks.push(restoreLineBreaks(chunk, await correctChunkWithShrinking(chunk, correctChunk, isRetryableChunkError, minChunkChars)));
   }
 
   let joined = joinCorrectedChunks(chunks, correctedChunks)
@@ -329,4 +342,44 @@ export async function correctInChunks(
   }
 
   return trimHorizontalWhitespace(joined);
+}
+
+/**
+ * Korrigiert einen einzelnen Chunk. Bei einem `isRetryableChunkError`-Fehler
+ * (z. B. Token-Limit) wird der Chunk halbiert und jeder Teil erneut korrigiert
+ * (rekursiv), bis er unter `minChunkChars` fällt oder erfolgreich ist. Scheitert
+ * ein nicht mehr teilbarer Chunk erneut, propagiert der Fehler.
+ * Andere Fehler ⇒ Fallback auf den Original-Chunk (bisheriges Verhalten).
+ */
+async function correctChunkWithShrinking(
+  chunk: string,
+  correctChunk: (chunk: string) => Promise<string | null>,
+  isRetryableChunkError?: (error: unknown) => boolean,
+  minChunkChars?: number,
+): Promise<string> {
+  const floor = Math.max(1, minChunkChars ?? 1000);
+
+  const attempt = async (text: string): Promise<string> => {
+    try {
+      const corrected = await correctChunk(text);
+      if (corrected === null || !corrected.trim()) return text;
+      return corrected;
+    } catch (error) {
+      if (!isRetryableChunkError?.(error)) return text;
+
+      // Teilbar? Nur halbieren, wenn der Chunk deutlich über dem Floor liegt.
+      if (text.length <= floor) throw error;
+      const half = Math.max(1, Math.floor(text.length / 2));
+      const parts = splitTextIntoChunksByCharLimit(text, half);
+      if (parts.length < 2) throw error;
+
+      const correctedParts: string[] = [];
+      for (const part of parts) {
+        correctedParts.push(await attempt(part));
+      }
+      return joinCorrectedChunks(parts, correctedParts);
+    }
+  };
+
+  return attempt(chunk);
 }

@@ -22,9 +22,10 @@ import { buildProtectedWordsFromOperations } from '@/lib/phoneticMatch';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { mergeDictionary, type MergedDictionaryEntry } from '@/lib/dictionaryMerge';
 import { getUserSettingsWithRequest } from '@/lib/usersDb';
-import { mergeTranscriptionsWithMarkers, createMergePrompt, stripNovelWordsFromMergeOutput, restoreMissingMedicalCodes, TranscriptionResult, MergeContext } from '@/lib/doublePrecision';
+import { mergeTranscriptionsWithMarkers, stripNovelWordsFromMergeOutput, restoreMissingMedicalCodes, TranscriptionResult, MergeContext } from '@/lib/doublePrecision';
+import { runDoublePrecisionMerge } from '@/lib/doublePrecisionMerge';
 import { RECORRECT_BASE_PROMPT } from '@/prompts/offline/recorrect-system-prompt';
-import { chat, resolveConfig } from '@/lib/llmClient';
+import { resolveConfig, isLlmTokenLimitError } from '@/lib/llmClient';
 import { correctDictation } from '@/lib/korrektur';
 import { phonemSidecarEnabled, phonemMode, phonemGeneralCheckEnabled } from '@/lib/phonemSidecar';
 import { getConfusableDictEntries } from '@/lib/confusableDictionaryDb';
@@ -180,7 +181,6 @@ async function doublePrecisionMerge(
   
   console.log('[ReCorrect DoublePrecision] Differences found, sending to LLM for resolution');
   
-  const mergePrompt = createMergePrompt(merged, mergeContext);
   let finalText: string;
   let modelName: string;
   let modelProvider: string;
@@ -190,19 +190,25 @@ async function doublePrecisionMerge(
   modelProvider = llmConfig.provider;
 
   try {
-    const { content } = await chat(
-      llmConfig,
-      [
-        { role: 'system', content: mergePrompt },
-        { role: 'user', content: 'Erstelle den finalen Text.' },
-      ],
-      {
-        temperature: 0.1,
-        meta: { endpoint: 'recorrect/double-precision', username: username || 'unknown' },
-      },
-    );
-    finalText = (typeof content === 'string' ? content.trim() : (content ? String(content) : '')) || result1.text;
+    // Neuer Helper: voller Versuch → bei Token-Limit chunkweiser Merge.
+    const mergeResult = await runDoublePrecisionMerge({
+      request,
+      merged,
+      context: mergeContext,
+      meta: { endpoint: 'recorrect/double-precision', username: username || 'unknown' },
+    });
+    finalText = (typeof mergeResult.text === 'string' ? mergeResult.text.trim() : (mergeResult.text ? String(mergeResult.text) : '')) || result1.text;
+    if (mergeResult.chunked) {
+      console.log(`[ReCorrect DoublePrecision] Chunkweiser Merge: ${mergeResult.calls} Calls`);
+    }
   } catch (mergeError: any) {
+    // Token-Limit-Fehler nach chunkweisem Merge: nicht mehr still fallen,
+    // sondern propagieren (Route gibt dann HTTP 500 zurück).
+    if (isLlmTokenLimitError(mergeError)) {
+      console.error(`[ReCorrect DoublePrecision] Token-Limit auch nach chunkweisem Merge: ${mergeError.message}`);
+      throw mergeError;
+    }
+    // Andere Fehler: auf die erste Transkription zurückfallen (bisheriges Verhalten).
     console.error(`[ReCorrect DoublePrecision] Merge LLM failed: ${mergeError.message}, falling back to first transcription`);
     finalText = result1.text;
   }

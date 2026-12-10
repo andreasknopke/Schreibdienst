@@ -16,7 +16,7 @@
  * ein separates Chunk-Prompt, recorrect das System-Prompt.
  */
 import { NextRequest } from 'next/server';
-import { chat, resolveConfig, type LLMConfig } from '@/lib/llmClient';
+import { chat, resolveConfig, isLlmTokenLimitError, type LLMConfig } from '@/lib/llmClient';
 import { getRuntimeConfigWithRequest } from '@/lib/configDb';
 import {
   formatGroupPromptInsertSection,
@@ -32,6 +32,13 @@ import {
 import { removeMarkdownFormatting } from '@/lib/textFormatting';
 import { applyLLMPhoneticGuard } from '@/lib/phoneticMatch';
 import { enforceAbbreviations } from '@/lib/abbreviationGuard';
+
+/**
+ * Zeichen-Limit für den Retry-Pfad, wenn ein Single-Call am Token-Limit
+ * scheitert. Klein genug, um auch bei kleinen Modellen (4K Kontext) noch
+ * zu funktionieren, groß genug, um nicht unnötig viele Calls zu erzeugen.
+ */
+export const TOKEN_LIMIT_RETRY_CHARS = 8000;
 
 export interface KorrekturDeps {
   /** fetch-Injektion für Tests; wird an `chat` durchgereicht. */
@@ -262,6 +269,8 @@ export async function correctDictation(
   const chunkSystemPrompt = `${chunkPrompt ?? resolvedBase}${promptSuffix ? `\n${promptSuffix}` : ''}`;
 
   // Ein LLM-Call über den llmClient-Seam; Timeout nach Eingabelänge.
+  // failOnTruncation: abgeschnittene Antworten werden als Fehler geworfen,
+  // damit der Aufrufer verkleinern und erneut versuchen kann.
   const callLLM = async (system: string, userContent: string): Promise<string> => {
     const totalInputChars = system.length + userContent.length;
     const timeoutMs = totalInputChars > 20000 ? 300000 : 120000;
@@ -274,6 +283,7 @@ export async function correctDictation(
       {
         temperature: 0.1,
         timeoutMs,
+        failOnTruncation: true,
         meta: logEndpoint ? { endpoint: logEndpoint, username: username || 'unknown' } : undefined,
       },
       deps,
@@ -291,6 +301,37 @@ export async function correctDictation(
     return cleaned;
   };
 
+  // Single-Call-Pfad mit Token-Limit-Retry: scheitert der erste Call am
+  // Token-Limit, wird der Text in kleine Chunks geteilt und jeder Chunk
+  // einzeln korrigiert. Scheitert auch das, propagiert der Fehler.
+  // Startlimit: höchstens die Hälfte des Eingabetextes, damit der Retry
+  // wirklich kleinere Anfragen stellt (sonst würde derselbe Call wiederholt).
+  const callLLMWithTokenLimitRetry = async (system: string, text: string): Promise<string> => {
+    try {
+      return await callLLM(system, wrapUser(text));
+    } catch (error) {
+      if (!isLlmTokenLimitError(error)) throw error;
+      const retryMaxChars = Math.max(
+        1,
+        Math.min(TOKEN_LIMIT_RETRY_CHARS, Math.floor(text.length / 2)),
+      );
+      console.warn(
+        `[korrektur] Token-Limit im Single-Call-Pfad — versuche chunkweise Korrektur (maxChars=${retryMaxChars})`,
+      );
+      return correctInChunks(text, {
+        maxChars: retryMaxChars,
+        ...chunkOpts,
+      });
+    }
+  };
+
+  // Chunk-Optionen: Token-Limit-Fehler → Chunk verkleinern und erneut versuchen.
+  const chunkOpts = {
+    dedupeAdjacentSentences,
+    correctChunk: correctChunkWith(chunkSystemPrompt),
+    isRetryableChunkError: isLlmTokenLimitError,
+  };
+
   let result: string;
 
   const isLmStudio = llmConfig.provider === 'lmstudio';
@@ -302,22 +343,18 @@ export async function correctDictation(
     if (chunks.length > 1) {
       result = await correctInChunks(text, {
         maxSentences: maxSentences as number,
-        dedupeAdjacentSentences,
-        correctChunk: correctChunkWith(chunkSystemPrompt),
+        ...chunkOpts,
       });
     } else {
-      const raw = await callLLM(systemPrompt, wrapUser(text));
-      result = raw;
+      result = await callLLMWithTokenLimitRetry(systemPrompt, text);
     }
   } else if (text.length > CLOUD_LLM_MAX_CHARS) {
     result = await correctInChunks(text, {
       maxChars: CLOUD_LLM_MAX_CHARS,
-      dedupeAdjacentSentences,
-      correctChunk: correctChunkWith(chunkSystemPrompt),
+      ...chunkOpts,
     });
   } else {
-    const raw = await callLLM(systemPrompt, wrapUser(text));
-    result = raw;
+    result = await callLLMWithTokenLimitRetry(systemPrompt, text);
   }
 
   // Kanonische Bereinigung (enthält bereits Markdown-Entfernung); null → Original.

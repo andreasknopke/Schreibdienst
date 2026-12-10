@@ -220,4 +220,77 @@ describe('correctDictation', () => {
     expect(user).toContain('<<<DIKTAT_START>>>');
     expect(user).toContain('<<<DIKTAT_ENDE>>>');
   });
+
+  it('Single-Call am Token-Limit → chunkweiser Retry, Text bleibt erhalten', async () => {
+    const cap: Captured[] = [];
+    let calls = 0;
+    // Erster Call: Abschnitt am Token-Limit (finish_reason=length).
+    // Danach: jeder Chunk wird unverändert zurückgegeben.
+    const fetchImpl = (async (_url: any, init: any) => {
+      const body = JSON.parse(String(init.body));
+      cap.push({ url: String(_url), body });
+      calls++;
+      const user = body.messages.find((m: any) => m.role === 'user').content as string;
+      if (calls === 1) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { choices: [{ message: { content: '' }, finish_reason: 'length' }] };
+          },
+          async text() {
+            return '';
+          },
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { choices: [{ message: { content: user }, finish_reason: 'stop' }] };
+        },
+        async text() {
+          return '';
+        },
+      } as unknown as Response;
+    }) as typeof fetch;
+
+    const text = 'Der Patient klagt ueber Kopfweh und Fieber.';
+    const result = await correctDictation(req, text, {
+      username: 'u',
+      basePrompt: 'BASIS',
+      deps: { fetch: fetchImpl },
+    });
+
+    expect(cap.length).toBeGreaterThan(1);
+    // Der Retry stellt kleinere Anfragen als der Original-Call.
+    const userLens = cap.map((c) => (c.body.messages.find((m: any) => m.role === 'user').content as string).length);
+    expect(Math.max(...userLens.slice(1))).toBeLessThan(userLens[0]);
+    expect(result).toContain('Kopfweh');
+    expect(result).toContain('Fieber');
+  });
+
+  it('permanentes Token-Limit → Fehler wird propagiert (kein stilles Weiterlaufen)', async () => {
+    const fetchImpl = (async (_url: any, init: any) => {
+      JSON.parse(String(init.body));
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { choices: [{ message: { content: '' }, finish_reason: 'length' }] };
+        },
+        async text() {
+          return '';
+        },
+      } as unknown as Response;
+    }) as typeof fetch;
+
+    await expect(
+      correctDictation(req, 'Der Patient klagt ueber Kopfweh. Der Befund ist unauffaellig.', {
+        username: 'u',
+        basePrompt: 'BASIS',
+        deps: { fetch: fetchImpl },
+      }),
+    ).rejects.toThrow(/Token-Limit|abgeschnitten/);
+  });
 });

@@ -3,6 +3,7 @@
  *
  * Die Tests treffen das Interface correctInChunks mit einer Fake-correctChunk
  * (rein, table-driven): Input-Text + Fake → \n\n-Positionen bleiben erhalten.
+ * Zusätzlich: Token-Limit-Shrinking (Chunk wird halbiert und erneut versucht).
  */
 import {
   correctInChunks,
@@ -11,6 +12,7 @@ import {
   splitTextIntoChunksByCharLimit,
   trimHorizontalWhitespace,
 } from '@/lib/textStructure';
+import { LlmTokenLimitError } from '@/lib/llmClient';
 
 describe('trimHorizontalWhitespace', () => {
   it('entfernt horizontale Ränder, erhält aber führende/abschließende Umbrüche', () => {
@@ -51,6 +53,22 @@ describe('splitTextIntoChunksByCharLimit', () => {
     for (const c of chunks) {
       expect(c.length).toBeLessThanOrEqual(10);
     }
+  });
+
+  it('teilt überlange Sätze ohne Satzende (mit Leerzeichen) hart', () => {
+    const text = Array.from({ length: 40 }, (_, i) => `wort${i}`).join(' ');
+    const chunks = splitTextIntoChunksByCharLimit(text, 20);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) {
+      expect(c.length).toBeLessThanOrEqual(20);
+    }
+    // Kein Zeichen darf verloren gehen (nur Whitespace wird getrimmt).
+    expect(chunks.join(' ').replace(/\s+/g, '')).toBe(text.replace(/\s+/g, ''));
+  });
+
+  it('teilt überlange Sätze ohne jedes Leerzeichen hart am Limit', () => {
+    const chunks = splitTextIntoChunksByCharLimit('A'.repeat(30), 10);
+    expect(chunks).toEqual(['A'.repeat(10), 'A'.repeat(10), 'A'.repeat(10)]);
   });
 });
 
@@ -126,5 +144,56 @@ describe('correctInChunks', () => {
       correctChunk: async (chunk) => chunk.toUpperCase(),
     });
     expect(result).toBe('NUR EIN SATZ.');
+  });
+
+  // ── Token-Limit-Shrinking ───────────────────────────────────────────
+
+  it('teilt einen Chunk bei Token-Limit-Fehler und versucht es erneut', async () => {
+    const text = 'A'.repeat(2000) + '. ' + 'B'.repeat(2000) + '.';
+    let callCount = 0;
+    const result = await correctInChunks(text, {
+      maxChars: 5000,
+      correctChunk: async (chunk) => {
+        callCount++;
+        if (chunk.length > 3000) {
+          throw new LlmTokenLimitError('Token-Limit überschritten');
+        }
+        return chunk.toUpperCase();
+      },
+      isRetryableChunkError: (e) => e instanceof LlmTokenLimitError,
+      minChunkChars: 100,
+    });
+    // Der erste Chunk war zu groß → wurde geteilt → beide Teile erfolgreich.
+    expect(callCount).toBeGreaterThan(1);
+    expect(result).toContain('A');
+    expect(result).toContain('B');
+  });
+
+  it('propagiert den Fehler, wenn ein nicht mehr teilbarer Chunk am Token-Limit scheitert', async () => {
+    const text = 'Kleiner Text.';
+    await expect(
+      correctInChunks(text, {
+        maxChars: 1000,
+        correctChunk: async () => {
+          throw new LlmTokenLimitError('Token-Limit überschritten');
+        },
+        isRetryableChunkError: (e) => e instanceof LlmTokenLimitError,
+        minChunkChars: 100,
+      })
+    ).rejects.toThrow('Token-Limit überschritten');
+  });
+
+  it('nutzt den Original-Chunk bei nicht-Token-Limit-Fehlern (bisheriges Verhalten)', async () => {
+    const text = 'Erster Satz. Zweiter Satz.';
+    const result = await correctInChunks(text, {
+      maxSentences: 1,
+      correctChunk: async () => {
+        throw new Error('LLM down');
+      },
+      isRetryableChunkError: (e) => e instanceof LlmTokenLimitError,
+    });
+    // Nicht-Token-Limit-Fehler → Original-Chunk, kein Werfen.
+    expect(result).toContain('Erster Satz.');
+    expect(result).toContain('Zweiter Satz.');
   });
 });

@@ -39,6 +39,53 @@ export interface LlmTokens {
   output: number;
 }
 
+/**
+ * Typisierter Fehler für Token-/Kontextlimit-Probleme (Prompt zu lang,
+ * max_tokens überschritten). Wird von `chat` geworfen, wenn der Provider
+ * den Prompt ablehnt (HTTP-Fehler) oder die Antwort am Limit abbricht
+ * (`finish_reason === 'length'` und `opts.failOnTruncation`).
+ *
+ * Erkennung läuft über den Namen (nicht `instanceof`), weil Next.js
+ * Route-Handler und instrumentation.ts in getrennten Bundles kompiliert
+ * und die Klasse so in mehreren Kopien existieren kann.
+ */
+export class LlmTokenLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LlmTokenLimitError';
+  }
+}
+
+/** True, wenn der Fehler ein Token-/Kontextlimit-Problem beschreibt. */
+export function isLlmTokenLimitError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === 'LlmTokenLimitError' ||
+      (error as { code?: string }).code === 'LlmTokenLimitError')
+  );
+}
+
+/**
+ * Erkennt Token-/Kontextlimit-Fehler in Provider-Fehlermeldungen (HTTP-Bodies).
+ * Deckt OpenAI, Mistral, LM Studio und generische OpenAI-kompatible Server ab.
+ */
+export function isTokenLimitErrorMessage(message: string): boolean {
+  const text = String(message ?? '').toLowerCase();
+  return (
+    text.includes('context_length_exceeded') ||
+    text.includes('maximum context length') ||
+    text.includes('context length exceeded') ||
+    text.includes('too many tokens') ||
+    text.includes('prompt is too long') ||
+    text.includes('input is too long') ||
+    text.includes('token limit') ||
+    text.includes('max_tokens') ||
+    text.includes('n_ctx') ||
+    text.includes('requested tokens') ||
+    text.includes('exceeds the available context')
+  );
+}
+
 export interface ChatOptions {
   /** Sampling-Temperatur. Default 0.1. */
   temperature?: number;
@@ -48,6 +95,12 @@ export interface ChatOptions {
    * (LM_STUDIO_MAX_TOKENS) — Cloud-Provider nutzen ihr Modell-Default.
    */
   maxTokens?: number;
+  /**
+   * Wenn gesetzt, wird `finish_reason === 'length'` (abgeschnittene Antwort)
+   * als `LlmTokenLimitError` geworfen statt nur protokolliert zu werden.
+   * Caller können dann z. B. den Prompt verkleinern und erneut versuchen.
+   */
+  failOnTruncation?: boolean;
   /** JSON-Mode anfragen. Wird nur bei openai wirksam (response_format json_object). */
   jsonMode?: boolean;
   /** Timeout in ms. Wenn gesetzt, bricht ein AbortController die Anfrage ab. */
@@ -212,7 +265,11 @@ export async function chat(
     if (!res.ok) {
       const errorText = await res.text();
       if (logId !== undefined) updateLlmPromptLog(logId, '', elapsed, 'error', `LLM API error: ${res.status} - ${errorText}`);
-      throw new Error(`${config.provider} API error (${res.status}): ${errorText}`);
+      const message = `${config.provider} API error (${res.status}): ${errorText}`;
+      if (isTokenLimitErrorMessage(errorText)) {
+        throw new LlmTokenLimitError(message);
+      }
+      throw new Error(message);
     }
 
     const data = await res.json();
@@ -232,6 +289,21 @@ export async function chat(
       console.error(
         `[llmClient] ⚠️ TRUNCATION DETECTED (${config.provider}): Modell stoppte am max_tokens-Limit. Ausgabe wurde abgeschnitten.`,
       );
+      if (opts.failOnTruncation) {
+        // Log-Eintrag vor dem Wurf abschließen, sonst bleibt er ohne Status.
+        if (logId !== undefined) {
+          updateLlmPromptLog(
+            logId,
+            content,
+            elapsed,
+            'error',
+            `${config.provider} Antwort am Token-Limit abgeschnitten (finish_reason=length)`,
+          );
+        }
+        throw new LlmTokenLimitError(
+          `${config.provider} Antwort am Token-Limit abgeschnitten (finish_reason=length)`,
+        );
+      }
     }
     const tokens: LlmTokens | undefined = data.usage
       ? { input: data.usage.prompt_tokens, output: data.usage.completion_tokens }

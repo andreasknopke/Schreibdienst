@@ -4,7 +4,7 @@ import {
   getPendingDictationsWithRequest,
   markDictationProcessingWithRequest,
   completeDictationWithRequest,
-  markDictationErrorWithRequest,
+  markDictationErrorIfProcessingWithRequest,
   getDictationByIdWithRequest,
   getAudioDataWithRequest,
   initOfflineDictationTableWithRequest,
@@ -27,13 +27,14 @@ import { calculateChangeScore } from '@/lib/changeScore';
 import { preprocessTranscriptionDetailed, removeMarkdownFormatting } from '@/lib/textFormatting';
 import { buildProtectedWordsFromOperations } from '@/lib/phoneticMatch';
 import { compressAudioForSpeech } from '@/lib/audioCompression';
-import { mergeTranscriptionsWithMarkers, createMergePrompt, stripNovelWordsFromMergeOutput, restoreMissingMedicalCodes, TranscriptionResult, MergeContext } from '@/lib/doublePrecision';
+import { mergeTranscriptionsWithMarkers, stripNovelWordsFromMergeOutput, restoreMissingMedicalCodes, TranscriptionResult, MergeContext } from '@/lib/doublePrecision';
+import { runDoublePrecisionMerge } from '@/lib/doublePrecisionMerge';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { mergeDictionary, type MergedDictionaryEntry } from '@/lib/dictionaryMerge';
 import { DICTATION_PROCESSOR_PROMPT } from '@/prompts/worker/dictation-processor-prompt';
 import { DICTATION_PROCESSOR_CHUNK_PROMPT } from '@/prompts/worker/dictation-processor-chunk-prompt';
 import { getEffectivePrompt } from '@/lib/promptOverrides';
-import { chat, resolveConfig } from '@/lib/llmClient';
+import { resolveConfig, isLlmTokenLimitError } from '@/lib/llmClient';
 import { correctDictation } from '@/lib/korrektur';
 import { getSharedConcurrencyLimiter, resolveMaxConcurrent } from '@/lib/concurrencyLimiter';
 import { phonemSidecarEnabled, phonemMode, phonemGeneralCheckEnabled } from '@/lib/phonemSidecar';
@@ -108,12 +109,22 @@ export function getWorkerState() {
 }
 
 /**
+ * Maximale Verarbeitungszeit pro Diktat (ms). Nach Ablauf markiert der
+ * Watchdog das Diktat als 'error' und gibt den Limiter-Slot frei.
+ * Default: 30 Minuten. Per Env `DICTATION_MAX_PROCESSING_MS` überschreibbar.
+ */
+const MAX_PROCESSING_MS = parseInt(process.env.DICTATION_MAX_PROCESSING_MS || '', 10) || 30 * 60 * 1000;
+
+/**
  * Stellt ein Diktat in die Verarbeitungs-Warteschlange. Mehrfache Aufrufe für
  * dasselbe Diktat (z. B. Import-Nudge + Worker-Poll) liefern dieselbe Promise
  * und verarbeiten es nur einmal.
  *
  * Der Aufruf blockiert nicht: Ist die Parallelität erreicht, bleibt das Diktat
  * in der Datenbank auf 'pending', bis ein Platz frei wird.
+ *
+ * Watchdog: Nach `MAX_PROCESSING_MS` wird das Diktat als 'error' markiert und
+ * der Limiter-Slot freigegeben, damit es nicht dauerhaft auf 'processing' hängt.
  */
 export function enqueueDictationProcessing(
   request: NextRequest,
@@ -126,13 +137,50 @@ export function enqueueDictationProcessing(
 
   const job = processingLimiter.run(async () => {
     runtime.lastProcessTime = Date.now();
-    await processDictation(request, dictationId);
+
+    // Watchdog INNERHALB des Limiter-Slots: Läuft die Verarbeitung zu lange,
+    // wird der Slot freigegeben (die Promise rejected) und das Diktat als
+    // 'error' markiert. Ein laufender processDictation-Aufruf kann das
+    // Ergebnis danach nicht mehr überschreiben (DB-Guard auf status='processing').
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const watchdog = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(
+          new Error(
+            `Watchdog-Timeout: Verarbeitung dauert länger als ${MAX_PROCESSING_MS / 1000}s`
+          )
+        );
+      }, MAX_PROCESSING_MS);
+      // Timer soll den Prozess nicht am Leben halten (Node/Server/Tests).
+      (timer as { unref?: () => void }).unref?.();
+    });
+
+    try {
+      await Promise.race([processDictation(request, dictationId), watchdog]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   });
 
-  let tracked: Promise<void>;
-  tracked = job.finally(() => {
-    runtime.inFlight.delete(key);
-  });
+  const tracked = job
+    .catch(async (error) => {
+      // Watchdog-Timeout oder Fehler: Diktat als error markieren (idempotent,
+      // überschreibt nie einen bereits abgeschlossenen Lauf).
+      try {
+        await markDictationErrorIfProcessingWithRequest(
+          request,
+          dictationId,
+          error instanceof Error ? error.message : String(error)
+        );
+      } catch (dbError: any) {
+        console.error(`[Worker] Watchdog: Fehler beim Markieren von #${dictationId}:`, dbError.message);
+      }
+      // Fehler weiterreichen, damit `processAllPending` ihn als Fehler zählt.
+      throw error;
+    })
+    .finally(() => {
+      runtime.inFlight.delete(key);
+    });
   runtime.inFlight.set(key, tracked);
 
   const stats = processingLimiter.stats();
@@ -209,6 +257,9 @@ export async function processAllPending(request: NextRequest, limit = 5): Promis
 export async function processDictation(request: NextRequest, dictationId: number): Promise<void> {
   console.log(`[Worker] Processing dictation #${dictationId}`);
   await initCorrectionLogTableWithRequest(request);
+  
+  // Flag für den finally-Block: wurde der Abschluss erfolgreich erreicht?
+  let completed = false;
   
   // Load metadata (without audio – fetched separately from dictation_audio table)
   const dictation = await getDictationByIdWithRequest(request, dictationId);
@@ -497,12 +548,43 @@ export async function processDictation(request: NextRequest, dictationId: number
     }
     
     console.log(`[Worker] ✓ Dictation #${dictationId} completed successfully`);
+    completed = true;
     
   } catch (error: any) {
     console.error(`[Worker] ✗ Error processing dictation #${dictationId}:`, error.message);
     console.error(`[Worker] ✗ Full stack trace:`, error.stack);
-    await markDictationErrorWithRequest(request, dictationId, error.message);
+    
+    // Token-Limit-Fehler in eine verständliche deutsche Meldung mappen.
+    let errorMessage = error.message;
+    if (isLlmTokenLimitError(error)) {
+      errorMessage = `LLM-Token-Limit überschritten: ${error.message}. ` +
+        `Die Abschnitte wurden automatisch verkleinert, aber das Limit wurde weiterhin überschritten. ` +
+        `Bitte die LLM-Konfiguration prüfen (max_tokens / Kontextlänge).`;
+    }
+    
+    try {
+      // Guarded: nur markieren, wenn die Zeile noch auf 'processing' steht –
+      // ein bereits neu gestarteter Lauf wird nicht überschrieben.
+      await markDictationErrorIfProcessingWithRequest(request, dictationId, errorMessage);
+    } catch (dbError: any) {
+      console.error(`[Worker] Fehler beim Markieren von #${dictationId} als error:`, dbError.message);
+    }
     throw error;
+  } finally {
+    // Idempotente Fehlermarkierung, falls der Abschluss nicht erfolgreich war
+    // (z. B. Watchdog-Timeout, abrupter Abbruch). Verhindert, dass das Diktat
+    // dauerhaft auf 'processing' hängen bleibt.
+    if (!completed) {
+      try {
+        await markDictationErrorIfProcessingWithRequest(
+          request,
+          dictationId,
+          'Verarbeitung wurde unterbrochen (z. B. Watchdog-Timeout oder Server-Neustart). Bitte erneut versuchen.'
+        );
+      } catch (dbError: any) {
+        console.error(`[Worker] Fehler beim idempotenten Markieren von #${dictationId}:`, dbError.message);
+      }
+    }
   }
 }
 
@@ -593,7 +675,6 @@ async function doublePrecisionMerge(
   
   console.log('[Worker DoublePrecision] Differences found, sending to LLM for resolution');
   
-  const mergePrompt = createMergePrompt(merged, mergeContext);
   if (mergeContext?.dictionaryEntries && mergeContext.dictionaryEntries.length > 0) {
     const promptEntries = mergeContext.dictionaryEntries.filter(e => e.useInPrompt).length;
     console.log(`[Worker DoublePrecision] Dictionary included in merge prompt: ${promptEntries} entries with useInPrompt`);
@@ -610,16 +691,25 @@ async function doublePrecisionMerge(
   modelName = llmConfig.model;
   modelProvider = llmConfig.provider;
 
-  const mergeMessages = [
-    { role: 'system', content: mergePrompt },
-    { role: 'user', content: 'Erstelle den finalen Text.' },
-  ];
-
   try {
-    const { content } = await chat(llmConfig, mergeMessages, { temperature: 0.1 });
-    finalText = content || result1.text;
+    // Neuer Helper: voller Versuch → bei Token-Limit chunkweiser Merge.
+    const mergeResult = await runDoublePrecisionMerge({
+      request,
+      merged,
+      context: mergeContext,
+    });
+    finalText = mergeResult.text || result1.text;
+    if (mergeResult.chunked) {
+      console.log(`[Worker DoublePrecision] Chunkweiser Merge: ${mergeResult.calls} Calls`);
+    }
   } catch (mergeError: any) {
-    // LM Studio: bei Fehlern auf die erste Transkription zurückfallen.
+    // Token-Limit-Fehler nach chunkweisem Merge: nicht mehr still fallen,
+    // sondern propagieren (Worker markiert das Diktat dann als error).
+    if (isLlmTokenLimitError(mergeError)) {
+      console.error(`[Worker DoublePrecision] Token-Limit auch nach chunkweisem Merge: ${mergeError.message}`);
+      throw mergeError;
+    }
+    // LM Studio: bei anderen Fehlern auf die erste Transkription zurückfallen.
     // Cloud-Provider (openai/mistral): Fehler wie zuvor weiterreichen.
     if (llmConfig.provider === 'lmstudio') {
       console.error(`[Worker DoublePrecision] LM Studio merge failed: ${mergeError.message}, falling back to first transcription`);

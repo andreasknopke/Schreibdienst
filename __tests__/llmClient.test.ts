@@ -6,8 +6,9 @@
  *  - Authorization-Header: nur bei openai/mistral
  *  - API-Key-Validierung für Cloud-Provider
  *  - transform + trim des Antwort-Inhalts
+ *  - Token-Limit-Fehler (HTTP 400 + finish_reason=length)
  */
-import { chat, type LLMConfig } from '@/lib/llmClient';
+import { chat, isLlmTokenLimitError, isTokenLimitErrorMessage, type LLMConfig } from '@/lib/llmClient';
 
 // configDb wird nur von resolveConfig genutzt; hier mocken, damit kein DB-Import läuft.
 jest.mock('@/lib/configDb', () => ({ getRuntimeConfigWithRequest: jest.fn() }));
@@ -117,5 +118,81 @@ describe('llmClient.chat', () => {
     await chat(openai, msgs, { meta: { endpoint: 'test', username: 'u' } }, { fetch: fakeFetch(okResponse, cap) });
     expect(addLog).toHaveBeenCalledTimes(1);
     expect(updateLog).toHaveBeenCalledTimes(1);
+  });
+
+  // ── Token-Limit-Fehler ──────────────────────────────────────────────
+
+  it('wirft LlmTokenLimitError bei HTTP 400 mit context_length_exceeded', async () => {
+    const cap: Captured[] = [];
+    const errorBody = {
+      error: {
+        message: 'This model\'s maximum context length is 4097 tokens. However, your messages resulted in 5000 tokens.',
+        type: 'invalid_request_error',
+        code: 'context_length_exceeded',
+      },
+    };
+    const errorFetch = (async (url: any, init: any) => {
+      cap.push({ url: String(url), init });
+      return {
+        ok: false,
+        status: 400,
+        async json() { return errorBody; },
+        async text() { return JSON.stringify(errorBody); },
+      } as unknown as Response;
+    }) as typeof fetch;
+
+    await expect(chat(openai, msgs, {}, { fetch: errorFetch })).rejects.toThrow(/context_length_exceeded|maximum context length/);
+  });
+
+  it('wirft LlmTokenLimitError bei finish_reason=length mit failOnTruncation', async () => {
+    const cap: Captured[] = [];
+    const truncatedResponse = {
+      choices: [{ message: { content: 'Abgeschnittener Text...' }, finish_reason: 'length' }],
+    };
+    const truncatedFetch = (async (url: any, init: any) => {
+      cap.push({ url: String(url), init });
+      return {
+        ok: true,
+        status: 200,
+        async json() { return truncatedResponse; },
+        async text() { return ''; },
+      } as unknown as Response;
+    }) as typeof fetch;
+
+    await expect(
+      chat(openai, msgs, { failOnTruncation: true }, { fetch: truncatedFetch })
+    ).rejects.toThrow(/Token-Limit|abgeschnitten/);
+  });
+
+  it('gibt finish_reason=length ohne failOnTruncation normal zurück', async () => {
+    const cap: Captured[] = [];
+    const truncatedResponse = {
+      choices: [{ message: { content: 'Abgeschnittener Text...' }, finish_reason: 'length' }],
+    };
+    const truncatedFetch = (async (url: any, init: any) => {
+      cap.push({ url: String(url), init });
+      return {
+        ok: true,
+        status: 200,
+        async json() { return truncatedResponse; },
+        async text() { return ''; },
+      } as unknown as Response;
+    }) as typeof fetch;
+
+    const result = await chat(openai, msgs, {}, { fetch: truncatedFetch });
+    expect(result.content).toBe('Abgeschnittener Text...');
+    expect(result.finishReason).toBe('length');
+  });
+
+  it('isTokenLimitErrorMessage erkennt typische Provider-Fehler', () => {
+    expect(isTokenLimitErrorMessage('context_length_exceeded')).toBe(true);
+    expect(isTokenLimitErrorMessage('maximum context length is 4097')).toBe(true);
+    expect(isTokenLimitErrorMessage('This model\'s maximum context length')).toBe(true);
+    expect(isTokenLimitErrorMessage('too many tokens')).toBe(true);
+    expect(isTokenLimitErrorMessage('prompt is too long')).toBe(true);
+    expect(isTokenLimitErrorMessage('n_ctx exceeded')).toBe(true);
+    expect(isTokenLimitErrorMessage('max_tokens limit reached')).toBe(true);
+    expect(isTokenLimitErrorMessage('connection refused')).toBe(false);
+    expect(isTokenLimitErrorMessage('internal server error')).toBe(false);
   });
 });

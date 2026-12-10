@@ -2169,15 +2169,7 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
       )}
 
       {/* Dictation List */}
-      {filteredAndSortedDictations.length === 0 ? (
-        /* Leerer Zustand füllt die verbleibende Höhe – wie die Tabelle unten,
-           damit die Seite nicht mit einer Lücke endet. */
-        <div className="card flex-1 flex flex-col min-h-0">
-          <div className="card-body flex flex-1 items-center justify-center text-gray-500">
-            Keine Diktate in der Warteschlange
-          </div>
-        </div>
-      ) : isSecretariat ? (
+      {isSecretariat ? (
         /* Sekretariat: Tabellenansicht */
         <>
         <div className="card overflow-hidden flex-1 flex flex-col min-h-0">
@@ -2248,6 +2240,16 @@ export default function DictationQueue({ username, canViewAll = false, isSecreta
                 />
               </thead>
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
+                {filteredAndSortedDictations.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={columnConfig.columns.length + 2}
+                      className="px-3 py-8 text-center text-gray-500"
+                    >
+                      Keine Diktate in der Warteschlange
+                    </td>
+                  </tr>
+                )}
                 {filteredAndSortedDictations.map((d) => (
                   (() => {
                     const isSelected = selectedId === d.id;

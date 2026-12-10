@@ -835,10 +835,12 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
                 />
               </thead>
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                {dictations.length === 0 ? (
+                {sortedDictations.length === 0 ? (
                   <tr>
                     <td colSpan={columnConfig.columns.length + 1} className="px-3 py-8 text-center text-gray-500">
-                      Keine archivierten Diktate gefunden
+                      {dictations.length === 0
+                        ? 'Keine archivierten Diktate gefunden'
+                        : 'Keine Treffer für die aktuellen Filter/Suche'}
                     </td>
                   </tr>
                 ) : (

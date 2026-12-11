@@ -47,7 +47,12 @@ import {
   type DeviationSuggestion,
   type PhonemeEdit,
 } from './phonemeMatcher';
-import { rescueTrailingSpokenPeriod, type SpokenPeriodRescue } from './spokenPunctuation';
+import {
+  rescueSpokenSlashes,
+  rescueTrailingSpokenPeriod,
+  type SpokenPeriodRescue,
+  type SpokenSlashRescue,
+} from './spokenPunctuation';
 
 /** Ergebnis der finalen Phonem-Korrektur. */
 export interface FinalPhonemOutcome {
@@ -352,10 +357,10 @@ export async function applyFinalPhonemCorrection(
   const diagnose = phonemLogPhonesEnabled();
   const hasKeyWord = hasActiveConfusableWord(text, entries);
   const runStages = hasKeyWord || general || diagnose;
-  // Satzpunkt-Rettungsnetz nur im Modus `full` – `detect` ist der Trockenlauf
-  // und darf den Text nicht verändern.
-  const spokenPeriodActive = phonemMode() === 'full';
-  if (!runStages && !spokenPeriodActive) {
+  // Rettungsnetze (gesprochenes „Punkt" und „Schrägstrich") nur im Modus
+  // `full` – `detect` ist der Trockenlauf und darf den Text nicht verändern.
+  const spokenPunctuationActive = phonemMode() === 'full';
+  if (!runStages && !spokenPunctuationActive) {
     return {
       ...unchanged,
       debug: `kein Verwechslungswort im Text (${entries.length} Einträge, Sidecar übersprungen)`,
@@ -370,26 +375,37 @@ export async function applyFinalPhonemCorrection(
       return { ...unchanged, ran: true, debug: `Sidecar nicht erreichbar / kein Ergebnis (${took}ms)` };
     }
 
-    // Satzpunkt-Rettungsnetz: Wenn die Akustik am Ende „Punkt" gehört hat, im
-    // Text aber kein Satzendezeichen steht, wird der Punkt ergänzt (Cohere
-    // schreibt das diktierte Wort nicht immer mit). Läuft unabhängig vom
-    // Wörterbuch-Gate – ohne Verwechslungswort endet die Auswertung hier.
+    // Rettungsnetze für gesprochene Satzzeichen: Cohere schreibt weder ein
+    // diktiertes „Punkt" noch ein diktiertes „Schrägstrich" zuverlässig mit
+    // (aus „Schrägstrich" zwischen zwei Wörtern macht es „-"). Akustisch ist
+    // beides eindeutig, deshalb entscheidet die Phone-Kette. Läuft unabhängig
+    // vom Wörterbuch-Gate – ohne Verwechslungswort endet die Auswertung hier.
     if (!runStages) {
-      const rescue = spokenPeriodActive
-        ? rescueTrailingSpokenPeriod(text, result.phones)
-        : ({ text, appended: false, match: null, skipped: 'Modus detect' } as SpokenPeriodRescue);
+      const slash = spokenPunctuationActive
+        ? rescueSpokenSlashes(text, result.phones)
+        : ({ text, replaced: 0, occurrences: 0, skipped: 'Modus detect' } as SpokenSlashRescue);
+      if (slash.replaced > 0) {
+        console.log(
+          `[Phonem-Final] Schrägstrich gesetzt (${slash.replaced} von ${slash.occurrences} gesprochen): ` +
+            `${JSON.stringify(text)} -> ${JSON.stringify(slash.text)}`,
+        );
+      }
+      const rescue = spokenPunctuationActive
+        ? rescueTrailingSpokenPeriod(slash.text, result.phones)
+        : ({ text: slash.text, appended: false, match: null, skipped: 'Modus detect' } as SpokenPeriodRescue);
       if (rescue.appended) {
         console.log(
           `[Phonem-Final] Satzpunkt ergänzt (gesprochenes „Punkt", Kosten ${(rescue.match?.cost ?? 0).toFixed(3)}): ` +
-            `${JSON.stringify(text)} -> ${JSON.stringify(rescue.text)}`,
+            `${JSON.stringify(slash.text)} -> ${JSON.stringify(rescue.text)}`,
         );
       }
       return {
         text: rescue.text,
-        changed: rescue.appended,
+        changed: rescue.appended || slash.replaced > 0,
         ran: true,
         debug:
           `kein Verwechslungswort im Text (${entries.length} Einträge, Wörterbuch-Abgleich übersprungen); ` +
+          (slash.replaced > 0 ? 'Schrägstrich aus Phonem gesetzt; ' : '') +
           `Satzpunkt: ${rescue.appended ? 'ergänzt' : rescue.skipped}`,
         corrections: [],
         suggestions: [],
@@ -457,9 +473,18 @@ export async function applyFinalPhonemCorrection(
     ];
     let finalText = edits.length > 0 ? applyPhonemeEdits(text, edits) : stageAText;
 
-    // Satzpunkt-Rettungsnetz (siehe oben): greift auch hier, weil eine
-    // Wörterbuch-Ersetzung das Textende verändert haben kann.
-    const periodRescue = spokenPeriodActive ? rescueTrailingSpokenPeriod(finalText, result.phones) : null;
+    // Rettungsnetze (siehe oben): greifen auch hier, weil eine
+    // Wörterbuch-Ersetzung den Text verändert haben kann.
+    const slashRescue = spokenPunctuationActive ? rescueSpokenSlashes(finalText, result.phones) : null;
+    if (slashRescue && slashRescue.replaced > 0) {
+      console.log(
+        `[Phonem-Final] Schrägstrich gesetzt (${slashRescue.replaced} von ${slashRescue.occurrences} gesprochen): ` +
+          `${JSON.stringify(finalText)} -> ${JSON.stringify(slashRescue.text)}`,
+      );
+      finalText = slashRescue.text;
+    }
+
+    const periodRescue = spokenPunctuationActive ? rescueTrailingSpokenPeriod(finalText, result.phones) : null;
     if (periodRescue?.appended) {
       console.log(
         `[Phonem-Final] Satzpunkt ergänzt (gesprochenes „Punkt", Kosten ${(periodRescue.match?.cost ?? 0).toFixed(3)}): ` +
@@ -474,6 +499,7 @@ export async function applyFinalPhonemCorrection(
     ];
     if (general) parts.push(`Stufe B: ${suggestions.length} Vorschlag/Vorschläge`);
     if (diagnose && !hasKeyWord) parts.push('Diagnose-Mode');
+    if (slashRescue && slashRescue.replaced > 0) parts.push('Schrägstrich aus Phonem gesetzt');
     if (periodRescue?.appended) parts.push('Satzpunkt aus Phonem ergänzt');
 
     return {
@@ -508,4 +534,27 @@ export async function rescueTrailingPeriodFromPrefetch(
   const result = await prefetched.catch(() => null);
   if (!result || result.phones.length === 0) return null;
   return rescueTrailingSpokenPeriod(text, result.phones);
+}
+
+/**
+ * Online-Pfad (VAD-Chunk): „Schrägstrich"-Rettungsnetz auf Basis derselben
+ * Sidecar-Anfrage wie das Satzpunkt-Rettungsnetz.
+ *
+ * Cohere macht aus einem diktierten „Schrägstrich" zwischen zwei kurzen
+ * Wörtern/Zahlen einen Bindestrich („120-80"). Nur die Phone-Kette verrät,
+ * dass „Schrägstrich" und nicht „Bindestrich" gesprochen wurde.
+ *
+ * Best-effort wie der übrige Phonem-Kanal: Feature aus, Modus `detect`,
+ * Sidecar nicht erreichbar oder keine Phone → null und der Text bleibt, wie
+ * ihn das STT geliefert hat.
+ */
+export async function rescueSpokenSlashesFromPrefetch(
+  text: string,
+  prefetched: Promise<PhonemResult | null>,
+): Promise<SpokenSlashRescue | null> {
+  if (!text || !text.trim()) return null;
+  if (!phonemSidecarEnabled() || phonemMode() !== 'full') return null;
+  const result = await prefetched.catch(() => null);
+  if (!result || result.phones.length === 0) return null;
+  return rescueSpokenSlashes(text, result.phones);
 }

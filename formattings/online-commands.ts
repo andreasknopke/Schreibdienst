@@ -5,7 +5,7 @@
  * Muster verwendet, um Befehle direkt im Utterance-Stream zu erkennen
  * und zwischen Textanfügungen auszuführen.
  *
- * Typen: period, comma, dash, lineBreak, paragraphBreak, bulletPoint,
+ * Typen: period, comma, dash, slash, lineBreak, paragraphBreak, bulletPoint,
  *        deleteWord, deleteSentence, deleteParagraph
  *
  * Änderungen an dieser Datei beeinflussen, welche Befehle während
@@ -21,7 +21,8 @@ export type OnlineCommandType =
   | 'bulletPoint'
   | 'comma'
   | 'period'
-  | 'dash';
+  | 'dash'
+  | 'slash';
 
 export interface OnlineCommandPattern {
   commands: string[];
@@ -66,4 +67,9 @@ export const ONLINE_COMMAND_PATTERNS: OnlineCommandPattern[] = [
   { commands: ['Komma', 'Beistrich'],               type: 'comma', pattern: /\b(?:komma|beistrich)\b[.,;:!?]*/i },
   { commands: ['Punkt'],                            type: 'period', pattern: /\bpunkt\b[.,;:!?]*/i },
   { commands: ['Bindestrich', 'Minus'],             type: 'dash', pattern: /\bbindestrich\b[.,;:!?]*/i },
+  // „Schrägstrich" wird von den STT-Modellen gern als Bindestrich
+  // wiedergegeben („120 Schrägstrich 80" → „120-80"). Als eigener Befehl
+  // erkannt wird das Wort nur, wenn es im Transkript steht; den akustischen
+  // Fall übernimmt das Phonem-Rettungsnetz (lib/spokenPunctuation.ts).
+  { commands: ['Schrägstrich'],                     type: 'slash', pattern: /\bschr(?:ä|ae)gstrich\b[.,;:!?]*/i },
 ];

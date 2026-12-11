@@ -81,6 +81,7 @@ export const CONTROL_WORD_REPLACEMENTS: ControlWordEntry[] = [
   { commands: ['Semikolon', 'Strichpunkt'], pattern: /\bsemikolon\b/gi, replacement: ';' },
   { commands: ['Fragezeichen'],            pattern: /\bfragezeichen\b/gi, replacement: '?' },
   { commands: ['Ausrufezeichen'],          pattern: /\bausrufezeichen\b/gi, replacement: '!' },
+  { commands: ['Schrägstrich'],            pattern: /\bschr(?:ä|ae)gstrich\b/gi, replacement: '/' },
 
   // --- Anführungszeichen ---
   { commands: ['Anführungszeichen auf'],   pattern: /\banführungszeichen\s*auf\b/gi, replacement: '„' },

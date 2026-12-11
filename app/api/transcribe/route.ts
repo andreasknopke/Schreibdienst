@@ -12,7 +12,7 @@ import { fetchPhonemize, phonemSidecarEnabled, phonemMode, phonemLogPhonesEnable
 import { getConfusableDictEntries } from '@/lib/confusableDictionaryDb';
 import { correctConfusableWords, hasActiveConfusableWord, type ConfusableEntry } from '@/lib/confusableDictionary';
 import { detectGeneralPhonemeDeviations, applyPhonemeEdits, type DeviationSuggestion, type PhonemeEdit } from '@/lib/phonemeMatcher';
-import { rescueTrailingPeriodFromPrefetch } from '@/lib/phonemCorrection';
+import { rescueSpokenSlashesFromPrefetch, rescueTrailingPeriodFromPrefetch } from '@/lib/phonemCorrection';
 import { transcribe } from '@/lib/transcriptionPipeline';
 
 export const runtime = 'nodejs';
@@ -118,8 +118,9 @@ async function computeConfusableCorrection(
   // Performance-Gate: Wörterbuch-Abgleich nur bei tatsächlich vorhandenem
   // Verwechslungswort. Diagnose-Mode (PHONEM_LOG_PHONES=1) und Stufe B
   // (PHONEM_GENERAL_CHECK=1) umgehen das Gate – dort wurde der Sidecar-Aufruf
-  // bereits parallel zur Transkription gestartet. Das Satzpunkt-Rettungsnetz
-  // läuft separat im Request (rescueTrailingPeriodFromPrefetch).
+  // bereits parallel zur Transkription gestartet. Die Rettungsnetze für
+  // gesprochene Satzzeichen laufen separat im Request
+  // (rescueSpokenSlashesFromPrefetch / rescueTrailingPeriodFromPrefetch).
   const hasKeyWord = hasActiveConfusableWord(text, entries);
   const general = generalCheck.enabled && generalCheck.terms.length > 0;
   const diagnose = phonemLogPhonesEnabled();
@@ -340,8 +341,9 @@ export async function POST(request: NextRequest) {
 
     // Der Phonem-Sidecar wird – sofern aktiv – bei JEDEM Chunk parallel zur
     // Transkription gestartet: die Phone-Kette wird sowohl für die
-    // Verwechslungskorrektur (Diagnose-Mode/Stufe B) als auch für das
-    // Satzpunkt-Rettungsnetz gebraucht. Parallel kostet das keine Extrazeit.
+    // Verwechslungskorrektur (Diagnose-Mode/Stufe B) als auch für die
+    // Rettungsnetze gesprochener Satzzeichen („Punkt", „Schrägstrich")
+    // gebraucht. Parallel kostet das keine Extrazeit.
     const generalCheckActive = phonemGeneralCheckEnabled() && dictionarySet === 'medical' && dictionaryTerms.length > 0;
     const phonemPrefetch = phonemSidecarEnabled()
       && (phonemMode() === 'full' || phonemLogPhonesEnabled() || generalCheckActive)
@@ -447,13 +449,27 @@ export async function POST(request: NextRequest) {
       result.text = confusableOutcome.correctedText;
     }
 
-    // ── Satzpunkt-Rettungsnetz ────────────────────────────────────────────
-    // Cohere (vLLM-Lane) schreibt ein diktiertes „Punkt" nicht immer mit –
-    // weder als Wort noch als „." (Voxtral macht es korrekt). Die Akustik ist
-    // in beiden Fällen gleich: Die Phone-Kette endet auf /p ʊ ŋ k t/. Endet
-    // der Text ohne Satzzeichen, wird der Punkt deshalb hier ergänzt.
+    // ── Rettungsnetze für gesprochene Satzzeichen ─────────────────────────
+    // Cohere (vLLM-Lane) schreibt diktierte Satzzeichen-Wörter nicht immer
+    // mit: „Punkt" fehlt am Ende, und „Schrägstrich" zwischen zwei kurzen
+    // Wörtern/Zahlen wird zu „-" („120-80"). Voxtral macht beides korrekt.
+    // Akustisch sind die Äußerungen identisch – deshalb entscheidet die
+    // Phone-Kette des Phonem-Sidecars.
     let phoneticDebug = confusableOutcome.debug;
     if (phonemPrefetch && result.text) {
+      const slashRescue = await rescueSpokenSlashesFromPrefetch(result.text, phonemPrefetch);
+      if (slashRescue && slashRescue.replaced > 0) {
+        console.log(
+          `[Transcribe] Schrägstrich aus Phonem gesetzt (${slashRescue.replaced} von ${slashRescue.occurrences} gesprochen): ` +
+            `${JSON.stringify(result.text)} -> ${JSON.stringify(slashRescue.text)}`,
+        );
+        result.text = slashRescue.text;
+        phoneticDebug += ', Schrägstrich aus Phonem gesetzt';
+      } else if (slashRescue && slashRescue.occurrences > 0 && slashRescue.skipped) {
+        console.log(`[Transcribe] Gesprochenes „Schrägstrich" erkannt, aber nicht gesetzt: ${slashRescue.skipped}`);
+        phoneticDebug += `, gesprochenes „Schrägstrich" nicht gesetzt (${slashRescue.skipped})`;
+      }
+
       const periodRescue = await rescueTrailingPeriodFromPrefetch(result.text, phonemPrefetch);
       if (periodRescue?.appended) {
         console.log(

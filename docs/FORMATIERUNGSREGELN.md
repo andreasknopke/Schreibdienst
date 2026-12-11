@@ -45,6 +45,7 @@ Alle Befehle werden in `lib/textFormatting.ts` verarbeitet (geladen aus `formatt
 | `Semikolon` / `Strichpunkt` | `;` | `formattings/control-words.ts:57` |
 | `Fragezeichen` | `?` | `formattings/control-words.ts:58` |
 | `Ausrufezeichen` | `!` | `formattings/control-words.ts:59` |
+| `Schrägstrich` | `/` | `formattings/control-words.ts:84`, `formattings/online-commands.ts:74` (Typ `slash`) |
 
 \* `Punkt` und `Komma` werden im Batch-Pfad z. T. dem LLM überlassen (zu mehrdeutig).
 

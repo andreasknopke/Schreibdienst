@@ -200,3 +200,168 @@ export function rescueTrailingSpokenPeriod(text: string, phones: string[]): Spok
   }
   return { text: ensured.text, appended: true, match };
 }
+
+// ────────────────────────────────────────────────────────────────────────────
+// Gesprochener „Schrägstrich" → „/"
+//
+// Cohere schreibt ein diktiertes „Schrägstrich" nur dann als Wort mit, wenn es
+// allein zwischen zwei Pausen steht. Zwischen zwei kurzen Wörtern/Zahlen zieht
+// das Modell die Äußerung zu einem Bindestrich zusammen („120 Schrägstrich 80"
+// → „120-80", „Männer Schrägstrich Frauen" → „Männer-Frauen"). Aus dem Text
+// allein ist das nicht mehr von einem diktierten „Bindestrich" zu
+// unterscheiden – beide ergeben „-".
+//
+// Akustisch sind sie aber klar verschieden (/ʃ ʁ ɛː k ʃ t ʁ ɪ ç/ gegen
+// /b ɪ n d ə ʃ t ʁ ɪ ç/). Deshalb zählt diese Prüfung, wie oft „Schrägstrich"
+// in der Phone-Kette steckt, und wandelt entsprechend viele Bindestriche in
+// Schrägstriche um.
+// ────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Maximal erlaubte Alignment-Kosten pro Phone für ein gesprochenes
+ * „Schrägstrich". Das Wort ist lang und markant; Allophon-Varianten
+ * (ɡ→k) bleiben deutlich darunter, „Bindestrich" liegt weit darüber.
+ */
+export const SPOKEN_SLASH_MAX_COST = 0.25;
+
+/** Wortlaut des gesprochenen Schrägstrichs (IPA-Varianten aus der G2P). */
+const SPOKEN_SLASH_WORD = 'schrägstrich';
+
+export interface SpokenWordOccurrence {
+  word: string;
+  /** Startindex in der gefilterten Phone-Kette. */
+  start: number;
+  /** Endindex (exklusiv) in der gefilterten Phone-Kette. */
+  end: number;
+  cost: number;
+  phones: string[];
+}
+
+/** Nur Phone der Kette, ohne Wortgrenzen-/Pausen-Tokens. */
+function phoneChain(phones: string[]): string[] {
+  return preparePhones(phones).filter(isPhoneSymbol);
+}
+
+/**
+ * Sucht alle Vorkommen eines gesprochenen Wortes in der Phone-Kette.
+ * Wie beim Satzpunkt darf ein Vorkommen ein Phone mehr belegen (verschmolzene
+ * Aussprache), aber nie weniger – sonst passt ein kürzeres Wort auf das längere.
+ */
+export function findSpokenWordOccurrences(
+  phones: string[],
+  word: string,
+  maxCost = SPOKEN_SLASH_MAX_COST,
+): SpokenWordOccurrence[] {
+  const chain = phoneChain(phones);
+  const variants = wordToIpaVariants(word).filter((variant) => variant.length > 0);
+  if (chain.length < 3 || variants.length === 0) return [];
+
+  const occurrences: SpokenWordOccurrence[] = [];
+  let index = 0;
+  while (index + 3 <= chain.length) {
+    let best: { cost: number; length: number } | null = null;
+    for (const variant of variants) {
+      // Billiger Vorfilter: Ohne passendes Start-Phone kann das Wort nicht
+      // an dieser Stelle beginnen. Ohne ihn kostet ein langes Diktat
+      // (~13 000 Phone) spürbar Rechenzeit.
+      if (chain[index] !== variant[0]) continue;
+      for (const extra of [0, 1]) {
+        const length = variant.length + extra;
+        if (length < 3 || index + length > chain.length) continue;
+        const slice = chain.slice(index, index + length);
+        const cost = sequenceCost(variant, slice) / Math.max(variant.length, length);
+        if (cost <= maxCost && (!best || cost < best.cost)) best = { cost, length };
+      }
+    }
+    if (!best) {
+      index += 1;
+      continue;
+    }
+    occurrences.push({
+      word,
+      start: index,
+      end: index + best.length,
+      cost: best.cost,
+      phones: chain.slice(index, index + best.length),
+    });
+    index += best.length;
+  }
+  return occurrences;
+}
+
+export type SpokenSlashSkipReason =
+  | 'leerer Text'
+  | 'kein Schrägstrich in der Phone-Kette'
+  | 'Schrägstrich im Text bereits enthalten'
+  | 'kein Bindestrich im Text'
+  | 'Modus detect';
+
+export interface SpokenSlashRescue {
+  /** Text nach der Prüfung; identisch zum Input, wenn nichts ersetzt wurde. */
+  text: string;
+  /** Anzahl der in „/" umgewandelten Bindestriche. */
+  replaced: number;
+  /** Anzahl der „Schrägstrich"-Vorkommen in der Phone-Kette. */
+  occurrences: number;
+  /** Grund, warum nichts ersetzt wurde (nur für Log/Diagnose). */
+  skipped?: SpokenSlashSkipReason;
+}
+
+/** Bindestrich, der zwei Wörter/Zahlen verbindet (auch mit Leerzeichen). */
+const HYPHEN_BETWEEN_WORDS = /(?<=[\p{L}\p{N}])[^\S\n]*-[^\S\n]*(?=[\p{L}\p{N}])/gu;
+
+/** Textstellen, die ein diktiertes „Schrägstrich" bereits abbilden. */
+const SLASH_IN_TEXT = /schrägstrich|\//giu;
+
+/**
+ * Kernregel: Hat die Akustik „Schrägstrich" gehört, im Text steht dafür aber
+ * noch kein „/" (sondern ein vom Modell daraus gemachter Bindestrich), wird
+ * der Bindestrich zum Schrägstrich.
+ *
+ * Bereits abgebildete Schrägstriche (Wort oder „/") werden gegengerechnet,
+ * damit ein echtes Kompositum („Kinn-Jugulum") unangetastet bleibt.
+ */
+export function rescueSpokenSlashes(text: string, phones: string[]): SpokenSlashRescue {
+  if (!text || !text.trim()) return { text, replaced: 0, occurrences: 0, skipped: 'leerer Text' };
+
+  const occurrences = findSpokenWordOccurrences(phones, SPOKEN_SLASH_WORD);
+  if (occurrences.length === 0) {
+    return { text, replaced: 0, occurrences: 0, skipped: 'kein Schrägstrich in der Phone-Kette' };
+  }
+
+  const alreadyRepresented = (text.match(SLASH_IN_TEXT) ?? []).length;
+  const budget = occurrences.length - alreadyRepresented;
+  if (budget <= 0) {
+    return { text, replaced: 0, occurrences: occurrences.length, skipped: 'Schrägstrich im Text bereits enthalten' };
+  }
+
+  const candidates = [...text.matchAll(HYPHEN_BETWEEN_WORDS)].map((match) => ({
+    index: match.index ?? 0,
+    length: match[0].length,
+  }));
+  if (candidates.length === 0) {
+    return { text, replaced: 0, occurrences: occurrences.length, skipped: 'kein Bindestrich im Text' };
+  }
+
+  // Welcher Bindestrich gemeint ist, verrät die Position des gesprochenen
+  // Wortes in der Phone-Kette: Der Kandidat mit dem geringsten Abstand zur
+  // relativen Position im Audio wird zuerst umgewandelt.
+  const chainLength = Math.max(1, phoneChain(phones).length);
+  const occurrencePositions = occurrences.map((o) => ((o.start + o.end) / 2) / chainLength);
+  const textLength = Math.max(1, text.length);
+  const chosen = candidates
+    .map((candidate) => {
+      const relative = (candidate.index + candidate.length / 2) / textLength;
+      const distance = Math.min(...occurrencePositions.map((p) => Math.abs(p - relative)));
+      return { ...candidate, distance };
+    })
+    .sort((a, b) => a.distance - b.distance || a.index - b.index)
+    .slice(0, budget);
+
+  let rescued = text;
+  for (const candidate of chosen.sort((a, b) => b.index - a.index)) {
+    rescued = `${rescued.slice(0, candidate.index)}/${rescued.slice(candidate.index + candidate.length)}`;
+  }
+
+  return { text: rescued, replaced: chosen.length, occurrences: occurrences.length };
+}

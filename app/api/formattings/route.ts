@@ -105,6 +105,7 @@ export async function GET(request: NextRequest) {
       replacement: entry.type === 'comma' ? ','
         : entry.type === 'period' ? '.'
         : entry.type === 'dash' ? '-'
+        : entry.type === 'slash' ? '/'
         : entry.type === 'lineBreak' ? '¶ Zeilenumbruch'
         : entry.type === 'paragraphBreak' ? '¶¶ Absatzumbruch'
         : entry.type === 'bulletPoint' ? '• Aufzählungspunkt'

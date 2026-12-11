@@ -144,6 +144,45 @@ Text steht) – aber nur im Modus `full`; `detect` bleibt ein Trockenlauf ohne
 Textänderung. Log: `[Transcribe] Satzpunkt aus Phonem ergänzt` bzw.
 `[Phonem-Final] Satzpunkt ergänzt`.
 
+## Schrägstrich-Rettungsnetz (gesprochenes „Schrägstrich")
+
+Dasselbe Problem in einer zweiten Form: „Schrägstrich" schreibt Cohere nur mit,
+wenn das Wort allein zwischen zwei Pausen steht. Zwischen zwei kurzen
+Wörtern/Zahlen zieht das Modell die Äußerung zu einem Bindestrich zusammen:
+
+| Diktiert | Cohere | Erwartet |
+|---|---|---|
+| `Der Wert ist 120 Schrägstrich 80` | `Der Wert ist 120-80.` | `… 120/80.` |
+| `Männer Schrägstrich Frauen` | `Männer-Frauen` | `Männer/Frauen` |
+| `Kinn Bindestrich Jugulum` | `Kinn-Jugulum` | `Kinn-Jugulum` (unverändert) |
+
+Aus dem Text allein ist das nicht mehr auflösbar – beide Fälle ergeben `-`.
+Akustisch sind sie klar verschieden (`ʃ ʁ ɛː k ʃ t ʁ ɪ ç` gegen
+`b ɪ n d ə ʃ t ʁ ɪ ç`), deshalb entscheidet wieder die Phone-Kette:
+
+1. `findSpokenWordOccurrences()` zählt die „Schrägstrich"-Vorkommen in der
+   Kette (Alignment wie beim Satzpunkt, `SPOKEN_SLASH_MAX_COST` = 0,25,
+   ein Phone mehr am Wortende erlaubt, nie weniger). Ein billiger
+   Start-Phone-Vorfilter hält das auch bei 15-Minuten-Diktaten schnell.
+2. Bereits abgebildete Schrägstriche im Text (Wort „Schrägstrich" **oder**
+   `/`) werden gegengerechnet. Bleibt ein Überschuss, wurde mindestens einer
+   akustisch diktiert, im Text aber als `-` geschrieben.
+3. Von den Bindestrichen zwischen zwei Wortzeichen (`120-80`, `120 - 80`,
+   `Männer-Frauen`) wird der umgewandelt, dessen relative Textposition am
+   besten zur relativen Position des gesprochenen Wortes in der Phone-Kette
+   passt – so bleibt ein echtes Kompositum (`Kinn-Jugulum`) stehen, wenn
+   daneben ein Schrägstrich diktiert wurde.
+
+Greift online (Route) und offline (`applyFinalPhonemCorrection`), nur im Modus
+`full`. Log: `[Transcribe] Schrägstrich aus Phonem gesetzt` bzw.
+`[Phonem-Final] Schrägstrich gesetzt`.
+
+Steht das Wort doch im Transkript, übernimmt die Textseite: `Schrägstrich` →
+`/` in `formattings/control-words.ts`, `formattings/online-commands.ts`
+(Typ `slash`) und `applyOnlineDictationControlWords()`; `cleanupFormatting()`
+zieht die Leerzeichen um den Schrägstrich zusammen
+(`Morgens / abends` → `Morgens/abends`).
+
 ## Ablauf im Request (`app/api/transcribe/route.ts`)
 
 1. Bei aktivem Sidecar im Modus `full` (oder `PHONEM_LOG_PHONES` bzw.
@@ -161,8 +200,8 @@ Textänderung. Log: `[Transcribe] Satzpunkt aus Phonem ergänzt` bzw.
    verschachtelte Klammern wie `[Atria/[Atria/Arteria]]`.
 5. Antwort enthält zusätzlich `phoneticDebug` (Kurzstatistik) und – falls
    vorhanden – `phoneticPhones` / `phoneticSuggestions` für die Diagnose.
-6. Zum Schluss das Satzpunkt-Rettungsnetz (siehe oben) auf dem
-   verwechslungskorrigierten Text.
+6. Zum Schluss die Rettungsnetze für gesprochene Satzzeichen (siehe oben) auf
+   dem verwechslungskorrigierten Text: erst „Schrägstrich", dann „Punkt".
 
 Das Performance-Gate betrifft nur den **Wörterbuch-Abgleich**: Der läuft
 weiterhin nur, wenn ein Schlüsselwort im Text steht (oder Diagnose-Mode/Stufe B
@@ -189,8 +228,8 @@ Umsetzung:
   Phone-Kette früh parallel zur Transkription (textunabhängig);
   `applyFinalPhonemCorrection()` wendet Stufe A (+ optional Stufe B) auf den
   finalen Text an. Best-effort wie online: jeder Fehler → Text unverändert.
-  Hier hängt auch das Satzpunkt-Rettungsnetz (siehe oben), das ohne
-  Verwechslungswort als einzige Phonem-Auswertung läuft.
+  Hier hängen auch die Rettungsnetze für „Schrägstrich" und „Punkt" (siehe
+  oben), die ohne Verwechslungswort als einzige Phonem-Auswertung laufen.
 - Lange Diktate (2–15 min):
   - Nach der FFmpeg-Normalisierung zerlegt `splitPcmWavIntoChunks()` die
     PCM-WAV-Datei in überlappende 30-s-Chunks (1 s Überlappung) und ruft den
@@ -258,9 +297,14 @@ im Repo (TypeScript).
   schaltet sich ab.
 - Stufe B ist ein weicher Kanal: Sie kann nur Vorschläge machen, nie
   entscheiden. Vor dem Feldeinsatz kalibrieren.
-- Das Satzpunkt-Rettungsnetz setzt voraus, dass der Sidecar das Wort „Punkt"
-  überhaupt hört. Ein am Chunk-Rand abgeschnittenes /t/ kann den Treffer
-  verhindern – dann bleibt es beim bisherigen Verhalten (kein Punkt).
+- Die Rettungsnetze setzen voraus, dass der Sidecar das Wort („Punkt",
+  „Schrägstrich") überhaupt hört. Ein am Chunk-Rand abgeschnittenes /t/ kann
+  den Treffer verhindern – dann bleibt es beim bisherigen Verhalten (kein
+  Punkt bzw. weiterhin `-`).
+- Das Schrägstrich-Rettungsnetz braucht einen Bindestrich zwischen zwei
+  Wortzeichen. Steht im Transkript stattdessen das Wort „Schrägstrich",
+  erledigt das die Textseite; steht dort ein Bindestrich ohne jede
+  Schrägstrich-Akustik, bleibt er stehen.
 - Pflege: neue Phone-Token in `lib/ipaAlignment.ts` (`CONSONANTS` / `VOWELS`)
   und Buchstabenregeln in `lib/germanG2p.ts` ergänzen.
 - `lib/phonemeCologne.ts` und `lib/audioPhoneticMatch.ts` (Kölner Phonetik)

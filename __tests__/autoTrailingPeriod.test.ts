@@ -8,6 +8,9 @@
  * genutzte Engine autoritativ bekannt ist (Routing-Entscheidung). Eine
  * clientseitige Kopie des Flags konnte davon abweichen, wodurch Punkte
  * überlebten. Die Verdrahtung wird am Quelltext der Route geprüft.
+ *
+ * Zusätzlich: Endet die vorige Äußerung mit einem Komma, ersetzt der
+ * diktierte Punkt das Komma („Satz," + „Punkt" → „Satz.").
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -126,6 +129,40 @@ describe('Doppelte Satzzeichen am Chunk-Übergang', () => {
   it('hängt ein anderes Satzzeichen weiterhin an', () => {
     expect(applyOnlineUtteranceToText('Seit wann', '?')).toBe('Seit wann?');
     expect(applyOnlineUtteranceToText(base, ',')).toBe(`${base},`);
+  });
+});
+
+describe('Komma vor einem gesetzten Punkt', () => {
+  // Die vorige Äußerung endet mit einem Komma (die Engine setzt es an der
+  // Chunk-Grenze), die nächste ist das diktierte „Punkt". Daraus wurde
+  // „Satz,." – der Punkt ersetzt das Komma.
+  it('ersetzt ein nachlaufendes Komma durch den diktierten Punkt', () => {
+    expect(applyOnlineUtteranceToText('Ich diktiere jetzt einen Satz,', 'Punkt')).toBe(
+      'Ich diktiere jetzt einen Satz.',
+    );
+    expect(applyOnlineUtteranceToText('Ich diktiere jetzt einen Satz,', 'Punkt.')).toBe(
+      'Ich diktiere jetzt einen Satz.',
+    );
+    expect(applyOnlineUtteranceToText('Ich diktiere jetzt einen Satz,', '.')).toBe(
+      'Ich diktiere jetzt einen Satz.',
+    );
+    expect(applyOnlineUtteranceToText('Ich diktiere jetzt einen Satz,', ' . ')).toBe(
+      'Ich diktiere jetzt einen Satz.',
+    );
+  });
+
+  it('räumt ein bereits entstandenes „,." auf', () => {
+    expect(applyOnlineUtteranceToText('', 'Satz,.')).toBe('Satz.');
+    expect(applyOnlineDictationControlWords('Satz,.')).toBe('Satz.');
+  });
+
+  it('lässt Kommas im Satz und Dezimalkommas unangetastet', () => {
+    expect(applyOnlineUtteranceToText('Befund, Labor,', 'Punkt')).toBe(
+      'Befund, Labor.',
+    );
+    expect(applyOnlineUtteranceToText('Der Wert liegt bei 1,5', 'Punkt')).toBe(
+      'Der Wert liegt bei 1,5.',
+    );
   });
 });
 

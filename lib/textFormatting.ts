@@ -205,7 +205,7 @@ export interface ControlWordResult {
 /**
  * Online-Modus: aggressivere Steuerwort-Ersetzung für bereits segmentierte Utterances.
  * In VAD-/Realtime-Pfaden sind einzelne Utterances deutlich eher echte Befehle als Fließtext,
- * deshalb werden hier auch Punkt/Komma/Bindestrich programmgesteuert umgesetzt.
+ * deshalb werden hier auch Punkt/Komma/Bindestrich/Schrägstrich programmgesteuert umgesetzt.
  */
 export function applyOnlineDictationControlWords(text: string): string {
   if (!text) return text;
@@ -215,6 +215,7 @@ export function applyOnlineDictationControlWords(text: string): string {
   const liveOnlyReplacements: Array<{ pattern: RegExp; replacement: string }> = [
     { pattern: /\b(komma|beistrich)\b/gi, replacement: ',' },
     { pattern: /\bbindestrich\b/gi, replacement: '-' },
+    { pattern: /\bschr(?:ä|ae)gstrich\b/gi, replacement: '/' },
     { pattern: /\bpunkt\b/gi, replacement: '.' },
   ];
 
@@ -352,6 +353,9 @@ function applyOnlineCommand(currentText: string, type: OnlineCommandType, count?
       return cleanupFormatting(`${currentText.replace(/[^\S\n]*$/, '')}.`);
     case 'dash':
       return cleanupFormattingPreserveTrailingBreaks(`${currentText}${currentText ? ' ' : ''}-`);
+    case 'slash':
+      // Ohne Leerzeichen anbinden: „und Schrägstrich oder" → „und/oder".
+      return `${currentText.replace(/[^\S\n]*$/, '')}/`;
     default:
       return currentText;
   }
@@ -876,8 +880,16 @@ function cleanupFormatting(text: string, collapseBreaks = true): string {
     .replace(/[^\S\n]+/g, ' ')
     // Remove space before punctuation
     .replace(/[^\S\n]+([.,;:!?)])/g, '$1')
+    // Ein Komma direkt vor einem Satzpunkt ist ein Artefakt an der
+    // Äußerungsgrenze („… Satz," + diktierter „Punkt") und entfällt: „Satz,."
+    // → „Satz.". Die Punkte selbst bleiben erhalten („Satz, ..." → „Satz. ...").
+    .replace(/,[^\S\n]*(?=\.)/g, '')
     // Remove space after colon before digits (Uhrzeit-Korrektur: "10: 15" → "10:15")
     .replace(/: +(?=\d)/g, ':')
+    // Schrägstrich ohne Leerzeichen anbinden: „Morgens / abends" → „Morgens/abends",
+    // „Ein-/ Ausatmung" → „Ein-/Ausatmung". Nur zwischen Wortzeichen, damit
+    // Markup wie „<br />" unangetastet bleibt.
+    .replace(/([\p{L}\p{N})\]]-?)[^\S\n]*\/[^\S\n]*(?=[\p{L}\p{N}(\[])/gu, '$1/')
     // Add space after punctuation if missing (but not before newline or opening bracket)
     .replace(/([.,;:!?])(?=[A-ZÄÖÜa-zäöüß])/g, '$1 ')
     // Remove space after opening parenthesis

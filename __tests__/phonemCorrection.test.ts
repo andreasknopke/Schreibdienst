@@ -3,7 +3,8 @@
  *
  * Kernfälle:
  *  - Feature aus (kein PHONEM_SIDECAR_URL / Modus off) → Text unverändert,
- *  - Keyword-Gate: kein Verwechslungswort im Text → Sidecar wird nicht ausgewertet,
+ *  - Keyword-Gate: kein Verwechslungswort im Text → Wörterbuch-Stufen laufen nicht
+ *    (das Satzpunkt-Rettungsnetz läuft trotzdem, siehe spokenPunctuation.test.ts),
  *  - Arteria↔Atria-Ersetzung auf dem finalen Text (Fixtures aus phonemeMatcher.test.ts),
  *  - Modus `detect` erzeugt Klammer-Optionen statt stiller Ersetzung,
  *  - null-Prefetch (Sidecar nicht erreichbar) → Text unverändert,
@@ -83,7 +84,7 @@ describe('applyFinalPhonemCorrection – Keyword-Gate', () => {
     setEnv(savedEnv);
   });
 
-  it('überspringt den Sidecar, wenn kein Verwechslungswort im Text steht', async () => {
+  it('überspringt den Wörterbuch-Abgleich, wenn kein Verwechslungswort im Text steht', async () => {
     setEnv({ PHONEM_SIDECAR_URL: 'http://localhost:8002', PHONEM_MODE: 'full' });
     const res = await applyFinalPhonemCorrection(
       'Der Patient hat Schmerzen',
@@ -92,8 +93,12 @@ describe('applyFinalPhonemCorrection – Keyword-Gate', () => {
     );
     expect(res.text).toBe('Der Patient hat Schmerzen');
     expect(res.changed).toBe(false);
-    expect(res.ran).toBe(false);
-    expect(res.debug).toContain('Sidecar übersprungen');
+    // Die Phone-Kette wird im Offline-Pfad ohnehin geholt und für das
+    // Satzpunkt-Rettungsnetz ausgewertet – die Wörterbuch-Stufen laufen aber nicht.
+    expect(res.ran).toBe(true);
+    expect(res.corrections).toEqual([]);
+    expect(res.debug).toContain('Wörterbuch-Abgleich übersprungen');
+    expect(res.debug).toContain('Satzpunkt');
   });
 });
 

@@ -115,12 +115,42 @@ läuft sie nur im Set `medical` (im Alltags-Modus gibt es kein Fachwörterbuch).
 
 Aktivierung: `PHONEM_GENERAL_CHECK=1` (Default: aus).
 
+## Satzpunkt-Rettungsnetz (gesprochenes „Punkt")
+
+Ein diktiertes Steuerwort darf nicht davon abhängen, welches STT-Modell auf
+der Lane läuft: Voxtral setzt für „… Satz Punkt" korrekt „… Satz.", Cohere
+(Cohere-Transcribe auf derselben vLLM-Lane) liefert dagegen „… Satz" – ohne
+Wort und ohne Punkt. Akustisch ist die Äußerung identisch, deshalb entscheidet
+hier die Phone-Kette (`lib/spokenPunctuation.ts`):
+
+1. Der Schluss der Phone-Kette wird gegen die IPA-Varianten von „Punkt"
+   (`p ʊ ŋ k t`) aligniert (artikulatorische Kosten aus
+   `ipaAlignment`, maximal `SPOKEN_PERIOD_MAX_COST` = 0,25 pro Phone).
+   Allophonische Abweichungen (ŋ→n, t→d) und ein akustisch verschmolzenes
+   „Satzpunkt" (ein Phone mehr am Wortende) werden toleriert; ein anderes Wort
+   („bunt", „spuckt") nicht.
+2. Endet der Text nicht bereits mit `.`/`?`/`!`/`…`, wird ein Punkt ergänzt
+   (`ensureTrailingPeriod`); ein nachlaufendes Komma/Semikolon wird ersetzt.
+3. Endet der Text bereits auf „…punkt", wird **nichts** ergänzt – das
+   entscheidet die Textseite: „Satz Punkt" übersetzt
+   `applyOnlineDictationControlWords()` in einen Punkt, und echte Komposita
+   (Schwerpunkt, Mittelpunkt, Doppelpunkt, Ausgangspunkt …) dürfen keinen
+   Satzpunkt bekommen. Ergänzt wird also nur, wenn das Wort akustisch da ist,
+   im Text aber komplett fehlt – genau der Cohere-Fall.
+
+Das Rettungsnetz läuft online (Route nach der Verwechslungskorrektur) und
+offline (`applyFinalPhonemCorrection`, auch wenn kein Verwechslungswort im
+Text steht) – aber nur im Modus `full`; `detect` bleibt ein Trockenlauf ohne
+Textänderung. Log: `[Transcribe] Satzpunkt aus Phonem ergänzt` bzw.
+`[Phonem-Final] Satzpunkt ergänzt`.
+
 ## Ablauf im Request (`app/api/transcribe/route.ts`)
 
-1. Bei aktivem Sidecar **und** (`PHONEM_LOG_PHONES` oder
+1. Bei aktivem Sidecar im Modus `full` (oder `PHONEM_LOG_PHONES` bzw.
    `PHONEM_GENERAL_CHECK` im Set `medical` mit gefülltem Wörterbuch) wird
    `startPhonemize(file)` **parallel** zur Transkription gestartet
    (Phone-Kette ist textunabhängig → keine zusätzliche Stop-Verzögerung).
+   Die Kette wird auch für das Satzpunkt-Rettungsnetz gebraucht.
 2. Nach Voxtral: Stufe A über `correctConfusableWords(..., { mode: phonemMode() })`.
 3. Danach (wenn aktiv) Stufe B – **auf dem unveränderten Transkript**, damit die
    Zeichen-Offsets der `coveredRanges` aus Stufe A gültig bleiben.
@@ -131,9 +161,13 @@ Aktivierung: `PHONEM_GENERAL_CHECK=1` (Default: aus).
    verschachtelte Klammern wie `[Atria/[Atria/Arteria]]`.
 5. Antwort enthält zusätzlich `phoneticDebug` (Kurzstatistik) und – falls
    vorhanden – `phoneticPhones` / `phoneticSuggestions` für die Diagnose.
+6. Zum Schluss das Satzpunkt-Rettungsnetz (siehe oben) auf dem
+   verwechslungskorrigierten Text.
 
-Ohne `PHONEM_LOG_PHONES`/`PHONEM_GENERAL_CHECK` bleibt das Performance-Gate
-aktiv: Der Sidecar wird nur gefragt, wenn ein Schlüsselwort im Text steht.
+Das Performance-Gate betrifft nur den **Wörterbuch-Abgleich**: Der läuft
+weiterhin nur, wenn ein Schlüsselwort im Text steht (oder Diagnose-Mode/Stufe B
+aktiv sind). Die Phone-Kette selbst wird im Modus `full` immer geholt – sie
+läuft parallel zur Transkription und kostet keine Stop-Verzögerung.
 
 ## Offline-Modus (Double-Precision + Re-Correct)
 
@@ -155,6 +189,8 @@ Umsetzung:
   Phone-Kette früh parallel zur Transkription (textunabhängig);
   `applyFinalPhonemCorrection()` wendet Stufe A (+ optional Stufe B) auf den
   finalen Text an. Best-effort wie online: jeder Fehler → Text unverändert.
+  Hier hängt auch das Satzpunkt-Rettungsnetz (siehe oben), das ohne
+  Verwechslungswort als einzige Phonem-Auswertung läuft.
 - Lange Diktate (2–15 min):
   - Nach der FFmpeg-Normalisierung zerlegt `splitPcmWavIntoChunks()` die
     PCM-WAV-Datei in überlappende 30-s-Chunks (1 s Überlappung) und ruft den
@@ -222,6 +258,9 @@ im Repo (TypeScript).
   schaltet sich ab.
 - Stufe B ist ein weicher Kanal: Sie kann nur Vorschläge machen, nie
   entscheiden. Vor dem Feldeinsatz kalibrieren.
+- Das Satzpunkt-Rettungsnetz setzt voraus, dass der Sidecar das Wort „Punkt"
+  überhaupt hört. Ein am Chunk-Rand abgeschnittenes /t/ kann den Treffer
+  verhindern – dann bleibt es beim bisherigen Verhalten (kein Punkt).
 - Pflege: neue Phone-Token in `lib/ipaAlignment.ts` (`CONSONANTS` / `VOWELS`)
   und Buchstabenregeln in `lib/germanG2p.ts` ergänzen.
 - `lib/phonemeCologne.ts` und `lib/audioPhoneticMatch.ts` (Kölner Phonetik)

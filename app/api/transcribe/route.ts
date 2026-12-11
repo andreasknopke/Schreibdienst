@@ -12,6 +12,7 @@ import { fetchPhonemize, phonemSidecarEnabled, phonemMode, phonemLogPhonesEnable
 import { getConfusableDictEntries } from '@/lib/confusableDictionaryDb';
 import { correctConfusableWords, hasActiveConfusableWord, type ConfusableEntry } from '@/lib/confusableDictionary';
 import { detectGeneralPhonemeDeviations, applyPhonemeEdits, type DeviationSuggestion, type PhonemeEdit } from '@/lib/phonemeMatcher';
+import { rescueTrailingPeriodFromPrefetch } from '@/lib/phonemCorrection';
 import { transcribe } from '@/lib/transcriptionPipeline';
 
 export const runtime = 'nodejs';
@@ -86,8 +87,9 @@ interface GeneralCheckConfig {
 /**
  * Startet den Sidecar-Aufruf (Audio-Normalisierung + Phone-Holung) als
  * eigenständiges Versprechen. Liefert NIE ein ablehnendes Promise – Fehler
- * enden wie beim Client üblich bei null. Wird im Diagnose-Mode parallel zur
- * Transkription gestartet, damit der Sidecar nicht zusätzlich läuft.
+ * enden wie beim Client üblich bei null. Der Aufruf läuft parallel zur
+ * Transkription (die Phone-Kette ist textunabhängig) und kostet damit
+ * praktisch keine Stop-Verzögerung.
  */
 function startPhonemize(file: Blob): Promise<PhonemResult | null> {
   return (async () => {
@@ -113,14 +115,15 @@ async function computeConfusableCorrection(
   if (phonemMode() === 'off') return { debug: 'Modus off', ran: false };
   if (!text) return { debug: 'kein Transkript-Text', ran: false };
 
-  // Performance-Gate: Sidecar nur bei tatsächlich vorhandenem Verwechslungswort.
-  // Diagnose-Mode (PHONEM_LOG_PHONES=1) und Stufe B (PHONEM_GENERAL_CHECK=1)
-  // umgehen das Gate – dort wurde der Sidecar-Aufruf bereits parallel zur
-  // Transkription gestartet, die Phone-Kette kostet also keine Extrazeit.
+  // Performance-Gate: Wörterbuch-Abgleich nur bei tatsächlich vorhandenem
+  // Verwechslungswort. Diagnose-Mode (PHONEM_LOG_PHONES=1) und Stufe B
+  // (PHONEM_GENERAL_CHECK=1) umgehen das Gate – dort wurde der Sidecar-Aufruf
+  // bereits parallel zur Transkription gestartet. Das Satzpunkt-Rettungsnetz
+  // läuft separat im Request (rescueTrailingPeriodFromPrefetch).
   const hasKeyWord = hasActiveConfusableWord(text, entries);
   const general = generalCheck.enabled && generalCheck.terms.length > 0;
-  const diagnose = !!prefetched;
-  if (!hasKeyWord && !diagnose) {
+  const diagnose = phonemLogPhonesEnabled();
+  if (!hasKeyWord && !general && !diagnose) {
     return { debug: `kein Verwechslungswort im Text (${entries.length} Einträge, Sidecar übersprungen)`, ran: false };
   }
 
@@ -335,12 +338,13 @@ export async function POST(request: NextRequest) {
        speedModeParam === 'auto' ? 'auto' : 'turbo') as 'turbo' | 'precision' | 'auto';
     console.log(`[Config] Speed Mode: ${speedMode} (${speedModeParam ? 'from request' : 'default turbo for online'})`);
 
-    // Diagnose-Mode (PHONEM_LOG_PHONES=1) bzw. Stufe B (PHONEM_GENERAL_CHECK=1):
-    // Sidecar parallel zur Transkription starten – die Phone-Kette ist
-    // textunabhängig, der Aufruf läuft damit praktisch nebenher (Sidecar-GPU)
-    // und kostet keine Stop-Verzögerung.
+    // Der Phonem-Sidecar wird – sofern aktiv – bei JEDEM Chunk parallel zur
+    // Transkription gestartet: die Phone-Kette wird sowohl für die
+    // Verwechslungskorrektur (Diagnose-Mode/Stufe B) als auch für das
+    // Satzpunkt-Rettungsnetz gebraucht. Parallel kostet das keine Extrazeit.
     const generalCheckActive = phonemGeneralCheckEnabled() && dictionarySet === 'medical' && dictionaryTerms.length > 0;
-    const phonemPrefetch = phonemSidecarEnabled() && (phonemLogPhonesEnabled() || generalCheckActive)
+    const phonemPrefetch = phonemSidecarEnabled()
+      && (phonemMode() === 'full' || phonemLogPhonesEnabled() || generalCheckActive)
       ? startPhonemize(file)
       : undefined;
 
@@ -365,6 +369,13 @@ export async function POST(request: NextRequest) {
 
     const totalDuration = ((Date.now() - requestStart) / 1000).toFixed(2);
     console.log(`[Success] Provider: ${result.provider}, Total duration: ${totalDuration}s, Segments: ${result.segments?.length || 0}`);
+
+    // Diagnose Satzzeichen: Rohtext des Modells, bevor die App Bereinigungen
+    // anwendet. JSON.stringify zeigt insbesondere ein Satzzeichen am Ende.
+    // Abschaltbar über TRANSCRIBE_LOG_RAW=0 (Rohtexte sind personenbezogen).
+    if (process.env.TRANSCRIBE_LOG_RAW !== '0') {
+      console.log(`[Transcribe] Roh-Transkription (${result.provider}): ${JSON.stringify(result.text)}`);
+    }
 
     // Engine #2 (VOXTRAL_LOCAL_URL2) beendet jeden Chunk mit einem Satzpunkt,
     // obwohl mitten im Satz weitergesprochen wird. Der Punkt wird hier – am
@@ -436,6 +447,32 @@ export async function POST(request: NextRequest) {
       result.text = confusableOutcome.correctedText;
     }
 
+    // ── Satzpunkt-Rettungsnetz ────────────────────────────────────────────
+    // Cohere (vLLM-Lane) schreibt ein diktiertes „Punkt" nicht immer mit –
+    // weder als Wort noch als „." (Voxtral macht es korrekt). Die Akustik ist
+    // in beiden Fällen gleich: Die Phone-Kette endet auf /p ʊ ŋ k t/. Endet
+    // der Text ohne Satzzeichen, wird der Punkt deshalb hier ergänzt.
+    let phoneticDebug = confusableOutcome.debug;
+    if (phonemPrefetch && result.text) {
+      const periodRescue = await rescueTrailingPeriodFromPrefetch(result.text, phonemPrefetch);
+      if (periodRescue?.appended) {
+        console.log(
+          `[Transcribe] Satzpunkt aus Phonem ergänzt (Kosten ${(periodRescue.match?.cost ?? 0).toFixed(3)}): ` +
+            `${JSON.stringify(result.text)} -> ${JSON.stringify(periodRescue.text)}`,
+        );
+        result.text = periodRescue.text;
+        phoneticDebug += ', Satzpunkt aus Phonem ergänzt';
+      } else if (periodRescue?.match) {
+        console.log(`[Transcribe] Gesprochenes „Punkt" erkannt, aber nicht ergänzt: ${periodRescue.skipped}`);
+        phoneticDebug += `, gesprochenes „Punkt" nicht ergänzt (${periodRescue.skipped})`;
+      }
+    }
+
+    // Gegenstück zum Roh-Log oben: So geht der Text an den Browser.
+    if (process.env.TRANSCRIBE_LOG_RAW !== '0') {
+      console.log(`[Transcribe] Antworttext (${result.provider}): ${JSON.stringify(result.text)}`);
+    }
+
     return NextResponse.json({
       text: result.text,
       segments: result.segments, // Word-level timestamps for frontend highlighting
@@ -444,7 +481,7 @@ export async function POST(request: NextRequest) {
       duration: parseFloat(totalDuration),
       // Bei aktivem Phone-Kanal IMMER mitschicken (auch ohne Ersetzung), damit
       // nachvollziehbar ist, ob ein Phonem-Abgleich stattfand.
-      phoneticDebug: phonemSidecarEnabled() ? confusableOutcome.debug : undefined,
+      phoneticDebug: phonemSidecarEnabled() ? phoneticDebug : undefined,
       // Die komplette Phone-Kette des Chunks – damit sie (v. a. im
       // Diagnose-Mode PHONEM_LOG_PHONES) auch in der Browser-Konsole sichtbar ist.
       phoneticPhones: phonemSidecarEnabled() ? confusableOutcome.phones : undefined,

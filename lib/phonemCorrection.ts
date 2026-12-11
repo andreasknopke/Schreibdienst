@@ -21,6 +21,10 @@
  *      Verwechslungswörterbuch, Stufe A (`correctConfusableWords`), optional
  *      Stufe B (`detectGeneralPhonemeDeviations`), gemeinsame Edits über
  *      `applyPhonemeEdits`.
+ *   3. Satzpunkt-Rettungsnetz (`lib/spokenPunctuation.ts`): endet die
+ *      Phone-Kette hörbar auf „Punkt", im Text steht aber kein Satzzeichen,
+ *      wird der Punkt ergänzt. Läuft unabhängig vom Keyword-Gate (Phasen 2
+ *      werden dann übersprungen).
  */
 
 import {
@@ -43,6 +47,7 @@ import {
   type DeviationSuggestion,
   type PhonemeEdit,
 } from './phonemeMatcher';
+import { rescueTrailingSpokenPeriod, type SpokenPeriodRescue } from './spokenPunctuation';
 
 /** Ergebnis der finalen Phonem-Korrektur. */
 export interface FinalPhonemOutcome {
@@ -338,13 +343,19 @@ export async function applyFinalPhonemCorrection(
   if (phonemMode() === 'off') return { ...unchanged, debug: 'Modus off' };
   if (!text) return { ...unchanged, debug: 'kein Text' };
 
-  // Performance-Gate: Sidecar nur auswerten, wenn ein Schlüsselwort im Text
-  // steht – oder wenn Diagnose-Mode (PHONEM_LOG_PHONES) bzw. Stufe B
-  // (PHONEM_GENERAL_CHECK) aktiv sind.
+  // Performance-Gate: Wörterbuch-Abgleich (Stufe A/B) nur, wenn ein
+  // Schlüsselwort im Text steht – oder wenn Diagnose-Mode (PHONEM_LOG_PHONES)
+  // bzw. Stufe B (PHONEM_GENERAL_CHECK) aktiv sind. Die Phone-Kette wird im
+  // Offline-Pfad ohnehin parallel geholt; sie wird zusätzlich immer für das
+  // Satzpunkt-Rettungsnetz ausgewertet (siehe unten).
   const general = opts.generalCheck?.enabled && (opts.generalCheck.terms?.length ?? 0) > 0;
   const diagnose = phonemLogPhonesEnabled();
   const hasKeyWord = hasActiveConfusableWord(text, entries);
-  if (!hasKeyWord && !general && !diagnose) {
+  const runStages = hasKeyWord || general || diagnose;
+  // Satzpunkt-Rettungsnetz nur im Modus `full` – `detect` ist der Trockenlauf
+  // und darf den Text nicht verändern.
+  const spokenPeriodActive = phonemMode() === 'full';
+  if (!runStages && !spokenPeriodActive) {
     return {
       ...unchanged,
       debug: `kein Verwechslungswort im Text (${entries.length} Einträge, Sidecar übersprungen)`,
@@ -357,6 +368,32 @@ export async function applyFinalPhonemCorrection(
     const took = Date.now() - t0;
     if (!result) {
       return { ...unchanged, ran: true, debug: `Sidecar nicht erreichbar / kein Ergebnis (${took}ms)` };
+    }
+
+    // Satzpunkt-Rettungsnetz: Wenn die Akustik am Ende „Punkt" gehört hat, im
+    // Text aber kein Satzendezeichen steht, wird der Punkt ergänzt (Cohere
+    // schreibt das diktierte Wort nicht immer mit). Läuft unabhängig vom
+    // Wörterbuch-Gate – ohne Verwechslungswort endet die Auswertung hier.
+    if (!runStages) {
+      const rescue = spokenPeriodActive
+        ? rescueTrailingSpokenPeriod(text, result.phones)
+        : ({ text, appended: false, match: null, skipped: 'Modus detect' } as SpokenPeriodRescue);
+      if (rescue.appended) {
+        console.log(
+          `[Phonem-Final] Satzpunkt ergänzt (gesprochenes „Punkt", Kosten ${(rescue.match?.cost ?? 0).toFixed(3)}): ` +
+            `${JSON.stringify(text)} -> ${JSON.stringify(rescue.text)}`,
+        );
+      }
+      return {
+        text: rescue.text,
+        changed: rescue.appended,
+        ran: true,
+        debug:
+          `kein Verwechslungswort im Text (${entries.length} Einträge, Wörterbuch-Abgleich übersprungen); ` +
+          `Satzpunkt: ${rescue.appended ? 'ergänzt' : rescue.skipped}`,
+        corrections: [],
+        suggestions: [],
+      };
     }
 
     if (diagnose || result.phones.length <= 200) {
@@ -418,7 +455,18 @@ export async function applyFinalPhonemCorrection(
         .map((d) => ({ start: d.start, end: d.end, replacement: d.replacement as string })),
       ...suggestions.map((s) => ({ start: s.start, end: s.end, replacement: s.replacement })),
     ];
-    const finalText = edits.length > 0 ? applyPhonemeEdits(text, edits) : stageAText;
+    let finalText = edits.length > 0 ? applyPhonemeEdits(text, edits) : stageAText;
+
+    // Satzpunkt-Rettungsnetz (siehe oben): greift auch hier, weil eine
+    // Wörterbuch-Ersetzung das Textende verändert haben kann.
+    const periodRescue = spokenPeriodActive ? rescueTrailingSpokenPeriod(finalText, result.phones) : null;
+    if (periodRescue?.appended) {
+      console.log(
+        `[Phonem-Final] Satzpunkt ergänzt (gesprochenes „Punkt", Kosten ${(periodRescue.match?.cost ?? 0).toFixed(3)}): ` +
+          `${JSON.stringify(finalText)} -> ${JSON.stringify(periodRescue.text)}`,
+      );
+      finalText = periodRescue.text;
+    }
 
     const parts = [
       `${(decisions ?? []).length} Wort/Vorkommen geprüft, ${corrections.length} ersetzt ` +
@@ -426,6 +474,7 @@ export async function applyFinalPhonemCorrection(
     ];
     if (general) parts.push(`Stufe B: ${suggestions.length} Vorschlag/Vorschläge`);
     if (diagnose && !hasKeyWord) parts.push('Diagnose-Mode');
+    if (periodRescue?.appended) parts.push('Satzpunkt aus Phonem ergänzt');
 
     return {
       text: finalText,
@@ -440,4 +489,23 @@ export async function applyFinalPhonemCorrection(
     console.warn('[Phonem-Final] Fehler (ignoriert):', err?.message || err);
     return { ...unchanged, ran: true, debug: `Fehler: ${err?.message || err}` };
   }
+}
+
+/**
+ * Online-Pfad (VAD-Chunk): Satzpunkt-Rettungsnetz auf Basis einer bereits
+ * parallel zur Transkription gestarteten Sidecar-Anfrage.
+ *
+ * Best-effort wie der übrige Phonem-Kanal: Feature aus, Modus `detect`,
+ * Sidecar nicht erreichbar oder keine Phone → null und der Text bleibt, wie
+ * ihn das STT geliefert hat.
+ */
+export async function rescueTrailingPeriodFromPrefetch(
+  text: string,
+  prefetched: Promise<PhonemResult | null>,
+): Promise<SpokenPeriodRescue | null> {
+  if (!text || !text.trim()) return null;
+  if (!phonemSidecarEnabled() || phonemMode() !== 'full') return null;
+  const result = await prefetched.catch(() => null);
+  if (!result || result.phones.length === 0) return null;
+  return rescueTrailingSpokenPeriod(text, result.phones);
 }

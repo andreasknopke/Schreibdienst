@@ -6282,7 +6282,7 @@ export default function HomePage() {
         const stepsStr = debugSteps
           .map(step => `${step.kind}:${step.commandType ?? getVadLogPreview(step.input)}:${step.changed ? 'changed' : 'noop'}`)
           .join(', ');
-        console.log(`[VAD] Commit utterance #${seq}: text applied (input="${getVadLogPreview(entry.text)}", steps=${stepsStr})`);
+        console.log(`[VAD] Commit utterance #${seq}: text applied (input="${getVadLogPreview(entry.text)}", steps=${stepsStr}, Ende=${JSON.stringify(nextCombinedText.slice(-40))})`);
         appendAdminConsoleEntry('pipeline', `VAD #${seq}: Text verarbeitet`, formatPipelineDetails({ input: entry.text, nach: getVadLogPreview(nextCombinedText), schritte: stepsStr }));
         combinedCommittedText = nextCombinedText;
         didCommit = true;
@@ -6499,7 +6499,8 @@ export default function HomePage() {
         // Wörterbuch-Korrektur auf Rohtranskript anwenden; Steuerbefehle werden
         // erst beim Commit gegen den Gesamtkontext verarbeitet.
         text = applyDictionaryToText(text);
-        console.log(`[VAD] Utterance #${seq} OK:`, text.substring(0, 80));
+        // JSON.stringify: Satzzeichen und Leerzeichen am Ende bleiben sichtbar.
+        console.log(`[VAD] Utterance #${seq} OK: ${JSON.stringify(text)}`);
       } else {
         text = UNRECOGNIZED_UTTERANCE_PLACEHOLDER;
         console.warn(`[VAD] Utterance #${seq}: leeres Transkript (${approxDurationSeconds.toFixed(2)}s, ${wavBlob.size} bytes)`);

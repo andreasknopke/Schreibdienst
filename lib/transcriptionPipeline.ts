@@ -823,9 +823,10 @@ async function transcribeWithVoxtralLocal(
   // Wörterbuch-Begriffe werden bewusst NICHT gesendet: Bei Voxtral Mini 3B
   // verursacht das prompt-Feld Halluzinationen und Kommentare.
 
+  let responseFormat: 'json' | 'verbose_json' = 'verbose_json';
   let res = await fetchImpl(`${baseUrl}/v1/audio/transcriptions`, {
     method: 'POST',
-    body: buildForm('verbose_json'),
+    body: buildForm(responseFormat),
   });
 
   if (!res.ok && (res.status === 400 || res.status === 422)) {
@@ -834,9 +835,10 @@ async function transcribeWithVoxtralLocal(
     console.warn(
       `[Voxtral-Local] verbose_json abgelehnt (${res.status}): ${errText.slice(0, 200)} – Fallback auf response_format=json`,
     );
+    responseFormat = 'json';
     res = await fetchImpl(`${baseUrl}/v1/audio/transcriptions`, {
       method: 'POST',
-      body: buildForm('json'),
+      body: buildForm(responseFormat),
     });
   }
 
@@ -847,6 +849,21 @@ async function transcribeWithVoxtralLocal(
 
   const data = await res.json();
   const transcriptionText = data.text || '';
+
+  // Diagnose Satzzeichen: exakt das, was das Modell liefert – vor jeder
+  // Bereinigung durch die App. JSON.stringify macht Leerzeichen und ein
+  // fehlendes/gesetztes Satzzeichen am Ende eindeutig sichtbar.
+  if (process.env.TRANSCRIBE_LOG_RAW !== '0') {
+    const rawWords = Array.isArray(data.words) ? data.words : [];
+    const rawSegments = Array.isArray(data.segments) ? data.segments : [];
+    const tail = rawWords.slice(-3).map((w: any) => w?.word ?? w?.text ?? '?');
+    console.log(
+      `[Voxtral-Local] Rohtranskription (${responseFormat}, Modell=${modelName}): ${JSON.stringify(transcriptionText)}` +
+        ` | segments=${rawSegments.length}, words=${rawWords.length}` +
+        (tail.length ? `, letzte Wörter=${JSON.stringify(tail)}` : ''),
+    );
+  }
+
   const segments = normalizeTranscriptSegments(data);
 
   const duration = ((Date.now() - startTime) / 1000).toFixed(2);

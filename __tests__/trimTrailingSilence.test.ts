@@ -141,6 +141,45 @@ describe('trimTrailingSilence', () => {
     expect(res.audio.length).toBe(0);
   });
 
+  it('rettet einen leisen Schlussplosiv am Wortende („Punkt")', () => {
+    // Gemessenes Muster von „… Satz Punkt": Der Vokal ist der Peak, der
+    // Release von /k/ und /t/ liegt nur bei ~4-8 % davon und damit deutlich
+    // unter der Hauptschwelle. Ohne Schlusslaut-Schutz endet der Chunk
+    // mitten im Wort – das Modell hoert „Punk".
+    const releaseStart = ms(900 + 400 + 120);
+    const release = tone(ms(60), 0.012); // RMS ~8,5 % des Vokal-Peaks
+    const audio = concat([
+      noise(ms(900), 0.0002),
+      tone(ms(400), 0.2),
+      noise(ms(120), 0.0002),
+      release,
+      noise(ms(1200), 0.0002),
+    ]);
+
+    const res = trimTrailingSilence(audio, { sampleRate: SR });
+
+    // Der Release steckt vollstaendig im Ergebnis …
+    expect(res.audio.length).toBeGreaterThanOrEqual(releaseStart + release.length);
+    expect(res.tailExtendedMs).toBeGreaterThan(0);
+    // … und die lange Stille dahinter ist trotzdem weg.
+    expect(res.trimmedMs).toBeGreaterThan(900);
+  });
+
+  it('begrenzt den Schlusslaut-Schutz, damit Stille nicht zurueckkommt', () => {
+    // Nachhall/Rauschen direkt nach dem Wort: der Schutz greift, darf aber nur
+    // ein kurzes Stueck hinter dem letzten lauten Rahmen retten.
+    const audio = concat([
+      noise(ms(900), 0.0002),
+      tone(ms(400), 0.2),
+      noise(ms(1200), 0.01), // dauerhaft ueber der Schlusslaut-Schwelle
+    ]);
+
+    const res = trimTrailingSilence(audio, { sampleRate: SR });
+
+    expect(res.tailExtendedMs).toBeLessThanOrEqual(400);
+    expect(res.trimmedMs).toBeGreaterThan(500);
+  });
+
   it('meldet die verwendete Schwelle fuer die Diagnose', () => {
     const audio = concat([tone(ms(600), 0.2), noise(ms(1000), 0.0002)]);
 

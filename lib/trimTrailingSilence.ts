@@ -17,6 +17,17 @@
  * fuehrende Pad bleibt absichtlich unangetastet, weil er die Wortanfaenge
  * schuetzt – ein zu aggressiver Schnitt vorne kostet mehr als er bringt.
  *
+ * WICHTIG – Schlusslaut-Schutz: Ein Verschlusslaut am Wortende (/t/, /k/, /p/)
+ * ist akustisch ein kurzer, leiser Sprung. Gemessen an „Ich diktiere jetzt
+ * einen Satz Punkt" liegt der Release des /t/ nur bei 4–7 % des Vokal-Peaks
+ * und damit MEILENWEIT unter der Hauptschwelle (15 %). Ein Schnitt nur nach
+ * der Hauptschwelle entfernt deshalb genau den Wortauslaut: Im Chunk steht
+ * „Pun…", das Modell transkribiert „Punk" oder „Pun", und weder der
+ * Satzpunkt noch das Erkennungsergebnis stimmen noch. Deshalb wird hinter dem
+ * letzten lauten Rahmen zusätzlich nach einem leisen Schlusslaut gesucht –
+ * begrenzt auf `maxTailExtendMs`, damit lange Stille weiter zuverlaessig
+ * verschwindet.
+ *
  * Die Schwelle wird RELATIV zum Peak des Chunks gebildet: ein fester
  * Absolutwert funktioniert nicht, weil die Aufnahmepipeline AutoGainControl
  * nutzt und die Lautstaerke dadurch von Sitzung zu Sitzung stark schwankt.
@@ -35,6 +46,21 @@ export interface TrimTrailingSilenceOptions {
    * Niedriger = es bleibt mehr Audio erhalten (sicherer, aber mehr Stille).
    */
   relativeThreshold?: number;
+  /**
+   * Schwelle für den Schlusslaut-Schutz als Anteil des Peak-RMS.
+   * Default: 0.02. Ein Verschlusslaut am Wortende (/t/, /k/, /p/) ist ein
+   * kurzer, leiser Sprung: gemessen liegt der Release von „Punkt" bei 4–7 %
+   * des Vokal-Peaks, der Ausklang darunter – also deutlich unter
+   * `relativeThreshold`. Ohne diesen zweiten, niedrigeren Schwellwert fällt
+   * genau das /t/ weg und das Modell transkribiert „Punk".
+   */
+  tailRelativeThreshold?: number;
+  /**
+   * Wie weit hinter dem letzten lauten Rahmen nach einem Schlusslaut gesucht
+   * wird. Default: 400 ms. Begrenzt den Zusatz an Stille, der durch den
+   * Schlusslaut-Schutz höchstens stehen bleibt.
+   */
+  maxTailExtendMs?: number;
   /**
    * Absolute Untergrenze fuer die RMS-Schwelle. Default: 5e-4.
    * Verhindert, dass ein Chunk aus reinem Grundrauschen als "Sprache"
@@ -60,6 +86,11 @@ export interface TrimTrailingSilenceResult {
   trimmedMs: number;
   /** Verwendete RMS-Schwelle (fuer Diagnose-Logging). */
   threshold: number;
+  /**
+   * Wie viele ms der Schlusslaut-Schutz hinter dem letzten lauten Rahmen
+   * gerettet hat (0 = kein leiser Schlusslaut gefunden).
+   */
+  tailExtendedMs: number;
 }
 
 function rmsOf(frame: Float32Array, start: number, end: number): number {
@@ -80,15 +111,18 @@ export function trimTrailingSilence(
     sampleRate = 16000,
     frameMs = 20,
     relativeThreshold = 0.15,
+    tailRelativeThreshold = 0.02,
+    maxTailExtendMs = 400,
     absoluteFloor = 5e-4,
     keepMs = 150,
     minKeepMs = 400,
   } = options;
 
-  const passthrough = (trimmedMs = 0, threshold = 0): TrimTrailingSilenceResult => ({
+  const passthrough = (trimmedMs = 0, threshold = 0, tailExtendedMs = 0): TrimTrailingSilenceResult => ({
     audio,
     trimmedMs,
     threshold,
+    tailExtendedMs,
   });
 
   const frameSamples = Math.max(1, Math.round((sampleRate * frameMs) / 1000));
@@ -118,16 +152,37 @@ export function trimTrailingSilence(
   // wird. Ein Schnitt auf fast nichts waere die schlechtere Alternative.
   if (lastSpeechFrame < 0) return passthrough(0, threshold);
 
+  // 3. Schlusslaut-Schutz: Verschlusslaute (/t/, /k/, /p/) sind kurze, leise
+  //    Spruenge weit unter der Hauptschwelle. Ohne diesen Schritt endet der
+  //    Chunk mitten im letzten Konsonanten – „Punkt" wird zu „Punk", „Pun".
+  //    Gesucht wird nur ein begrenztes Stueck hinter dem letzten lauten
+  //    Rahmen, damit der Halluzinations-Schutz (lange Stille wegschneiden)
+  //    erhalten bleibt.
+  const tailThreshold = Math.max(absoluteFloor, peak * tailRelativeThreshold);
+  let lastKeptFrame = lastSpeechFrame;
+  if (tailThreshold < threshold) {
+    const maxFrame = Math.min(
+      frameCount - 1,
+      lastSpeechFrame + Math.max(1, Math.round(maxTailExtendMs / frameMs)),
+    );
+    for (let f = lastSpeechFrame + 1; f <= maxFrame; f++) {
+      const rms = rmsOf(audio, f * frameSamples, (f + 1) * frameSamples);
+      if (rms >= tailThreshold) lastKeptFrame = f;
+    }
+  }
+  const tailExtendedMs = (lastKeptFrame - lastSpeechFrame) * frameMs;
+
   const keepSamples =
-    (lastSpeechFrame + 1) * frameSamples + Math.round((sampleRate * keepMs) / 1000);
+    (lastKeptFrame + 1) * frameSamples + Math.round((sampleRate * keepMs) / 1000);
   const minKeepSamples = Math.round((sampleRate * minKeepMs) / 1000);
   const cut = Math.max(keepSamples, Math.min(minKeepSamples, audio.length));
 
-  if (cut >= audio.length) return passthrough(0, threshold);
+  if (cut >= audio.length) return passthrough(0, threshold, tailExtendedMs);
 
   return {
     audio: audio.slice(0, cut),
     trimmedMs: Math.round(((audio.length - cut) / sampleRate) * 1000),
     threshold,
+    tailExtendedMs,
   };
 }

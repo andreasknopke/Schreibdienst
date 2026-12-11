@@ -116,11 +116,12 @@ Minimal-Konfiguration in `.env.local`:
 - Chunks/Finalaudio gehen an `POST /api/transcribe`.
 - Transkriptionsprovider wird dynamisch über Runtime-Config gewählt (`whisperx`, `mistral`, `voxtral_local`). Ein Provider-Fehler bricht den Durchlauf ab; es gibt keinen automatischen Provider-Wechsel.
 - Wörterbuch kann bereits vor LLM-Korrektur einfließen.
+- VAD-Chunks werden vor dem Upload nachlaufend gekürzt (`lib/trimTrailingSilence.ts`, aufgerufen aus `lib/useVadChunking.ts`). Der **Schlusslaut-Schutz** (`tailRelativeThreshold` 2 % des Peak-RMS, `maxTailExtendMs` 400 ms) hält dabei den leisen Wortauslaut (`/t/`, `/k/`, `/p/`) im Chunk. Ohne ihn schneidet die Hauptschwelle (15 %) genau den Release von „Punkt" weg – das Modell hört „Punk"/„Pun". Begrenzt ist der Schutz, damit lange Stille weiter entfernt wird (Halluzinationsschutz).
 
 **Relevante Dateien**
 - UI: `app/page.tsx`, `components/EditableTextWithMitlesen.tsx`
 - API: `app/api/transcribe/route.ts`
-- Lib: `lib/audioCompression.ts`, `lib/dictionaryDb.ts`, `lib/configDb.ts`, `lib/useFastWhisper.ts`
+- Lib: `lib/audioCompression.ts`, `lib/dictionaryDb.ts`, `lib/configDb.ts`, `lib/useFastWhisper.ts`, `lib/useVadChunking.ts`, `lib/trimTrailingSilence.ts`
 
 **Test-Szenarien**
 1. **Happy Path WhisperX**

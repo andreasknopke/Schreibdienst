@@ -70,7 +70,12 @@ function buildUtteranceBlob(
 ): Blob {
   const trimmed = trimTrailingSilence(audio, { sampleRate: 16000 });
   if (trimmed.trimmedMs > 0) {
-    console.log(`[VAD] Nachlaufende Stille gekappt: -${trimmed.trimmedMs}ms (Schwelle RMS ${trimmed.threshold.toExponential(1)})`);
+    console.log(
+      `[VAD] Nachlaufende Stille gekappt: -${trimmed.trimmedMs}ms ` +
+        `(Schwelle RMS ${trimmed.threshold.toExponential(1)}` +
+        (trimmed.tailExtendedMs > 0 ? `, Schlusslaut-Schutz +${trimmed.tailExtendedMs}ms` : '') +
+        ')',
+    );
   }
   const padSamples = Math.round((TRAILING_PAD_MS / 1000) * 16000);
   const padded = new Float32Array(trimmed.audio.length + padSamples);

@@ -410,6 +410,12 @@ Die Auftragsnummer wird aus `<subjectid>` und `<uid>` gebildet
 (`subjectid/uid`). Existiert sie bereits, antwortet die Route mit **HTTP 409**
 und derselben Fehlerstruktur wie `/api/offline-dictations`.
 
+Datumsfelder dürfen in .NET-Schreibweise kommen
+(`1952-05-24T00:00:00.0000000+02:00`); sie werden auf `YYYY-MM-DD`
+(`patient_dob`) bzw. `YYYY-MM-DD HH:MM:SS` (`termin`) normalisiert.
+Unbrauchbare Werte führen nicht mehr zum Abbruch des Imports, sondern werden
+verworfen (Log: `[DB] Ungültiges patient_dob verworfen: …`).
+
 ---
 
 ## 5) Archiv, Logs, Monitoring

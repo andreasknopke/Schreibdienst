@@ -8,6 +8,7 @@ import {
   type DeletableSelection,
   type DuplicateGroup,
 } from './duplicateDictations';
+import { normalizeDateOnly, normalizeDateTime } from './dateNormalization';
 
 const CORRECTION_TYPE_ENUM = "ENUM('textFormatting', 'dictionary', 'standardDictionary', 'privateDictionary', 'llm', 'doublePrecision', 'phonem', 'manual')";
 
@@ -468,6 +469,18 @@ async function _createDictation(
     berechtigte?: string[];
   }
 ): Promise<number> {
+  // Datumswerte an der DB-Grenze normalisieren: MySQL lehnt z. B. die
+  // .NET-Schreibweise (`1952-05-24T00:00:00.0000000+02:00`) mit „Incorrect
+  // date value“ ab und würde damit den gesamten Import verlieren.
+  const patientDob = normalizeDateOnly(data.patientDob);
+  const termin = normalizeDateTime(data.termin);
+  if (data.patientDob && !patientDob) {
+    console.warn(`[DB] Ungültiges patient_dob verworfen: ${data.patientDob}`);
+  }
+  if (data.termin && !termin) {
+    console.warn(`[DB] Ungültiges termin verworfen: ${data.termin}`);
+  }
+
   // Insert metadata row
   const [result] = await db.execute(
     `INSERT INTO offline_dictations 
@@ -476,8 +489,8 @@ async function _createDictation(
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
     [
       data.username, data.audioMimeType, data.audioDuration, data.orderNumber,
-      data.patientName || null, data.patientDob || null, data.priority, data.mode,
-      data.bemerkung || null, data.termin || null, data.fachabteilung || null,
+      data.patientName || null, patientDob ?? null, data.priority, data.mode,
+      data.bemerkung || null, termin ?? null, data.fachabteilung || null,
       data.berechtigte ? JSON.stringify(data.berechtigte) : null,
     ]
   );

@@ -299,20 +299,22 @@ Minimal-Konfiguration in `.env.local`:
 
 **Wie umgesetzt**
 - Upload via `/api/import-dictation`.
-- XML Parsing mit `fast-xml-parser`.
+- XML Parsing mit `fast-xml-parser` in `lib/speaKingXml.ts`.
 - Mapping auf interne Offline-Diktat-Struktur.
+- **Datumsfelder** (`subjectdate` → `patient_dob`, `deadline` → `termin`): SpeaKING liefert .NET-Zeitstempel mit sieben Nachkommastellen und Offset (`1952-05-24T00:00:00.0000000+02:00`). MySQL lehnt das mit „Incorrect date value“ ab, `new Date()` parst es nicht. `lib/dateNormalization.ts` liest die Bestandteile per Regex und liefert `YYYY-MM-DD` bzw. `YYYY-MM-DD HH:MM:SS`. Zusätzlich normalisiert die DB-Schicht beim Insert, damit kein Aufrufer den Import an einem Datum scheitern lässt; unbrauchbare Werte werden verworfen und geloggt statt den ganzen Import zu blockieren.
 - Import reiht die Verarbeitung nur ein (`enqueueDictationProcessing`) – es gilt
   dieselbe Parallelitätsgrenze wie bei allen Offline-Diktaten.
 
 **Relevante Dateien**
 - UI: `app/offline/page.tsx`
 - API: `app/api/import-dictation/route.ts`
-- Lib: `lib/audio.ts`, `lib/offlineDictationDb.ts`, `lib/audioCompression.ts`
+- Lib: `lib/speaKingXml.ts`, `lib/dateNormalization.ts`, `lib/audio.ts`, `lib/offlineDictationDb.ts`, `lib/audioCompression.ts`
 
 **Test-Szenarien**
 1. Gültige `.dictation` + passende Audio-Datei importieren.
 2. Fehlerhafte XML testen (erwarteter 400-Fehler).
 3. Abweichender Audio-Dateiname: UI-Hinweise und Importverhalten prüfen.
+4. `.dictation` mit .NET-Datumswerten (`subjectdate`, `deadline`): Diktat wird angelegt, Geburtsdatum korrekt (kein 500er).
 
 ---
 

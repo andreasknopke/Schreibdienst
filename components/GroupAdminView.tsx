@@ -42,7 +42,14 @@ export default function GroupAdminView() {
       const data = await res.json();
       if (!res.ok) { setError(data.error || 'Fehler'); return; }
       setGroups(data.groups || []);
-      setUsers(data.users || []);
+      // root hat keine eigene DB-Zeile, soll aber als Gruppenmitglied wählbar sein
+      // (z.B. damit User ohne Login das root-Wörterbuch + Gruppen-Wörterbücher nutzen)
+      const apiUsers: User[] = data.users || [];
+      setUsers(
+        apiUsers.some(u => u.username === 'root')
+          ? apiUsers
+          : [{ username: 'root', isAdmin: true }, ...apiUsers]
+      );
       if (!selectedGroupId && data.groups?.length > 0) {
         setSelectedGroupId(data.groups[0].id);
       }

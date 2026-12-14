@@ -41,6 +41,22 @@ function applyCustomOverrides(
   });
 }
 
+/**
+ * Mehrere Quell-Einträge können dasselbe commands-Array haben und erhalten so
+ * dieselbe ID (makeId(...commands)). Getoggelt wird pro ID – daher darf jede ID
+ * nur einmal angezeigt werden, sonst erscheinen Regeln mehrfach in der UI.
+ */
+function dedupeById<T extends { id: string }>(items: T[]): T[] {
+  const seen = new Set<string>();
+  const result: T[] = [];
+  for (const item of items) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    result.push(item);
+  }
+  return result;
+}
+
 export async function GET(request: NextRequest) {
   // Optional authentication to get custom overrides
   let customFormattings: Record<string, { commands?: string; replacement?: string }> | undefined;
@@ -77,7 +93,7 @@ export async function GET(request: NextRequest) {
       replacement: getReplacementDisplay(entry.replacement),
     });
   }
-  rules.push({ category: 'Absätze, Klammern & Satzzeichen', icon: '🔣', items: applyCustomOverrides(controlItems, customFormattings) });
+  rules.push({ category: 'Absätze, Klammern & Satzzeichen', icon: '🔣', items: dedupeById(applyCustomOverrides(controlItems, customFormattings)) });
 
   // DELETE_PATTERNS
   const deleteItems: { id: string; commands: string; replacement: string }[] = [];
@@ -90,7 +106,7 @@ export async function GET(request: NextRequest) {
         : '🗑 Letzten Absatz löschen',
     });
   }
-  rules.push({ category: 'Löschbefehle', icon: '🗑', items: applyCustomOverrides(deleteItems, customFormattings) });
+  rules.push({ category: 'Löschbefehle', icon: '🗑', items: dedupeById(applyCustomOverrides(deleteItems, customFormattings)) });
 
   // ONLINE_COMMAND_PATTERNS
   const onlineItems: { id: string; commands: string; replacement: string }[] = [];
@@ -115,7 +131,7 @@ export async function GET(request: NextRequest) {
         : `(${entry.type})`,
     });
   }
-  rules.push({ category: 'Live-Diktat-Befehle (Online/VAD)', icon: '⚡', items: applyCustomOverrides(onlineItems, customFormattings) });
+  rules.push({ category: 'Live-Diktat-Befehle (Online/VAD)', icon: '⚡', items: dedupeById(applyCustomOverrides(onlineItems, customFormattings)) });
 
   // ABBREVIATIONS – nach Kategorie gruppiert
   const abbrCategories: { category: string; icon: string; items: { id: string; commands: string; replacement: string }[] }[] = [];
@@ -125,7 +141,7 @@ export async function GET(request: NextRequest) {
     const items = ABBREVIATIONS.filter(a => a.category === cat)
       .map(a => ({ id: a.id, commands: a.commands.join(', '), replacement: a.replacement }));
     if (items.length > 0) {
-      abbrCategories.push({ category: cat, icon: abbrCatIcons[cat] || '📋', items: applyCustomOverrides(items, customAbbreviations) });
+      abbrCategories.push({ category: cat, icon: abbrCatIcons[cat] || '📋', items: dedupeById(applyCustomOverrides(items, customAbbreviations)) });
     }
   }
 

@@ -247,15 +247,25 @@ export default function FormattingRulesViewer() {
 
   // Merge custom overrides into items
   const mergeItems = useCallback((items: FormattingRule[]): FormattingRule[] => {
-    return items.map((item) => {
+    const seen = new Set<string>();
+    const result: FormattingRule[] = [];
+    for (const item of items) {
+      // Mehrere Quell-Einträge können dieselbe ID haben (gleiche commands) –
+      // getoggelt wird pro ID, daher nur einmal anzeigen.
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
       const ov = customFormattings[item.id];
-      if (!ov) return item;
-      return {
-        ...item,
-        commands: ov.commands ?? item.commands,
-        replacement: ov.replacement ?? item.replacement,
-      };
-    });
+      if (!ov) {
+        result.push(item);
+      } else {
+        result.push({
+          ...item,
+          commands: ov.commands ?? item.commands,
+          replacement: ov.replacement ?? item.replacement,
+        });
+      }
+    }
+    return result;
   }, [customFormattings]);
 
   // Collect all known source IDs to distinguish overrides from new custom rules

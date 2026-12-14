@@ -320,11 +320,10 @@ export async function getUserSettingsWithRequest(
     try {
       const db = await getPoolForRequest(request);
       const [rows] = await db.execute<any[]>(
-        'SELECT config_key, config_value FROM config WHERE user_name = ?',
-        [username]
+        "SELECT config_key, config_value FROM config WHERE config_key LIKE 'root:%'"
       );
       
-      const configMap = new Map((rows as any[]).map(r => [r.config_key, r.config_value]));
+      const configMap = new Map((rows as any[]).map(r => [r.config_key.replace('root:', ''), r.config_value]));
       
       return {
         defaultMode: configMap.get('defaultMode') === 'arztbrief' ? 'arztbrief' : 'befund',
@@ -436,31 +435,31 @@ export async function updateUserSettingsWithRequest(
     try {
       const db = await getPoolForRequest(request);
       
-      // Save each setting as a separate config entry
+      // Save each setting as a separate config entry (config table has config_key, config_value only)
       if (settings.defaultMode !== undefined) {
         await db.execute(
-          'INSERT INTO config (user_name, config_key, config_value) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE config_value = ?',
-          [username, 'defaultMode', settings.defaultMode, settings.defaultMode]
+          'INSERT INTO config (config_key, config_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE config_value = ?',
+          [`root:defaultMode`, settings.defaultMode, settings.defaultMode]
         );
       }
       if (settings.dictionarySet !== undefined) {
         await db.execute(
-          'INSERT INTO config (user_name, config_key, config_value) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE config_value = ?',
-          [username, 'dictionarySet', settings.dictionarySet, settings.dictionarySet]
+          'INSERT INTO config (config_key, config_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE config_value = ?',
+          [`root:dictionarySet`, settings.dictionarySet, settings.dictionarySet]
         );
       }
       if (settings.disabledFormattings !== undefined) {
         const value = JSON.stringify(settings.disabledFormattings);
         await db.execute(
-          'INSERT INTO config (user_name, config_key, config_value) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE config_value = ?',
-          [username, 'disabledFormattings', value, value]
+          'INSERT INTO config (config_key, config_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE config_value = ?',
+          [`root:disabledFormattings`, value, value]
         );
       }
       if (settings.disabledAbbreviations !== undefined) {
         const value = JSON.stringify(settings.disabledAbbreviations);
         await db.execute(
-          'INSERT INTO config (user_name, config_key, config_value) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE config_value = ?',
-          [username, 'disabledAbbreviations', value, value]
+          'INSERT INTO config (config_key, config_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE config_value = ?',
+          [`root:disabledAbbreviations`, value, value]
         );
       }
 

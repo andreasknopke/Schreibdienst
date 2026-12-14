@@ -308,6 +308,28 @@ export interface CustomFormattingOverride {
   replacement?: string;
 }
 
+/**
+ * Prüft, ob ein Benutzer in der users-Tabelle existiert.
+ * Wird verwendet, um zu entscheiden, ob root-Einstellungen/Wörterbuch verwendet werden sollen.
+ */
+export async function userExistsInDb(request: NextRequest, username: string): Promise<boolean> {
+  if (!username || username.toLowerCase() === 'root') {
+    return false; // root hat keine DB-Zeile
+  }
+  
+  try {
+    const db = await getPoolForRequest(request);
+    const [rows] = await db.execute<any[]>(
+      'SELECT 1 FROM users WHERE username = ? LIMIT 1',
+      [username]
+    );
+    return (rows as any[]).length > 0;
+  } catch (error) {
+    console.error('[Users] Error checking user existence:', error);
+    return false;
+  }
+}
+
 export async function getUserSettingsWithRequest(
   request: NextRequest,
   username: string

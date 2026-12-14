@@ -21,7 +21,7 @@ import {
 } from '@/lib/correctionLogDb';
 import { getRuntimeConfigWithRequest, getWhisperOfflineModelPath, getEffectiveOfflineService, getEffectiveDoublePrecisionService } from '@/lib/configDb';
 import { loadDictionaryWithRequest } from '@/lib/dictionaryDb';
-import { getUserSettingsWithRequest, getUserUseVoxtralUrl2WithRequest } from '@/lib/usersDb';
+import { getUserSettingsWithRequest, getUserUseVoxtralUrl2WithRequest, userExistsInDb } from '@/lib/usersDb';
 import { formatGroupPromptInsertSection, getPromptInsertsForUserGroupsWithRequest } from '@/lib/groupDictionaryDb';
 import { calculateChangeScore } from '@/lib/changeScore';
 import { preprocessTranscriptionDetailed, removeFillerWords, removeMarkdownFormatting } from '@/lib/textFormatting';
@@ -343,8 +343,11 @@ export async function processDictation(request: NextRequest, dictationId: number
     const segments = transcriptionResult.segments;
     
     // Load dictionaries for deterministic preprocessing before the LLM step.
-    const dictionary = dictation.username
-      ? await loadDictionaryWithRequest(request, dictation.username)
+    // If user doesn't exist in DB, fall back to root's dictionary and settings.
+    const userExists = dictation.username ? await userExistsInDb(request, dictation.username) : false;
+    const effectiveUsername = userExists ? dictation.username : 'root';
+    const dictionary = effectiveUsername
+      ? await loadDictionaryWithRequest(request, effectiveUsername)
       : { private: [], group: [] };
     const standardDictionaryEntries = await getStandardDictEntries(request);
     const dictionaryEntries = mergeDictionary({
@@ -357,10 +360,10 @@ export async function processDictation(request: NextRequest, dictationId: number
     // Load user's disabled abbreviation and custom formatting preferences
     let disabledAbbreviationIds: Set<string> | undefined;
     let customFormattings: { controlWords?: Record<string, string>; abbreviations?: Record<string, string> } | undefined;
-    if (dictation.username) {
+    if (effectiveUsername) {
       try {
-        const settings = await getUserSettingsWithRequest(request, dictation.username);
-        console.log(`[Worker] Settings fuer ${dictation.username}: customFormattings =`, settings?.customFormattings ? `vorhanden (${Object.keys(settings.customFormattings).length} Eintraege)` : 'KEINE');
+        const settings = await getUserSettingsWithRequest(request, effectiveUsername);
+        console.log(`[Worker] Settings fuer ${effectiveUsername}: customFormattings =`, settings?.customFormattings ? `vorhanden (${Object.keys(settings.customFormattings).length} Eintraege)` : 'KEINE');
         if (settings?.disabledAbbreviations && settings.disabledAbbreviations.length > 0) {
           disabledAbbreviationIds = new Set(settings.disabledAbbreviations);
         }
@@ -806,12 +809,15 @@ async function transcribeAudio(
   
   // Lade Wörterbuch für initial_prompt bei WhisperX und für Double Precision Merge
   // Nur Einträge mit useInPrompt=true werden verwendet
+  // If user doesn't exist in DB, fall back to root's dictionary and settings.
   let initialPrompt: string | undefined;
   let dictionaryEntries: MergedDictionaryEntry[] = [];
-  if (username) {
+  const userExists = username ? await userExistsInDb(request, username) : false;
+  const effectiveUsername = userExists ? username : 'root';
+  if (effectiveUsername) {
     try {
       const [dictionary, standardEntries] = await Promise.all([
-        loadDictionaryWithRequest(request, username),
+        loadDictionaryWithRequest(request, effectiveUsername),
         getStandardDictEntries(request),
       ]);
       dictionaryEntries = mergeDictionary({
@@ -839,11 +845,11 @@ async function transcribeAudio(
   // Load user's disabled abbreviation and custom formatting preferences
   let disabledAbbreviationIds: Set<string> | undefined;
   let customFormattings: { controlWords?: Record<string, string>; abbreviations?: Record<string, string> } | undefined;
-  if (username) {
+  if (effectiveUsername) {
     try {
-      const settings = await getUserSettingsWithRequest(request, username);
+      const settings = await getUserSettingsWithRequest(request, effectiveUsername);
       if (settings?.customFormattings) {
-        console.log(`[Worker correctText] customFormattings fuer ${username}: ${Object.keys(settings.customFormattings).length} Eintraege`);
+        console.log(`[Worker correctText] customFormattings fuer ${effectiveUsername}: ${Object.keys(settings.customFormattings).length} Eintraege`);
       }
       if (settings?.disabledAbbreviations && settings.disabledAbbreviations.length > 0) {
         disabledAbbreviationIds = new Set(settings.disabledAbbreviations);

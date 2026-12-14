@@ -21,7 +21,7 @@ import { preprocessTranscriptionDetailed, removeFillerWords, removeMarkdownForma
 import { buildProtectedWordsFromOperations } from '@/lib/phoneticMatch';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { mergeDictionary, type MergedDictionaryEntry } from '@/lib/dictionaryMerge';
-import { getUserSettingsWithRequest } from '@/lib/usersDb';
+import { getUserSettingsWithRequest, userExistsInDb } from '@/lib/usersDb';
 import { mergeTranscriptionsWithMarkers, stripNovelWordsFromMergeOutput, restoreMissingMedicalCodes, TranscriptionResult, MergeContext } from '@/lib/doublePrecision';
 import { runDoublePrecisionMerge } from '@/lib/doublePrecisionMerge';
 import { RECORRECT_BASE_PROMPT } from '@/prompts/offline/recorrect-system-prompt';
@@ -366,8 +366,11 @@ export async function POST(req: NextRequest) {
     const doublePrecisionMetadata = (doublePrecisionLog?.metadata ?? {}) as CorrectionLogMetadata;
     
     // Load dictionaries and resolve them through the one precedence rule.
-    const dictionary = dictation.username
-      ? await loadDictionaryWithRequest(req, dictation.username)
+    // If user doesn't exist in DB, fall back to root's dictionary and settings.
+    const userExists = dictation.username ? await userExistsInDb(req, dictation.username) : false;
+    const effectiveUsername = userExists ? dictation.username : 'root';
+    const dictionary = effectiveUsername
+      ? await loadDictionaryWithRequest(req, effectiveUsername)
       : { private: [], group: [] };
     const standardEntries = await getStandardDictEntries(req);
     const dictionaryEntries = mergeDictionary({
@@ -379,16 +382,16 @@ export async function POST(req: NextRequest) {
     console.log(
       `[ReCorrect] Dictionary loaded: private=${dictionary.private.length}, ` +
       `group=${dictionary.group.length}, standard=${standardEntries.length}, ` +
-      `merged=${dictionaryEntries.length} for user "${dictation.username || '(none)'}"`
+      `merged=${dictionaryEntries.length} for user "${effectiveUsername || '(none)'}"`
     );
 
     // Benutzereinstellungen laden: deaktivierte Abkürzungen + Custom-Overrides.
     // Ohne diese würden bei der Nachkorrektur ALLE Abkürzungen angewendet.
     let disabledAbbreviationIds: Set<string> | undefined;
     let customFormattings: { controlWords?: Record<string, string> } | undefined;
-    if (dictation.username) {
+    if (effectiveUsername) {
       try {
-        const settings = await getUserSettingsWithRequest(req, dictation.username);
+        const settings = await getUserSettingsWithRequest(req, effectiveUsername);
         if (settings?.disabledAbbreviations && settings.disabledAbbreviations.length > 0) {
           disabledAbbreviationIds = new Set(settings.disabledAbbreviations);
         }

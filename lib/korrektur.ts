@@ -29,7 +29,7 @@ import {
   CLOUD_LLM_MAX_CHARS,
   trimHorizontalWhitespace,
 } from '@/lib/textStructure';
-import { removeMarkdownFormatting } from '@/lib/textFormatting';
+import { removeFillerWords, removeMarkdownFormatting } from '@/lib/textFormatting';
 import { applyLLMPhoneticGuard } from '@/lib/phoneticMatch';
 import { enforceAbbreviations } from '@/lib/abbreviationGuard';
 
@@ -193,6 +193,8 @@ export function cleanLLMOutput(text: string, originalChunk?: string): string | n
 
   // Markdown-Formatierung entfernen, die das LLM trotz Anweisungen hinzugefügt haben kann.
   cleaned = removeMarkdownFormatting(cleaned);
+  // Füllwörter ("ähm", "hmm" …) entfernen, die das LLM trotz Anweisung ausgibt.
+  cleaned = removeFillerWords(cleaned);
 
   return cleaned;
 }

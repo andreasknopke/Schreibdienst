@@ -17,7 +17,7 @@ import {
 import { getRuntimeConfigWithRequest } from '@/lib/configDb';
 import { loadDictionaryWithRequest } from '@/lib/dictionaryDb';
 import { calculateChangeScore } from '@/lib/changeScore';
-import { preprocessTranscriptionDetailed, removeMarkdownFormatting } from '@/lib/textFormatting';
+import { preprocessTranscriptionDetailed, removeFillerWords, removeMarkdownFormatting } from '@/lib/textFormatting';
 import { buildProtectedWordsFromOperations } from '@/lib/phoneticMatch';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { mergeDictionary, type MergedDictionaryEntry } from '@/lib/dictionaryMerge';
@@ -215,6 +215,7 @@ async function doublePrecisionMerge(
 
   // Remove any Markdown formatting that the LLM may have added despite instructions
   finalText = removeMarkdownFormatting(finalText);
+  finalText = removeFillerWords(finalText);
 
   const guardedMergeResult = stripNovelWordsFromMergeOutput(merged.text1, merged.text2, finalText);
   if (guardedMergeResult.removedWords.length > 0) {

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRuntimeConfigWithRequest } from '@/lib/configDb';
-import { removeMarkdownFormatting } from '@/lib/textFormatting';
+import { removeFillerWords, removeMarkdownFormatting } from '@/lib/textFormatting';
 import { applyLLMPhoneticGuard } from '@/lib/phoneticMatch';
 import { addLlmPromptLog, updateLlmPromptLog } from '@/lib/llmPromptLog';
 
@@ -283,6 +283,7 @@ export async function POST(request: NextRequest) {
     
     // Remove any Markdown formatting that the LLM may have added despite instructions
     corrected = removeMarkdownFormatting(corrected);
+    corrected = removeFillerWords(corrected);
 
     const phoneticGuardResult = applyLLMPhoneticGuard(text, corrected);
     if (phoneticGuardResult.rejectedWordReplacements > 0) {

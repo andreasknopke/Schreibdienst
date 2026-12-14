@@ -80,6 +80,15 @@ describe('cleanLLMOutput', () => {
   it('entfernt umgebende Anführungszeichen', () => {
     expect(cleanLLMOutput('"Der Befund ist unauffällig."')).toBe('Der Befund ist unauffällig.');
   });
+
+  it('entfernt Füllwörter aus der LLM-Ausgabe', () => {
+    expect(cleanLLMOutput('Der Patient ähm klagt über Kopfschmerzen.')).toBe(
+      'Der Patient klagt über Kopfschmerzen.',
+    );
+    expect(cleanLLMOutput('Ähm, der Befund ist hmm unauffällig.')).toBe(
+      'Der Befund ist unauffällig.',
+    );
+  });
 });
 
 describe('extractDoctorName', () => {

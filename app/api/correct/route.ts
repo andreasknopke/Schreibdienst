@@ -3,7 +3,7 @@ import { loadDictionaryWithRequest, type DictionaryEntry } from '@/lib/dictionar
 import { getRuntimeConfigWithRequest } from '@/lib/configDb';
 import { formatGroupPromptInsertSection, getPromptInsertsForUserGroupsWithRequest, type GroupDictionaryEntry } from '@/lib/groupDictionaryDb';
 import { calculateChangeScore } from '@/lib/changeScore';
-import { preprocessTranscriptionDetailed, removeMarkdownFormatting } from '@/lib/textFormatting';
+import { preprocessTranscriptionDetailed, removeFillerWords, removeMarkdownFormatting } from '@/lib/textFormatting';
 import { enforceAbbreviations } from '@/lib/abbreviationGuard';
 import { getStandardDictEntries, type StandardDictEntry } from '@/lib/standardDictionaryDb';
 import { mergeDictionary } from '@/lib/dictionaryMerge';
@@ -158,6 +158,8 @@ function cleanLLMOutput(text: string, originalChunk?: string): string | null {
   
   // Remove any Markdown formatting that the LLM may have added despite instructions
   cleaned = removeMarkdownFormatting(cleaned);
+  // Füllwörter ("ähm", "hmm" …) entfernen, die das LLM trotz Anweisung ausgibt.
+  cleaned = removeFillerWords(cleaned);
   
   return cleaned;
 }

@@ -24,7 +24,7 @@ import { loadDictionaryWithRequest } from '@/lib/dictionaryDb';
 import { getUserSettingsWithRequest, getUserUseVoxtralUrl2WithRequest } from '@/lib/usersDb';
 import { formatGroupPromptInsertSection, getPromptInsertsForUserGroupsWithRequest } from '@/lib/groupDictionaryDb';
 import { calculateChangeScore } from '@/lib/changeScore';
-import { preprocessTranscriptionDetailed, removeMarkdownFormatting } from '@/lib/textFormatting';
+import { preprocessTranscriptionDetailed, removeFillerWords, removeMarkdownFormatting } from '@/lib/textFormatting';
 import { buildProtectedWordsFromOperations } from '@/lib/phoneticMatch';
 import { compressAudioForSpeech } from '@/lib/audioCompression';
 import { mergeTranscriptionsWithMarkers, stripNovelWordsFromMergeOutput, restoreMissingMedicalCodes, TranscriptionResult, MergeContext } from '@/lib/doublePrecision';
@@ -721,6 +721,7 @@ async function doublePrecisionMerge(
   
   // Remove any Markdown formatting that the LLM may have added despite instructions
   finalText = removeMarkdownFormatting(finalText);
+  finalText = removeFillerWords(finalText);
 
   const guardedMergeResult = stripNovelWordsFromMergeOutput(merged.text1, merged.text2, finalText);
   if (guardedMergeResult.removedWords.length > 0) {

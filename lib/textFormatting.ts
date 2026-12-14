@@ -925,21 +925,50 @@ function cleanupFormatting(text: string, collapseBreaks = true): string {
 }
 
 /**
- * Remove filler words like "ähm", "äh", "hm" from text
+ * Remove filler words like "ähm", "äh", "hm" from text.
+ *
+ * Unicode-bewusste Wortgrenzen (Lookarounds statt \b): \b ist ASCII-basiert
+ * und matchte bei "ähm" fälschlich nur "hm", sodass das "ä" übrig blieb.
  */
 export function removeFillerWords(text: string): string {
   if (!text) return text;
-  
-  return text
-    // Common German filler words (standalone)
-    .replace(/\b(ähm|äh|hm+|mhm+|öhm|eh|ehm)\b\s*/gi, '')
+
+  const fillerWord = '(?:ä+h*m+|ä+h+|(?:h+m+)+|m+h+m*|m{3,}|ö+h+m*|e+h+m*|ähem|a+h+m+)';
+  const fillerPattern = new RegExp(
+    `(?<![\\p{L}\\p{N}_])${fillerWord}(?![\\p{L}\\p{N}_])(?:[,;]+|\\.{3,}|…)?[^\\S\\n]*`,
+    'giu',
+  );
+  // Marker für Füllwörter am Satzanfang: nach dem Entfernen muss der erste
+  // Buchstabe des Folgesatzes großgeschrieben werden.
+  const CAPITALIZE_MARKER = '\uE000';
+
+  let result = text.replace(
+    fillerPattern,
+    (match, offset: number, whole: string) => {
+      const before = whole.slice(0, offset);
+      const atSentenceStart =
+        before.trim() === '' ||
+        /[.!?]\s*$/.test(before) ||
+        /\n\s*$/.test(before);
+      return atSentenceStart ? CAPITALIZE_MARKER : '';
+    },
+  );
+
+  result = result
+    .replace(new RegExp(`${CAPITALIZE_MARKER}\\s*(\\p{L})`, 'u'), (_, c: string) => c.toLocaleUpperCase('de-DE'))
+    .replaceAll(CAPITALIZE_MARKER, '')
     // Clean up double spaces – NUR horizontale Whitespace, damit Absätze
     // (leere Zeilen, \n\n) und Zeilenumbrüche erhalten bleiben
     .replace(/[^\S\n]{2,}/g, ' ')
+    // Horizontale Whitespace vor Zeilenumbrüchen entfernen (Rest eines
+    // entfernten Füllworts am Zeilenende)
+    .replace(/[^\S\n]+(?=\n)/g, '')
     // Nur horizontale Whitespace an den Rändern entfernen – Zeilenumbrüche
     // (Absätze) am Anfang/Ende müssen erhalten bleiben
     .replace(/^[^\S\n]+/, '')
     .replace(/[^\S\n]+$/, '');
+
+  return result;
 }
 
 /**

@@ -689,7 +689,18 @@ export function applyAbbreviations(text: string, disabledIds?: Set<string>, cust
   for (const entry of ABBREVIATIONS) {
     if (disabledIds?.has(entry.id)) continue;
     const customRepl = customReplacements?.[entry.id];
-    result = result.replace(entry.pattern, customRepl ?? entry.replacement);
+    
+    if (entry.requireNumberBefore) {
+      // Nur ersetzen wenn eine Zahl davor steht (Ziffer, Dezimalzahl, oder Zahlwort)
+      // Pattern: Zahl (optional mit Punkt/Komma) + Whitespace + Pattern
+      const numberWordPattern = '(?:\\d+(?:[.,]\\d+)?|eins?|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|hundert|tausend|erste?|zweite?|dritte?|vierte?|fünfte?|sechste?|siebente?|achte?|neunte?|zehnte?)';
+      const contextualPattern = new RegExp(`\\b(${numberWordPattern})\\s+(${entry.pattern.source.replace(/^\\b/, '').replace(/\\b$/, '')})\\b`, 'gi');
+      result = result.replace(contextualPattern, (match, number, unit) => {
+        return `${number} ${customRepl ?? entry.replacement}`;
+      });
+    } else {
+      result = result.replace(entry.pattern, customRepl ?? entry.replacement);
+    }
   }
   return result;
 }

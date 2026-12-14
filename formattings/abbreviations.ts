@@ -11,43 +11,44 @@ export interface AbbreviationEntry {
   pattern: RegExp;      // was gematcht wird
   replacement: string;  // die Abkürzung
   category: 'Einheiten' | 'Medikation' | 'Laborwerte' | 'Allgemein' | 'Diagnostik';
+  requireNumberBefore?: boolean;  // nur ersetzen wenn Zahl davor steht (für Einheiten)
 }
 
 // ---- Dosis & Masse ----
 const doseinheiten: AbbreviationEntry[] = [
-  { id: 'mg', commands: ['Milligramm'], pattern: /\bmilligramm\b/gi, replacement: 'mg', category: 'Einheiten' },
-  { id: 'g', commands: ['Gramm'], pattern: /\bgramm\b/gi, replacement: 'g', category: 'Einheiten' },
-  { id: 'kg', commands: ['Kilogramm'], pattern: /\bkilogramm\b/gi, replacement: 'kg', category: 'Einheiten' },
-  { id: 'µg', commands: ['Mikrogramm'], pattern: /\bmikrogramm\b/gi, replacement: 'µg', category: 'Einheiten' },
-  { id: 'ng', commands: ['Nanogramm'], pattern: /\bnanogramm\b/gi, replacement: 'ng', category: 'Einheiten' },
-  { id: 'IE', commands: ['IE', 'Internationale Einheit(en)'], pattern: /\binternationale\s*einheiten?\b/gi, replacement: 'IE', category: 'Einheiten' },
+  { id: 'mg', commands: ['Milligramm'], pattern: /\bmilligramm\b/gi, replacement: 'mg', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'g', commands: ['Gramm'], pattern: /\bgramm\b/gi, replacement: 'g', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'kg', commands: ['Kilogramm'], pattern: /\bkilogramm\b/gi, replacement: 'kg', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'µg', commands: ['Mikrogramm'], pattern: /\bmikrogramm\b/gi, replacement: 'µg', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'ng', commands: ['Nanogramm'], pattern: /\bnanogramm\b/gi, replacement: 'ng', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'IE', commands: ['IE', 'Internationale Einheit(en)'], pattern: /\binternationale\s*einheiten?\b/gi, replacement: 'IE', category: 'Einheiten', requireNumberBefore: true },
 ];
 
 // ---- Volumen ----
 const volumen: AbbreviationEntry[] = [
-  { id: 'ml', commands: ['Milliliter'], pattern: /\bmilliliter\b/gi, replacement: 'ml', category: 'Einheiten' },
-  { id: 'l', commands: ['Liter'], pattern: /\bliter\b/gi, replacement: 'l', category: 'Einheiten' },
-  { id: 'µl', commands: ['Mikroliter'], pattern: /\bmikroliter\b/gi, replacement: 'µl', category: 'Einheiten' },
-  { id: 'dl', commands: ['Deziliter'], pattern: /\bdeziliter\b/gi, replacement: 'dl', category: 'Einheiten' },
-  { id: 'ccm', commands: ['Kubikzentimeter'], pattern: /\bkubikzentimeter\b/gi, replacement: 'ccm', category: 'Einheiten' },
+  { id: 'ml', commands: ['Milliliter'], pattern: /\bmilliliter\b/gi, replacement: 'ml', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'l', commands: ['Liter'], pattern: /\bliter\b/gi, replacement: 'l', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'µl', commands: ['Mikroliter'], pattern: /\bmikroliter\b/gi, replacement: 'µl', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'dl', commands: ['Deziliter'], pattern: /\bdeziliter\b/gi, replacement: 'dl', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'ccm', commands: ['Kubikzentimeter'], pattern: /\bkubikzentimeter\b/gi, replacement: 'ccm', category: 'Einheiten', requireNumberBefore: true },
 ];
 
 // ---- Längen ----
 const laengen: AbbreviationEntry[] = [
-  { id: 'mm', commands: ['Millimeter'], pattern: /\bmillimeter\b/gi, replacement: 'mm', category: 'Einheiten' },
-  { id: 'cm', commands: ['Zentimeter'], pattern: /\bzentimeter\b/gi, replacement: 'cm', category: 'Einheiten' },
-  { id: 'm', commands: ['Meter'], pattern: /\bmeter\b/gi, replacement: 'm', category: 'Einheiten' },
-  { id: 'km', commands: ['Kilometer'], pattern: /\bkilometer\b/gi, replacement: 'km', category: 'Einheiten' },
-  { id: 'µm', commands: ['Mikrometer'], pattern: /\bmikrometer\b/gi, replacement: 'µm', category: 'Einheiten' },
+  { id: 'mm', commands: ['Millimeter'], pattern: /\bmillimeter\b/gi, replacement: 'mm', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'cm', commands: ['Zentimeter'], pattern: /\bzentimeter\b/gi, replacement: 'cm', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'm', commands: ['Meter'], pattern: /\bmeter\b/gi, replacement: 'm', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'km', commands: ['Kilometer'], pattern: /\bkilometer\b/gi, replacement: 'km', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'µm', commands: ['Mikrometer'], pattern: /\bmikrometer\b/gi, replacement: 'µm', category: 'Einheiten', requireNumberBefore: true },
 ];
 
 // ---- Zeit ----
 const zeiten: AbbreviationEntry[] = [
-  { id: 'min', commands: ['Minute(n)'], pattern: /\bminuten?\b/gi, replacement: 'min', category: 'Einheiten' },
-  { id: 'h', commands: ['Stunde(n)'], pattern: /\bstunden?\b/gi, replacement: 'h', category: 'Einheiten' },
-  { id: 's', commands: ['Sekunde(n)'], pattern: /\bsekunden?\b/gi, replacement: 's', category: 'Einheiten' },
-  { id: 'd', commands: ['Tag(e)'], pattern: /\btagen?\b/gi, replacement: 'd', category: 'Einheiten' },
-  { id: 'Wo', commands: ['Woche(n)'], pattern: /\bwochen?\b/gi, replacement: 'Wo', category: 'Einheiten' },
+  { id: 'min', commands: ['Minute(n)'], pattern: /\bminuten?\b/gi, replacement: 'min', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'h', commands: ['Stunde(n)'], pattern: /\bstunden?\b/gi, replacement: 'h', category: 'Einheiten', requireNumberBefore: true },
+  { id: 's', commands: ['Sekunde(n)'], pattern: /\bsekunden?\b/gi, replacement: 's', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'd', commands: ['Tag(e)'], pattern: /\btagen?\b/gi, replacement: 'd', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'Wo', commands: ['Woche(n)'], pattern: /\bwochen?\b/gi, replacement: 'Wo', category: 'Einheiten', requireNumberBefore: true },
 ];
 
 // ---- Konzentrationen & Pro-Angaben ----
@@ -64,10 +65,10 @@ const konzentrationen: AbbreviationEntry[] = [
   { id: 'IE/kg', commands: ['IE pro kg'], pattern: /\binternationale\s*einheiten?\s+pro\s+kilogramm\b/gi, replacement: 'IE/kg', category: 'Laborwerte' },
   { id: 'ml/kg', commands: ['Milliliter pro kg'], pattern: /\bmilliliter\s+pro\s+kilogramm\b/gi, replacement: 'ml/kg', category: 'Laborwerte' },
   { id: 'µg/kg/min', commands: ['µg pro kg pro Minute'], pattern: /\bmikrogramm\s+pro\s+kilogramm\s+pro\s+minute\b/gi, replacement: 'µg/kg/min', category: 'Laborwerte' },
-  { id: 'ml/h', commands: ['Milliliter pro Stunde'], pattern: /\bmilliliter\s+pro\s+stunde\b/gi, replacement: 'ml/h', category: 'Einheiten' },
-  { id: 'ml/min', commands: ['Milliliter pro Minute'], pattern: /\bmilliliter\s+pro\s+minute\b/gi, replacement: 'ml/min', category: 'Einheiten' },
-  { id: 'g/h', commands: ['Gramm pro Stunde'], pattern: /\bgramm\s+pro\s+stunde\b/gi, replacement: 'g/h', category: 'Einheiten' },
-  { id: 'mg/h', commands: ['Milligramm pro Stunde'], pattern: /\bmilligramm\s+pro\s+stunde\b/gi, replacement: 'mg/h', category: 'Einheiten' },
+  { id: 'ml/h', commands: ['Milliliter pro Stunde'], pattern: /\bmilliliter\s+pro\s+stunde\b/gi, replacement: 'ml/h', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'ml/min', commands: ['Milliliter pro Minute'], pattern: /\bmilliliter\s+pro\s+minute\b/gi, replacement: 'ml/min', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'g/h', commands: ['Gramm pro Stunde'], pattern: /\bgramm\s+pro\s+stunde\b/gi, replacement: 'g/h', category: 'Einheiten', requireNumberBefore: true },
+  { id: 'mg/h', commands: ['Milligramm pro Stunde'], pattern: /\bmilligramm\s+pro\s+stunde\b/gi, replacement: 'mg/h', category: 'Einheiten', requireNumberBefore: true },
   // Weitere Konzentrationen (wichtig für die Baustein-Optionen-Erkennung:
   // ein "/" zwischen zwei bekannten Einheiten ist KEIN Optionstrenner)
   { id: 'mg/ml', commands: ['Milligramm pro Milliliter'], pattern: /\bmilligramm\s+pro\s+milliliter\b/gi, replacement: 'mg/ml', category: 'Laborwerte' },
@@ -90,8 +91,8 @@ const konzentrationen: AbbreviationEntry[] = [
 // ---- Vitalwerte ----
 const vitalwerte: AbbreviationEntry[] = [
   { id: 'bpm', commands: ['Schläge pro Minute'], pattern: /\bschl(?:ä|ae)ge\s+pro\s+minute\b/gi, replacement: 'bpm', category: 'Allgemein' },
-  { id: 'mmHg', commands: ['mmHg'], pattern: /\bmillimeter\s*quecksilbers(?:ä|ae)ule\b/gi, replacement: 'mmHg', category: 'Einheiten' },
-  { id: '°C', commands: ['Grad Celsius'], pattern: /\bgrad\s*celsius\b/gi, replacement: '°C', category: 'Einheiten' },
+  { id: 'mmHg', commands: ['mmHg'], pattern: /\bmillimeter\s*quecksilbers(?:ä|ae)ule\b/gi, replacement: 'mmHg', category: 'Einheiten', requireNumberBefore: true },
+  { id: '°C', commands: ['Grad Celsius'], pattern: /\bgrad\s*celsius\b/gi, replacement: '°C', category: 'Einheiten', requireNumberBefore: true },
   { id: '%', commands: ['Prozent'], pattern: /\bprozent\b/gi, replacement: '%', category: 'Allgemein' },
   { id: '‰', commands: ['Promille'], pattern: /\bpromille\b/gi, replacement: '‰', category: 'Allgemein' },
   { id: 'mg/kgKG', commands: ['mg pro kg Körpergewicht'], pattern: /\bmilligramm\s+pro\s+kilogramm\s+k(?:ö|oe)rpergewicht\b/gi, replacement: 'mg/kgKG', category: 'Medikation' },

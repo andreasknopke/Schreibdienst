@@ -315,6 +315,31 @@ export async function getUserSettingsWithRequest(
   // Load custom formattings from config table (works for ALL users including root)
   const configCustomFormattings = username ? await getCustomFormattingsForUser(request, username).catch(() => undefined) : undefined;
 
+  // Root: load settings from config table (no users row exists)
+  if (username.toLowerCase() === 'root') {
+    try {
+      const db = await getPoolForRequest(request);
+      const [rows] = await db.execute<any[]>(
+        'SELECT config_key, config_value FROM config WHERE user_name = ?',
+        [username]
+      );
+      
+      const configMap = new Map((rows as any[]).map(r => [r.config_key, r.config_value]));
+      
+      return {
+        defaultMode: configMap.get('defaultMode') === 'arztbrief' ? 'arztbrief' : 'befund',
+        dictionarySet: configMap.get('dictionarySet') === 'alltag' ? 'alltag' : 'medical',
+        disabledFormattings: tryParseJsonArray(configMap.get('disabledFormattings')),
+        disabledAbbreviations: tryParseJsonArray(configMap.get('disabledAbbreviations')),
+        customFormattings: configCustomFormattings || {},
+      };
+    } catch (error) {
+      console.error('[Users] Root settings load error:', error);
+      // Fallback to defaults
+      return { defaultMode: 'befund', dictionarySet: 'medical', disabledFormattings: [], disabledAbbreviations: [], customFormattings: configCustomFormattings || {} };
+    }
+  }
+
   try {
     const db = await getPoolForRequest(request);
     let rows: any[] = [];
@@ -406,101 +431,40 @@ export async function updateUserSettingsWithRequest(
     }
   }
 
-  // Root has no DB row by default — create one on first settings save (upsert)
+  // Root has no DB row — save settings to config table (like customFormattings)
   if (username.toLowerCase() === 'root') {
     try {
       const db = await getPoolForRequest(request);
-      const updates: string[] = [];
-      const params: any[] = [];
-
+      
+      // Save each setting as a separate config entry
       if (settings.defaultMode !== undefined) {
-        updates.push('default_mode = ?');
-        params.push(settings.defaultMode);
+        await db.execute(
+          'INSERT INTO config (user_name, config_key, config_value) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE config_value = ?',
+          [username, 'defaultMode', settings.defaultMode, settings.defaultMode]
+        );
       }
       if (settings.dictionarySet !== undefined) {
-        updates.push('dictionary_set = ?');
-        params.push(settings.dictionarySet);
+        await db.execute(
+          'INSERT INTO config (user_name, config_key, config_value) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE config_value = ?',
+          [username, 'dictionarySet', settings.dictionarySet, settings.dictionarySet]
+        );
       }
       if (settings.disabledFormattings !== undefined) {
-        updates.push('disabled_formattings = ?');
-        params.push(JSON.stringify(settings.disabledFormattings));
+        const value = JSON.stringify(settings.disabledFormattings);
+        await db.execute(
+          'INSERT INTO config (user_name, config_key, config_value) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE config_value = ?',
+          [username, 'disabledFormattings', value, value]
+        );
       }
       if (settings.disabledAbbreviations !== undefined) {
-        updates.push('disabled_abbreviations = ?');
-        params.push(JSON.stringify(settings.disabledAbbreviations));
-      }
-
-      if (updates.length === 0) {
-        return { success: true };
-      }
-
-      // Try UPDATE first; if no row exists, INSERT a new one for root
-      params.push(username);
-      try {
-        const [result] = await db.execute(
-          `UPDATE users SET ${updates.join(', ')} WHERE username = ?`,
-          params
+        const value = JSON.stringify(settings.disabledAbbreviations);
+        await db.execute(
+          'INSERT INTO config (user_name, config_key, config_value) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE config_value = ?',
+          [username, 'disabledAbbreviations', value, value]
         );
-        if ((result as any).affectedRows === 0) {
-          // No row yet — insert root with the given settings
-          const insertCols: string[] = ['username'];
-          const insertVals: any[] = [username];
-          const insertPlaceholders: string[] = ['?'];
-
-          if (settings.defaultMode !== undefined) {
-            insertCols.push('default_mode');
-            insertVals.push(settings.defaultMode);
-            insertPlaceholders.push('?');
-          }
-          if (settings.dictionarySet !== undefined) {
-            insertCols.push('dictionary_set');
-            insertVals.push(settings.dictionarySet);
-            insertPlaceholders.push('?');
-          }
-          if (settings.disabledFormattings !== undefined) {
-            insertCols.push('disabled_formattings');
-            insertVals.push(JSON.stringify(settings.disabledFormattings));
-            insertPlaceholders.push('?');
-          }
-          if (settings.disabledAbbreviations !== undefined) {
-            insertCols.push('disabled_abbreviations');
-            insertVals.push(JSON.stringify(settings.disabledAbbreviations));
-            insertPlaceholders.push('?');
-          }
-
-          await db.execute(
-            `INSERT INTO users (${insertCols.join(', ')}) VALUES (${insertPlaceholders.join(', ')})`,
-            insertVals
-          );
-        }
-      } catch (updateError: any) {
-        if (updateError?.code === 'ER_BAD_FIELD_ERROR') {
-          // Columns don't exist yet — try inserting only what we can
-          const safeCols: string[] = ['username'];
-          const safeVals: any[] = [username];
-          const safePlaceholders: string[] = ['?'];
-
-          if (settings.defaultMode !== undefined) {
-            safeCols.push('default_mode');
-            safeVals.push(settings.defaultMode);
-            safePlaceholders.push('?');
-          }
-          if (settings.dictionarySet !== undefined) {
-            safeCols.push('dictionary_set');
-            safeVals.push(settings.dictionarySet);
-            safePlaceholders.push('?');
-          }
-
-          await db.execute(
-            `INSERT INTO users (${safeCols.join(', ')}) VALUES (${safePlaceholders.join(', ')})`,
-            safeVals
-          );
-        } else {
-          throw updateError;
-        }
       }
 
-      console.log('[Users] Updated settings for root:', settings);
+      console.log('[Users] Updated settings for root (config table):', settings);
       return { success: true };
     } catch (error) {
       console.error('[Users] Root settings update error:', error);

@@ -28,8 +28,9 @@ Alle Befehle werden in `lib/textFormatting.ts` verarbeitet (geladen aus `formatt
 | Gesprochen | Ersetzung | Fundort |
 |-----------|-----------|---------|
 | `nächster Anstrich` / `Anstrich` | `\n- ` (Bullet) | `formattings/control-words.ts:32-33` |
-| `nächster Punkt eingerückt` | `\n  - ` | `formattings/control-words.ts:28` |
-| `eingerückt` / `rücke ein` / `einrücken` | `\n  ` (Einzug) | `formattings/control-words.ts:29-31` |
+| `nächster Punkt eingerückt` | `\n  - ` | `formattings/control-words.ts:34` |
+| `darunter einrücken` / `darunter ein Rücken` | `\n  ` (neue Zeile + Einzug) | `formattings/control-words.ts:38-40` |
+| `eingerückt` / `rücke ein` / `einrücken` | `\n  ` (Einzug) | `formattings/control-words.ts:43-45` |
 | `Punkt eins` / `Punkt zwei` … | `\n1. ` / `\n2. ` | `lib/textFormatting.ts:1174` |
 | `Nächster Punkt` / `weiterer Punkt` | Nächste Zahl + `\nX. ` | `lib/textFormatting.ts:1231` |
 | `erstens` / `zweitens` … | `\n1. ` … `\n10. ` | `lib/textFormatting.ts:1204` |

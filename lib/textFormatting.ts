@@ -587,7 +587,7 @@ export function applyFormattingControlWordsWithStats(text: string, disabledIds?:
       const patternStr = pattern.source.toLowerCase();
       if (patternStr.includes('anstrich')) {
         stats.bulletPoints += count;
-      } else if (patternStr.includes('absatz') || patternStr.includes('zeile') || patternStr.includes('eingerückt') || patternStr.includes('einrücken') || patternStr.includes('rücke')) {
+      } else if (patternStr.includes('absatz') || patternStr.includes('zeile') || patternStr.includes('eingerückt') || patternStr.includes('einrücken') || patternStr.includes('rücke') || patternStr.includes('rücken')) {
         if (patternStr.includes('zeile')) {
           stats.lineBreaks += count;
         } else if (patternStr.includes('absatz')) {

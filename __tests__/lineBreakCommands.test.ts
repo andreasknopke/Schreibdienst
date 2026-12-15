@@ -45,6 +45,16 @@ describe('Online-Pfad: Zeilenbefehle', () => {
   it('setzt "3 Zeilen" auch ohne vorherigen Text korrekt um (keine Verdopplung)', () => {
     expect(applyOnlineUtteranceToText('', '3 Zeilen')).toBe('\n\n\n');
   });
+
+  it('setzt "darunter einrücken" in neue Zeile mit Einzug um', () => {
+    expect(applyOnlineUtteranceToText('Befund', 'darunter einrücken Kontrolle')).toBe('Befund\nKontrolle');
+    expect(applyFormattingControlWords('Befund darunter einrücken Kontrolle')).toBe('Befund\n Kontrolle');
+  });
+
+  it('erkennt die Fehlerkennung "darunter ein Rücken"', () => {
+    expect(applyOnlineUtteranceToText('Befund', 'darunter ein Rücken Kontrolle')).toBe('Befund\nKontrolle');
+    expect(applyFormattingControlWords('Befund darunter ein Rücken Kontrolle')).toBe('Befund\n Kontrolle');
+  });
 });
 
 describe('Batch-Pfad: Zeilenbefehle', () => {

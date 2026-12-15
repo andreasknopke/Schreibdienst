@@ -35,6 +35,9 @@ export const CONTROL_WORD_REPLACEMENTS: ControlWordEntry[] = [
   { commands: ['nächstes darunter eingerückt'], pattern: /[.,;\s]*\bnächstes\s*darunter\s*eingerückt\b[.,;\s]*/gi, replacement: '\n  - ' },
   { commands: ['nächstes eingerückt'], pattern: /[.,;\s]*\bnächstes\s*eingerückt\b[.,;\s]*/gi, replacement: '\n  - ' },
   { commands: ['nächstes darunter'], pattern: /[.,;\s]*\bnächstes\s*darunter\b[.,;\s]*/gi, replacement: '\n- ' },
+  // "darunter einrücken" (inkl. Fehlerkennung "darunter ein Rücken") → neue Zeile + Einzug.
+  // Muss VOR den allgemeinen "einrücken"-Regeln stehen, damit "darunter" nicht stehen bleibt.
+  { commands: ['darunter einrücken', 'darunter ein Rücken'], pattern: /[.,;\s]*\bdarunter\s+ein\s*rücken\b[.,;\s]*/gi, replacement: '\n  ' },
   // "nächstes" alleinstehend wird NUR ersetzt, wenn vorher eine der obigen Langformen
   // vorkam (bedingte Ersetzung in applyFormattingControlWordsWithStats).
   { commands: ['eingerückt', 'rücke ein', 'einrücken'], pattern: /[.,;\s]*\beingerückt\b[.,;\s]*/gi, replacement: '\n  ' },

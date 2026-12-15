@@ -17,7 +17,7 @@ import {
 import { getRuntimeConfigWithRequest } from '@/lib/configDb';
 import { loadDictionaryWithRequest } from '@/lib/dictionaryDb';
 import { calculateChangeScore } from '@/lib/changeScore';
-import { preprocessTranscriptionDetailed, removeFillerWords, removeMarkdownFormatting } from '@/lib/textFormatting';
+import { preprocessTranscriptionDetailed, preprocessWithoutDictionary, removeFillerWords, removeMarkdownFormatting } from '@/lib/textFormatting';
 import { buildProtectedWordsFromOperations } from '@/lib/phoneticMatch';
 import { getStandardDictEntries } from '@/lib/standardDictionaryDb';
 import { mergeDictionary, type MergedDictionaryEntry } from '@/lib/dictionaryMerge';
@@ -671,9 +671,18 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Calculate final change score (from raw transcript to final)
+    // Calculate final change score (from raw transcript to final):
+    // Steuerwörter/Abkürzungen werden vorab auf die Vergleichsbasis angewendet
+    // und zählen nicht als Änderung.
     const rawTranscript = dictation.raw_transcript || dictation.transcript || '';
-    const finalChangeScore = calculateChangeScore(rawTranscript, finalCorrectedText);
+    const changeScoreBaselineText = preprocessWithoutDictionary(
+      rawTranscript,
+      dictionaryEntries,
+      disabledAbbreviationIds,
+      customFormattings,
+      disabledFormattingIds
+    );
+    const finalChangeScore = calculateChangeScore(changeScoreBaselineText, finalCorrectedText);
     
     // Save corrected text to database immediately
     await updateCorrectedTextWithRequest(req, dictationId, finalCorrectedText, finalChangeScore);

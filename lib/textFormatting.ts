@@ -1113,6 +1113,44 @@ export function preprocessTranscription(text: string, dictionaryEntries?: Merged
   return preprocessTranscriptionDetailed(text, dictionaryEntries).text;
 }
 
+/**
+ * Deterministische Formatierungsschritte OHNE Wörterbuch-Korrekturen:
+ * Füllwörter entfernen, Steuerwörter anwenden, „punkt“-Reparatur und
+ * Abkürzungen. Dient als Vergleichsbasis für den Änderungsscore, damit
+ * Steuerwörter und Abkürzungen nicht als Textänderung gezählt werden.
+ */
+export function preprocessWithoutDictionary(
+  text: string,
+  dictionaryEntries?: MergedDictionaryEntry[],
+  disabledAbbreviationIds?: Set<string>,
+  customFormattings?: { controlWords?: Record<string, string>; abbreviations?: Record<string, string> },
+  disabledFormattingIds?: Set<string>
+): string {
+  if (!text) return text;
+
+  let result = removeFillerWords(text);
+  result = applyFormattingControlWords(result, disabledFormattingIds, customFormattings?.controlWords);
+
+  const hasDictionaryEntries = (dictionaryEntries?.length ?? 0) > 0;
+  if (hasDictionaryEntries) {
+    const allCorrectWords = new Set<string>();
+    for (const e of (dictionaryEntries ?? [])) {
+      allCorrectWords.add(e.correct.toLowerCase());
+    }
+    result = fixConcatenatedPunkt(result, allCorrectWords).text;
+  } else {
+    result = fixConcatenatedPunkt(result).text;
+  }
+
+  if (disabledAbbreviationIds) {
+    result = applyAbbreviations(result, disabledAbbreviationIds, customFormattings?.abbreviations);
+  } else {
+    result = applyAbbreviations(result, undefined, customFormattings?.abbreviations);
+  }
+
+  return result;
+}
+
 export function preprocessTranscriptionDetailed(
   text: string,
   dictionaryEntries?: MergedDictionaryEntry[],

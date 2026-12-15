@@ -3,7 +3,7 @@ import { loadDictionaryWithRequest, type DictionaryEntry } from '@/lib/dictionar
 import { getRuntimeConfigWithRequest } from '@/lib/configDb';
 import { formatGroupPromptInsertSection, getPromptInsertsForUserGroupsWithRequest, type GroupDictionaryEntry } from '@/lib/groupDictionaryDb';
 import { calculateChangeScore } from '@/lib/changeScore';
-import { preprocessTranscriptionDetailed, removeFillerWords, removeMarkdownFormatting } from '@/lib/textFormatting';
+import { preprocessTranscriptionDetailed, preprocessWithoutDictionary, removeFillerWords, removeMarkdownFormatting } from '@/lib/textFormatting';
 import { enforceAbbreviations } from '@/lib/abbreviationGuard';
 import { getStandardDictEntries, type StandardDictEntry } from '@/lib/standardDictionaryDb';
 import { mergeDictionary } from '@/lib/dictionaryMerge';
@@ -449,6 +449,18 @@ export async function POST(req: NextRequest) {
       return detailed.text;
     };
 
+    // Vergleichsbasis für den Änderungsscore: Steuerwörter, Abkürzungen und
+    // Füllwort-Bereinigung werden angewendet, zählen aber nicht als Änderung.
+    // Differenzen entstehen so nur durch Wörterbuchmatchings und LLM-Korrekturen.
+    const changeScoreBaseline = (raw: string | undefined): string =>
+      preprocessWithoutDictionary(
+        raw || '',
+        activeEntries,
+        disabledAbbreviationIds,
+        customFormattings,
+        disabledFormattingIds
+      );
+
     // Erzwingt den Abkürzungszustand NACH dem LLM deterministisch und
     // modellunabhängig: Aktive Kürzel bleiben Kürzel, deaktivierte Einträge
     // bleiben ausgeschrieben. Verankert am LLM-Input (siehe lib/abbreviationGuard).
@@ -674,9 +686,9 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
           
           // Berechne Änderungsscores
           const changeScores = {
-            methodik: hasMethodik ? calculateChangeScore(befundFields.methodik || '', correctedFields.methodik || '') : 0,
-            befund: hasBefund ? calculateChangeScore(befundFields.befund || '', correctedFields.befund || '') : 0,
-            beurteilung: hasBeurteilung ? calculateChangeScore(befundFields.beurteilung || '', correctedFields.beurteilung || '') : 0
+            methodik: hasMethodik ? calculateChangeScore(changeScoreBaseline(befundFields.methodik), correctedFields.methodik || '') : 0,
+            befund: hasBefund ? calculateChangeScore(changeScoreBaseline(befundFields.befund), correctedFields.befund || '') : 0,
+            beurteilung: hasBeurteilung ? calculateChangeScore(changeScoreBaseline(befundFields.beurteilung), correctedFields.beurteilung || '') : 0
           };
           const activeFields = [hasMethodik, hasBefund, hasBeurteilung].filter(Boolean).length;
           const totalChangeScore = activeFields > 0 
@@ -770,9 +782,9 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
           
           // Berechne Änderungsscores für Ampelsystem
           const changeScores = {
-            methodik: hasMethodik ? calculateChangeScore(befundFields.methodik || '', correctedFields.methodik || '') : 0,
-            befund: hasBefund ? calculateChangeScore(befundFields.befund || '', correctedFields.befund || '') : 0,
-            beurteilung: hasBeurteilung ? calculateChangeScore(befundFields.beurteilung || '', correctedFields.beurteilung || '') : 0
+            methodik: hasMethodik ? calculateChangeScore(changeScoreBaseline(befundFields.methodik), correctedFields.methodik || '') : 0,
+            befund: hasBefund ? calculateChangeScore(changeScoreBaseline(befundFields.befund), correctedFields.befund || '') : 0,
+            beurteilung: hasBeurteilung ? calculateChangeScore(changeScoreBaseline(befundFields.beurteilung), correctedFields.beurteilung || '') : 0
           };
           // Gesamtscore: Durchschnitt der geänderten Felder
           const activeFields = [hasMethodik, hasBefund, hasBeurteilung].filter(Boolean).length;
@@ -866,7 +878,7 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
           });
           
           // Berechne Änderungsscore für Ampelsystem (compare with original text, not preprocessed)
-          const changeScore = calculateChangeScore(text || '', correctedText);
+          const changeScore = calculateChangeScore(changeScoreBaseline(text), correctedText);
           
           const duration = ((Date.now() - startTime) / 1000).toFixed(2);
           const tokens = totalInputTokens || totalOutputTokens ? `${totalInputTokens}/${totalOutputTokens}` : 'unknown';
@@ -927,7 +939,7 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
           },
         });
         
-        const changeScore = calculateChangeScore(text || '', correctedText);
+        const changeScore = calculateChangeScore(changeScoreBaseline(text), correctedText);
         
         const duration = ((Date.now() - startTime) / 1000).toFixed(2);
         const tokens = totalInputTokens || totalOutputTokens ? `${totalInputTokens}/${totalOutputTokens}` : 'unknown';
@@ -984,7 +996,7 @@ Beispiele für phonetische Ähnlichkeiten, die korrigiert werden sollen:
       }
 
       // Berechne Änderungsscore für Ampelsystem (compare with original text, not preprocessed)
-      const changeScore = calculateChangeScore(text || '', correctedText);
+      const changeScore = calculateChangeScore(changeScoreBaseline(text), correctedText);
 
       const duration = ((Date.now() - startTime) / 1000).toFixed(2);
       const tokens = result.tokens ? `${result.tokens.input}/${result.tokens.output}` : 'unknown';

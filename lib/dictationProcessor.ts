@@ -24,7 +24,7 @@ import { loadDictionaryWithRequest } from '@/lib/dictionaryDb';
 import { getUserSettingsWithRequest, getUserUseVoxtralUrl2WithRequest, userExistsInDb } from '@/lib/usersDb';
 import { formatGroupPromptInsertSection, getPromptInsertsForUserGroupsWithRequest } from '@/lib/groupDictionaryDb';
 import { calculateChangeScore } from '@/lib/changeScore';
-import { preprocessTranscriptionDetailed, removeFillerWords, removeMarkdownFormatting } from '@/lib/textFormatting';
+import { preprocessTranscriptionDetailed, preprocessWithoutDictionary, removeFillerWords, removeMarkdownFormatting } from '@/lib/textFormatting';
 import { buildProtectedWordsFromOperations } from '@/lib/phoneticMatch';
 import { compressAudioForSpeech } from '@/lib/audioCompression';
 import { mergeTranscriptionsWithMarkers, stripNovelWordsFromMergeOutput, restoreMissingMedicalCodes, TranscriptionResult, MergeContext } from '@/lib/doublePrecision';
@@ -517,8 +517,16 @@ export async function processDictation(request: NextRequest, dictationId: number
       }
     }
 
-    // Berechne Änderungsscore für Ampelsystem (compare with raw transcript)
-    const changeScore = calculateChangeScore(rawTranscript, finalText);
+    // Berechne Änderungsscore für Ampelsystem: Steuerwörter/Abkürzungen werden
+    // vorab auf die Vergleichsbasis angewendet und zählen nicht als Änderung.
+    const changeScoreBaselineText = preprocessWithoutDictionary(
+      rawTranscript,
+      dictionaryEntries,
+      disabledAbbreviationIds,
+      customFormattings,
+      disabledFormattingIds
+    );
+    const changeScore = calculateChangeScore(changeScoreBaselineText, finalText);
     console.log(`[Worker] Change score for #${dictationId}: ${changeScore}%`);
     
     // DEBUG: Log what we're saving to DB

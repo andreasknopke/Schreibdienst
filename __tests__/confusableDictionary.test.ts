@@ -14,6 +14,7 @@ import {
   findWordOccurrences,
   type ConfusableEntry,
 } from '@/lib/confusableDictionary';
+import { tokenizeTranscriptWithG2p } from '@/lib/germanG2p';
 
 // Phone aus dem Server-Log.
 const GONALGIE_PHONES = ['ɡ', 'ɔ', 'n', 'aɪ', 'l', 'ɡ', 'iː'];
@@ -30,6 +31,36 @@ describe('hasActiveConfusableWord', () => {
   });
   it('ist false ohne Einträge', () => {
     expect(hasActiveConfusableWord('Gonarthrose', [])).toBe(false);
+  });
+});
+
+describe('hasActiveConfusableWord – Bindestrich-Komposita', () => {
+  const ENTRY_INFEKTION: ConfusableEntry = { word: 'Infektion', alternatives: ['Injektion'] };
+
+  it('erkennt ein Schlüsselwort als Teil eines Bindestrich-Kompositums', () => {
+    expect(hasActiveConfusableWord('Der Patient hatte eine Influenza-Infektion.', [ENTRY_INFEKTION])).toBe(true);
+  });
+
+  it('ersetzt ein Schlüsselwort auch innerhalb eines Bindestrich-Kompositums', () => {
+    const phonesOf = (text: string) =>
+      tokenizeTranscriptWithG2p(text).flatMap((token) => token.primary);
+    const phones = phonesOf('Eine Influenza Injektion');
+    const res = correctConfusableWords('Eine Influenza-Infektion', phones, [ENTRY_INFEKTION]);
+    expect(res.decisions).toHaveLength(1);
+    expect(res.decisions![0].written).toBe('Infektion');
+    expect(res.decisions![0].alternative).toBe('Injektion');
+    expect(res.decisions![0].action).not.toBe('keep');
+    expect(res.text).toContain('Injektion');
+    expect(res.text).toContain('Influenza-');
+  });
+
+  it('lässt das Kompositum stehen, wenn die Akustik das geschriebene Wort bestätigt', () => {
+    const phonesOf = (text: string) =>
+      tokenizeTranscriptWithG2p(text).flatMap((token) => token.primary);
+    const phones = phonesOf('Eine Influenza Infektion');
+    const res = correctConfusableWords('Eine Influenza-Infektion', phones, [ENTRY_INFEKTION]);
+    expect(res.text).toBe('Eine Influenza-Infektion');
+    expect(res.corrections).toEqual([]);
   });
 });
 

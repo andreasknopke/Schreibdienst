@@ -78,7 +78,7 @@ nicht an (das ist Atria), bei `a ɐ t eː ʁ i a` aber deutlich.
 
 `correctConfusableWords(text, phones, entries, { mode })`:
 
-1. Wörter des Textes tokenisieren (`tokenizeTranscriptWithG2p`).
+1. Wörter des Textes tokenisieren (`tokenizeTranscriptWithG2p`). Bindestrich-Komposita wie „Influenza-Infektion“ werden in Einzelwörter zerlegt, damit auch das enthaltene Schlüsselwort erkannt und geprüft wird.
 2. Nur Wörter prüfen, die als Schlüsselwort im Wörterbuch stehen
    (`hasActiveConfusableWord` gated bereits den Sidecar-Aufruf).
 3. Für jedes Vorkommen: Wortspanne bestimmen (Alignment, sonst proportionale

@@ -1174,6 +1174,18 @@ export function findPhoneticMatch(
 
   if (!wordPhonetic) return null;
 
+  // Korrekt geschriebene Wörterbuch-Begriffe nicht phonetisch umschreiben:
+  // Ein bereits gültiger Fachbegriff (z. B. „Infektion“) darf nicht durch
+  // einen ähnlichen anderen Begriff (z. B. „Injektion“) ersetzt werden.
+  // Ausnahme: Für genau dieses Wort existiert eine explizite Fehlvariante.
+  const hasExplicitWrongEntry = index.allEntries.some(
+    (e) => !e.isSelfMapping && e.wrongNorm === wordNorm && e.correctNorm !== wordNorm
+  );
+  const isKnownCorrectTerm = index.allEntries.some((e) => e.correctNorm === wordNorm);
+  if (isKnownCorrectTerm && !hasExplicitWrongEntry) {
+    return null;
+  }
+
   let bestMatch: PhoneticMatchResult | null = null;
 
   const isCompatibleAcronymCandidate = (candidate: PhoneticDictEntry): boolean => {
@@ -1221,6 +1233,14 @@ export function findPhoneticMatch(
       
       for (const cand of varCandidates) {
         if (!isCompatibleAcronymCandidate(cand)) {
+          continue;
+        }
+
+        // Selbst-Einträge nur bei exakt gleichem phonetischem Code (Pass 1)
+        // matchen. Eine Code-Variation (z. B. eine gelöschte Ziffer) reicht
+        // sonst aus, um ähnlich geschriebene, aber klar verschiedene Begriffe
+        // wie „Infektion“ → „Injektion“ zu verwechseln.
+        if (cand.isSelfMapping) {
           continue;
         }
 

@@ -67,9 +67,9 @@ export const CONFUSABLE_DICTIONARY_SEED: ConfusableEntry[] = [
   { word: 'Arteria', alternatives: ['Atria'] },
 ];
 
-const WORD_RE = /[A-Za-zÄÖÜäöüß]+(?:-[A-Za-zÄÖÜäöüß]+)*/g;
+const WORD_RE = /[A-Za-zÄÖÜäöüß]+/g;
 
-/** Zerlegt Text in Wörter (Buchstaben inkl. Umlaute und Bindestriche). */
+/** Zerlegt Text in Wörter (Buchstaben inkl. Umlaute; Bindestriche trennen). */
 export function tokenizeWords(text: string): string[] {
   return text?.match(WORD_RE) || [];
 }

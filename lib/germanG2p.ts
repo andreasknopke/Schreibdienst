@@ -362,11 +362,12 @@ export function wordToPrimaryIpa(word: string): string[] {
   return variants[0] ?? [];
 }
 
-const TOKEN_RE = /[A-Za-zÄÖÜäöüß]+(?:-[A-Za-zÄÖÜäöüß]+)*/g;
+const TOKEN_RE = /[A-Za-zÄÖÜäöüß]+/g;
 
 /**
  * Zerlegt einen Text in Wörter mit Aussprachevarianten und Zeichen-Offsets.
- * Nur Buchstabenfolgen (inkl. Umlauten und Bindestrichen) werden geliefert.
+ * Nur Buchstabenfolgen (inkl. Umlaute) werden geliefert; Bindestriche trennen
+ * Wörter, damit z. B. „Influenza-Infektion“ als zwei Tokens erkannt wird.
  */
 export function tokenizeTranscriptWithG2p(text: string): TranscriptWordToken[] {
   if (!text) return [];

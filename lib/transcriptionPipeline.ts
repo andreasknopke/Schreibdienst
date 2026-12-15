@@ -15,6 +15,7 @@
  * - parseGradioSSE: SSE-Antworten der Gradio-API parsen
  * - Gradio-Session-Cache (5 min TTL, Re-Auth bei 401/403)
  * - detectAndRemoveRepetition: Halluzinations-Bereinigung (Wiederholungsmuster)
+ * - collapseRepeatedWordLoops: bereinigt STT-Wortschleifen (z. B. „Verlaufsverlaufs…“)
  * - Prompt-Halluzinations-Retry: wenn die Transkription nur Wörter aus dem
  *   initial_prompt wiederholt, wird einmal ohne Prompt transkribiert
  *
@@ -25,6 +26,7 @@
  */
 
 import { normalizeAudioForWhisper } from '@/lib/audioCompression';
+import { collapseRepeatedWordLoops } from '@/lib/repetitionCleanup';
 import { getVoxtralLocalBaseUrl, getVoxtralLocalModelName } from '@/lib/configDb';
 
 export type TranscriptionProviderId = 'whisperx' | 'mistral' | 'voxtral_local';
@@ -894,7 +896,7 @@ export async function transcribe(
   audio: Blob,
   options: TranscribeOptions,
 ): Promise<TranscriptionPipelineResult> {
-  const result = await transcribeOnce(audio, options);
+  let result = await transcribeOnce(audio, options);
 
   // Prompt-Halluzination: Die Transkription besteht nur aus Prompt-Wörtern
   // -> bekannter Whisper-Bug, ein Versuch ohne initial_prompt lohnt.
@@ -905,7 +907,17 @@ export async function transcribe(
     looksLikePromptParrot(result.text, options.initialPrompt)
   ) {
     console.warn(`[TranscriptionPipeline] Detected Whisper hallucination (repeating prompt words). Retrying without initial_prompt...`);
-    return transcribeOnce(audio, { ...options, initialPrompt: undefined });
+    result = await transcribeOnce(audio, { ...options, initialPrompt: undefined });
+  }
+
+  // Endlosschleifen des STT-Modells (z. B. „Verlaufsverlaufsverlaufs…“)
+  // bereinigen – gilt für alle Provider.
+  if (result.text) {
+    const cleaned = collapseRepeatedWordLoops(result.text);
+    if (cleaned !== result.text) {
+      console.warn(`[TranscriptionPipeline] ⚠ Wortschleife erkannt und bereinigt: "${result.text.slice(0, 80)}..." -> "${cleaned.slice(0, 80)}..."`);
+      result = { ...result, text: cleaned };
+    }
   }
 
   return result;

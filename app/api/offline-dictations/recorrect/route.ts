@@ -388,12 +388,16 @@ export async function POST(req: NextRequest) {
     // Benutzereinstellungen laden: deaktivierte Abkürzungen + Custom-Overrides.
     // Ohne diese würden bei der Nachkorrektur ALLE Abkürzungen angewendet.
     let disabledAbbreviationIds: Set<string> | undefined;
+    let disabledFormattingIds: Set<string> | undefined;
     let customFormattings: { controlWords?: Record<string, string> } | undefined;
     if (effectiveUsername) {
       try {
         const settings = await getUserSettingsWithRequest(req, effectiveUsername);
         if (settings?.disabledAbbreviations && settings.disabledAbbreviations.length > 0) {
           disabledAbbreviationIds = new Set(settings.disabledAbbreviations);
+        }
+        if (settings?.disabledFormattings && settings.disabledFormattings.length > 0) {
+          disabledFormattingIds = new Set(settings.disabledFormattings);
         }
         if (settings?.customFormattings) {
           const replacements: Record<string, string> = {};
@@ -438,7 +442,8 @@ export async function POST(req: NextRequest) {
           dictionaryEntries,
           { targetUsername: dictation.username },
           disabledAbbreviationIds,
-          customFormattings
+          customFormattings,
+          disabledFormattingIds
         );
 
         // Log preprocessing (inkl. phonetischem Matching) für Transkription A
@@ -470,7 +475,8 @@ export async function POST(req: NextRequest) {
           dictionaryEntries,
           { targetUsername: dictation.username },
           disabledAbbreviationIds,
-          customFormattings
+          customFormattings,
+          disabledFormattingIds
         );
 
         // Log preprocessing (inkl. phonetischem Matching) für Transkription B
@@ -548,7 +554,8 @@ export async function POST(req: NextRequest) {
       dictionaryEntries,
       { targetUsername: dictation.username },
       disabledAbbreviationIds,
-      customFormattings
+      customFormattings,
+      disabledFormattingIds
     );
     const preprocessedText = preprocessingResult.text;
     

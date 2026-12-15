@@ -207,10 +207,10 @@ export interface ControlWordResult {
  * In VAD-/Realtime-Pfaden sind einzelne Utterances deutlich eher echte Befehle als Fließtext,
  * deshalb werden hier auch Punkt/Komma/Bindestrich/Schrägstrich programmgesteuert umgesetzt.
  */
-export function applyOnlineDictationControlWords(text: string): string {
+export function applyOnlineDictationControlWords(text: string, disabledIds?: Set<string>): string {
   if (!text) return text;
 
-  let result = applyFormattingControlWords(text);
+  let result = applyFormattingControlWords(text, disabledIds);
 
   const liveOnlyReplacements: Array<{ pattern: RegExp; replacement: string }> = [
     { pattern: /\b(komma|beistrich)\b/gi, replacement: ',' },
@@ -318,11 +318,11 @@ function repeatsTrailingPunctuation(currentText: string, textSegment: string): b
   return segment.charAt(0) === trailing.charAt(trailing.length - 1);
 }
 
-function appendOnlineText(currentText: string, textSegment: string): string {
+function appendOnlineText(currentText: string, textSegment: string, disabledIds?: Set<string>): string {
   if (!textSegment.trim()) return currentText;
   if (repeatsTrailingPunctuation(currentText, textSegment)) return currentText;
   const normalizedSegment = /\n$/.test(currentText) ? textSegment.replace(/^\s+/, '') : textSegment;
-  const formattedSegment = applyOnlineDictationControlWords(normalizedSegment);
+  const formattedSegment = applyOnlineDictationControlWords(normalizedSegment, disabledIds);
   if (!formattedSegment.trim()) return currentText;
   return combineFormattedText(currentText, formattedSegment);
 }
@@ -456,7 +456,8 @@ export interface OnlineUtteranceApplicationDebugStep {
 export function applyOnlineUtteranceToText(
   currentText: string,
   utteranceText: string,
-  onDebugStep?: (step: OnlineUtteranceApplicationDebugStep) => void
+  onDebugStep?: (step: OnlineUtteranceApplicationDebugStep) => void,
+  disabledIds?: Set<string>
 ): string {
   if (!utteranceText.trim()) {
     if (/\n/.test(utteranceText)) {
@@ -480,7 +481,7 @@ export function applyOnlineUtteranceToText(
     if (!nextCommand) {
       const input = utteranceText.slice(cursor);
       const before = result;
-      result = appendOnlineText(result, input);
+      result = appendOnlineText(result, input, disabledIds);
       onDebugStep?.({
         kind: 'append',
         input,
@@ -492,7 +493,7 @@ export function applyOnlineUtteranceToText(
     if (nextCommand.index > cursor) {
       const input = utteranceText.slice(cursor, nextCommand.index);
       const before = result;
-      result = appendOnlineText(result, input);
+      result = appendOnlineText(result, input, disabledIds);
       onDebugStep?.({
         kind: 'append',
         input,
@@ -1117,7 +1118,8 @@ export function preprocessTranscriptionDetailed(
   dictionaryEntries?: MergedDictionaryEntry[],
   options?: PreprocessTranscriptionOptions,
   disabledAbbreviationIds?: Set<string>,
-  customFormattings?: { controlWords?: Record<string, string>; abbreviations?: Record<string, string> }
+  customFormattings?: { controlWords?: Record<string, string>; abbreviations?: Record<string, string> },
+  disabledFormattingIds?: Set<string>
 ): PreprocessTranscriptionResult {
   if (!text) return { text, operations: [] };
   
@@ -1128,7 +1130,7 @@ export function preprocessTranscriptionDetailed(
   result = removeFillerWords(result);
   
   // Step 2: Apply formatting control words (logs automatically if any found)
-  result = applyFormattingControlWords(result, undefined, customFormattings?.controlWords);
+  result = applyFormattingControlWords(result, disabledFormattingIds, customFormattings?.controlWords);
   
   // Step 2b: Fix concatenated "punkt" words (z.B. "stehenpunkt." → "stehen. ")
   // Läuft NACH den control words (die standalone "Punkt" behandeln) und VOR

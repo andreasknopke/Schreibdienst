@@ -57,12 +57,13 @@ Alle Befehle werden in `lib/textFormatting.ts` verarbeitet (geladen aus `formatt
 | `Klammer zu` / `klammern zu` | `)` | `formattings/control-words.ts:36-45` |
 | `Anführungszeichen auf` / `oben` | `„` / `"` | `formattings/control-words.ts:62-65` |
 
-### 1.5 Bruch & Uhrzeit
+### 1.5 Bruch, Uhrzeit & römische Zahlen
 
 | Gesprochen | Ersetzung | Fundort |
 |-----------|-----------|---------|
 | `80 zu 100` → `80/100` | `/` | `formattings/control-words.ts:68` |
 | `10 Uhr 15` → `10:15` | `:` | `formattings/control-words.ts:71-74` |
+| `römisch <Zahl>` / `röhmisch <Zahl>` | Römische Zahl (`fünf` → `V`, `neun` → `IX`, 1–3999) | `formattings/control-words.ts:95-108`, abschaltbar über Steuerwort-ID `römisch-zahl` |
 
 ### 1.6 Löschbefehle
 

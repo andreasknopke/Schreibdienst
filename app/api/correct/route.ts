@@ -384,6 +384,7 @@ export async function POST(req: NextRequest) {
     // Load user's custom formatting overrides + deaktivierte Abkürzungen
     let customFormattings: { controlWords?: Record<string, string> } | undefined;
     let disabledAbbreviationIds: Set<string> | undefined;
+    let disabledFormattingIds: Set<string> | undefined;
     // Benutzerdefinierte Ersetzungen pro Eintrags-ID (für den Abkürzungs-Guard).
     let customAbbreviationReplacements: Record<string, string> | undefined;
     if (username) {
@@ -408,6 +409,10 @@ export async function POST(req: NextRequest) {
           disabledAbbreviationIds = new Set(settings.disabledAbbreviations);
           console.log(`[Correct] ${disabledAbbreviationIds.size} deaktivierte Abkuerzungen geladen:`, JSON.stringify(Array.from(disabledAbbreviationIds)));
         }
+        if (Array.isArray(settings?.disabledFormattings) && settings.disabledFormattings.length > 0) {
+          disabledFormattingIds = new Set(settings.disabledFormattings);
+          console.log(`[Correct] ${disabledFormattingIds.size} deaktivierte Formatierungen geladen:`, JSON.stringify(Array.from(disabledFormattingIds)));
+        }
       } catch (e: any) {
         console.warn('[Correct] Fehler beim Laden customFormattings:', e?.message);
       }
@@ -421,7 +426,7 @@ export async function POST(req: NextRequest) {
     const preprocess = (raw: string | undefined): string | undefined => {
       if (!raw) return raw;
       const before = raw;
-      const detailed = preprocessTranscriptionDetailed(raw, activeEntries, { targetUsername: username }, disabledAbbreviationIds, customFormattings);
+      const detailed = preprocessTranscriptionDetailed(raw, activeEntries, { targetUsername: username }, disabledAbbreviationIds, customFormattings, disabledFormattingIds);
       if (detailed.operations.length > 0) {
         console.log(
           `[Correct] Preprocess applied ${detailed.operations.length} dictionary ` +

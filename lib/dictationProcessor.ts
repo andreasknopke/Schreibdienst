@@ -359,6 +359,7 @@ export async function processDictation(request: NextRequest, dictationId: number
     
     // Load user's disabled abbreviation and custom formatting preferences
     let disabledAbbreviationIds: Set<string> | undefined;
+    let disabledFormattingIds: Set<string> | undefined;
     let customFormattings: { controlWords?: Record<string, string>; abbreviations?: Record<string, string> } | undefined;
     if (effectiveUsername) {
       try {
@@ -366,6 +367,9 @@ export async function processDictation(request: NextRequest, dictationId: number
         console.log(`[Worker] Settings fuer ${effectiveUsername}: customFormattings =`, settings?.customFormattings ? `vorhanden (${Object.keys(settings.customFormattings).length} Eintraege)` : 'KEINE');
         if (settings?.disabledAbbreviations && settings.disabledAbbreviations.length > 0) {
           disabledAbbreviationIds = new Set(settings.disabledAbbreviations);
+        }
+        if (settings?.disabledFormattings && settings.disabledFormattings.length > 0) {
+          disabledFormattingIds = new Set(settings.disabledFormattings);
         }
         // Build custom formattings from user overrides — all go as controlWords
         if (settings?.customFormattings) {
@@ -388,7 +392,8 @@ export async function processDictation(request: NextRequest, dictationId: number
       dictionaryEntries,
       { targetUsername: dictation.username },
       disabledAbbreviationIds,
-      customFormattings
+      customFormattings,
+      disabledFormattingIds
     );
     const preprocessedText = preprocessingResult.text;
     console.log(
@@ -844,6 +849,7 @@ async function transcribeAudio(
   
   // Load user's disabled abbreviation and custom formatting preferences
   let disabledAbbreviationIds: Set<string> | undefined;
+  let disabledFormattingIds: Set<string> | undefined;
   let customFormattings: { controlWords?: Record<string, string>; abbreviations?: Record<string, string> } | undefined;
   if (effectiveUsername) {
     try {
@@ -853,6 +859,9 @@ async function transcribeAudio(
       }
       if (settings?.disabledAbbreviations && settings.disabledAbbreviations.length > 0) {
         disabledAbbreviationIds = new Set(settings.disabledAbbreviations);
+      }
+      if (settings?.disabledFormattings && settings.disabledFormattings.length > 0) {
+        disabledFormattingIds = new Set(settings.disabledFormattings);
       }
       // Build custom formattings from user overrides — all go as controlWords
       if (settings?.customFormattings) {
@@ -906,7 +915,8 @@ async function transcribeAudio(
         dictionaryEntries,
         { targetUsername: username },
         disabledAbbreviationIds,
-        customFormattings
+        customFormattings,
+        disabledFormattingIds
       );
       const fallbackText = preprocessedPrimary.text;
       const fallbackMetadata = {
@@ -985,7 +995,8 @@ async function transcribeAudio(
       dictionaryEntries,
       { targetUsername: username },
       disabledAbbreviationIds,
-      customFormattings
+      customFormattings,
+      disabledFormattingIds
     );
 
     // Log preprocessing (inkl. phonetischem Matching) für Transkription A
@@ -1017,7 +1028,8 @@ async function transcribeAudio(
       dictionaryEntries,
       { targetUsername: username },
       disabledAbbreviationIds,
-      customFormattings
+      customFormattings,
+      disabledFormattingIds
     );
 
     // Log preprocessing (inkl. phonetischem Matching) für Transkription B

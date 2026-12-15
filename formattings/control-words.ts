@@ -8,6 +8,9 @@
  * damit z. B. "nächster Absatz" vor "Absatz" matched.
  */
 
+import { parseGermanNumberWord } from '../lib/germanNumbers';
+import { toRomanNumeral } from '../lib/romanNumerals';
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ReplacementFn = (...args: any[]) => string;
 
@@ -88,6 +91,19 @@ export const CONTROL_WORD_REPLACEMENTS: ControlWordEntry[] = [
   { commands: ['Anführungszeichen zu'],    pattern: /\banführungszeichen\s*zu\b/gi, replacement: '"' },
   { commands: ['Anführungszeichen oben'],  pattern: /\banführungszeichen\s*oben\b/gi, replacement: '"' },
   { commands: ['Anführungszeichen unten'], pattern: /\banführungszeichen\s*unten\b/gi, replacement: '„' },
+
+  // --- Römische Zahlen: "röhmisch fünf" → "V", "römisch 9" → "IX" ---
+  {
+    commands: ['römisch Zahl', 'röhmisch Zahl'],
+    pattern: /\br(?:ö|oe)h?misch\b[\s,]+(\d+|[a-zäöüß]+)\b/gi,
+    replacement: (_match: string, numberToken: string) => {
+      const value = /^\d+$/.test(numberToken)
+        ? parseInt(numberToken, 10)
+        : parseGermanNumberWord(numberToken);
+      if (value === null) return _match;
+      return toRomanNumeral(value) ?? _match;
+    },
+  },
 
   // --- Zahlenverhältnisse: "80 zu 100" → "80/100" ---
   { commands: ['80 zu 100 → 80/100'],      pattern: /\b(\d+)\s*zu\s*(\d+)\b/gi, replacement: (_match: string, num1: string, num2: string) => `${num1}/${num2}` },

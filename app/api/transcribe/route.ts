@@ -396,6 +396,9 @@ export async function POST(request: NextRequest) {
     if (username && result.text) {
       try {
         const settings = await getUserSettingsWithRequest(request, username);
+        const disabledFormattingIds = Array.isArray(settings?.disabledFormattings) && settings.disabledFormattings.length > 0
+          ? new Set(settings.disabledFormattings)
+          : undefined;
         if (settings?.customFormattings) {
           const controlWords: Record<string, string> = {};
           for (const [id, ov] of Object.entries(settings.customFormattings)) {
@@ -403,7 +406,7 @@ export async function POST(request: NextRequest) {
           }
           if (Object.keys(controlWords).length > 0) {
             const before = result.text;
-            result.text = applyFormattingControlWords(result.text, undefined, controlWords);
+            result.text = applyFormattingControlWords(result.text, disabledFormattingIds, controlWords);
             console.log(`[Transcribe] Custom formattings applied: ${before !== result.text ? 'geaendert' : 'keine Aenderung'} (${Object.keys(controlWords).length} Regeln)`);
           }
         }

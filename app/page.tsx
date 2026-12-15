@@ -1157,6 +1157,10 @@ export default function HomePage() {
   const [disabledAbbreviationIds, setDisabledAbbreviationIds] = useState<Set<string>>(new Set());
   const disabledAbbreviationIdsRef = useRef(disabledAbbreviationIds);
   disabledAbbreviationIdsRef.current = disabledAbbreviationIds;
+  // Nutzer-einstellbare Steuerwörter (Formatierungen) – aus DB geladen
+  const [disabledFormattingIds, setDisabledFormattingIds] = useState<Set<string>>(new Set());
+  const disabledFormattingIdsRef = useRef(disabledFormattingIds);
+  disabledFormattingIdsRef.current = disabledFormattingIds;
   // Pro-Nutzer-Zuweisung des zweiten Voxtral-Endpoints (VOXTRAL_LOCAL_URL2,
   // im Benutzer-Modul gesetzt). Für diese Nutzer gilt eine eigene
   // Auto-Chunking-Pause (SHORT_UTTERANCE_PAUSE_MS).
@@ -1869,7 +1873,7 @@ export default function HomePage() {
     // Bei Löschbefehlen („lösche letztes Wort“) wird applyOnlineUtteranceToText genutzt,
     // das den Befehl korrekt auf den vorhandenen Text anwendet anstatt ihn anzuhängen.
     if (!isTemplateInsert && hasOnlineCommand(parsedFormatting.text)) {
-      const resultText = applyOnlineUtteranceToText(existing, parsedFormatting.text);
+      const resultText = applyOnlineUtteranceToText(existing, parsedFormatting.text, undefined, disabledFormattingIdsRef.current);
       appendAdminConsoleEntry('pipeline', `combineTextForField (${field}) Löschbefehl`, formatPipelineDetails({ result: resultText, resultLänge: resultText.length }));
       setStoredSelection(field, { start: resultText.length, end: resultText.length, direction: 'none' }, 'combineTextForField:loeschbefehl', resultText.length);
       setRichTextFormats((current) => ({
@@ -2833,6 +2837,9 @@ export default function HomePage() {
       .then(data => {
         if (Array.isArray(data.disabledAbbreviations)) {
           setDisabledAbbreviationIds(new Set(data.disabledAbbreviations));
+        }
+        if (Array.isArray(data.disabledFormattings)) {
+          setDisabledFormattingIds(new Set(data.disabledFormattings));
         }
         setUseVoxtralUrl2(data.useVoxtralUrl2 === true);
       })
@@ -6277,7 +6284,7 @@ export default function HomePage() {
       const debugSteps: OnlineUtteranceApplicationDebugStep[] = [];
       const nextCombinedText = applyOnlineUtteranceToText(baseText, utteranceToApply, step => {
         debugSteps.push(step);
-      });
+      }, disabledFormattingIdsRef.current);
       if (nextCombinedText !== combinedCommittedText) {
         const stepsStr = debugSteps
           .map(step => `${step.kind}:${step.commandType ?? getVadLogPreview(step.input)}:${step.changed ? 'changed' : 'noop'}`)
@@ -6686,13 +6693,13 @@ export default function HomePage() {
   // Verarbeitet Text und verteilt auf die richtigen Felder (für Befund-Modus)
   const processTextForBefundFields = useCallback((rawText: string) => {
     if (mode !== 'befund') {
-      const formatted = applyFormattingControlWords(rawText);
+      const formatted = applyFormattingControlWords(rawText, disabledFormattingIdsRef.current);
       setTranscript(formatted);
       return;
     }
     
     // Formatierung auf den Text anwenden (um Steuerwörter sofort zu ersetzen)
-    const formattedText = applyFormattingControlWords(rawText);
+    const formattedText = applyFormattingControlWords(rawText, disabledFormattingIdsRef.current);
     const parsed = parseFieldCommands(formattedText);
     
     // Wenn Steuerbefehle erkannt wurden, verteile Text auf die entsprechenden Felder
@@ -7372,7 +7379,7 @@ export default function HomePage() {
     try {
       const { text } = await transcribeOnce(file, { username, dictionarySet, statsEvent: true });
       // Formatierung auf den Text anwenden (um Steuerwörter sofort zu ersetzen)
-      const formattedText = applyFormattingControlWords(text);
+      const formattedText = applyFormattingControlWords(text, disabledFormattingIdsRef.current);
       setTranscript(formattedText);
       // Speichere Text VOR der Korrektur für Revert-Funktion
       if (formattedText) {
@@ -7427,7 +7434,7 @@ export default function HomePage() {
       const { text } = await transcribeOnce(speakingWavFile, { username, dictionarySet, statsEvent: true });
 
       // Formatierung anwenden
-      let formattedText = applyFormattingControlWords(text);
+      let formattedText = applyFormattingControlWords(text, disabledFormattingIdsRef.current);
       
       // Wenn Metadaten vorhanden, Header mit Patientendaten erstellen
       if (speakingMetadata) {

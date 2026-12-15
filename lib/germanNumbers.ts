@@ -127,6 +127,14 @@ function parseNumberWord(word: string): number | null {
   return parseBelowMillion(word);
 }
 
+/** Wandelt ein einzelnes deutsches Zahlwort (z. B. „neunundneunzig“) in eine Zahl um. */
+export function parseGermanNumberWord(word: string): number | null {
+  if (!word) return null;
+  const normalized = word.trim().toLowerCase();
+  if (!normalized) return null;
+  return parseNumberWord(normalized);
+}
+
 function isNumberWordToken(lowerWord: string): boolean {
   if (!lowerWord) return false;
   // „ein/eine/…“ sind für sich genommen Artikel und werden erst im Verbund zur Zahl.

@@ -381,7 +381,10 @@ export function applyLLMPhoneticGuard(
     suspiciousWords.add(match);
   }
 
-  const diffs = diffWordsWithSpace(originalText, correctedText);
+  // Case-insensitive diffen, damit reine Groß-/Kleinschreibungs-Änderungen
+  // (z. B. nach einem Doppelpunkt) nicht als Ersetzung eines Worts durch ein
+  // "anderes" Wort fehlinterpretiert und mit dem Originalwort verdoppelt werden.
+  const diffs = diffWordsWithSpace(originalText, correctedText, { ignoreCase: true });
   const guardedParts: string[] = [];
   let checkedWordReplacements = 0;
   let rejectedWordReplacements = 0;
@@ -553,12 +556,26 @@ function verifyProtectedWords(
 ): string {
   const missingWords: Array<{ word: string; originalPos: number }> = [];
   const wordRegex = /[A-Za-zÄÖÜäöüß0-9]+/g;
-  
+
+  // Vorhandene Wörter normalisiert (case-/umlautunabhängig) zählen, statt per
+  // substring-sensiblem includes(): Ein vom LLM nur anders großgeschriebenes
+  // Wort ist nicht verschwunden und darf nicht zusätzlich eingefügt werden.
+  const guardedWordCounts = new Map<string, number>();
+  for (const match of guardedText.matchAll(wordRegex)) {
+    const normalized = normalizeForComparison(match[0]);
+    if (!normalized) continue;
+    guardedWordCounts.set(normalized, (guardedWordCounts.get(normalized) ?? 0) + 1);
+  }
+
   for (const match of originalText.matchAll(wordRegex)) {
     const word = match[0];
     const normalized = normalizeForComparison(word);
     if (!protectedWords.has(normalized)) continue;
-    if (guardedText.includes(word)) continue;
+    const available = guardedWordCounts.get(normalized) ?? 0;
+    if (available > 0) {
+      guardedWordCounts.set(normalized, available - 1);
+      continue;
+    }
     missingWords.push({ word, originalPos: match.index! });
   }
   

@@ -3,6 +3,7 @@
  */
 
 import {
+  applyLLMPhoneticGuard,
   applyPhoneticCorrections,
   buildPhoneticIndex,
   findPhoneticMatch,
@@ -43,5 +44,16 @@ describe('phonetisches Matching – Schutz vor groben Fehltreffern', () => {
 
     const match = findPhoneticMatch('Azetabulum', index);
     expect(match?.correct).toBe('Acetabulum');
+  });
+
+  it('verdoppelt geschützte Wörter nicht bei reiner Groß-/Kleinschreibungsänderung', () => {
+    const result = applyLLMPhoneticGuard(
+      'Diagnosen:, symptomatische Cholezystolithiasis',
+      'Diagnosen:Symptomatische Cholezystolithiasis',
+      new Set(['symptomatische', 'cholezystolithiasis']),
+    );
+
+    expect(result.text).not.toMatch(/Symptomatische\s+symptomatische/i);
+    expect(result.text).toBe('Diagnosen:, Symptomatische Cholezystolithiasis');
   });
 });

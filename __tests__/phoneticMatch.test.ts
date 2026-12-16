@@ -7,7 +7,9 @@ import {
   applyPhoneticCorrections,
   buildPhoneticIndex,
   findPhoneticMatch,
+  vowelsAreConfusable,
 } from '@/lib/phoneticMatch';
+import { applyDictionaryCorrectionsDetailed } from '@/lib/textFormatting';
 
 describe('phonetisches Matching – Schutz vor groben Fehltreffern', () => {
   it('ersetzt „Infektion“ nicht durch das ähnliche Wort „Injektion“', () => {
@@ -130,5 +132,83 @@ describe('phonetisches Matching – Multi-Wort-Fenster', () => {
     expect(applyPhoneticCorrections('Der Befund ist deutlich besser geworden.', index)).toBe(
       'Der Befund ist deutlich besser geworden.'
     );
+  });
+});
+
+describe('phonetisches Matching – Selbst-Einträge verzeihen nur eine Abweichung pro Wort', () => {
+  it('macht aus „Mikroskopisch“ kein „makroskopische“', () => {
+    // Kölner Phonetik wirft alle Vokale auf 0: beide Wörter haben Code 6478418.
+    const index = buildPhoneticIndex([{ wrong: 'makroskopische', correct: 'makroskopische' }]);
+
+    expect(findPhoneticMatch('Mikroskopisch', index)).toBeNull();
+    expect(applyPhoneticCorrections('Mikroskopisch zeigt sich kein Tumor.', index)).toBe(
+      'Mikroskopisch zeigt sich kein Tumor.'
+    );
+  });
+
+  it('fängt aber weiterhin einfache Hörfehler ab', () => {
+    const index = buildPhoneticIndex([{ wrong: 'makroskopische', correct: 'makroskopische' }]);
+
+    expect(findPhoneticMatch('mekroskopische', index)?.correct).toBe('makroskopische');
+    expect(findPhoneticMatch('magroskopische', index)?.correct).toBe('makroskopische');
+    expect(findPhoneticMatch('makroskopysche', index)?.correct).toBe('makroskopische');
+  });
+});
+
+describe('phonetisches Matching – Abkürzungen werden nie phonetisch gesetzt', () => {
+  const entries = [{ wrong: 'bezüglich', correct: 'bzgl.', source: 'group' as const }];
+
+  it('ersetzt „beweglich“ nicht durch „bzgl.“', () => {
+    const index = buildPhoneticIndex(entries);
+
+    expect(findPhoneticMatch('beweglich', index)).toBeNull();
+    expect(applyPhoneticCorrections('Der Patient ist beweglich.', index)).toBe(
+      'Der Patient ist beweglich.'
+    );
+  });
+
+  it('bleibt über das exakte Matching erhalten', () => {
+    const result = applyDictionaryCorrectionsDetailed('Bezüglich der Gefäße.', entries);
+
+    expect(result.text).toBe('Bzgl. der Gefäße.');
+    expect(result.operations.some((op) => op.matchType === 'exact')).toBe(true);
+  });
+});
+
+describe('phonetisches Matching – Vokalsperre', () => {
+  it('sperrt im Deutschen unvereinbare Vokale, lässt verwechselbare durch', () => {
+    expect(vowelsAreConfusable('mikro', 'makro')).toBe(false);   // i ↔ a
+    expect(vowelsAreConfusable('Lappen', 'Lippen')).toBe(false); // a ↔ i
+    expect(vowelsAreConfusable('Konus', 'Kinos')).toBe(false);   // o ↔ i
+    expect(vowelsAreConfusable('Perikard', 'Parikard')).toBe(true);
+    expect(vowelsAreConfusable('Uterus', 'Oterus')).toBe(true);
+  });
+
+  it('versteht Umlaut-Ersatzschreibweisen als denselben Vokal', () => {
+    expect(vowelsAreConfusable('Koelner', 'Kölner')).toBe(true);
+    expect(vowelsAreConfusable('Mueller', 'Müller')).toBe(true);
+  });
+
+  it('macht aus „Mikrozephalie“ kein „Makrozephalie“', () => {
+    // Nur die Makro-Seite steht im Wörterbuch – ohne Vokalsperre würde das
+    // echte Wort zerstört, weil Kölner Phonetik beide auf denselben Code bildet.
+    const index = buildPhoneticIndex([{ wrong: 'Makrozephalie', correct: 'Makrozephalie' }]);
+
+    expect(findPhoneticMatch('Mikrozephalie', index)).toBeNull();
+    expect(applyPhoneticCorrections('Mikrozephalie dokumentiert.', index)).toBe(
+      'Mikrozephalie dokumentiert.'
+    );
+  });
+
+  it('macht aus „Lippen“ kein „Lappen“', () => {
+    const index = buildPhoneticIndex([{ wrong: 'Lappen', correct: 'Lappen' }]);
+
+    expect(findPhoneticMatch('Lippen', index)).toBeNull();
+  });
+
+  it('korrigiert verwechselbare Vokale weiterhin', () => {
+    const index = buildPhoneticIndex([{ wrong: 'Perikard', correct: 'Perikard' }]);
+
+    expect(findPhoneticMatch('Parikard', index)?.correct).toBe('Perikard');
   });
 });

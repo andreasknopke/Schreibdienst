@@ -217,6 +217,40 @@ export function levenshtein(a: string, b: string): number {
 }
 
 /**
+ * Optimal String Alignment (Damerau-Levenshtein): wie {@link levenshtein},
+ * aber benachbarte Buchstabendreher zählen als **eine** Operation. Tipper sind
+ * nun mal Dreher („Befund“ → „Befnud“), und Levenshtein bewertet sie als zwei.
+ * Wird nur für die Editier-Budget-Prüfung von Selbst-Einträgen benötigt.
+ */
+function damerauLevenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  if (a === b) return 0;
+
+  const d: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) d[i][0] = i;
+  for (let j = 0; j <= n; j++) d[0][j] = j;
+
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(
+        d[i - 1][j] + 1,
+        d[i][j - 1] + 1,
+        d[i - 1][j - 1] + cost
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
+    }
+  }
+
+  return d[m][n];
+}
+
+/**
  * Normalisiert ein Wort für den Vergleich: Lowercase, Umlaute auflösen,
  * Trenner entfernen. Bindestriche und Leerzeichen sollen beim
  * Ähnlichkeitsvergleich nicht als echter Buchstabenfehler zählen.
@@ -815,6 +849,12 @@ export interface PhoneticDictEntry {
   isSelfMapping: boolean; // Reiner Fachbegriff ohne explizite Fehlvariante
   isAcronymLike: boolean;
   /**
+   * `true` bei Abkürzungs-Einträgen („bezüglich“ → „bzgl.“): wird vom
+   * phonetischen Matching übersprungen und ausschließlich über das exakte
+   * Matching angewendet.
+   */
+  isExactOnly: boolean;
+  /**
    * IPA-Phone des `correct`-Wortes (vorbestimmt per G2P). Wird vom
    * Phone-Arbiter (lib/audioPhoneticMatch.ts) benötigt, um akustische Evidenz
    * zu prüfen. Optional – fehlt es, wird der Eintrag vom Arbiter übersprungen
@@ -878,6 +918,117 @@ const ACRONYM_SUBSTRING_SIMILARITY = 0.7;
 const ACRONYM_PART_SIMILARITY = 0.85;
 
 /**
+ * Maximale Editier-Distanz für Selbst-Einträge („Rektumkoprostase“ →
+ * „Rektumkoprostase“) – und zwar **pro Wort** der Eingabe. Solche Einträge
+ * fangen nur Tipp- und Hörfehler eines bereits korrekten Begriffs. Kölner
+ * Phonetik wirft alle Vokale auf `0` – „mikroskopisch“ und „makroskopisch“
+ * haben denselben Code –, deshalb ist die Verhältnis-Schwelle allein zu grob:
+ * zwei Abweichungen an einem einzelnen Wort sind ein anderes Wort, kein
+ * Verhörer. Bei einer fusionierten Phrase („Rectum Koprostaze“) darf pro
+ * Wort ein Fehler stehen.
+ */
+const SELF_MAPPING_MAX_EDITS_PER_WORD = 1;
+
+/**
+ * Abkürzungs-Einträge („bezüglich“ → „bzgl.“) sind Formatier- keine
+ * Phonetik-Regeln: Das Ziel ist eine Kurzform, die aus einer ähnlichen, aber
+ * anderen Wortform nicht erschlossen werden kann („beweglich“ → „bzgl.“).
+ * Entries deren `correct` unter diesem Verhältnis kürzer ist als `wrong`
+ * laufen ausschließlich über das exakte Matching.
+ */
+const ABBREVIATION_TARGET_RATIO = 0.6;
+
+/**
+ * Vokalpaare, die im Deutschen **nicht** als Verhörer auftreten können. Deren
+ * Abweichung verwirft eine phonetische Ersetzung.
+ *
+ * Hintergrund: Kölner Phonetik wirft alle Vokale auf `0` – „mikroskopisch“ und
+ * „makroskopisch“ sind damit nicht unterscheidbar. Alles nicht Genannte bleibt
+ * bewusst durchlässig, weil es dialektbedingt verwechselt werden kann:
+ * o↔a, u↔o, e↔ä, e↔i, e↔a, y↔i/ü, ö↔e, u↔ü.
+ */
+const NON_CONFUSABLE_VOWEL_PAIRS = new Set(
+  ['ai', 'ay', 'au', 'io', 'oy'].map((pair) => [...pair].sort().join(''))
+);
+
+/** Nur diese einfachen Vokale werden gegeneinander geprüft. */
+const CHECKED_VOWELS = new Set(['a', 'i', 'o', 'u', 'y']);
+
+/**
+ * Zerlegt ein Wort in Vergleichs-Tokens: Konsonanten einzeln, Vokale als
+ * Einheit – wobei die Umlaut-Ersatzschreibweisen „ae“/„oe“/„ue“ als je ein
+ * Token zählen, damit „Koelner“ und „Kölner“ zusammenpassen.
+ */
+function tokenizeForVowelCheck(word: string): string[] {
+  const s = word.toLowerCase().replace(/ß/g, 'ss').replace(/[^a-zäöü]/g, '');
+  const tokens: string[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if ((c === 'a' || c === 'o' || c === 'u') && s[i + 1] === 'e') {
+      tokens.push(`${c}e`);
+      i++;
+    } else {
+      tokens.push(c);
+    }
+  }
+  return tokens;
+}
+
+function isNonConfusableVowelPair(x: string, y: string): boolean {
+  if (x === y) return false;
+  if (!CHECKED_VOWELS.has(x) || !CHECKED_VOWELS.has(y)) return false;
+  return NON_CONFUSABLE_VOWEL_PAIRS.has([x, y].sort().join(''));
+}
+
+/**
+ * `false`, wenn sich zwei Wörter an einer Stelle in einem Vokal unterscheiden,
+ * der im Deutschen nicht verwechselt werden kann („mikro“/„makro“).
+ *
+ * Bewusst eine Vermutung, kein Beweis: „Mikula“ (soll → „Makula“) und
+ * „Mikrozephalie“ (darf nicht → „Makrozephalie“) sind rechnerisch identisch,
+ * nur ein Lexikon könnte sie trennen. Der Guard entscheidet im Zweifel gegen
+ * die Ersetzung, weil ein falsches Wort im Befund teurer ist als ein stehen
+ * gelassener Tippfehler.
+ */
+export function vowelsAreConfusable(aWord: string, bWord: string): boolean {
+  const a = tokenizeForVowelCheck(aWord);
+  const b = tokenizeForVowelCheck(bWord);
+  const m = a.length;
+  const n = b.length;
+  if (m === 0 || n === 0) return true;
+
+  // Levenshtein mit Rückverfolgung: gesucht sind die zusammengehörigen Zeichen.
+  const d: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) d[i][0] = i;
+  for (let j = 0; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      d[i][j] = Math.min(
+        d[i - 1][j] + 1,
+        d[i][j - 1] + 1,
+        d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+    }
+  }
+
+  let i = m;
+  let j = n;
+  while (i > 0 && j > 0) {
+    const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+    if (d[i][j] === d[i - 1][j - 1] + cost) {
+      if (isNonConfusableVowelPair(a[i - 1], b[j - 1])) return false;
+      i--;
+      j--;
+    } else if (d[i][j] === d[i - 1][j] + 1) {
+      i--;
+    } else {
+      j--;
+    }
+  }
+  return true;
+}
+
+/**
  * `true`, wenn ein Wort akronymartig geschrieben ist (CRP, DAS28, TEP, MRT).
  * Nur solche Eingaben dürfen über den Akronym-Pfad auf Akronyme gezogen
  * werden – sonst werden normale Substantive zu Abkürzungen umgeschrieben
@@ -921,15 +1072,20 @@ export function buildPhoneticIndex(entries: { wrong: string; correct: string; so
   for (const entry of entries) {
     if (!entry.wrong || !entry.correct) continue;
 
+    const wrongNorm = normalizeForComparison(entry.wrong);
+    const correctNorm = normalizeForComparison(entry.correct);
+    const isSelfMapping = wrongNorm === correctNorm;
+
     const pe: PhoneticDictEntry = {
       wrong: entry.wrong,
       correct: entry.correct,
       wrongPhonetic: colognePhonetic(entry.wrong),
-      wrongNorm: normalizeForComparison(entry.wrong),
-      correctNorm: normalizeForComparison(entry.correct),
+      wrongNorm,
+      correctNorm,
       correctPhonetic: colognePhonetic(entry.correct),
-      isSelfMapping: normalizeForComparison(entry.wrong) === normalizeForComparison(entry.correct),
+      isSelfMapping,
       isAcronymLike: isAcronymLikeTerm(entry.wrong) || isAcronymLikeTerm(entry.correct),
+      isExactOnly: !isSelfMapping && correctNorm.length < wrongNorm.length * ABBREVIATION_TARGET_RATIO,
       source: entry.source,
       phoneticMinSimilarity: entry.phoneticMinSimilarity,
       targetUsername: entry.targetUsername,
@@ -1096,7 +1252,7 @@ function findAcronymPhoneticMatch(
   // → STIR). Sonst zieht er normale Substantive auf Abkürzungs-Einträge:
   // „Hüftgelenk“ → „Hüft-TEP“, weil der Eintrag über „TEP“ akronymartig ist.
   const exactCoreEntry = wordCore.length >= 4 && index.allEntries.some(
-    (e) => e.isAcronymLike && extractAlphanumericCore(e.wrong) === wordCore
+    (e) => e.isAcronymLike && !e.isExactOnly && extractAlphanumericCore(e.wrong) === wordCore
   );
   if (!isAcronymLikeInput(word) && !exactCoreEntry) return null;
 
@@ -1113,7 +1269,7 @@ function findAcronymPhoneticMatch(
   let bestMatch: PhoneticMatchResult | null = null;
 
   for (const entry of index.allEntries) {
-    if (!entry.isAcronymLike) continue;
+    if (!entry.isAcronymLike || entry.isExactOnly) continue;
 
     // Ziffern-erhaltender Kern aus dem Original-Eintrag (nicht wrongNorm,
     // das Ziffern entfernt – "DAS28" würde sonst zu "das" verstümmelt)
@@ -1212,14 +1368,17 @@ function findAcronymPhoneticMatch(
  * 2. Levenshtein auf normalisiertem Text ≤ 30% der Wortlänge
  *
  * @param minWordLength Mindestlänge des Wortes für phonetisches Matching (kurze Wörter haben zu viele false positives)
+ * @param options.wordCount Anzahl Wörter, die `word` abdeckt (Multi-Wort-Fenster > 1)
  */
 export function findPhoneticMatch(
   word: string,
   index: { byPhoneticCode: Map<string, PhoneticDictEntry[]>; allEntries: PhoneticDictEntry[] },
-  minWordLength: number = 5
+  minWordLength: number = 5,
+  options?: { wordCount?: number }
 ): PhoneticMatchResult | null {
   if (!word) return null;
   const wordNorm = normalizeForComparison(word);
+  const selfMappingMaxEdits = Math.max(1, (options?.wordCount ?? 1) * SELF_MAPPING_MAX_EDITS_PER_WORD);
   // Patch 2: Kurze Akronyme (≥3 Buchstaben) durchlassen, wenn Einträge existieren
   if (wordNorm.length < minWordLength) {
     if (wordNorm.length >= 3 && index.allEntries.some(e => e.isAcronymLike)) {
@@ -1259,11 +1418,17 @@ export function findPhoneticMatch(
     return wordNorm.length <= acronymBaseLength + 1;
   };
 
+  // Abkürzungs-Einträge („bezüglich“ → „bzgl.“) werden nie phonetisch gesetzt –
+  // aus einer ähnlichen, aber anderen Wortform ist eine Kurzform nicht
+  // erschließbar („beweglich“ → „bzgl.“). Sie laufen nur über exaktes Matching.
+  const isPhoneticallyEligible = (candidate: PhoneticDictEntry): boolean =>
+    !candidate.isExactOnly && isCompatibleAcronymCandidate(candidate);
+
   // Pass 1: Exakter phonetischer Code-Match
   const candidates = index.byPhoneticCode.get(wordPhonetic);
   if (candidates) {
     for (const cand of candidates) {
-      if (!isCompatibleAcronymCandidate(cand)) {
+      if (!isPhoneticallyEligible(cand)) {
         continue;
       }
 
@@ -1272,7 +1437,13 @@ export function findPhoneticMatch(
       const similarity = 1 - (dist / maxLen);
       const minSimilarity = getSimilarityThreshold(cand, false, wordNorm.length);
 
-      if (similarity >= minSimilarity) {
+      // Selbst-Einträge verzeihen höchstens eine Abweichung: identische Codes
+      // entstehen auch bei völlig verschiedenen Wörtern, weil Kölner Phonetik
+      // alle Vokale auf 0 wirft („mikroskopisch“ ≡ „makroskopisch“).
+      const withinEditBudget = !cand.isSelfMapping
+        || damerauLevenshtein(wordNorm, cand.wrongNorm) <= selfMappingMaxEdits;
+
+      if (withinEditBudget && similarity >= minSimilarity && vowelsAreConfusable(word, cand.wrong)) {
         const confidence = 0.5 + (similarity * 0.5);
         if (!bestMatch || confidence > bestMatch.confidence) {
             bestMatch = { correct: cand.correct, confidence, similarity, minSimilarity, matchedEntry: cand };
@@ -1290,7 +1461,7 @@ export function findPhoneticMatch(
       if (!varCandidates) continue;
       
       for (const cand of varCandidates) {
-        if (!isCompatibleAcronymCandidate(cand)) {
+        if (!isPhoneticallyEligible(cand)) {
           continue;
         }
 
@@ -1307,7 +1478,7 @@ export function findPhoneticMatch(
         const similarity = 1 - (dist / maxLen);
         const minSimilarity = getSimilarityThreshold(cand, true, wordNorm.length);
 
-        if (similarity >= minSimilarity) {
+        if (similarity >= minSimilarity && vowelsAreConfusable(word, cand.wrong)) {
           const confidence = 0.4 + (similarity * 0.5);
           if (!bestMatch || confidence > bestMatch.confidence) {
             bestMatch = { correct: cand.correct, confidence, similarity, minSimilarity, matchedEntry: cand };
@@ -1415,7 +1586,7 @@ export function applyPhoneticCorrectionsDetailed(
       // Mindestlänge für zusammengefügte Wörter
       if (combined.length < 6) continue;
 
-      const match = findPhoneticMatch(combined, index, 4);
+      const match = findPhoneticMatch(combined, index, 4, { wordCount: windowSize });
       if (match && match.confidence >= minConfidence) {
         // Beuge-/Pluralendung des Gesamtphrasenendes bewahren
         let replacement = preserveInflection(combined, match.correct);

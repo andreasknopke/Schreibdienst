@@ -851,13 +851,44 @@ export interface PhoneticReplacementOperation {
   groupName?: string;
 }
 
-const EXPLICIT_MATCH_SIMILARITY = 0.5;
-const EXPLICIT_VARIATION_SIMILARITY = 0.45;
+/**
+ * Ähnlichkeitsschwellen zwischen Wort und Wörterbuch-„wrong“-Form.
+ *
+ * Wichtig: identische Kölner Codes sind häufig, obwohl zwei Wörter völlig
+ * verschieden sind („Besserung“ und „Buschierung“ → beide `18764`, weil
+ * ss/sch/z alle zu 8 werden). Der Code ist damit nur ein Kandidatenfilter,
+ * die eigentliche Entscheidung trifft die Oberflächenähnlichkeit.
+ *
+ * Die Werte erlauben grob: kurze Wörter 1 Schreibfehler, lange Wörter bis zu
+ * 25 % Abweichung. Alles darüber sind verschiedene Wörter, keine Verhörer.
+ */
+const EXPLICIT_MATCH_SIMILARITY = 0.75;
+const EXPLICIT_VARIATION_SIMILARITY = 0.72;
 const SELF_MAPPING_MATCH_SIMILARITY = 0.82;
 const SELF_MAPPING_VARIATION_SIMILARITY = 0.85;
-const SHORT_EXPLICIT_MATCH_SIMILARITY = 0.75;
-const SHORT_EXPLICIT_VARIATION_SIMILARITY = 0.78;
+const SHORT_EXPLICIT_MATCH_SIMILARITY = 0.8;
+const SHORT_EXPLICIT_VARIATION_SIMILARITY = 0.82;
 const SHORT_PHONETIC_WORD_LENGTH = 8;
+
+/** Untergrenze für den Akronym-Kernvergleich (Patch 1/3). */
+const ACRONYM_CORE_SIMILARITY = 0.8;
+/** Untergrenze für „Kern im anderen Kern enthalten“ (Patch 1). */
+const ACRONYM_SUBSTRING_SIMILARITY = 0.7;
+/** Untergrenze für Teilakronym-Vergleiche (Patch 3). */
+const ACRONYM_PART_SIMILARITY = 0.85;
+
+/**
+ * `true`, wenn ein Wort akronymartig geschrieben ist (CRP, DAS28, TEP, MRT).
+ * Nur solche Eingaben dürfen über den Akronym-Pfad auf Akronyme gezogen
+ * werden – sonst werden normale Substantive zu Abkürzungen umgeschrieben
+ * („Hüftgelenk“ → „Hüft-TEP“).
+ */
+function isAcronymLikeInput(word: string): boolean {
+  if (isAcronymLikeTerm(word)) return true;
+  // "das28" / "crp2" werden von der Regex nicht erkannt, sind aber Akronyme
+  if (/\d/.test(word) && /[A-Za-z]/.test(word)) return true;
+  return splitIntoAlphaParts(word).some(isAcronymLikeTerm);
+}
 
 function getSimilarityThreshold(candidate: PhoneticDictEntry, viaVariation: boolean, wordLength?: number): number {
   const override = typeof candidate.phoneticMinSimilarity === 'number'
@@ -1059,6 +1090,16 @@ function findAcronymPhoneticMatch(
   const wordCore = extractAlphanumericCore(word);
   if (wordCore.length < 3) return null;
 
+  // Der Akronym-Pfad vergleicht Buchstabenkerne ohne Phonetik und ist damit
+  // der ungenauste Pfad. Er darf nur für akronymartige Eingaben laufen – oder
+  // für Eingaben, deren Kern exakt einem Akronym-Eintrag entspricht ("stir"
+  // → STIR). Sonst zieht er normale Substantive auf Abkürzungs-Einträge:
+  // „Hüftgelenk“ → „Hüft-TEP“, weil der Eintrag über „TEP“ akronymartig ist.
+  const exactCoreEntry = wordCore.length >= 4 && index.allEntries.some(
+    (e) => e.isAcronymLike && extractAlphanumericCore(e.wrong) === wordCore
+  );
+  if (!isAcronymLikeInput(word) && !exactCoreEntry) return null;
+
   // Kurze Akronyme (2–3 Buchstaben) werden als Einzelbuchstaben gesprochen
   // (D-A-S, C-R-P). Liefert die STT ein kurzes Wort ohne Akronym-Charakter
   // ("das", "der", "ist" …), darf kein Treffer erfolgen.
@@ -1084,7 +1125,7 @@ function findAcronymPhoneticMatch(
     const maxCoreLen = Math.max(wordCore.length, entryCore.length, 1);
     const coreSimilarity = 1 - coreDist / maxCoreLen;
 
-    const minSim = getSimilarityThreshold(entry, false, wordCore.length);
+    const minSim = Math.max(getSimilarityThreshold(entry, false, wordCore.length), ACRONYM_CORE_SIMILARITY);
 
     // Kurze Einträge (≤3 Buchstaben) nur per exaktem Kern-Vergleich matchen
     if (isShortEntry && wordCore !== entryCore) continue;
@@ -1104,7 +1145,7 @@ function findAcronymPhoneticMatch(
 
     // Substring/Part-Matching nur für längere Eingaben UND Einträge
     // (sonst Kollision mit deutschen Stoppwörtern wie "das" in "dascrp")
-    if (isShortInput || isShortEntry || coreSimilarity < 0.4) continue;
+    if (isShortInput || isShortEntry || coreSimilarity < ACRONYM_SUBSTRING_SIMILARITY) continue;
 
     // 2. Substring-Prüfung (Patch 1): kürzerer Kern (≥4 Buchst.) im längeren enthalten?
     // z.B. "stir" in "stirn" → Hinweis auf verwandte Terme
@@ -1118,7 +1159,7 @@ function findAcronymPhoneticMatch(
           correct: entry.correct,
           confidence,
           similarity: coreSimilarity,
-          minSimilarity: 0.4,
+          minSimilarity: ACRONYM_SUBSTRING_SIMILARITY,
           matchedEntry: entry,
         };
       }
@@ -1135,7 +1176,7 @@ function findAcronymPhoneticMatch(
             correct: entry.correct,
             confidence,
             similarity: 1.0,
-            minSimilarity: 0.5,
+            minSimilarity: ACRONYM_PART_SIMILARITY,
             matchedEntry: entry,
           };
         }
@@ -1144,14 +1185,14 @@ function findAcronymPhoneticMatch(
       const partDist = levenshtein(partLower, entryCore);
       const maxPartLen = Math.max(partLower.length, entryCore.length, 1);
       const partSimilarity = 1 - partDist / maxPartLen;
-      if (partSimilarity >= 0.75) {
+      if (partSimilarity >= ACRONYM_PART_SIMILARITY) {
         const confidence = 0.55 + partSimilarity * 0.1;
         if (!bestMatch || confidence > bestMatch.confidence) {
           bestMatch = {
             correct: entry.correct,
             confidence,
             similarity: partSimilarity,
-            minSimilarity: 0.5,
+            minSimilarity: ACRONYM_PART_SIMILARITY,
             matchedEntry: entry,
           };
         }

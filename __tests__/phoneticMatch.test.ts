@@ -57,3 +57,78 @@ describe('phonetisches Matching – Schutz vor groben Fehltreffern', () => {
     expect(result.text).toBe('Diagnosen:, Symptomatische Cholezystolithiasis');
   });
 });
+
+describe('phonetisches Matching – identischer Kölner Code ist kein Freifahrtschein', () => {
+  it('„Besserung“ bleibt „Besserung“ (gleicher Code wie „Buschierung“)', () => {
+    // Kölner Phonetik: „Besserung“ und „Buschierung“ haben beide den Code 18764
+    // (ss/sch/z → 8). Ohne Oberflächenprüfung wird daraus „Bougierung“.
+    const index = buildPhoneticIndex([{ wrong: 'Buschierung', correct: 'Bougierung' }]);
+
+    expect(findPhoneticMatch('Besserung', index)).toBeNull();
+    expect(applyPhoneticCorrections('Eine Besserung der Befindlichkeit.', index)).toBe(
+      'Eine Besserung der Befindlichkeit.'
+    );
+  });
+
+  it('korrigiert die explizite Fehlvariante weiterhin', () => {
+    const index = buildPhoneticIndex([{ wrong: 'Buschierung', correct: 'Bougierung' }]);
+
+    expect(findPhoneticMatch('Buschierung', index)?.correct).toBe('Bougierung');
+  });
+
+  it('akzeptiert Ein-Editier-Fehler, verwirft aber mehrfache Abweichungen', () => {
+    const index = buildPhoneticIndex([{ wrong: 'Bougierung', correct: 'Bougierung' }]);
+
+    // g/k und c haben denselben Kölner Code – das sind echte Verhörer
+    expect(findPhoneticMatch('Bougierunk', index)?.correct).toBe('Bougierung');
+    expect(findPhoneticMatch('Bouguierung', index)?.correct).toBe('Bougierung');
+    expect(findPhoneticMatch('Bnschlerung', index)).toBeNull();
+  });
+});
+
+describe('phonetisches Matching – Akronyme nur für akronymartige Eingaben', () => {
+  const index = buildPhoneticIndex([{ wrong: 'Hüft-Etapp', correct: 'Hüft-TEP' }]);
+
+  it('zieht „Hüftgelenk“ nicht auf das Akronym „Hüft-TEP“', () => {
+    expect(findPhoneticMatch('Hüftgelenk', index)).toBeNull();
+    expect(findPhoneticMatch('Hüftgelenksarthrose', index)).toBeNull();
+    expect(applyPhoneticCorrections('Hüftgelenk beidseits unauffällig.', index)).toBe(
+      'Hüftgelenk beidseits unauffällig.'
+    );
+  });
+
+  it('korrigiert die explizite Fehlvariante „Hüft-Etapp“', () => {
+    expect(findPhoneticMatch('Hüft-Etapp', index)?.correct).toBe('Hüft-TEP');
+  });
+
+  it('erkennt geschriebene Akronyme und deren Kleinschreib-Varianten mit exaktem Kern', () => {
+    const acronymIndex = buildPhoneticIndex([
+      { wrong: 'CRP', correct: 'CRP' },
+      { wrong: 'STIR', correct: 'STIR' },
+      { wrong: 'DAS28', correct: 'DAS28' },
+    ]);
+
+    expect(findPhoneticMatch('CRP', acronymIndex)?.correct).toBe('CRP');
+    expect(findPhoneticMatch('STIR', acronymIndex)?.correct).toBe('STIR');
+    expect(findPhoneticMatch('stir', acronymIndex)?.correct).toBe('STIR');
+    expect(findPhoneticMatch('das28', acronymIndex)?.correct).toBe('DAS28');
+  });
+});
+
+describe('phonetisches Matching – Multi-Wort-Fenster', () => {
+  it('fügt zerhackte Fachbegriffe zusammen', () => {
+    const index = buildPhoneticIndex([{ wrong: 'Rektumkoprostase', correct: 'Rektumkoprostase' }]);
+
+    expect(applyPhoneticCorrections('Rectum Koprostaze nachgewiesen.', index)).toBe(
+      'Rektumkoprostase nachgewiesen.'
+    );
+  });
+
+  it('verschmilzt keine normalen aneinandergrenzenden Wörter', () => {
+    const index = buildPhoneticIndex([{ wrong: 'Rektumkoprostase', correct: 'Rektumkoprostase' }]);
+
+    expect(applyPhoneticCorrections('Der Befund ist deutlich besser geworden.', index)).toBe(
+      'Der Befund ist deutlich besser geworden.'
+    );
+  });
+});

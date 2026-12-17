@@ -876,6 +876,14 @@ export interface PhoneticMatchResult {
   similarity: number;
   minSimilarity: number;
   matchedEntry: PhoneticDictEntry;
+  /**
+   * `true`, wenn der Treffer über den gelockerten „gleicher-Code"-Pfad
+   * (Pass 1) zustande kam – also eine STT-Reinterpretation ist, nicht eine
+   * gebeugte Wortform. Bei solchen Treffern darf `preserveInflection` nicht
+   * eingreifen: das letzte Zeichen ist Rauschen der Spracherkennung (z. B. das
+   * „s" in „CT-Thorcks"), keine Plural- oder Flexionsendung.
+   */
+  isSameCodeVariant?: boolean;
 }
 
 export interface PhoneticReplacementOperation {
@@ -1497,15 +1505,25 @@ export function findPhoneticMatch(
       // fusionierten, zufällig gleich codierten Wortform („unauffällig Herr")
       // angewendet. Selbst-Einträge bleiben ebenfalls eng.
       const isUserEntry = cand.source === 'private' || cand.source === 'group';
+      const tightMatch = withinEditBudget && similarity >= minSimilarity;
       const sameCodeVariant = !cand.isSelfMapping
         && !isUserEntry
         && similarity >= SAME_CODE_VARIANT_MIN_SIMILARITY;
 
       if (vowelsAreConfusable(word, cand.wrong)
-        && ((withinEditBudget && similarity >= minSimilarity) || sameCodeVariant)) {
+        && (tightMatch || sameCodeVariant)) {
         const confidence = 0.5 + (similarity * 0.5);
         if (!bestMatch || confidence > bestMatch.confidence) {
-            bestMatch = { correct: cand.correct, confidence, similarity, minSimilarity, matchedEntry: cand };
+            bestMatch = {
+              correct: cand.correct,
+              confidence,
+              similarity,
+              minSimilarity,
+              matchedEntry: cand,
+              // Nur als STT-Variante werten, wenn der enge Pfad NICHT greift –
+              // sonst wäre es eine präzise Korrektur mit erhaltenswerter Endung.
+              isSameCodeVariant: sameCodeVariant && !tightMatch,
+            };
         }
       }
     }
@@ -1649,8 +1667,12 @@ export function applyPhoneticCorrectionsDetailed(
 
       const match = findPhoneticMatch(combined, index, 4, { wordCount: windowSize });
       if (match && match.confidence >= minConfidence) {
-        // Beuge-/Pluralendung des Gesamtphrasenendes bewahren
-        let replacement = preserveInflection(combined, match.correct);
+        // Beuge-/Pluralendung des Gesamtphrasenendes bewahren. Bei STT-
+        // Reinterpretationen (gleicher-Code-Pfad) ist das letzte Zeichen Rauschen
+        // und keine Flexionsendung – dort darf preserveInflection nicht eingreifen.
+        let replacement = match.isSameCodeVariant
+          ? match.correct
+          : preserveInflection(combined, match.correct);
         const firstWord = parts[positions[0]];
         replacement = applyDictionaryReplacementCase(firstWord, replacement);
 
@@ -1698,8 +1720,12 @@ export function applyPhoneticCorrectionsDetailed(
     if (/\d/.test(token)) continue;
     const match = findPhoneticMatch(token, index);
     if (match && match.confidence >= minConfidence) {
-      // Beuge-/Pluralendung bewahren (z.B. "arterielle" bleibt "arterielle", nicht "arteriell")
-      let replacement = preserveInflection(token, match.correct);
+      // Beuge-/Pluralendung bewahren (z.B. "arterielle" bleibt "arterielle", nicht "arteriell").
+      // Bei STT-Reinterpretationen (gleicher-Code-Pfad) ist das letzte Zeichen Rauschen
+      // und keine Flexionsendung – dort darf preserveInflection nicht eingreifen.
+      let replacement = match.isSameCodeVariant
+        ? match.correct
+        : preserveInflection(token, match.correct);
       replacement = applyDictionaryReplacementCase(token, replacement);
 
       if (replacement !== token) {

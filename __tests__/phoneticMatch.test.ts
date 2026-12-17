@@ -104,6 +104,14 @@ describe('phonetisches Matching – STT-Varianten mit identischem Kölner Code',
     expect(findPhoneticMatch('CT-Trocks', ctIndex)?.correct).toBe('CT-Thorax');
   });
 
+  it('CT-Thorcks wird zu CT-Thorax – kein angehängtes Rausch-s (preserveInflection)', () => {
+    // Das letzte „s" in „CT-Thorcks" ist STT-Rauschen, keine Pluralendung.
+    // preserveInflection darf hier nicht eingreifen (sonst „CT-Thoraxs").
+    expect(applyPhoneticCorrections('Im CT-Thorcks und Abdomen.', ctIndex)).toBe(
+      'Im CT-Thorax und Abdomen.'
+    );
+  });
+
   it('lässt das korrekte CT-Thorax unverändert', () => {
     expect(applyPhoneticCorrections('Im CT-Thorax und Abdomen.', ctIndex)).toBe(
       'Im CT-Thorax und Abdomen.'

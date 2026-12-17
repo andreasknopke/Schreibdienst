@@ -987,6 +987,75 @@ const NON_CONFUSABLE_VOWEL_PAIRS = new Set(
 const CHECKED_VOWELS = new Set(['a', 'e', 'i', 'o', 'u', 'y']);
 
 /**
+ * CH/SCH-Angleichung: In vielen deutschen Dialekten gibt es zwischen „ch“ und
+ * „sch“ keinen verlässlichen Unterschied („Chondropathie“/„Schondropathie“).
+ * Für den Vergleich werden beide Schreibweisen auf „ch“ vereinheitlicht.
+ */
+function collapseChSch(normalized: string): string {
+  return normalized.replace(/sch/g, 'ch');
+}
+
+/** Maximale Editierdistanz zwischen den CH/SCH-normalisierten Formen. */
+const CH_SCH_MAX_EDITS = 2;
+
+/** Mindestähnlichkeit der CH/SCH-normalisierten Formen. */
+const CH_SCH_MIN_SIMILARITY = 0.82;
+
+/**
+ * Gleichsetzungs-Pass für CH/SCH: findet phonetische Self-Mappings, wenn sich
+ * Eingabe und Eintrag nur durch „ch“/„sch“ (und kleine Folgefehler wie ein
+ * fehlendes „r“) unterscheiden. Nur Standard-Self-Mappings – User-Einträge
+ * bleiben deterministisch.
+ */
+function findChSchPhoneticMatch(
+  word: string,
+  wordNorm: string,
+  index: { byPhoneticCode: Map<string, PhoneticDictEntry[]>; allEntries: PhoneticDictEntry[] },
+): PhoneticMatchResult | null {
+  const wordCanon = collapseChSch(wordNorm);
+  if (wordCanon === wordNorm && !/ch|sch/.test(wordNorm)) return null;
+
+  const canonicalCode = colognePhonetic(wordCanon);
+  if (!canonicalCode) return null;
+
+  const codes = new Set<string>([canonicalCode, ...generateCodeVariations(canonicalCode)]);
+  const seen = new Set<PhoneticDictEntry>();
+  let bestMatch: PhoneticMatchResult | null = null;
+
+  for (const code of codes) {
+    const candidates = index.byPhoneticCode.get(code);
+    if (!candidates) continue;
+    for (const cand of candidates) {
+      if (seen.has(cand)) continue;
+      seen.add(cand);
+      if (!cand.isSelfMapping) continue;
+      if (cand.source === 'private' || cand.source === 'group') continue;
+
+      const entryCanon = collapseChSch(cand.wrongNorm);
+      const dist = damerauLevenshtein(wordCanon, entryCanon);
+      if (dist > CH_SCH_MAX_EDITS) continue;
+      const maxLen = Math.max(wordCanon.length, entryCanon.length, 1);
+      const similarity = 1 - dist / maxLen;
+      if (similarity < CH_SCH_MIN_SIMILARITY) continue;
+      if (!vowelsAreConfusable(word, cand.wrong)) continue;
+
+      const confidence = 0.5 + similarity * 0.5;
+      if (!bestMatch || confidence > bestMatch.confidence) {
+        bestMatch = {
+          correct: cand.correct,
+          confidence,
+          similarity,
+          minSimilarity: CH_SCH_MIN_SIMILARITY,
+          matchedEntry: cand,
+        };
+      }
+    }
+  }
+
+  return bestMatch;
+}
+
+/**
  * Zerlegt ein Wort in Vergleichs-Tokens: Konsonanten einzeln, Vokale als
  * Einheit – wobei die Umlaut-Ersatzschreibweisen „ae“/„oe“/„ue“ als je ein
  * Token zählen, damit „Koelner“ und „Kölner“ zusammenpassen.
@@ -1565,6 +1634,13 @@ export function findPhoneticMatch(
         }
       }
     }
+  }
+
+  // CH/SCH-Gleichsetzung: Dialektbedingt werden „ch“ und „sch“ oft gleich
+  // gesprochen („Chondropathie“/„Schondropathie“). Self-Mappings werden über
+  // die normalisierten Formen verglichen; User-Einträge bleiben außen vor.
+  if (!bestMatch) {
+    bestMatch = findChSchPhoneticMatch(word, wordNorm, index);
   }
 
   // Patch 1+3: Akronym-Matching als Fallback für Wörter, die phonetisch nicht matchen

@@ -350,3 +350,31 @@ describe('phonetisches Matching – explizite Korrekturen mit enger Editier-Dist
     expect(result).toContain('Stennverschluss');
   });
 });
+
+describe('phonetisches Matching – CH/SCH-Gleichsetzung (Dialekt)', () => {
+  const index = buildPhoneticIndex([
+    { wrong: 'Chondropathie', correct: 'Chondropathie', source: 'standard' },
+  ]);
+
+  it('matcht „Schondropathie" auf die phonetische Form „Chondropathie"', () => {
+    expect(findPhoneticMatch('Schondropathie', index)?.correct).toBe('Chondropathie');
+  });
+
+  it('matcht „Schontopathie" trotz fehlendem r auf „Chondropathie"', () => {
+    expect(findPhoneticMatch('Schontopathie', index)?.correct).toBe('Chondropathie');
+    expect(applyPhoneticCorrections('Die Schontopathie ist sichtbar.', index)).toBe(
+      'Die Chondropathie ist sichtbar.'
+    );
+  });
+
+  it('lässt die korrekte Form „Chondropathie" unverändert', () => {
+    expect(findPhoneticMatch('Chondropathie', index)).toBeNull();
+  });
+
+  it('wendet CH/SCH-Gleichsetzung nicht auf User-Einträge an', () => {
+    const groupIndex = buildPhoneticIndex([
+      { wrong: 'Chondropathie', correct: 'Chondropathie', source: 'group' },
+    ]);
+    expect(findPhoneticMatch('Schondropathie', groupIndex)).toBeNull();
+  });
+});

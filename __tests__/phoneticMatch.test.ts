@@ -212,3 +212,45 @@ describe('phonetisches Matching – Vokalsperre', () => {
     expect(findPhoneticMatch('Parikard', index)?.correct).toBe('Perikard');
   });
 });
+
+describe('phonetisches Matching – User-Einträge greifen nur deterministisch', () => {
+  const groupEntry = { wrong: 'Unauffülliger', correct: 'Unauffälliger', source: 'group' as const };
+  const privateEntry = { wrong: 'Unauffülliger', correct: 'Unauffälliger', source: 'private' as const };
+
+  it('ersetzt „unauffällig“ nicht durch eine Gruppen-Korrektur', () => {
+    const index = buildPhoneticIndex([groupEntry]);
+
+    expect(findPhoneticMatch('unauffällig', index)).toBeNull();
+    expect(applyPhoneticCorrections('unauffällig Herr', index)).toBe('unauffällig Herr');
+  });
+
+  it('ersetzt „unauffällig“ nicht durch eine persönliche Korrektur', () => {
+    const index = buildPhoneticIndex([privateEntry]);
+
+    expect(findPhoneticMatch('unauffällig', index)).toBeNull();
+  });
+
+  it('lässt die Multi-Wort-Fusion nicht mehr über das User-Wort laufen', () => {
+    const result = applyDictionaryCorrectionsDetailed('unauffällig Herr', [groupEntry]);
+
+    expect(result.text).toBe('unauffällig Herr');
+    expect(result.operations).toHaveLength(0);
+  });
+
+  it('wendet die Korrektur an, wenn wirklich die falsche Form geschrieben wurde', () => {
+    const result = applyDictionaryCorrectionsDetailed('Unauffülliger', [groupEntry]);
+
+    expect(result.text).toBe('Unauffälliger');
+    expect(result.operations.some((op) => op.matchType === 'exact')).toBe(true);
+  });
+
+  it('identisch eingetragene User-Einträge bleiben phonetisch', () => {
+    const index = buildPhoneticIndex([
+      { wrong: 'Ösophagitis', correct: 'Ösophagitis', source: 'group' },
+    ]);
+
+    // Gleicher Konsonanten-Rumpf, nur der erste Vokal weicht ab – der
+    // Eintrag ist selbst-mappend und darf Tippfehler weiter korrigieren.
+    expect(findPhoneticMatch('Esophagitis', index)?.correct).toBe('Ösophagitis');
+  });
+});

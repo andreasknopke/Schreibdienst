@@ -849,9 +849,13 @@ export interface PhoneticDictEntry {
   isSelfMapping: boolean; // Reiner Fachbegriff ohne explizite Fehlvariante
   isAcronymLike: boolean;
   /**
-   * `true` bei Abkürzungs-Einträgen („bezüglich“ → „bzgl.“): wird vom
-   * phonetischen Matching übersprungen und ausschließlich über das exakte
-   * Matching angewendet.
+   * `true`, wenn der Eintrag vom phonetischen Matching übersprungen und
+   * ausschließlich über das exakte Matching angewendet wird:
+   * - Abkürzungs-Einträge („bezüglich“ → „bzgl.“)
+   * - User-Einträge (persönlich/Gruppe) mit wrong ≠ correct: eine explizite
+   *   User-Korrektur wie „Unauffülliger“ → „Unauffälliger“ soll nur greifen,
+   *   wenn auch wirklich die falsche Form geschrieben wurde – nie per
+   *   unscharfem phonetischem Abgleich („unauffällig“ → „Unauffälliger“).
    */
   isExactOnly: boolean;
   /**
@@ -1076,6 +1080,14 @@ export function buildPhoneticIndex(entries: { wrong: string; correct: string; so
     const correctNorm = normalizeForComparison(entry.correct);
     const isSelfMapping = wrongNorm === correctNorm;
 
+    // User-Einträge (persönlich/Gruppe) sind nur phonetisch, wenn wrong ===
+    // correct. Explizite User-Korrekturen („Unauffülliger“ → „Unauffälliger“)
+    // greifen deterministisch über das exakte/stemme Matching – der phonetische
+    // Pfad würde sonst aus einer ähnlichen, anderen Wortform („unauffällig“)
+    // eine falsche Korrektur machen.
+    const isUserExplicitCorrection =
+      !isSelfMapping && (entry.source === 'private' || entry.source === 'group');
+
     const pe: PhoneticDictEntry = {
       wrong: entry.wrong,
       correct: entry.correct,
@@ -1085,7 +1097,8 @@ export function buildPhoneticIndex(entries: { wrong: string; correct: string; so
       correctPhonetic: colognePhonetic(entry.correct),
       isSelfMapping,
       isAcronymLike: isAcronymLikeTerm(entry.wrong) || isAcronymLikeTerm(entry.correct),
-      isExactOnly: !isSelfMapping && correctNorm.length < wrongNorm.length * ABBREVIATION_TARGET_RATIO,
+      isExactOnly: isUserExplicitCorrection
+        || (!isSelfMapping && correctNorm.length < wrongNorm.length * ABBREVIATION_TARGET_RATIO),
       source: entry.source,
       phoneticMinSimilarity: entry.phoneticMinSimilarity,
       targetUsername: entry.targetUsername,

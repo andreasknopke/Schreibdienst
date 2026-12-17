@@ -72,21 +72,11 @@ async function ensureTable(request?: NextRequest): Promise<void> {
     // Column already exists.
   }
 
-  // Prüfen ob Tabelle leer ist → Seed-Daten einfügen
-  const countSQL = 'SELECT COUNT(*) as cnt FROM standard_dictionary';
-  let count: number;
-  if (request) {
-    const rows = await queryWithRequest<{ cnt: number }>(request, countSQL);
-    count = rows[0]?.cnt ?? 0;
-  } else {
-    const rows = await query<{ cnt: number }>(countSQL);
-    count = rows[0]?.cnt ?? 0;
-  }
-
-  if (count === 0) {
-    console.log('[StandardDict] Tabelle leer, füge Seed-Daten ein...');
-    await seedFromHardcoded(request);
-  }
+  // Seed-Daten (immer) nachtragen: insertStandardEntries nutzt INSERT IGNORE
+  // mit Unique-Key auf wrong_word – vorhandene Einträge bleiben unangetastet,
+  // neu aufgenommene Seed-Begriffe (z.B. „CT-Throx") werden aber auch in
+  // bereits befüllten DBs nachgetragen und matchen damit.
+  await seedFromHardcoded(request);
 
   tableCheckedPools.add(poolKey);
 }

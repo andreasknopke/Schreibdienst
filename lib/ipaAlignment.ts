@@ -865,10 +865,19 @@ export function scoreCandidatesInRegion(
   const minExtra = opts.minExtra ?? 2;
   const maxExtra = opts.maxExtra ?? 3;
 
-  const lengths = candidateVariants
+  // Laengen auf den AUFBEREITETEN Phone-Ketten messen (Affrikaten wie „ts"
+  // werden dabei in zwei Phone zerlegt) – sonst wird das Fenster um die
+  // Laenge der Affrikate zu kurz gewaehlt.
+  const preparedCandidates = candidateVariants.map((vs) =>
+    vs.map((v) => preparePhones(v)).filter((v) => v.length > 0),
+  );
+  const shortestVariantLens = preparedCandidates
     .map((vs) => Math.min(...vs.map((v) => v.length)))
     .filter((l) => l > 0);
-  const maxCandidateLen = Math.max(...lengths);
+  const longestVariantLens = preparedCandidates
+    .map((vs) => Math.max(...vs.map((v) => v.length)))
+    .filter((l) => l > 0);
+  const longestCandidateLen = Math.max(...longestVariantLens);
 
   // Near-Praefix-Wortpaare (z. B. „Thrombozytopenie"/„Thrombozyten") duerfen
   // kein zu kurzes Fenster bekommen: Sonstuestuerzt die Fenstersuche zugunsten
@@ -876,8 +885,8 @@ export function scoreCandidatesInRegion(
   // Bei „normalen" Paaren (z. B. „Atria"/„Arteria", gemeinsame Praefixe = 1)
   // bleibt das kuerzere Fenster noetig, damit die kurze Alternative ueber-
   //haupt matchen kann — dort gilt die alte Grenze weiter.
-  const candidateReps = candidateVariants.map((vs) =>
-    preparePhones(vs.reduce((x, y) => (x.length >= y.length ? x : y))),
+  const candidateReps = preparedCandidates.map((vs) =>
+    vs.reduce((x, y) => (x.length >= y.length ? x : y)),
   );
   let hasPrefixPair = false;
   for (let i = 0; i < candidateReps.length && !hasPrefixPair; i++) {
@@ -889,10 +898,15 @@ export function scoreCandidatesInRegion(
     }
   }
 
+  // Bei Near-Praefix-Paaren muss das Fenster die LAENGSTE Aussprachevariante
+  // des laengsten Wortes abdecken (nicht nur die kuerzeste Variante): Wird
+  // z. B. bei „Thrombozytopenie" (Varianten 15 und 16 Phone) ein 15-Phone-
+  // Fenster gewaehlt, faellt das letzte /iː/ weg und das kurze Praefix-Wort
+  // gewinnt knapp (Realfall: Klammer-Vorschlag „[Thrombozytopenie/Thrombozyten]").
   const minLen = hasPrefixPair
-    ? Math.max(3, maxCandidateLen)
-    : Math.max(3, Math.min(...lengths) - minExtra);
-  const maxLen = Math.max(minLen, maxCandidateLen + maxExtra);
+    ? Math.max(3, longestCandidateLen)
+    : Math.max(3, Math.min(...shortestVariantLens) - minExtra);
+  const maxLen = Math.max(minLen, longestCandidateLen + maxExtra);
 
   const coreStart = Math.min(Math.max(0, start), total - 1);
   const coreEnd = Math.min(Math.max(coreStart + 1, end), total);

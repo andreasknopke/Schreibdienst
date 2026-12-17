@@ -148,6 +148,22 @@ describe('Stufe A – Near-Praefix-Wortpaare (Thrombozytopenie/Thrombozyten)', (
     expect(d).toBeDefined();
     expect(d!.action).not.toBe('keep');
   });
+
+  it('waehlt kein Fenster, das das Wortende abschneidet (verrauschter Realfall)', () => {
+    // Realfall aus dem Diktat: das Sidecar hoert das lange Wort verrauscht als
+    // "t r a b uː t s a l t i t a l n iː" (16 Phone). Ein 15-Phone-Fenster
+    // schneidet das letzte /iː/ ab -> "Thrombozyten" gewinnt knapp.
+    // Mit Fenster-Mindestlaenge = laengste Variante (16 Phone) bleibt das
+    // geschriebene Wort erhalten und das Fenster deckt das ganze Wort ab.
+    const garbledLong = 't r a b uː t s a l t i t a l n iː'.split(' ');
+    const res = matchConfusableWordsWithIpa('Thrombozytopenie', garbledLong, [ENTRY], {
+      mode: 'full',
+    });
+    const d = res.decisions[0];
+    expect(d).toBeDefined();
+    expect(d!.action).toBe('keep');
+    expect(d!.slicePhones.length).toBeGreaterThanOrEqual(16);
+  });
 });
 
 

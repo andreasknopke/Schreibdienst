@@ -694,7 +694,9 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
     || '';
   
   return (
-    <div className="space-y-4">
+    // flex-1/min-h-0: die Karte unten soll im höhenbeschränkten Offline-Layout
+    // nur den Restplatz bekommen und intern scrollen (wie die Warteschlange).
+    <div className="flex flex-1 flex-col min-h-0 space-y-4">
       {/* Header with filters */}
       <div className="card">
         <div className="card-body py-3 space-y-3">
@@ -778,7 +780,7 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
       
       {/* Results Table */}
       {!loading && !error && (
-        <div className="card overflow-hidden">
+        <div className="card overflow-hidden flex-1 flex flex-col min-h-0">
           {/* Spalten-Konfiguration: ausblenden/verschieben; Klick sortiert im Header */}
           <div className="flex items-center justify-between gap-2 border-b border-gray-200 dark:border-gray-700 px-3 py-1.5">
             <span className="text-xs text-gray-500 dark:text-gray-400">
@@ -792,9 +794,10 @@ export default function ArchiveView({ username, canViewAll = false }: ArchiveVie
               onReset={columnConfig.reset}
             />
           </div>
-          <div className="overflow-x-auto">
+          {/* overflow-auto (x+y): vertikaler Scrollcontainer wie in der Warteschlange */}
+          <div className="flex-1 overflow-auto">
             <table className="w-full text-sm">
-              <thead className="bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+              <thead className="sticky top-0 z-10 bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
                 <tr>
                   {columnConfig.columns.map(col => (
                     <ConfigurableTh

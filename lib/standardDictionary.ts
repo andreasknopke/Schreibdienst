@@ -196,8 +196,6 @@ export const STANDARD_DICTIONARY: StandardDictionaryEntry[] = [
   // ============================
   // 4. Untersuchungstechniken & Sequenzen
   // ============================
-  { wrong: 'CT-Thorax', correct: 'CT-Thorax' },
-  { wrong: 'CT-Throx', correct: 'CT-Thorax' },
   { wrong: 'Diffusionswichtung', correct: 'Diffusionswichtung' },
   { wrong: 'Diffusions Wichtung', correct: 'Diffusionswichtung' },
   { wrong: 'Echo-Planar-Imaging', correct: 'Echo-Planar-Imaging' },

@@ -10,7 +10,6 @@ import {
   vowelsAreConfusable,
 } from '@/lib/phoneticMatch';
 import { applyDictionaryCorrectionsDetailed } from '@/lib/textFormatting';
-import { STANDARD_DICTIONARY } from '@/lib/standardDictionary';
 
 describe('phonetisches Matching – Schutz vor groben Fehltreffern', () => {
   it('ersetzt „Infektion“ nicht durch das ähnliche Wort „Injektion“', () => {
@@ -292,36 +291,5 @@ describe('phonetisches Matching – explizite Korrekturen mit enger Editier-Dist
     );
     expect(result).toContain('Stentverschluss');
     expect(result).toContain('Stennverschluss');
-  });
-});
-
-describe('phonetisches Matching – CT-Thorax (Th/T phonetisch nah)', () => {
-  const entries = [
-    { wrong: 'CT-Thorax', correct: 'CT-Thorax', source: 'standard' as const },
-    { wrong: 'CT-Throx', correct: 'CT-Thorax', source: 'standard' as const },
-  ];
-
-  it('erkennt „CT-Trox" als 1-Edit-Variante von „CT-Throx"', () => {
-    const index = buildPhoneticIndex(entries);
-    // Kölner Phonetik wirft das stumme „h" weg – „Throx" und „Trox" haben
-    // denselben Code; die Editier-Distanz beträgt 1 (eingefügtes „h").
-    expect(findPhoneticMatch('CT-Trox', index)?.correct).toBe('CT-Thorax');
-  });
-
-  it('korrigiert die exakte wrong-Form „CT-Throx"', () => {
-    const index = buildPhoneticIndex(entries);
-    expect(findPhoneticMatch('CT-Throx', index)?.correct).toBe('CT-Thorax');
-  });
-
-  it('lässt den bereits korrekten „CT-Thorax" unangetastet', () => {
-    const index = buildPhoneticIndex(entries);
-    expect(findPhoneticMatch('CT-Thorax', index)).toBeNull();
-  });
-
-  it('ist im Seed-Wörterbuch enthalten', () => {
-    const hasExplicit = STANDARD_DICTIONARY.some(
-      (e) => e.wrong === 'CT-Throx' && e.correct === 'CT-Thorax'
-    );
-    expect(hasExplicit).toBe(true);
   });
 });

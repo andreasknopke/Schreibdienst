@@ -351,6 +351,37 @@ describe('phonetisches Matching – explizite Korrekturen mit enger Editier-Dist
   });
 });
 
+describe('phonetisches Matching – reine Endungs-Abweichung matcht nicht', () => {
+  it('macht aus „Echokardiographisch“ kein „Echokardiographische“', () => {
+    // Das Text-Wort ist Präfix der Eintrags-Form – der Unterschied steckt
+    // allein im angehängten „e“. Verschiedene Wortformen, kein Match.
+    const index = buildPhoneticIndex([{ wrong: 'Echokardiographische', correct: 'Echokardiographische' }]);
+
+    expect(findPhoneticMatch('Echokardiographisch', index)).toBeNull();
+    expect(applyPhoneticCorrections('Die Echokardiographisch vergrößert.', index)).toBe(
+      'Die Echokardiographisch vergrößert.'
+    );
+  });
+
+  it('verwirft die Endung-Variante auch bei expliziten Einträgen', () => {
+    // Ohne den Guard greift hier der 1-Edit-Pfad (wrong ≠ correct).
+    const index = buildPhoneticIndex([{ wrong: 'Echokardiographische', correct: 'Echokardiographie' }]);
+
+    expect(findPhoneticMatch('Echokardiographisch', index)).toBeNull();
+  });
+
+  it('lässt die umgekehrte Richtung (Text-Wort mit Endung) wie bisher zu', () => {
+    // „arterielle“ (Text) ist länger als der Eintrag „arteriell“: Hier
+    // bewahrt preserveInflection die Endung – der Text bleibt unverändert.
+    const index = buildPhoneticIndex([{ wrong: 'arteriell', correct: 'arteriell' }]);
+
+    expect(findPhoneticMatch('arterielle', index)?.correct).toBe('arteriell');
+    expect(applyPhoneticCorrections('Eine arterielle Arterie.', index)).toBe(
+      'Eine arterielle Arterie.'
+    );
+  });
+});
+
 describe('phonetisches Matching – CH/SCH-Gleichsetzung (Dialekt)', () => {
   const index = buildPhoneticIndex([
     { wrong: 'Chondropathie', correct: 'Chondropathie', source: 'standard' },

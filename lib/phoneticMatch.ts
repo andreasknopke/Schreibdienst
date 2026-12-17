@@ -1032,6 +1032,9 @@ function findChSchPhoneticMatch(
       if (cand.source === 'private' || cand.source === 'group') continue;
 
       const entryCanon = collapseChSch(cand.wrongNorm);
+      if (entryHasAppendedEnding(wordCanon, entryCanon)) {
+        continue;
+      }
       const dist = damerauLevenshtein(wordCanon, entryCanon);
       if (dist > CH_SCH_MAX_EDITS) continue;
       const maxLen = Math.max(wordCanon.length, entryCanon.length, 1);
@@ -1469,6 +1472,21 @@ function findAcronymPhoneticMatch(
 }
 
 /**
+ * True, wenn das Text-Wort ein echtes Präfix der Wörterbuch-Form ist – der
+ * Unterschied steckt also allein im angehängten Ending (z. B. „echokardiographisch"
+ * im Text vs. „echokardiographische" im Wörterbuch). Das sind grammatikalisch
+ * verschiedene Wortformen; phonetisch darf die eine nicht in die andere
+ * umgeschrieben werden.
+ *
+ * Die umgekehrte Richtung (Text-Wort länger als die Eintrags-Form, z. B.
+ * „arterielle" vs. „arteriell") bleibt bewusst erlaubt: Dort bewahrt
+ * `preserveInflection` die Endung des Text-Worts, der Text bleibt so stehen.
+ */
+function entryHasAppendedEnding(wordNorm: string, entryNorm: string): boolean {
+  return wordNorm !== entryNorm && entryNorm.startsWith(wordNorm);
+}
+
+/**
  * Findet den besten phonetischen Match für ein Wort.
  * Gibt null zurück wenn kein ausreichend guter Match gefunden wird.
  *
@@ -1547,6 +1565,13 @@ export function findPhoneticMatch(
         continue;
       }
 
+      // Nur-Endungs-Abweichung: Das Text-Wort ist Präfix der Eintrags-Form
+      // („echokardiographisch" vs. „echokardiographische") – verschiedene
+      // Wortformen, kein Match.
+      if (entryHasAppendedEnding(wordNorm, cand.wrongNorm)) {
+        continue;
+      }
+
       const dist = levenshtein(wordNorm, cand.wrongNorm);
       const maxLen = Math.max(wordNorm.length, cand.wrongNorm.length);
       const similarity = 1 - (dist / maxLen);
@@ -1617,6 +1642,9 @@ export function findPhoneticMatch(
           continue;
         }
         if (!isCompatibleAcronymCandidate(cand)) {
+          continue;
+        }
+        if (entryHasAppendedEnding(wordNorm, cand.wrongNorm)) {
           continue;
         }
 

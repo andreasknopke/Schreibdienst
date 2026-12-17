@@ -849,15 +849,13 @@ export interface PhoneticDictEntry {
   isSelfMapping: boolean; // Reiner Fachbegriff ohne explizite Fehlvariante
   isAcronymLike: boolean;
   /**
-   * `true`, wenn der Eintrag vom phonetischen Matching übersprungen und
-   * ausschließlich über das exakte Matching angewendet wird:
-   * - Abkürzungs-Einträge („bezüglich“ → „bzgl.“)
-   * - User-Einträge (persönlich/Gruppe) mit wrong ≠ correct: eine explizite
-   *   User-Korrektur wie „Unauffülliger“ → „Unauffälliger“ soll nur greifen,
-   *   wenn auch wirklich die falsche Form geschrieben wurde – nie per
-   *   unscharfem phonetischem Abgleich („unauffällig“ → „Unauffälliger“).
+   * `true`, wenn der Eintrag eine **explizite** Korrektur ist (wrong ≠
+   * correct). Solche Einträge laufen nur mit enger Editier-Distanz gegen die
+   * wrong-Form (siehe `EXPLICIT_MAX_EDITS_PER_WORD`) – nie als breiter
+   * phonetischer Sound-Abgleich. Selbst-Einträge (wrong === correct) sind
+   * `false` und dürfen broad phonetisch matchen.
    */
-  isExactOnly: boolean;
+  isExplicitCorrection: boolean;
   /**
    * IPA-Phone des `correct`-Wortes (vorbestimmt per G2P). Wird vom
    * Phone-Arbiter (lib/audioPhoneticMatch.ts) benötigt, um akustische Evidenz
@@ -934,13 +932,18 @@ const ACRONYM_PART_SIMILARITY = 0.85;
 const SELF_MAPPING_MAX_EDITS_PER_WORD = 1;
 
 /**
- * Abkürzungs-Einträge („bezüglich“ → „bzgl.“) sind Formatier- keine
- * Phonetik-Regeln: Das Ziel ist eine Kurzform, die aus einer ähnlichen, aber
- * anderen Wortform nicht erschlossen werden kann („beweglich“ → „bzgl.“).
- * Entries deren `correct` unter diesem Verhältnis kürzer ist als `wrong`
- * laufen ausschließlich über das exakte Matching.
+ * Maximale Editier-Distanz für **explizite** Einträge (wrong ≠ correct) –
+ * pro Wort der Eingabe. Diese Einträge sind keine breiten phonetischen
+ * Sound-Abgleiche, sondern eine gezielte Korrektur der falschen Form. Sie
+ * dürfen nur eingreifen, wenn die Eingabe die wrong-Form um höchstens eine
+ * Abweichung enthält („Stentverschluss“ ← „Standverschluss“ oder
+ * „Stantverschluss“). Mehrere Abweichungen („Stennverschluss“,
+ * „Standverschlusses“) sind ein anderes Wort, kein Verhörer – und erst
+ * recht Wörter, die nur phonetisch klingen, aber weit von der wrong-Form
+ * entfernt liegen („beweglich“ → „bzgl.“, „unauffällig“ →
+ * „Unauffälliger“).
  */
-const ABBREVIATION_TARGET_RATIO = 0.6;
+const EXPLICIT_MAX_EDITS_PER_WORD = 1;
 
 /**
  * Vokalpaare, die im Deutschen **nicht** als Verhörer auftreten können. Deren
@@ -1080,13 +1083,13 @@ export function buildPhoneticIndex(entries: { wrong: string; correct: string; so
     const correctNorm = normalizeForComparison(entry.correct);
     const isSelfMapping = wrongNorm === correctNorm;
 
-    // User-Einträge (persönlich/Gruppe) sind nur phonetisch, wenn wrong ===
-    // correct. Explizite User-Korrekturen („Unauffülliger“ → „Unauffälliger“)
-    // greifen deterministisch über das exakte/stemme Matching – der phonetische
-    // Pfad würde sonst aus einer ähnlichen, anderen Wortform („unauffällig“)
-    // eine falsche Korrektur machen.
-    const isUserExplicitCorrection =
-      !isSelfMapping && (entry.source === 'private' || entry.source === 'group');
+    // Explizite Korrekturen (wrong ≠ correct) sind gezielte Ersetzungen der
+    // falschen Form – keine breiten phonetischen Sound-Abgleiche. Sie greifen
+    // nur mit enger Editier-Distanz gegen die wrong-Form (Pass 1/1b), damit
+    // z. B. „Standverschluss“ → „Stentverschluss“ und die kleine Variante
+    // „Stantverschluss“ matchen, „Stennverschluss“ oder phonetisch ähnliche,
+    // aber weit entfernte Wörter („beweglich“ → „bzgl.“) aber nicht.
+    const isExplicitCorrection = !isSelfMapping;
 
     const pe: PhoneticDictEntry = {
       wrong: entry.wrong,
@@ -1097,8 +1100,7 @@ export function buildPhoneticIndex(entries: { wrong: string; correct: string; so
       correctPhonetic: colognePhonetic(entry.correct),
       isSelfMapping,
       isAcronymLike: isAcronymLikeTerm(entry.wrong) || isAcronymLikeTerm(entry.correct),
-      isExactOnly: isUserExplicitCorrection
-        || (!isSelfMapping && correctNorm.length < wrongNorm.length * ABBREVIATION_TARGET_RATIO),
+      isExplicitCorrection,
       source: entry.source,
       phoneticMinSimilarity: entry.phoneticMinSimilarity,
       targetUsername: entry.targetUsername,
@@ -1265,7 +1267,7 @@ function findAcronymPhoneticMatch(
   // → STIR). Sonst zieht er normale Substantive auf Abkürzungs-Einträge:
   // „Hüftgelenk“ → „Hüft-TEP“, weil der Eintrag über „TEP“ akronymartig ist.
   const exactCoreEntry = wordCore.length >= 4 && index.allEntries.some(
-    (e) => e.isAcronymLike && !e.isExactOnly && extractAlphanumericCore(e.wrong) === wordCore
+    (e) => e.isAcronymLike && !e.isExplicitCorrection && extractAlphanumericCore(e.wrong) === wordCore
   );
   if (!isAcronymLikeInput(word) && !exactCoreEntry) return null;
 
@@ -1282,7 +1284,7 @@ function findAcronymPhoneticMatch(
   let bestMatch: PhoneticMatchResult | null = null;
 
   for (const entry of index.allEntries) {
-    if (!entry.isAcronymLike || entry.isExactOnly) continue;
+    if (!entry.isAcronymLike || entry.isExplicitCorrection) continue;
 
     // Ziffern-erhaltender Kern aus dem Original-Eintrag (nicht wrongNorm,
     // das Ziffern entfernt – "DAS28" würde sonst zu "das" verstümmelt)
@@ -1404,6 +1406,11 @@ export function findPhoneticMatch(
 
   if (!wordPhonetic) return null;
 
+  // Explizite Korrekturen (wrong ≠ correct) verzeihen nur eine kleine
+  // Abweichung gegen die wrong-Form – pro Wort der Eingabe. Sie sind keine
+  // breiten phonetischen Sound-Abgleiche.
+  const explicitMaxEdits = Math.max(1, (options?.wordCount ?? 1) * EXPLICIT_MAX_EDITS_PER_WORD);
+
   // Korrekt geschriebene Wörterbuch-Begriffe nicht phonetisch umschreiben:
   // Ein bereits gültiger Fachbegriff (z. B. „Infektion“) darf nicht durch
   // einen ähnlichen anderen Begriff (z. B. „Injektion“) ersetzt werden.
@@ -1431,11 +1438,12 @@ export function findPhoneticMatch(
     return wordNorm.length <= acronymBaseLength + 1;
   };
 
-  // Abkürzungs-Einträge („bezüglich“ → „bzgl.“) werden nie phonetisch gesetzt –
-  // aus einer ähnlichen, aber anderen Wortform ist eine Kurzform nicht
-  // erschließbar („beweglich“ → „bzgl.“). Sie laufen nur über exaktes Matching.
+  // Explizite Korrekturen (wrong ≠ correct) sind keine breiten phonetischen
+  // Sound-Abgleiche. Sie nehmen am phonetischen Pfad nur mit enger
+  // Editier-Distanz gegen die wrong-Form teil (siehe withinEditBudget in
+  // Pass 1/1b) – nie über den ungenausten Akronym-Pfad.
   const isPhoneticallyEligible = (candidate: PhoneticDictEntry): boolean =>
-    !candidate.isExactOnly && isCompatibleAcronymCandidate(candidate);
+    isCompatibleAcronymCandidate(candidate);
 
   // Pass 1: Exakter phonetischer Code-Match
   const candidates = index.byPhoneticCode.get(wordPhonetic);
@@ -1450,11 +1458,14 @@ export function findPhoneticMatch(
       const similarity = 1 - (dist / maxLen);
       const minSimilarity = getSimilarityThreshold(cand, false, wordNorm.length);
 
-      // Selbst-Einträge verzeihen höchstens eine Abweichung: identische Codes
-      // entstehen auch bei völlig verschiedenen Wörtern, weil Kölner Phonetik
-      // alle Vokale auf 0 wirft („mikroskopisch“ ≡ „makroskopisch“).
-      const withinEditBudget = !cand.isSelfMapping
-        || damerauLevenshtein(wordNorm, cand.wrongNorm) <= selfMappingMaxEdits;
+      // Selbst-Einträge verzeihen höchstens eine Abweichung pro Wort:
+      // identische Codes entstehen auch bei völlig verschiedenen Wörtern,
+      // weil Kölner Phonetik alle Vokale auf 0 wirft („mikroskopisch“ ≡
+      // „makroskopisch“). Explizite Korrekturen (wrong ≠ correct) akzeptieren
+      // nur die enge Editier-Distanz gegen die wrong-Form.
+      const withinEditBudget = cand.isSelfMapping
+        ? damerauLevenshtein(wordNorm, cand.wrongNorm) <= selfMappingMaxEdits
+        : damerauLevenshtein(wordNorm, cand.wrongNorm) <= explicitMaxEdits;
 
       if (withinEditBudget && similarity >= minSimilarity && vowelsAreConfusable(word, cand.wrong)) {
         const confidence = 0.5 + (similarity * 0.5);
@@ -1474,15 +1485,16 @@ export function findPhoneticMatch(
       if (!varCandidates) continue;
       
       for (const cand of varCandidates) {
-        if (!isPhoneticallyEligible(cand)) {
-          continue;
-        }
-
         // Selbst-Einträge nur bei exakt gleichem phonetischem Code (Pass 1)
         // matchen. Eine Code-Variation (z. B. eine gelöschte Ziffer) reicht
         // sonst aus, um ähnlich geschriebene, aber klar verschiedene Begriffe
-        // wie „Infektion“ → „Injektion“ zu verwechseln.
+        // wie „Infektion“ → „Injektion“ zu verwechseln. Explizite Korrekturen
+        // (wrong ≠ correct) dürfen über die Code-Variation nur mit enger
+        // Editier-Distanz gegen die wrong-Form matchen.
         if (cand.isSelfMapping) {
+          continue;
+        }
+        if (!isCompatibleAcronymCandidate(cand)) {
           continue;
         }
 
@@ -1491,7 +1503,8 @@ export function findPhoneticMatch(
         const similarity = 1 - (dist / maxLen);
         const minSimilarity = getSimilarityThreshold(cand, true, wordNorm.length);
 
-        if (similarity >= minSimilarity && vowelsAreConfusable(word, cand.wrong)) {
+        if (damerauLevenshtein(wordNorm, cand.wrongNorm) <= explicitMaxEdits
+          && similarity >= minSimilarity && vowelsAreConfusable(word, cand.wrong)) {
           const confidence = 0.4 + (similarity * 0.5);
           if (!bestMatch || confidence > bestMatch.confidence) {
             bestMatch = { correct: cand.correct, confidence, similarity, minSimilarity, matchedEntry: cand };

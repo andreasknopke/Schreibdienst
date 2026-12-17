@@ -254,3 +254,42 @@ describe('phonetisches Matching – User-Einträge greifen nur deterministisch',
     expect(findPhoneticMatch('Esophagitis', index)?.correct).toBe('Ösophagitis');
   });
 });
+
+describe('phonetisches Matching – explizite Korrekturen mit enger Editier-Distanz', () => {
+  const entry = { wrong: 'Standverschluss', correct: 'Stentverschluss', source: 'standard' as const };
+
+  it('korrigiert die exakte wrong-Form „Standverschluss"', () => {
+    const index = buildPhoneticIndex([entry]);
+    expect(findPhoneticMatch('Standverschluss', index)?.correct).toBe('Stentverschluss');
+  });
+
+  it('erkennt die kleine Variante „Stantverschluss" (1 Edit)', () => {
+    const index = buildPhoneticIndex([entry]);
+    expect(findPhoneticMatch('Stantverschluss', index)?.correct).toBe('Stentverschluss');
+  });
+
+  it('verwirft mehrfache Abweichungen wie „Stennverschluss" (2 Edits)', () => {
+    const index = buildPhoneticIndex([entry]);
+    expect(findPhoneticMatch('Stennverschluss', index)).toBeNull();
+  });
+
+  it('verwirft Flexionsvarianten wie „Standverschlusses" (2 Edits)', () => {
+    const index = buildPhoneticIndex([entry]);
+    expect(findPhoneticMatch('Standverschlusses', index)).toBeNull();
+  });
+
+  it('lässt den bereits korrekten Begriff „Stentverschluss" unangetastet', () => {
+    const index = buildPhoneticIndex([entry]);
+    expect(findPhoneticMatch('Stentverschluss', index)).toBeNull();
+  });
+
+  it('wendet die Korrektur im Text an, nur bei nahen Varianten', () => {
+    const index = buildPhoneticIndex([entry]);
+    const result = applyPhoneticCorrections(
+      'Der Standverschluss und Stantverschluss wurden geprüft, Stennverschluss nicht.',
+      index
+    );
+    expect(result).toContain('Stentverschluss');
+    expect(result).toContain('Stennverschluss');
+  });
+});

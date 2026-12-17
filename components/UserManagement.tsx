@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useAuth } from './AuthProvider';
 import PasswordRequirements from './PasswordRequirements';
 import { isPasswordValid } from '@/lib/passwordPolicy';
@@ -16,6 +16,14 @@ interface User {
   createdBy: string;
 }
 
+// Benutzer, die Diktate haben (API-Upload), aber kein Benutzerkonto —
+// siehe listInactiveUsersWithRequest in lib/usersDb.ts.
+interface InactiveUser {
+  username: string;
+  dictationCount: number;
+  lastDictationAt: string;
+}
+
 function hasBadgeFlag(value: unknown): boolean {
   return value === true || value === 1 || value === '1' || value === 'true';
 }
@@ -28,9 +36,16 @@ function matchesListFilter(user: User, listFilter: string): boolean {
     || (user.department || '').toLowerCase().includes(needle);
 }
 
+// "zuletzt"-Datum im Nicht-aktiv-Block: kurzes deutsches Datum ohne Zeit.
+function formatShortDate(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('de-DE');
+}
+
 export default function UserManagement() {
   const { isAdmin, getAuthHeader, getDbTokenHeader } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
+  const [inactiveUsers, setInactiveUsers] = useState<InactiveUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -56,8 +71,12 @@ export default function UserManagement() {
   // Anlegen-Formular erst nach Klick auf "+" sichtbar
   const [listFilter, setListFilter] = useState('');
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const createFormRef = useRef<HTMLFormElement>(null);
 
   const filteredUsers = users.filter(user => matchesListFilter(user, listFilter));
+  const filteredInactiveUsers = inactiveUsers.filter(u =>
+    u.username.toLowerCase().includes(listFilter.trim().toLowerCase())
+  );
 
   const fetchUsers = async () => {
     try {
@@ -72,6 +91,7 @@ export default function UserManagement() {
       if (!response.ok) {
         setError(data.error || 'Fehler beim Laden der Benutzer');
         setUsers([]);
+        setInactiveUsers([]);
         return;
       }
       if (data.users) {
@@ -79,6 +99,7 @@ export default function UserManagement() {
       } else {
         setUsers([]);
       }
+      setInactiveUsers(Array.isArray(data.inactiveUsers) ? data.inactiveUsers : []);
     } catch {
       setError('Fehler beim Laden der Benutzer');
     } finally {
@@ -139,6 +160,20 @@ export default function UserManagement() {
     } finally {
       setCreating(false);
     }
+  };
+
+  // Schnellaktivierung eines nicht aktiven Benutzers: Das bestehende
+  // Anlegen-Formular wird mit dem Benutzernamen vorbefüllt (Passwortvergabe
+  // inklusive Passwortrichtlinie-Prüfung bleibt unverändert).
+  const startActivation = (username: string) => {
+    setNewUsername(username);
+    setNewPassword('');
+    setShowCreateForm(true);
+    setError('');
+    setSuccess('');
+    requestAnimationFrame(() => {
+      createFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
   };
 
   const handleDelete = async (username: string) => {
@@ -456,7 +491,7 @@ export default function UserManagement() {
 
           {/* Create User Form (eingeklappt, öffnet sich per "+") */}
           {showCreateForm && (
-            <form onSubmit={handleCreate} className="space-y-3 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg">
+            <form onSubmit={handleCreate} ref={createFormRef} className="space-y-3 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg">
               <h4 className="font-medium text-sm">Neuen Benutzer anlegen</h4>
               <div className="grid grid-cols-2 gap-2">
                 <input
@@ -531,7 +566,7 @@ export default function UserManagement() {
 
           {loading ? (
             <div className="text-sm text-gray-500">Lade...</div>
-          ) : filteredUsers.length === 0 ? (
+          ) : filteredUsers.length === 0 && filteredInactiveUsers.length === 0 ? (
             <div className="text-sm text-gray-500">
               {listFilter.trim() ? 'Keine Benutzer gefunden für diese Suche' : 'Keine weiteren Benutzer'}
             </div>
@@ -721,6 +756,54 @@ export default function UserManagement() {
                 )}
               </div>
             ))
+          )}
+
+          {/* Nicht aktivierte Benutzer: haben Diktate (API-Upload), aber kein
+              Benutzerkonto. Deutlich in Amber markiert, mit Schnellaktivierung
+              über das Anlegen-Formular (Passwort vergeben). */}
+          {filteredInactiveUsers.length > 0 && (
+            <div className="pt-3 mt-3 border-t border-amber-300 dark:border-amber-700">
+              <div className="flex items-center gap-2 flex-wrap mb-2">
+                <h4 className="font-medium text-sm text-amber-700 dark:text-amber-400">Nicht aktiv</h4>
+                <span className="text-xs bg-amber-500 text-white px-2 py-0.5 rounded">
+                  {filteredInactiveUsers.length}
+                </span>
+                <span className="text-xs text-gray-500 dark:text-gray-400">
+                  Diktate ohne Benutzerzugang — per „Zugang anlegen“ aktivieren.
+                </span>
+              </div>
+              <div className="space-y-2">
+                {filteredInactiveUsers.map((u) => (
+                  <div
+                    key={u.username}
+                    className="flex items-center justify-between gap-2 p-2 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg"
+                  >
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-medium">{u.username}</span>
+                      <span
+                        className="text-xs bg-amber-500 text-white px-2 py-0.5 rounded"
+                        title="Hat Diktate, aber kein Benutzerkonto"
+                      >
+                        Nicht aktiv
+                      </span>
+                      <span className="text-xs text-gray-500 dark:text-gray-400">
+                        {u.dictationCount} {u.dictationCount === 1 ? 'Diktat' : 'Diktate'}
+                        {u.lastDictationAt && formatShortDate(u.lastDictationAt)
+                          ? ` · zuletzt ${formatShortDate(u.lastDictationAt)}`
+                          : ''}
+                      </span>
+                    </div>
+                    <button
+                      onClick={() => startActivation(u.username)}
+                      className="btn btn-primary text-xs shrink-0"
+                      title={`Zugang für "${u.username}" anlegen (Passwort vergeben)`}
+                    >
+                      Zugang anlegen
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       </div>

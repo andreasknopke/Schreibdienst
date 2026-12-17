@@ -4,6 +4,7 @@ import {
   deleteUserWithRequest, 
   changePasswordWithRequest, 
   listUsersWithRequest, 
+  listInactiveUsersWithRequest,
   authenticateUserWithRequest, 
   updateUserPermissionsWithRequest,
   renameUserWithRequest
@@ -42,7 +43,10 @@ export async function GET(request: NextRequest) {
     }
 
     const users = await listUsersWithRequest(request);
-    return NextResponse.json({ users });
+    // Nicht aktivierte Benutzer (Diktate ohne Konto) mitliefern, damit die
+    // Benutzerverwaltung sie markiert und schnell aktivieren kann.
+    const inactiveUsers = await listInactiveUsersWithRequest(request);
+    return NextResponse.json({ users, inactiveUsers });
   } catch (error) {
     console.error('[Users GET] Error:', error);
     return NextResponse.json({ error: 'Fehler beim Laden der Benutzer', users: [] }, { status: 500 });

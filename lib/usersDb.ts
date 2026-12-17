@@ -593,6 +593,38 @@ export async function listUsersWithRequest(request: NextRequest): Promise<{ user
   }
 }
 
+// Nicht aktivierte Benutzer: Benutzernamen, die Diktate haben (aktiv +
+// archiviert), aber kein Benutzerkonto. Entstehen, wenn Diktate per API
+// (import-dictation) für noch nicht angelegte Nutzer übertragen werden.
+// Root ist System-Benutzer ohne users-Zeile und wird bewusst nicht gezählt.
+export async function listInactiveUsersWithRequest(
+  request: NextRequest
+): Promise<{ username: string; dictationCount: number; lastDictationAt: string }[]> {
+  try {
+    const db = await getPoolForRequest(request);
+    const [rows] = await db.execute<any[]>(
+      `SELECT d.username,
+              COUNT(*) AS dictation_count,
+              MAX(d.created_at) AS last_dictation_at
+       FROM offline_dictations d
+       WHERE d.username IS NOT NULL AND d.username <> ''
+         AND LOWER(d.username) <> 'root'
+         AND d.username NOT IN (SELECT username FROM users)
+       GROUP BY d.username
+       ORDER BY d.username`
+    );
+
+    return (rows as any[]).map(r => ({
+      username: r.username,
+      dictationCount: Number(r.dictation_count) || 0,
+      lastDictationAt: r.last_dictation_at ? new Date(r.last_dictation_at).toISOString() : '',
+    }));
+  } catch (error) {
+    console.error('[Users] Inactive list error (with request):', error);
+    return [];
+  }
+}
+
 // Create user with Request context
 export async function createUserWithRequest(
   request: NextRequest,

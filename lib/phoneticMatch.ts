@@ -912,6 +912,21 @@ const SHORT_EXPLICIT_MATCH_SIMILARITY = 0.8;
 const SHORT_EXPLICIT_VARIATION_SIMILARITY = 0.82;
 const SHORT_PHONETIC_WORD_LENGTH = 8;
 
+/**
+ * Untergrenze für den „gleicher-Code"-Pfad (Pass 1).
+ *
+ * Die STT schreibt einen gehörteten Begriff manchmal völlig anders, behält
+ * aber das Konsonanten-Gerüst bei – und genau das codiert die Kölner
+ * Phonetik: „CT-Trocks", „CT-Torks" und „CT-Thorcks" laufen alle auf denselben
+ * Code (`82748`) wie „CT-Throx" zusammen, sind aber 3–4 Zeichen entfernt und
+ * fallen damit durch die enge Editier-Distanz (1) und die Similarity-Schwelle
+ * (0,8). Für diesen Fall gilt hier eine bewusst niedrigere Schwelle – die
+ * Sicherheit kommt nicht aus der Distanz, sondern daraus, dass (1) der Code
+ * identisch ist (Konsonanten-Gerüst gleich) und (2) die Vokalsperre
+ * undichte Vokal-Verhörer wie e↔u („Besserung"/„Buschierung") aussortiert.
+ */
+const SAME_CODE_VARIANT_MIN_SIMILARITY = 0.5;
+
 /** Untergrenze für den Akronym-Kernvergleich (Patch 1/3). */
 const ACRONYM_CORE_SIMILARITY = 0.8;
 /** Untergrenze für „Kern im anderen Kern enthalten“ (Patch 1). */
@@ -1465,11 +1480,29 @@ export function findPhoneticMatch(
       // weil Kölner Phonetik alle Vokale auf 0 wirft („mikroskopisch“ ≡
       // „makroskopisch“). Explizite Korrekturen (wrong ≠ correct) akzeptieren
       // nur die enge Editier-Distanz gegen die wrong-Form.
+      const editDistance = damerauLevenshtein(wordNorm, cand.wrongNorm);
       const withinEditBudget = cand.isSelfMapping
-        ? damerauLevenshtein(wordNorm, cand.wrongNorm) <= selfMappingMaxEdits
-        : damerauLevenshtein(wordNorm, cand.wrongNorm) <= explicitMaxEdits;
+        ? editDistance <= selfMappingMaxEdits
+        : editDistance <= explicitMaxEdits;
 
-      if (withinEditBudget && similarity >= minSimilarity && vowelsAreConfusable(word, cand.wrong)) {
+      // Gelockerter Pfad für STT-Varianten: Der identische Kölner-Code (dieser
+      // Pass) plus die Vokalsperre tragen die Sicherheit – die enge
+      // Editier-Distanz würde phonetisch identischen, aber anders geschriebenen
+      // Formen („CT-Trocks" für „CT-Throx") aussperren.
+      //
+      // Nur für Standard-Einträge (wrong ≠ correct). User-Einträge
+      // (persönlich/Gruppe) sind deterministisch: sie dürfen nie über einen
+      // unscharfen phonetischen Pfad greifen – sonst würde z. B. eine
+      // Gruppen-Korrektur „Unauffülliger" → „Unauffälliger" aus einer
+      // fusionierten, zufällig gleich codierten Wortform („unauffällig Herr")
+      // angewendet. Selbst-Einträge bleiben ebenfalls eng.
+      const isUserEntry = cand.source === 'private' || cand.source === 'group';
+      const sameCodeVariant = !cand.isSelfMapping
+        && !isUserEntry
+        && similarity >= SAME_CODE_VARIANT_MIN_SIMILARITY;
+
+      if (vowelsAreConfusable(word, cand.wrong)
+        && ((withinEditBudget && similarity >= minSimilarity) || sameCodeVariant)) {
         const confidence = 0.5 + (similarity * 0.5);
         if (!bestMatch || confidence > bestMatch.confidence) {
             bestMatch = { correct: cand.correct, confidence, similarity, minSimilarity, matchedEntry: cand };

@@ -88,6 +88,38 @@ describe('phonetisches Matching – identischer Kölner Code ist kein Freifahrts
   });
 });
 
+describe('phonetisches Matching – STT-Varianten mit identischem Kölner Code', () => {
+  // Die Stt schreibt „CT-Thorax“ je nach Durchgang leicht unterschiedlich
+  // (CT-Trox, CT-Torks, CT-Trocks …). Alle Varianten haben denselben Kölner
+  // Code wie der Eintrag und sollen deterministisch gematcht werden, auch wenn
+  // die Editierdistanz hoch ist. Der Vokal-Guard trägt die Sicherheit.
+  const ctIndex = buildPhoneticIndex([
+    { wrong: 'CT-Throx', correct: 'CT-Thorax' },
+    { wrong: 'CT-Thorx', correct: 'CT-Thorax' },
+  ]);
+
+  it('matcht CT-Trox/CT-Torks/CT-Trocks auf CT-Thorax', () => {
+    expect(findPhoneticMatch('CT-Trox', ctIndex)?.correct).toBe('CT-Thorax');
+    expect(findPhoneticMatch('CT-Torks', ctIndex)?.correct).toBe('CT-Thorax');
+    expect(findPhoneticMatch('CT-Trocks', ctIndex)?.correct).toBe('CT-Thorax');
+  });
+
+  it('lässt das korrekte CT-Thorax unverändert', () => {
+    expect(applyPhoneticCorrections('Im CT-Thorax und Abdomen.', ctIndex)).toBe(
+      'Im CT-Thorax und Abdomen.'
+    );
+  });
+
+  it('User-Einträge (Gruppe) bleiben exakt – kein Same-Code-Match', () => {
+    // Same-Code-Varianten sind nur für Standard-Wörterbuch-Einträge gedacht.
+    // Ein Gruppen-Eintrag darf nicht über den breiten Pfad greifen.
+    const groupIndex = buildPhoneticIndex([
+      { wrong: 'Unauffülliger', correct: 'Unauffälliger', source: 'group' },
+    ]);
+    expect(findPhoneticMatch('unauffällig Herr', groupIndex)).toBeNull();
+  });
+});
+
 describe('phonetisches Matching – Akronyme nur für akronymartige Eingaben', () => {
   const index = buildPhoneticIndex([{ wrong: 'Hüft-Etapp', correct: 'Hüft-TEP' }]);
 

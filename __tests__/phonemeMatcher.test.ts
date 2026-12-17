@@ -116,6 +116,41 @@ describe('Stufe A – CTC-Rauschen', () => {
   });
 });
 
+describe('Stufe A – Near-Praefix-Wortpaare (Thrombozytopenie/Thrombozyten)', () => {
+  // Realfall: das Sidecar hoert "Thrombozytopenie" (langes Wort), Schreiber
+  // gibt es falsch als kuerzeres Praefix-Wort "Thrombozyten" wieder.
+  const ENTRY: ConfusableEntry = { word: 'Thrombozytopenie', alternatives: ['Thrombozyten'] };
+  const THROMBOZYTOPENIE_PHONES = 't r ɑ m b oː p t i d uː d r n i'.split(' ');
+
+  it('laesst Thrombozytopenie stehen, wenn die Akustik das lange Wort hoert', () => {
+    const res = correctConfusableWords('Thrombozytopenie', THROMBOZYTOPENIE_PHONES, [ENTRY]);
+    expect(res.text).toBe('Thrombozytopenie');
+    expect(res.corrections).toEqual([]);
+  });
+
+  it('trafft keine replace/suggest-Entscheidung fuer das Praefix-Wort bei langem Fenster', () => {
+    const res = matchConfusableWordsWithIpa('Thrombozytopenie', THROMBOZYTOPENIE_PHONES, [ENTRY], {
+      mode: 'full',
+    });
+    const d = res.decisions[0];
+    expect(d).toBeDefined();
+    expect(d!.action).toBe('keep');
+  });
+
+  it('schlaegt Thrombozyten weiter vor, wenn die Akustik wirklich das kurze Wort hoert', () => {
+    // Gegenprobe: bei echter "Thrombozyten"-Akustik darf die Korrektur
+    // weiterhin greifen (der Praefix-Schutz blockiert sie nicht).
+    const genuineShort = 't ʁ ɔ m b oː ts yː t ɛ n'.split(' ');
+    const res = matchConfusableWordsWithIpa('Thrombozytopenie', genuineShort, [ENTRY], {
+      mode: 'full',
+    });
+    const d = res.decisions[0];
+    expect(d).toBeDefined();
+    expect(d!.action).not.toBe('keep');
+  });
+});
+
+
 describe('Stufe A – abgestufte Aktion im Modus full', () => {
   // Deutlich verrauschte Akustik: die Alternative ist klar besser, aber nicht
   // gut genug für eine stille Ersetzung -> Klammer-Option.

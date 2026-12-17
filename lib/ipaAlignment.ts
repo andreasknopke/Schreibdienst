@@ -808,6 +808,28 @@ export interface RegionSearchOptions {
 }
 
 /**
+ * Starke „Near-Präfix"-Beziehung zwischen zwei Phone-Ketten: Die kürzere ist
+ * überwiegend Präfix der längeren (z. B. „Thrombozyten" zu
+ * „Thrombozytopenie" — erste 10 von 12 Phonemn identisch).
+ *
+ * Bei solchen Wortpaaren darf das Suchfenster nicht unter die Länge des
+ * längeren Wortes fallen: Ein kurz geschnittenes Fenster würde sonst
+ * zugunsten des kurzen Präfix-Wortes entscheiden, obwohl die Akustik das
+ * lange Wort enthält (Realfall: „Thrombozytopenie" wird als
+ * „Thrombozyten" vorgeschlagen).
+ */
+function hasNearPrefixRelation(a: string[], b: string[], minRatio = 0.6): boolean {
+  const shorter = a.length <= b.length ? a : b;
+  const longer = a.length <= b.length ? b : a;
+  if (shorter.length === 0) return false;
+  let common = 0;
+  while (common < shorter.length && common < longer.length && shorter[common] === longer[common]) {
+    common++;
+  }
+  return common / shorter.length >= minRatio;
+}
+
+/**
  * Bewertet mehrere Kandidaten (je Kandidat eine Menge Aussprachevarianten) auf
  * demselben lokalen Phone-Fenster.
  *
@@ -846,8 +868,31 @@ export function scoreCandidatesInRegion(
   const lengths = candidateVariants
     .map((vs) => Math.min(...vs.map((v) => v.length)))
     .filter((l) => l > 0);
-  const minLen = Math.max(3, Math.min(...lengths) - minExtra);
-  const maxLen = Math.max(minLen, Math.max(...lengths) + maxExtra);
+  const maxCandidateLen = Math.max(...lengths);
+
+  // Near-Praefix-Wortpaare (z. B. „Thrombozytopenie"/„Thrombozyten") duerfen
+  // kein zu kurzes Fenster bekommen: Sonstuestuerzt die Fenstersuche zugunsten
+  // des kurzen Praefix-Wortes ab, obwohl die Akustik das lange Wort enthaelt.
+  // Bei „normalen" Paaren (z. B. „Atria"/„Arteria", gemeinsame Praefixe = 1)
+  // bleibt das kuerzere Fenster noetig, damit die kurze Alternative ueber-
+  //haupt matchen kann — dort gilt die alte Grenze weiter.
+  const candidateReps = candidateVariants.map((vs) =>
+    preparePhones(vs.reduce((x, y) => (x.length >= y.length ? x : y))),
+  );
+  let hasPrefixPair = false;
+  for (let i = 0; i < candidateReps.length && !hasPrefixPair; i++) {
+    for (let j = i + 1; j < candidateReps.length; j++) {
+      if (hasNearPrefixRelation(candidateReps[i], candidateReps[j])) {
+        hasPrefixPair = true;
+        break;
+      }
+    }
+  }
+
+  const minLen = hasPrefixPair
+    ? Math.max(3, maxCandidateLen)
+    : Math.max(3, Math.min(...lengths) - minExtra);
+  const maxLen = Math.max(minLen, maxCandidateLen + maxExtra);
 
   const coreStart = Math.min(Math.max(0, start), total - 1);
   const coreEnd = Math.min(Math.max(coreStart + 1, end), total);

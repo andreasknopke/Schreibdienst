@@ -211,6 +211,23 @@ describe('phonetisches Matching – Vokalsperre', () => {
 
     expect(findPhoneticMatch('Parikard', index)?.correct).toBe('Perikard');
   });
+
+  it('sperrt e ↔ u als nicht verwechselbar („Besserung“/„Buschierung“)', () => {
+    // Beide Wörter laufen über die Kölner Phonetik auf denselben Code (18764)
+    // hinaus – nur die Vokalsperre erkennt, dass e und u kein Verhörer-Paar
+    // sind („BESS“ vs. „BUSCH“).
+    expect(vowelsAreConfusable('Besserung', 'Buschierung')).toBe(false); // e ↔ u
+    expect(vowelsAreConfusable('Besserung', 'Bougierung')).toBe(false);
+  });
+
+  it('macht aus „Besserung“ kein „Bougierung“', () => {
+    const index = buildPhoneticIndex([{ wrong: 'Buschierung', correct: 'Bougierung' }]);
+
+    expect(findPhoneticMatch('Besserung', index)).toBeNull();
+    expect(applyPhoneticCorrections('Besserung im Verlauf.', index)).toBe(
+      'Besserung im Verlauf.'
+    );
+  });
 });
 
 describe('phonetisches Matching – User-Einträge greifen nur deterministisch', () => {

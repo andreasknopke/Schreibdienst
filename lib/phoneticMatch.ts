@@ -950,16 +950,18 @@ const EXPLICIT_MAX_EDITS_PER_WORD = 1;
  * Abweichung verwirft eine phonetische Ersetzung.
  *
  * Hintergrund: Kölner Phonetik wirft alle Vokale auf `0` – „mikroskopisch“ und
- * „makroskopisch“ sind damit nicht unterscheidbar. Alles nicht Genannte bleibt
+ * „makroskopisch“ sind damit nicht unterscheidbar, und selbst völlig
+ * unterschiedliche Vokale wie e↔u („Besserung“/„Buschierung“, beide Code
+ * 18764) fallen einem Code-Match zum Opfer. Alles nicht Genannte bleibt
  * bewusst durchlässig, weil es dialektbedingt verwechselt werden kann:
  * o↔a, u↔o, e↔ä, e↔i, e↔a, y↔i/ü, ö↔e, u↔ü.
  */
 const NON_CONFUSABLE_VOWEL_PAIRS = new Set(
-  ['ai', 'ay', 'au', 'io', 'oy'].map((pair) => [...pair].sort().join(''))
+  ['ai', 'ay', 'au', 'eu', 'io', 'oy'].map((pair) => [...pair].sort().join(''))
 );
 
 /** Nur diese einfachen Vokale werden gegeneinander geprüft. */
-const CHECKED_VOWELS = new Set(['a', 'i', 'o', 'u', 'y']);
+const CHECKED_VOWELS = new Set(['a', 'e', 'i', 'o', 'u', 'y']);
 
 /**
  * Zerlegt ein Wort in Vergleichs-Tokens: Konsonanten einzeln, Vokale als

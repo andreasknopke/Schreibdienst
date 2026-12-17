@@ -39,6 +39,8 @@ interface CorrectionLogMetadata {
   mode?: string;
   corrections?: PhonemCorrectionItem[];
   suggestions?: PhonemSuggestionItem[];
+  /** Akustisch erkannte Phone (IPA) – der Phonem-String des Sidecars. */
+  phones?: string[];
 }
 
 interface CorrectionLogEntry {
@@ -465,11 +467,21 @@ export default function CorrectionLogViewer({ dictationId, onClose }: Correction
 
                           {renderDictionaryOperations(log)}
 
-                          {log.correction_type === 'phonem' && (log.metadata?.corrections?.length || log.metadata?.suggestions?.length || log.metadata?.debug) ? (
+                          {log.correction_type === 'phonem' && (log.metadata?.corrections?.length || log.metadata?.suggestions?.length || log.metadata?.debug || log.metadata?.phones?.length) ? (
                             <div className="bg-teal-50 dark:bg-teal-900/20 border border-teal-200 dark:border-teal-800 rounded-lg p-3 space-y-2">
                               <div className="text-xs font-medium text-teal-800 dark:text-teal-300">
                                 🎵 Phonem-Befund{log.metadata?.mode ? ` (Modus: ${log.metadata.mode})` : ''}:
                               </div>
+                              {log.metadata?.phones && log.metadata.phones.length > 0 && (
+                                <div>
+                                  <div className="text-[11px] font-medium text-teal-700 dark:text-teal-400 mb-0.5">
+                                    Phonem-String ({log.metadata.phones.length} Phone):
+                                  </div>
+                                  <div className="bg-white dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 rounded p-1.5 text-[11px] font-mono text-teal-900 dark:text-teal-200 max-h-24 overflow-y-auto break-words whitespace-pre-wrap">
+                                    {log.metadata.phones.join(' ')}
+                                  </div>
+                                </div>
+                              )}
                               {log.metadata?.corrections && log.metadata.corrections.length > 0 && (
                                 <div className="flex flex-wrap gap-1.5">
                                   {log.metadata.corrections.map((c, idx) => (

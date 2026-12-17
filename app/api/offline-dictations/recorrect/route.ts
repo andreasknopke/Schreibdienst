@@ -656,6 +656,9 @@ export async function POST(req: NextRequest) {
                 corrections: phonemOutcome.corrections,
                 suggestions: phonemOutcome.suggestions,
                 mode: phonemMode(),
+                // Akustisch erkannte Phone (IPA) mitprotokollieren, damit der
+                // Phonem-String im Protokoll nachvollziehbar ist.
+                phones: phonemOutcome.phones,
               }
             );
           } catch (logError: any) {

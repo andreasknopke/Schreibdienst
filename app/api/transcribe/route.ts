@@ -498,22 +498,32 @@ export async function POST(request: NextRequest) {
         result.text = dosageRescue.text;
         phoneticDebug += ', Dosierschema aus Phonem gesetzt';
       } else if (dosageRescue.skipped) {
+        const detected = dosageRescue.formatted?.length
+          ? `, erkannt: ${dosageRescue.formatted.join(', ')}`
+          : '';
         console.log(
           `[Transcribe] Dosierschema nicht gesetzt: ${dosageRescue.skipped} ` +
-            `(${dosageRescue.occurrences} gesprochen, ${dosageRescue.candidates ?? 0} im Text)`,
+            `(${dosageRescue.occurrences} gesprochen, ${dosageRescue.candidates ?? 0} im Text${detected})`,
         );
         phoneticDebug +=
           `, Dosierschema nicht gesetzt (${dosageRescue.skipped}: ` +
-          `${dosageRescue.occurrences} gesprochen, ${dosageRescue.candidates ?? 0} im Text)`;
+          `${dosageRescue.occurrences} gesprochen, ${dosageRescue.candidates ?? 0} im Text${detected})`;
       }
     } else if (phonemSidecarEnabled() && !phonemPrefetch) {
       console.log('[Transcribe] Phonem-Prefetch nicht gestartet – Rettungsnetze übersprungen');
+      phoneticDebug += `, Phonem-Prefetch nicht gestartet (Modus ${phonemMode()})`;
     }
 
     // Gegenstück zum Roh-Log oben: So geht der Text an den Browser.
     if (process.env.TRANSCRIBE_LOG_RAW !== '0') {
       console.log(`[Transcribe] Antworttext (${result.provider}): ${JSON.stringify(result.text)}`);
     }
+
+    // Auch wenn der Wörterbuch-Abgleich übersprungen wurde, kann der Sidecar
+    // für die Rettungsnetze gelaufen sein. Die Phone-Kette dann trotzdem für
+    // die Browser-Diagnose mitschicken (das Promise ist bereits aufgelöst).
+    const resolvedPhonem = phonemPrefetch ? await phonemPrefetch.catch(() => null) : null;
+    const diagnosticPhones = confusableOutcome.phones ?? resolvedPhonem?.phones;
 
     return NextResponse.json({
       text: result.text,
@@ -526,7 +536,7 @@ export async function POST(request: NextRequest) {
       phoneticDebug: phonemSidecarEnabled() ? phoneticDebug : undefined,
       // Die komplette Phone-Kette des Chunks – damit sie (v. a. im
       // Diagnose-Mode PHONEM_LOG_PHONES) auch in der Browser-Konsole sichtbar ist.
-      phoneticPhones: phonemSidecarEnabled() ? confusableOutcome.phones : undefined,
+      phoneticPhones: phonemSidecarEnabled() ? diagnosticPhones : undefined,
       // Stufe B: gesetzte Klammer-Optionen (Diagnose/Transparenz).
       phoneticSuggestions: confusableOutcome.suggestions?.length ? confusableOutcome.suggestions : undefined,
     });

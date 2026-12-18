@@ -333,6 +333,7 @@ export function rescueSpokenDosages(text: string, phones: string[]): SpokenDosag
       replaced: 0,
       occurrences: occurrences.length,
       candidates: candidates.length,
+      formatted: occurrences.map((o) => o.formatted),
       skipped: 'Anzahl gesprochener Schemata weicht von der Textliste ab',
     };
   }

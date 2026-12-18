@@ -60,6 +60,13 @@ describe('findSpokenDosageOccurrences', () => {
   it('erkennt „einhundert" nicht als Schema', () => {
     expect(findSpokenDosageOccurrences(phonesOf('einhundert'))).toEqual([]);
   });
+
+  it('toleriert ein vom CTC verschlucktes Phone in „eins"', () => {
+    const phones = phonesOf('eins null null');
+    // /s/ aus „eins" fehlt: aɪ n s n ʊ l n ʊ l -> aɪ n n ʊ l n ʊ l
+    phones.splice(2, 1);
+    expect(findSpokenDosageOccurrences(phones).map((o) => o.formatted)).toEqual(['1-0-0']);
+  });
 });
 
 describe('rescueSpokenDosages', () => {
@@ -188,6 +195,7 @@ describe('rescueSpokenDosages', () => {
     );
     expect(res.text).toBe(text);
     expect(res.skipped).toBe('Anzahl gesprochener Schemata weicht von der Textliste ab');
+    expect(res.formatted).toEqual(['1-0-0', '1/2-0-0']);
   });
 });
 

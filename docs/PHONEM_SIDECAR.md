@@ -223,7 +223,11 @@ Greift online (Route) und offline (`applyFinalPhonemCorrection`), nur im Modus
    laufen, stimmten ihre Offsets nicht mehr – Folge wären doppelte oder
    verschachtelte Klammern wie `[Atria/[Atria/Arteria]]`.
 5. Antwort enthält zusätzlich `phoneticDebug` (Kurzstatistik) und – falls
-   vorhanden – `phoneticPhones` / `phoneticSuggestions` für die Diagnose.
+   vorhanden – `phoneticPhones` / `phoneticSuggestions` für die Diagnose. Die
+   Phone-Kette wird auch dann mitgeschickt, wenn der Wörterbuch-Abgleich wegen
+   fehlendem Schlüsselwort übersprungen wurde, der Sidecar aber für die
+   Rettungsnetze lief. Ein nicht gestarteter Prefetch (z. B. `PHONEM_MODE=detect`)
+   steht als Grund in `phoneticDebug`.
 6. Zum Schluss die Rettungsnetze (siehe oben) auf dem
    verwechslungskorrigierten Text: erst „Schrägstrich", dann „Punkt", dann
    Dosierschema.

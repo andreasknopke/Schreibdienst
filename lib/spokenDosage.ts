@@ -17,10 +17,10 @@
 
 import { wordToIpaVariants } from './germanG2p';
 import { phoneChain, sequenceCost } from './spokenPunctuation';
-import { preparePhones } from './ipaAlignment';
+import { phoneSubstitutionCost, preparePhones } from './ipaAlignment';
 
 /** Maximal erlaubte Alignment-Kosten pro Phone für ein einzelnes Slot-Wort. */
-export const SPOKEN_DOSAGE_MAX_SLOT_COST = 0.25;
+export const SPOKEN_DOSAGE_MAX_SLOT_COST = 0.3;
 /** Maximal erlaubte durchschnittliche Kosten über alle drei Slots. */
 export const SPOKEN_DOSAGE_MAX_COST = 0.1;
 
@@ -76,13 +76,14 @@ function matchSlotAt(chain: string[], index: number): SlotMatch[] {
   for (const pattern of SLOT_PATTERNS) {
     let bestForSlot: SlotMatch | null = null;
     for (const variant of pattern.variants) {
-      // Billiger Vorfilter: Ohne passendes Start-Phone beginnt hier kein
-      // Slot-Wort. Ohne ihn kostet ein langes Diktat spürbar Rechenzeit.
-      if (variant[0] !== chain[index]) continue;
-      // Ein Phone mehr darf belegt werden (verschmolzene Aussprache); weniger
-      // nie – sonst passt ein kürzeres Wort auf das längere.
-      for (const extra of [0, 1]) {
-        const length = variant.length + extra;
+      // Billiger Vorfilter: Passt das Start-Phone nicht einmal grob, kann das
+      // Slot-Wort hier nicht beginnen. Hält lange Diktate schnell.
+      if (phoneSubstitutionCost(variant[0], chain[index]) > 0.35) continue;
+      // Das CTC-Modell verschluckt oder verschmilzt gelegentlich ein Phone
+      // („eins“ → /aɪ n/). Deshalb dürfen Varianten +1 wie -1 Phone belegen;
+      // die Gesamtkosten-Schwelle bleibt trotzdem eng.
+      for (const delta of [-1, 0, 1]) {
+        const length = variant.length + delta;
         if (length < 2 || index + length > chain.length) continue;
         const slice = chain.slice(index, index + length);
         const cost = sequenceCost(variant, slice) / Math.max(variant.length, length);
@@ -259,11 +260,11 @@ function findSchemeCandidates(text: string): SchemeCandidate[] {
         continue;
       }
 
-      const isScheme = SCHEME_TOKEN.test(token);
-      const isCorrupt =
-        !isScheme &&
-        CORRUPT_TOKEN.test(token) &&
-        (inSection || DOSE_UNIT_END.test(prevToken));
+      const afterUnit = DOSE_UNIT_END.test(prevToken);
+      const isScheme = SCHEME_TOKEN.test(token) && (inSection || afterUnit);
+      // Verfälschte Zahlen nur direkt nach einer Einheit – sonst würde z. B.
+      // „12.000 IE“ als Dosis-Kandidat zählen.
+      const isCorrupt = !isScheme && CORRUPT_TOKEN.test(token) && afterUnit;
       if (isScheme || isCorrupt) {
         const start = section.start + match.index;
         candidates.push({ text: token, start, end: start + token.length, corrupt: isCorrupt });
@@ -290,6 +291,8 @@ export interface SpokenDosageRescue {
   skipped?: SpokenDosageSkipReason;
   /** Diagnose: die erkannten Schemata in Reihenfolge. */
   formatted?: string[];
+  /** Diagnose: Anzahl der Schema-Kandidaten im Text. */
+  candidates?: number;
 }
 
 /**
@@ -319,6 +322,7 @@ export function rescueSpokenDosages(text: string, phones: string[]): SpokenDosag
       text,
       replaced: 0,
       occurrences: 0,
+      candidates: candidates.length,
       skipped: 'keine gesprochenen Dosierschemata in der Phone-Kette',
     };
   }
@@ -328,6 +332,7 @@ export function rescueSpokenDosages(text: string, phones: string[]): SpokenDosag
       text,
       replaced: 0,
       occurrences: occurrences.length,
+      candidates: candidates.length,
       skipped: 'Anzahl gesprochener Schemata weicht von der Textliste ab',
     };
   }
@@ -350,6 +355,7 @@ export function rescueSpokenDosages(text: string, phones: string[]): SpokenDosag
     text: result,
     replaced: edits.length,
     occurrences: occurrences.length,
+    candidates: candidates.length,
     formatted: occurrences.map((o) => o.formatted),
   };
 }

@@ -155,6 +155,23 @@ describe('rescueSpokenDosages', () => {
     expect(res.replaced).toBe(5);
   });
 
+  it('erkennt das Schema, wenn „12.000 IE“ neben der Einheit steht', () => {
+    const text =
+      'Medikation bei Entlassung: Pantothol 40 mg 1,00, HCT 25 mg 1,500, Amlodipin 5 mg 1,00, ' +
+      'Olmesatan 20 mg 1,00, Dekos. 12.000 IE 100. Nur bei 30 Tropfen bei Bedarf bis viermal täglich.';
+    const res = rescueSpokenDosages(text, phonesOf(SPOKEN_EXAMPLE));
+    expect(res.text).toContain('Dekos. 12.000 IE 1-0-0');
+    expect(res.replaced).toBe(5);
+  });
+
+  it('erkennt einen Online-Chunk mit Kontrollwort „Doppelpunkt“', () => {
+    const res = rescueSpokenDosages(
+      'Medikation Doppelpunkt Dekristol 10 mg 100',
+      phonesOf('Medikation Doppelpunkt Dekristol zehn Milligramm eins null null'),
+    );
+    expect(res.text).toBe('Medikation Doppelpunkt Dekristol 10 mg 1-0-0');
+  });
+
   it('erkennt einen einzelnen Medikamenteneintrag ohne Abschnittstitel (Online-Chunk)', () => {
     const res = rescueSpokenDosages(
       'Pantothal 40 mg 1,00',

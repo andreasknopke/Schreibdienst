@@ -487,17 +487,27 @@ export async function POST(request: NextRequest) {
       }
 
       const dosageRescue = await rescueSpokenDosagesFromPrefetch(result.text, phonemPrefetch);
-      if (dosageRescue && dosageRescue.replaced > 0) {
+      if (!dosageRescue) {
+        console.log('[Transcribe] Dosierschema: kein Phonem-Ergebnis (Sidecar nicht erreichbar oder keine Phone)');
+        phoneticDebug += ', Dosierschema: kein Phonem-Ergebnis';
+      } else if (dosageRescue.replaced > 0) {
         console.log(
           `[Transcribe] Dosierschema aus Phonem gesetzt (${dosageRescue.replaced} von ${dosageRescue.occurrences} gesprochen): ` +
             `${JSON.stringify(result.text)} -> ${JSON.stringify(dosageRescue.text)}`,
         );
         result.text = dosageRescue.text;
         phoneticDebug += ', Dosierschema aus Phonem gesetzt';
-      } else if (dosageRescue && dosageRescue.occurrences > 0 && dosageRescue.skipped) {
-        console.log(`[Transcribe] Gesprochenes Dosierschema erkannt, aber nicht gesetzt: ${dosageRescue.skipped}`);
-        phoneticDebug += `, gesprochenes Dosierschema nicht gesetzt (${dosageRescue.skipped})`;
+      } else if (dosageRescue.skipped) {
+        console.log(
+          `[Transcribe] Dosierschema nicht gesetzt: ${dosageRescue.skipped} ` +
+            `(${dosageRescue.occurrences} gesprochen, ${dosageRescue.candidates ?? 0} im Text)`,
+        );
+        phoneticDebug +=
+          `, Dosierschema nicht gesetzt (${dosageRescue.skipped}: ` +
+          `${dosageRescue.occurrences} gesprochen, ${dosageRescue.candidates ?? 0} im Text)`;
       }
+    } else if (phonemSidecarEnabled() && !phonemPrefetch) {
+      console.log('[Transcribe] Phonem-Prefetch nicht gestartet – Rettungsnetze übersprungen');
     }
 
     // Gegenstück zum Roh-Log oben: So geht der Text an den Browser.

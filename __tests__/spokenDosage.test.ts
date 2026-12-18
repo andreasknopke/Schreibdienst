@@ -1,0 +1,190 @@
+/**
+ * Tests: Medikationsschema-Rettungsnetz über die Phone-Kette.
+ *
+ * Ärzte diktieren Dosierschemata ziffernweise („eins null null"). Das STT
+ * schreibt daraus „1,00"/„100", „,500"/„1,500" oder „111". Nur die Phone-Kette
+ * verrät, dass drei einzelne Zahlwörter (ohne „komma") gesprochen wurden.
+ */
+
+import { findSpokenDosageOccurrences, rescueSpokenDosages } from '@/lib/spokenDosage';
+import { rescueSpokenDosagesFromPrefetch } from '@/lib/phonemCorrection';
+import { tokenizeTranscriptWithG2p } from '@/lib/germanG2p';
+import type { PhonemResult } from '@/lib/phonemSidecar';
+
+function phonesOf(text: string): string[] {
+  return tokenizeTranscriptWithG2p(text).flatMap((token) => token.primary);
+}
+
+function phonemResult(phones: string[]): PhonemResult {
+  return { phones, frames: [], dur: 3, infer_s: 0.4 };
+}
+
+function setEnv(vars: Record<string, string | undefined>) {
+  for (const [key, value] of Object.entries(vars)) {
+    if (value === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = value;
+    }
+  }
+}
+
+const SPOKEN_EXAMPLE = `
+Therapieempfehlungen ambulante Befundkontrollen Wiedervorstellung
+Medikation bei Entlassung
+Pantothyroid vierzig Milligramm eins null null
+HCT fünfundzwanzig Milligramm einhalb null null
+Amlodipin fünf Milligramm eins null null
+Olmesartan zwanzig Milligramm eins null null
+Dekristol tausend internationale Einheiten eins null null
+Novalgin dreißig Tropfen bei Bedarf bis viermal täglich
+`;
+
+describe('findSpokenDosageOccurrences', () => {
+  it('erkennt eins null null, einhalb null null und eins eins eins', () => {
+    const occurrences = findSpokenDosageOccurrences(
+      phonesOf('eins null null einhalb null null eins eins eins'),
+    );
+    expect(occurrences.map((o) => o.formatted)).toEqual(['1-0-0', '1/2-0-0', '1-1-1']);
+  });
+
+  it('erkennt „ein halb" getrennt gesprochen als 1/2-Slot', () => {
+    const occurrences = findSpokenDosageOccurrences(phonesOf('ein halb null null'));
+    expect(occurrences.map((o) => o.formatted)).toEqual(['1/2-0-0']);
+  });
+
+  it('erkennt gesprochenes „komma" nicht als Dosierschema', () => {
+    expect(findSpokenDosageOccurrences(phonesOf('eins komma null null'))).toEqual([]);
+  });
+
+  it('erkennt „einhundert" nicht als Schema', () => {
+    expect(findSpokenDosageOccurrences(phonesOf('einhundert'))).toEqual([]);
+  });
+});
+
+describe('rescueSpokenDosages', () => {
+  it('schreibt verfälschte Schemata im Medikationsabschnitt um', () => {
+    const text = [
+      'Therapieempfehlungen:',
+      'Ambulante Befundkontrollen, Wiedervorstellung am Punkt, um Punkt.',
+      '',
+      'Medikation bei Entlassung:',
+      'Pantothyroid 40 mg 1,00',
+      'HCT 25 mg ,500',
+      'Amlodipin 5 mg 1,500',
+      'Olmesartan 20 mg 100',
+      'Dekristol 1000IE 111',
+      'Novalgin 30 Tropfen bei Bedarf bis 4x/d',
+    ].join('\n');
+
+    const res = rescueSpokenDosages(text, phonesOf(SPOKEN_EXAMPLE));
+    expect(res.text).toBe(
+      [
+        'Therapieempfehlungen:',
+        'Ambulante Befundkontrollen, Wiedervorstellung am Punkt, um Punkt.',
+        '',
+        'Medikation bei Entlassung:',
+        'Pantothyroid 40 mg 1-0-0',
+        'HCT 25 mg 1/2-0-0',
+        'Amlodipin 5 mg 1-0-0',
+        'Olmesartan 20 mg 1-0-0',
+        'Dekristol 1000IE 1-0-0',
+        'Novalgin 30 Tropfen bei Bedarf bis 4x/d',
+      ].join('\n'),
+    );
+    expect(res.replaced).toBe(5);
+    expect(res.occurrences).toBe(5);
+  });
+
+  it('funktioniert bei einer einzeiligen, komma-getrennten STT-Liste', () => {
+    const text =
+      'Medikation bei Entlassung: Pantothal 40 mg 1,00, HCT 25 mg 1,500, Amlodipin 5 mg 1,00, ' +
+      'Olmesatan 20 mg 1,00, Dekos. Toll 1000 IE 100. Nur wegen 30 Tropfen bei Bedarf bis viermal täglich.';
+    const res = rescueSpokenDosages(text, phonesOf(SPOKEN_EXAMPLE));
+    expect(res.text).toBe(
+      'Medikation bei Entlassung: Pantothal 40 mg 1-0-0, HCT 25 mg 1/2-0-0, Amlodipin 5 mg 1-0-0, ' +
+        'Olmesatan 20 mg 1-0-0, Dekos. Toll 1000 IE 1-0-0. Nur wegen 30 Tropfen bei Bedarf bis viermal täglich.',
+    );
+    expect(res.replaced).toBe(5);
+  });
+
+  it('lässt Zahlen außerhalb des Medikationsabschnitts unangetastet', () => {
+    const text = [
+      'Befund:',
+      'Leukozyten 100',
+      '',
+      'Medikation:',
+      'Amlodipin 5 mg 1,00',
+    ].join('\n');
+
+    const res = rescueSpokenDosages(
+      text,
+      phonesOf('Befund Leukozyten hundert Medikation Amlodipin fünf Milligramm eins null null'),
+    );
+    expect(res.text).toBe(
+      ['Befund:', 'Leukozyten 100', '', 'Medikation:', 'Amlodipin 5 mg 1-0-0'].join('\n'),
+    );
+    expect(res.replaced).toBe(1);
+  });
+
+  it('ändert nichts, wenn gesprochen ein Komma vorkam', () => {
+    const text = ['Medikation:', 'Amlodipin 5 mg 1,00'].join('\n');
+    const res = rescueSpokenDosages(
+      text,
+      phonesOf('Medikation Amlodipin fünf Milligramm eins komma null null'),
+    );
+    expect(res.text).toBe(text);
+    expect(res.replaced).toBe(0);
+  });
+
+  it('ändert nichts außerhalb eines Medikationsabschnitts', () => {
+    const text = 'Leukozyten 100';
+    const res = rescueSpokenDosages(text, phonesOf('Leukozyten eins null null'));
+    expect(res.text).toBe(text);
+    expect(res.skipped).toBe('kein Medikationsabschnitt');
+  });
+
+  it('ändert nichts, wenn eine Zahl im Text fehlt (Anzahl weicht ab)', () => {
+    const text = ['Medikation:', 'Pantothyroid 40 mg 1,00'].join('\n');
+    const res = rescueSpokenDosages(
+      text,
+      phonesOf('Medikation Pantothyroid vierzig Milligramm eins null null HCT einhalb null null'),
+    );
+    expect(res.text).toBe(text);
+    expect(res.skipped).toBe('Anzahl gesprochener Schemata weicht von der Textliste ab');
+  });
+});
+
+describe('rescueSpokenDosagesFromPrefetch', () => {
+  const savedEnv = { ...process.env };
+  afterEach(() => setEnv(savedEnv));
+
+  it('liefert null, wenn der Phonem-Kanal aus ist', async () => {
+    setEnv({ PHONEM_SIDECAR_URL: undefined, PHONEM_MODE: 'full' });
+    expect(
+      await rescueSpokenDosagesFromPrefetch(
+        'Medikation:\nAmlodipin 5 mg 1,00',
+        Promise.resolve(phonemResult(phonesOf('Medikation Amlodipin fünf Milligramm eins null null'))),
+      ),
+    ).toBeNull();
+  });
+
+  it('liefert null im Modus detect (Trockenlauf)', async () => {
+    setEnv({ PHONEM_SIDECAR_URL: 'http://localhost:8002', PHONEM_MODE: 'detect' });
+    expect(
+      await rescueSpokenDosagesFromPrefetch(
+        'Medikation:\nAmlodipin 5 mg 1,00',
+        Promise.resolve(phonemResult(phonesOf('Medikation Amlodipin fünf Milligramm eins null null'))),
+      ),
+    ).toBeNull();
+  });
+
+  it('setzt das Schema im Modus full', async () => {
+    setEnv({ PHONEM_SIDECAR_URL: 'http://localhost:8002', PHONEM_MODE: 'full' });
+    const res = await rescueSpokenDosagesFromPrefetch(
+      'Medikation:\nAmlodipin 5 mg 1,00',
+      Promise.resolve(phonemResult(phonesOf('Medikation Amlodipin fünf Milligramm eins null null'))),
+    );
+    expect(res?.text).toBe('Medikation:\nAmlodipin 5 mg 1-0-0');
+  });
+});

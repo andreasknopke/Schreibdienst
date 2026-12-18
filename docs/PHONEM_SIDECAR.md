@@ -183,6 +183,29 @@ Steht das Wort doch im Transkript, übernimmt die Textseite: `Schrägstrich` →
 zieht die Leerzeichen um den Schrägstrich zusammen
 (`Morgens / abends` → `Morgens/abends`).
 
+## Dosierschema-Rettungsnetz („eins null null")
+
+Medikationen werden ziffernweise diktiert: „eins null null", „einhalb null
+null", „eins eins eins". Das STT macht daraus „1,00"/„100", „,500"/„1,500"
+oder „111". Aus dem Text allein ist das nicht von Dezimalzahlen zu
+unterscheiden – in der Phone-Kette fehlt das gesprochene „komma".
+
+`lib/spokenDosage.ts` sucht drei aufeinanderfolgende Slot-Wörter (0–9 bzw.
+`einhalb`/`halb`) und formatiert sie als `1-0-0`, `1/2-0-0`, `1-1-1`. Die
+Zuordnung passiert **nur im Abschnitt „Medikation"** (Überschrift bis zur
+nächsten Überschrift) und nur, wenn die Anzahl gesprochener 3-Slot-Schemata
+der Anzahl der Schema-Kandidaten im Abschnitt entspricht (`x-y-z` bzw. die
+typischen STT-Verfälschungen). Das funktioniert sowohl mit Zeilenumbrüchen als
+auch mit einer einzeiligen, komma-getrennten Liste, wie das STT sie oft
+liefert; Kandidaten werden über die vorangestellte Einheit (`mg`, `IE`,
+`Tropfen` …) erkannt. Die Schwellen sind enger
+(`SPOKEN_DOSAGE_MAX_COST` = 0,10), weil kurze Zahlwörter sonst in längeren
+Wörtern wie „Olmesartan" oder „dreißig" zufällig treffen.
+
+Greift online (Route) und offline (`applyFinalPhonemCorrection`), nur im Modus
+`full`. Log: `[Transcribe] Dosierschema aus Phonem gesetzt` bzw.
+`[Phonem-Final] Dosierschema gesetzt`.
+
 ## Ablauf im Request (`app/api/transcribe/route.ts`)
 
 1. Bei aktivem Sidecar im Modus `full` (oder `PHONEM_LOG_PHONES` bzw.
@@ -200,8 +223,9 @@ zieht die Leerzeichen um den Schrägstrich zusammen
    verschachtelte Klammern wie `[Atria/[Atria/Arteria]]`.
 5. Antwort enthält zusätzlich `phoneticDebug` (Kurzstatistik) und – falls
    vorhanden – `phoneticPhones` / `phoneticSuggestions` für die Diagnose.
-6. Zum Schluss die Rettungsnetze für gesprochene Satzzeichen (siehe oben) auf
-   dem verwechslungskorrigierten Text: erst „Schrägstrich", dann „Punkt".
+6. Zum Schluss die Rettungsnetze (siehe oben) auf dem
+   verwechslungskorrigierten Text: erst „Schrägstrich", dann „Punkt", dann
+   Dosierschema.
 
 Das Performance-Gate betrifft nur den **Wörterbuch-Abgleich**: Der läuft
 weiterhin nur, wenn ein Schlüsselwort im Text steht (oder Diagnose-Mode/Stufe B

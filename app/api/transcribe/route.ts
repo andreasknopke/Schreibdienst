@@ -12,7 +12,7 @@ import { fetchPhonemize, phonemSidecarEnabled, phonemMode, phonemLogPhonesEnable
 import { getConfusableDictEntries } from '@/lib/confusableDictionaryDb';
 import { correctConfusableWords, hasActiveConfusableWord, type ConfusableEntry } from '@/lib/confusableDictionary';
 import { detectGeneralPhonemeDeviations, applyPhonemeEdits, type DeviationSuggestion, type PhonemeEdit } from '@/lib/phonemeMatcher';
-import { rescueSpokenSlashesFromPrefetch, rescueTrailingPeriodFromPrefetch } from '@/lib/phonemCorrection';
+import { rescueSpokenDosagesFromPrefetch, rescueSpokenSlashesFromPrefetch, rescueTrailingPeriodFromPrefetch } from '@/lib/phonemCorrection';
 import { transcribe } from '@/lib/transcriptionPipeline';
 
 export const runtime = 'nodejs';
@@ -484,6 +484,16 @@ export async function POST(request: NextRequest) {
       } else if (periodRescue?.match) {
         console.log(`[Transcribe] Gesprochenes „Punkt" erkannt, aber nicht ergänzt: ${periodRescue.skipped}`);
         phoneticDebug += `, gesprochenes „Punkt" nicht ergänzt (${periodRescue.skipped})`;
+      }
+
+      const dosageRescue = await rescueSpokenDosagesFromPrefetch(result.text, phonemPrefetch);
+      if (dosageRescue && dosageRescue.replaced > 0) {
+        console.log(
+          `[Transcribe] Dosierschema aus Phonem gesetzt (${dosageRescue.replaced} von ${dosageRescue.occurrences} gesprochen): ` +
+            `${JSON.stringify(result.text)} -> ${JSON.stringify(dosageRescue.text)}`,
+        );
+        result.text = dosageRescue.text;
+        phoneticDebug += ', Dosierschema aus Phonem gesetzt';
       }
     }
 

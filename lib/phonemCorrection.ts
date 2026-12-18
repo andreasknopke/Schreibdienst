@@ -53,6 +53,7 @@ import {
   type SpokenPeriodRescue,
   type SpokenSlashRescue,
 } from './spokenPunctuation';
+import { rescueSpokenDosages, type SpokenDosageRescue } from './spokenDosage';
 
 /** Ergebnis der finalen Phonem-Korrektur. */
 export interface FinalPhonemOutcome {
@@ -399,14 +400,24 @@ export async function applyFinalPhonemCorrection(
             `${JSON.stringify(slash.text)} -> ${JSON.stringify(rescue.text)}`,
         );
       }
+      const dosage = spokenPunctuationActive
+        ? rescueSpokenDosages(rescue.text, result.phones)
+        : ({ text: rescue.text, replaced: 0, occurrences: 0, skipped: 'Modus detect' } as SpokenDosageRescue);
+      if (dosage.replaced > 0) {
+        console.log(
+          `[Phonem-Final] Dosierschema gesetzt (${dosage.replaced} von ${dosage.occurrences} gesprochen): ` +
+            `${JSON.stringify(rescue.text)} -> ${JSON.stringify(dosage.text)}`,
+        );
+      }
       return {
-        text: rescue.text,
-        changed: rescue.appended || slash.replaced > 0,
+        text: dosage.text,
+        changed: dosage.replaced > 0 || rescue.appended || slash.replaced > 0,
         ran: true,
         debug:
           `kein Verwechslungswort im Text (${entries.length} Einträge, Wörterbuch-Abgleich übersprungen); ` +
           (slash.replaced > 0 ? 'Schrägstrich aus Phonem gesetzt; ' : '') +
-          `Satzpunkt: ${rescue.appended ? 'ergänzt' : rescue.skipped}`,
+          `Satzpunkt: ${rescue.appended ? 'ergänzt' : rescue.skipped}` +
+          (dosage.replaced > 0 ? `; Dosierschema aus Phonem gesetzt (${dosage.replaced})` : ''),
         corrections: [],
         suggestions: [],
       };
@@ -493,6 +504,15 @@ export async function applyFinalPhonemCorrection(
       finalText = periodRescue.text;
     }
 
+    const dosageRescue = spokenPunctuationActive ? rescueSpokenDosages(finalText, result.phones) : null;
+    if (dosageRescue && dosageRescue.replaced > 0) {
+      console.log(
+        `[Phonem-Final] Dosierschema gesetzt (${dosageRescue.replaced} von ${dosageRescue.occurrences} gesprochen): ` +
+          `${JSON.stringify(finalText)} -> ${JSON.stringify(dosageRescue.text)}`,
+      );
+      finalText = dosageRescue.text;
+    }
+
     const parts = [
       `${(decisions ?? []).length} Wort/Vorkommen geprüft, ${corrections.length} ersetzt ` +
         `(${stageASuggests + suggestions.length} Klammer) (phones=${result.phones.length}, ${took}ms)`,
@@ -501,6 +521,7 @@ export async function applyFinalPhonemCorrection(
     if (diagnose && !hasKeyWord) parts.push('Diagnose-Mode');
     if (slashRescue && slashRescue.replaced > 0) parts.push('Schrägstrich aus Phonem gesetzt');
     if (periodRescue?.appended) parts.push('Satzpunkt aus Phonem ergänzt');
+    if (dosageRescue && dosageRescue.replaced > 0) parts.push(`Dosierschema aus Phonem gesetzt (${dosageRescue.replaced})`);
 
     return {
       text: finalText,
@@ -557,4 +578,23 @@ export async function rescueSpokenSlashesFromPrefetch(
   const result = await prefetched.catch(() => null);
   if (!result || result.phones.length === 0) return null;
   return rescueSpokenSlashes(text, result.phones);
+}
+
+/**
+ * Online-Pfad (VAD-Chunk): Medikationsschema-Rettungsnetz auf Basis derselben
+ * Sidecar-Anfrage wie Satzpunkt/Schrägstrich.
+ *
+ * Best-effort wie der übrige Phonem-Kanal: Feature aus, Modus `detect`,
+ * Sidecar nicht erreichbar oder keine Phone → null und der Text bleibt, wie
+ * ihn das STT geliefert hat.
+ */
+export async function rescueSpokenDosagesFromPrefetch(
+  text: string,
+  prefetched: Promise<PhonemResult | null>,
+): Promise<SpokenDosageRescue | null> {
+  if (!text || !text.trim()) return null;
+  if (!phonemSidecarEnabled() || phonemMode() !== 'full') return null;
+  const result = await prefetched.catch(() => null);
+  if (!result || result.phones.length === 0) return null;
+  return rescueSpokenDosages(text, result.phones);
 }

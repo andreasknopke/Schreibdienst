@@ -72,7 +72,7 @@ function trimToPhoneTail(phones: string[]): string[] {
  * Kosten aus `ipaAlignment`), damit ein fehlendes/überzähliges Phone an der
  * Wortgrenze den Treffer nicht verhindert.
  */
-function sequenceCost(reference: string[], observed: string[]): number {
+export function sequenceCost(reference: string[], observed: string[]): number {
   let prev = new Array<number>(observed.length + 1).fill(0);
   let cur = new Array<number>(observed.length + 1).fill(0);
   for (let j = 1; j <= observed.length; j++) {
@@ -238,7 +238,7 @@ export interface SpokenWordOccurrence {
 }
 
 /** Nur Phone der Kette, ohne Wortgrenzen-/Pausen-Tokens. */
-function phoneChain(phones: string[]): string[] {
+export function phoneChain(phones: string[]): string[] {
   return preparePhones(phones).filter(isPhoneSymbol);
 }
 

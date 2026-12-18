@@ -203,18 +203,25 @@ Einzelne Medikamenteneinträge ohne Titel funktionieren so ebenfalls.
 
 Die Phone-Kette wird für dieses Rettungsnetz eigenständig aufbereitet, weil
 das CTC-Modell bei seltenen Vokalen unbekannte Tokens ausgibt (`null` →
-`n ?? l`). `??` bleibt als Joker erhalten und passt auf jedes Phone zu Kosten
-0; ohne ihn schrumpfte „null" auf `n l` und die Kosten überschritten die
-Schwelle. Pro Slot werden alle passenden Längen behalten (nicht nur die
-günstigste), damit „eins" (`aɪ n s`, bei CTC auch `aɪ n ts`) neben „ein"
-(`aɪ n`) bestehen kann und „eins eins null" als `1-1-0` statt `1-1-2`
+`n ?? l`). Jedes Token, das unser IPA-Vokabular nicht kennt (`??`, aber auch
+z. B. X-SAMPA-artige `U`/`aI` oder `ɵ`), bleibt als Joker erhalten und passt
+auf jedes Phone zu Kosten 0; ohne ihn schrumpfte „null" auf `n l` und die
+Kosten überschritten die Schwelle. Pausen-/Grenztokens (`<…>`, `|`, `sp`,
+`sil`) werden verworfen. Pro Slot werden alle passenden Längen behalten (nicht
+nur die günstigste), damit „eins" (`aɪ n s`, bei CTC auch `aɪ n ts`) neben
+„ein" (`aɪ n`) bestehen kann und „eins eins null" als `1-1-0` statt `1-1-2`
 aufgelöst wird. Die Schwellen sind eng (`SPOKEN_DOSAGE_MAX_COST` = 0,10),
 weil kurze Zahlwörter sonst in längeren Wörtern wie „Olmesartan" oder
-„dreißig" zufällig treffen.
+„dreißig" zufällig treffen. Phonem-Kosten werden zwischengespeichert, damit
+auch lange Offline-Ketten (mehrere Tausend Phone) schnell bleiben.
 
 Greift online (Route) und offline (`applyFinalPhonemCorrection`), nur im Modus
 `full`. Log: `[Transcribe] Dosierschema aus Phonem gesetzt` bzw.
-`[Phonem-Final] Dosierschema gesetzt`.
+`[Phonem-Final] Dosierschema gesetzt`. Bleibt es aus, nennt die Zeile
+`[Phonem-Final] Dosierschema nicht gesetzt: … (X gesprochen, Y im Text)`. Stehen
+Kandidaten im Text, aber die Kette liefert kein Schema, folgt
+`[Phonem-Final] Dosierschema-Hinweis: letzte 160 von N Phones: …` mit dem
+Kettenende (dort steht „Medikation bei Entlassung").
 
 ## Ablauf im Request (`app/api/transcribe/route.ts`)
 
@@ -273,7 +280,10 @@ Umsetzung:
     PCM-WAV-Datei in überlappende 30-s-Chunks (1 s Überlappung) und ruft den
     Sidecar mit eigenem Offline-Timeout (`PHONEM_OFFLINE_TIMEOUT_MS`, Default
     30 000 ms je Chunk) ab; `mergeChunkPhonemResults()` fügt die Phone über
-    `frames`-Zeitstempel überlappungsfrei wieder zusammen.
+    `frames`-Zeitstempel überlappungsfrei wieder zusammen. Fällt ein Chunk
+    aus (Timeout/503), wird er einmal wiederholt und der Ausfall geloggt
+    (`[Phonem-Final] Chunk i/n ohne Phone …`) – sonst verschwänden still 30 s
+    Phone-Kette, z. B. genau die Medikationsliste.
   - Ab 500 000 DP-Zellen schaltet `alignTranscriptToPhones()` automatisch in
     ein gebandetes Needleman-Wunsch-Alignment (`alignBanded`) mit
     vorberechneter Kosten-Tabelle – skaliert linear bis >15 min Diktatlänge.
@@ -282,8 +292,9 @@ Umsetzung:
 - `app/api/offline-dictations/recorrect/route.ts` – gleiche Logik in der
   Nachkorrektur, damit ein Re-Correct die Phonem-Ersetzungen nicht zurücksetzt.
 - Protokoll: neuer `correction_type 'phonem'` in `correction_log`
-  (nur bei tatsächlicher Textänderung), sichtbar im Korrekturprotokoll-Viewer
-  inkl. Ersetzungen, Klammer-Vorschlägen und Debug-Kurztext.
+  (geschrieben, sobald der Sidecar Phone geliefert hat – auch ohne
+  Textänderung, `metadata.unchanged`), sichtbar im Korrekturprotokoll-Viewer
+  inkl. Ersetzungen, Klammer-Vorschlägen, Debug-Kurztext und Phone-Kette.
 
 ## Fallback
 
@@ -310,6 +321,13 @@ Strikt best-effort, niemals Voraussetzung:
 - **`[General] …`**: Klammer-Optionen aus Stufe B mit denselben Kennzahlen.
 - **Diagnose-Mode `PHONEM_LOG_PHONES=1`:** umgeht das Gate – die vollständige
   Phone-Kette erscheint bei jedem Chunk im Server-Log.
+- **Offline-Korrekturprotokoll:** Für jedes Diktat, bei dem der Sidecar
+  tatsächlich geantwortet hat, wird ein `phonem`-Eintrag geschrieben – auch
+  ohne Textänderung (`metadata.unchanged = true`). Er enthält die Phone-Kette,
+  den Debug-Befund (inkl. Dosierschema-Status) und die Entscheidungen. Beim
+  erneuten Transkribieren (`retranscribe`) werden die alten Protokolle
+  gelöscht und der neue Eintrag neu angelegt; `recorrect` schreibt ihn
+  ebenfalls.
 - **Client:** `phoneticDebug`, `phoneticPhones`, `phoneticSuggestions` in der
   Antwort (Browser-Konsole).
 

@@ -74,6 +74,19 @@ describe('findSpokenDosageOccurrences', () => {
     );
     expect(occurrences.map((o) => o.formatted)).toEqual(['1-0-0']);
   });
+
+  it('behandelt auch sonstige unbekannte Phone-Symbole als Joker', () => {
+    const occurrences = findSpokenDosageOccurrences(
+      'aɪ n s n ɵ l n ɵ l'.split(' '),
+    );
+    expect(occurrences.map((o) => o.formatted)).toEqual(['1-0-0']);
+  });
+
+  it('behandelt Vokale außerhalb des IPA-Vokabulars (z. B. „U") als Joker', () => {
+    // Manche Sidecar-Modelle liefern X-SAMPA-artige Tokens (aI, U) statt IPA.
+    const occurrences = findSpokenDosageOccurrences('aI n s n U l n U l'.split(' '));
+    expect(occurrences.map((o) => o.formatted)).toEqual(['1-0-0']);
+  });
 });
 
 describe('echte Sidecar-Kette aus dem Online-Betrieb', () => {

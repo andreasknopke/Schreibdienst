@@ -16,9 +16,20 @@ import {
   applyFinalPhonemCorrection,
   splitPcmWavIntoChunks,
   mergeChunkPhonemResults,
+  startPhonemPrefetch,
 } from '@/lib/phonemCorrection';
 import { phonemOfflineTimeoutMs } from '@/lib/phonemSidecar';
 import type { ConfusableEntry } from '@/lib/confusableDictionary';
+
+// Die FFmpeg-Normalisierung ist für die Chunk-Tests irrelevant (das WAV ist
+// bereits 16 kHz mono PCM) – ohne Mock bliebe ein Kindprozess offen.
+jest.mock('@/lib/audioCompression', () => ({
+  normalizeAudioForWhisper: async (data: Buffer) => ({
+    data,
+    mimeType: 'audio/wav',
+    normalized: true,
+  }),
+}));
 
 const ARTERIA_SENTENCE =
   'ʃ t eː n oː z ə d ɛ ɐ a ɐ t eː ʁ i a k a ʁ oː t ɪ s'.split(' ');
@@ -99,6 +110,28 @@ describe('applyFinalPhonemCorrection – Keyword-Gate', () => {
     expect(res.corrections).toEqual([]);
     expect(res.debug).toContain('Wörterbuch-Abgleich übersprungen');
     expect(res.debug).toContain('Satzpunkt');
+  });
+});
+
+describe('applyFinalPhonemCorrection – Dosierschema im Rettungsnetz-Zweig', () => {
+  const savedEnv = { ...process.env };
+  afterEach(() => {
+    setEnv(savedEnv);
+  });
+
+  it('setzt das Dosierschema auch ohne Verwechslungswort und liefert die Phone zurück', async () => {
+    setEnv({ PHONEM_SIDECAR_URL: 'http://localhost:8002', PHONEM_MODE: 'full' });
+    const phones =
+      'm ɛ d iː k a ts j oː n n oː v aɪ l ɡ iː n ts eː n m ɪ l ɪ k ɾ a m aɪ n s n ?? l n ?? l'.split(' ');
+    const res = await applyFinalPhonemCorrection(
+      'Medikation: Novalgin 10 mg 100',
+      [],
+      Promise.resolve({ phones, frames: [], dur: 4, infer_s: 0.5 }),
+    );
+    expect(res.text).toBe('Medikation: Novalgin 10 mg 1-0-0');
+    expect(res.changed).toBe(true);
+    expect(res.ran).toBe(true);
+    expect(res.phones).toEqual(phones);
   });
 });
 
@@ -287,6 +320,22 @@ describe('Lange Offline-Diktate (2–15 min) – WAV-Chunking, Merge & gebandete
       expect(c.wav.toString('ascii', 0, 4)).toBe('RIFF');
       expect(c.wav.toString('ascii', 8, 12)).toBe('WAVE');
     }
+  });
+
+  it('wiederholt einen fehlgeschlagenen Chunk einmal statt dessen Phone zu verlieren', async () => {
+    const wav = makeSilentPcmWav(75);
+    const calls: string[] = [];
+    const fetchFn = async () => {
+      const n = calls.length;
+      calls.push(`call${n}`);
+      // Chunk 1 (zweiter Aufruf) schlägt beim ersten Versuch fehl.
+      if (n === 1) return null;
+      const phone = n === 0 ? 'a' : n <= 2 ? 'b' : 'c';
+      return { phones: [phone], frames: [1], dur: 30, infer_s: 0.1 };
+    };
+    const res = await startPhonemPrefetch(wav, 'audio/wav', fetchFn);
+    expect(calls).toHaveLength(4); // 3 Chunks + 1 Wiederholung
+    expect(res?.phones).toEqual(['a', 'b', 'c']);
   });
 
   it('dedupliziert überlappende Phone sauber beim Zusammenführen von Chunks', () => {

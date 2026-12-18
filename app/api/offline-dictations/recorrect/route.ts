@@ -642,6 +642,13 @@ export async function POST(req: NextRequest) {
         );
         if (phonemOutcome.changed) {
           console.log(`[ReCorrect Phonem] ✓ Finale Phonem-Korrektur angewendet: ${phonemOutcome.debug}`);
+          finalCorrectedText = phonemOutcome.text;
+        } else {
+          console.log(`[ReCorrect Phonem] Keine Änderung: ${phonemOutcome.debug}`);
+        }
+        // Protokoll auch ohne Textänderung schreiben, solange die Akustik
+        // tatsächlich analysiert wurde (Diagnose des Phonem-Strings).
+        if (phonemOutcome.ran && (phonemOutcome.changed || (phonemOutcome.phones?.length ?? 0) > 0)) {
           try {
             const phonemChangeScore = calculateChangeScore(correctedText, phonemOutcome.text);
             await logPhonemCorrectionWithRequest(
@@ -652,6 +659,7 @@ export async function POST(req: NextRequest) {
               phonemChangeScore,
               {
                 version: 1,
+                unchanged: !phonemOutcome.changed,
                 debug: phonemOutcome.debug,
                 corrections: phonemOutcome.corrections,
                 suggestions: phonemOutcome.suggestions,
@@ -664,9 +672,6 @@ export async function POST(req: NextRequest) {
           } catch (logError: any) {
             console.warn(`[ReCorrect Phonem] Failed to log phonem correction: ${logError.message}`);
           }
-          finalCorrectedText = phonemOutcome.text;
-        } else {
-          console.log(`[ReCorrect Phonem] Keine Änderung: ${phonemOutcome.debug}`);
         }
       } catch (phonemError: any) {
         // Nie die Pipeline gefährden – der Text bleibt, wie er ist.

@@ -25,7 +25,8 @@ import {
 
 /** Platzhalter für ein Phone, das der Sidecar nicht kennt (z. B. „??"). */
 const WILDCARD_PHONE = '?';
-const UNKNOWN_PHONE_TOKEN = /^\?+$/;
+/** Tokens, die der Sidecar an Wortgrenzen/Pausen liefert – keine Phone. */
+const BOUNDARY_TOKEN = /^(<[^>]+>|\||_|sp|sil|·|#|\.)$/i;
 
 /**
  * Phone-Kette wie `phoneChain`, aber unbekannte Sidecar-Tokens (``??``)
@@ -36,27 +37,48 @@ function buildDosageChain(phones: string[]): string[] {
   const chain: string[] = [];
   for (const raw of phones) {
     const token = (raw || '').trim();
-    if (!token) continue;
-    if (UNKNOWN_PHONE_TOKEN.test(token)) {
-      chain.push(WILDCARD_PHONE);
-      continue;
-    }
-    for (const phone of preparePhones([token])) {
+    if (!token || BOUNDARY_TOKEN.test(token)) continue;
+    const prepared = preparePhones([token]);
+    for (const phone of prepared) {
       if (getPhoneFeatures(phone).category !== 'other') chain.push(phone);
+      else chain.push(WILDCARD_PHONE);
     }
+    if (prepared.length === 0) chain.push(WILDCARD_PHONE);
   }
   return chain;
 }
 
+const substCostCache = new Map<string, number>();
+const indelCostCache = new Map<string, number>();
+
 /**
  * Wie `sequenceCost`, behandelt aber Platzhalter-Phone als Joker: Ein `?`
  * passt auf jedes Referenz-Phone (und umgekehrt) zu Kosten 0.
+ *
+ * Die Phonem-Kosten werden zwischengespeichert: `phoneSubstitutionCost`
+ * normalisiert und schlägt Merkmale nach – bei langen Offline-Ketten
+ * (mehrere Tausend Phone) sonst der dominante Anteil der Laufzeit.
  */
 function sequenceCostWithWildcard(reference: string[], observed: string[]): number {
-  const subst = (a: string, b: string): number =>
-    a === WILDCARD_PHONE || b === WILDCARD_PHONE ? 0 : phoneSubstitutionCost(a, b);
-  const indel = (p: string): number =>
-    p === WILDCARD_PHONE ? 0 : phoneIndelCost(p);
+  const subst = (a: string, b: string): number => {
+    if (a === WILDCARD_PHONE || b === WILDCARD_PHONE) return 0;
+    const key = `${a}\u0000${b}`;
+    let cost = substCostCache.get(key);
+    if (cost === undefined) {
+      cost = phoneSubstitutionCost(a, b);
+      substCostCache.set(key, cost);
+    }
+    return cost;
+  };
+  const indel = (p: string): number => {
+    if (p === WILDCARD_PHONE) return 0;
+    let cost = indelCostCache.get(p);
+    if (cost === undefined) {
+      cost = phoneIndelCost(p);
+      indelCostCache.set(p, cost);
+    }
+    return cost;
+  };
 
   let prev = new Array<number>(observed.length + 1).fill(0);
   for (let j = 1; j <= observed.length; j++) {
@@ -83,9 +105,9 @@ export const SPOKEN_DOSAGE_MAX_COST = 0.1;
 
 export type DosageSlot = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '1/2';
 
-interface SlotPattern {
+interface SlotVariant {
   slot: DosageSlot;
-  variants: string[][];
+  phones: string[];
 }
 
 const SLOT_WORDS: Array<{ slot: DosageSlot; words: string[] }> = [
@@ -102,13 +124,27 @@ const SLOT_WORDS: Array<{ slot: DosageSlot; words: string[] }> = [
   { slot: '1/2', words: ['einhalb', 'halb', 'halbe'] },
 ];
 
-const SLOT_PATTERNS: SlotPattern[] = SLOT_WORDS.map(({ slot, words }) => ({
-  slot,
-  variants: words
+const SLOT_VARIANTS: SlotVariant[] = SLOT_WORDS.flatMap(({ slot, words }) =>
+  words
     .flatMap((word) => wordToIpaVariants(word))
     .map((v) => preparePhones(v))
-    .filter((v) => v.length > 0),
-}));
+    .filter((v) => v.length > 0)
+    .map((phones) => ({ slot, phones })),
+);
+
+/** Start-Phone-Kompatibilität je beobachtetem Phone (Kette ist meist klein). */
+const startCompatCache = new Map<string, SlotVariant[]>();
+
+function compatibleVariants(phone: string): SlotVariant[] {
+  const cached = startCompatCache.get(phone);
+  if (cached) return cached;
+  const list =
+    phone === WILDCARD_PHONE
+      ? SLOT_VARIANTS
+      : SLOT_VARIANTS.filter((v) => phoneSubstitutionCost(v.phones[0], phone) <= 0.35);
+  startCompatCache.set(phone, list);
+  return list;
+}
 
 export interface SpokenDosageOccurrence {
   /** Startindex in der gefilterten Phone-Kette. */
@@ -129,42 +165,29 @@ interface SlotMatch {
 }
 
 function matchSlotAt(chain: string[], index: number): SlotMatch[] {
-  const matches: SlotMatch[] = [];
-  for (const pattern of SLOT_PATTERNS) {
-    // Pro Slot und Länge den günstigsten Treffer behalten. Nur EINEN Treffer
-    // pro Slot zu behalten wäre falsch: „eins“ (aɪ n t s) und „ein“ (aɪ n)
-    // beginnen beide bei /aɪ n/; je nach Folgeslot passt die kürzere oder die
-    // längere Variante („eins eins null“ → 1-1-0, nicht 1-1-2).
-    const bestByEnd = new Map<number, number>();
-    for (const variant of pattern.variants) {
-      // Billiger Vorfilter: Passt das Start-Phone nicht einmal grob, kann das
-      // Slot-Wort hier nicht beginnen. Hält lange Diktate schnell.
-      if (
-        chain[index] !== WILDCARD_PHONE &&
-        phoneSubstitutionCost(variant[0], chain[index]) > 0.35
-      ) {
-        continue;
-      }
-      // Das CTC-Modell verschluckt oder verschmilzt gelegentlich ein Phone
-      // („eins“ → /aɪ n/). Deshalb dürfen Varianten +1 wie -1 Phone belegen;
-      // die Gesamtkosten-Schwelle bleibt trotzdem eng.
-      for (const delta of [-1, 0, 1]) {
-        const length = variant.length + delta;
-        if (length < 2 || index + length > chain.length) continue;
-        const slice = chain.slice(index, index + length);
-        const cost =
-          sequenceCostWithWildcard(variant, slice) / Math.max(variant.length, length);
-        if (cost > SPOKEN_DOSAGE_MAX_SLOT_COST) continue;
-        const end = index + length;
-        const known = bestByEnd.get(end);
-        if (known === undefined || cost < known) bestByEnd.set(end, cost);
-      }
-    }
-    for (const [end, cost] of bestByEnd) {
-      matches.push({ slot: pattern.slot, end, cost });
+  // Pro Slot und Länge den günstigsten Treffer behalten. Nur EINEN Treffer
+  // pro Slot zu behalten wäre falsch: „eins“ (aɪ n t s) und „ein“ (aɪ n)
+  // beginnen beide bei /aɪ n/; je nach Folgeslot passt die kürzere oder die
+  // längere Variante („eins eins null“ → 1-1-0, nicht 1-1-2).
+  const best = new Map<string, SlotMatch>();
+  for (const variant of compatibleVariants(chain[index])) {
+    // Das CTC-Modell verschluckt oder verschmilzt gelegentlich ein Phone
+    // („eins“ → /aɪ n/). Deshalb dürfen Varianten +1 wie -1 Phone belegen;
+    // die Gesamtkosten-Schwelle bleibt trotzdem eng.
+    for (const delta of [-1, 0, 1]) {
+      const length = variant.phones.length + delta;
+      if (length < 2 || index + length > chain.length) continue;
+      const slice = chain.slice(index, index + length);
+      const cost =
+        sequenceCostWithWildcard(variant.phones, slice) / Math.max(variant.phones.length, length);
+      if (cost > SPOKEN_DOSAGE_MAX_SLOT_COST) continue;
+      const end = index + length;
+      const key = `${variant.slot}|${end}`;
+      const known = best.get(key);
+      if (!known || cost < known.cost) best.set(key, { slot: variant.slot, end, cost });
     }
   }
-  return matches;
+  return [...best.values()];
 }
 
 interface SequenceMatch {
@@ -215,7 +238,10 @@ function matchDosageAt(
     }
 
     for (const match of slotsAt(index)) {
-      search(match.end, depth + 1, [...slots, match.slot], cost + match.cost);
+      const nextCost = cost + match.cost;
+      // Restkosten sind nie negativ – lohnt sich das Ziel nicht mehr, abbrechen.
+      if (nextCost > 3 * SPOKEN_DOSAGE_MAX_COST) continue;
+      search(match.end, depth + 1, [...slots, match.slot], nextCost);
     }
   };
 

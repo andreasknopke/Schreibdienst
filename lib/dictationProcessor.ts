@@ -488,6 +488,15 @@ export async function processDictation(request: NextRequest, dictationId: number
         );
         if (phonemOutcome.changed) {
           console.log(`[Worker Phonem] ✓ Finale Phonem-Korrektur angewendet: ${phonemOutcome.debug}`);
+          finalText = phonemOutcome.text;
+        } else {
+          console.log(`[Worker Phonem] Keine Änderung: ${phonemOutcome.debug}`);
+        }
+        // Protokoll auch ohne Textänderung schreiben, solange die Akustik
+        // tatsächlich analysiert wurde: Der Phonem-String und der Befund im
+        // Korrekturprotokoll sind die einzige Möglichkeit, eine ausbleibende
+        // Korrektur (z. B. Dosierschema) im Nachhinein zu diagnostizieren.
+        if (phonemOutcome.ran && (phonemOutcome.changed || (phonemOutcome.phones?.length ?? 0) > 0)) {
           try {
             const phonemChangeScore = calculateChangeScore(correctedText, phonemOutcome.text);
             await logPhonemCorrectionWithRequest(
@@ -498,6 +507,7 @@ export async function processDictation(request: NextRequest, dictationId: number
               phonemChangeScore,
               {
                 version: 1,
+                unchanged: !phonemOutcome.changed,
                 debug: phonemOutcome.debug,
                 corrections: phonemOutcome.corrections,
                 suggestions: phonemOutcome.suggestions,
@@ -510,9 +520,6 @@ export async function processDictation(request: NextRequest, dictationId: number
           } catch (logError: any) {
             console.warn(`[Worker Phonem] Failed to log phonem correction: ${logError.message}`);
           }
-          finalText = phonemOutcome.text;
-        } else {
-          console.log(`[Worker Phonem] Keine Änderung: ${phonemOutcome.debug}`);
         }
       } catch (phonemError: any) {
         // Nie die Pipeline gefährden – der Text bleibt, wie er ist.

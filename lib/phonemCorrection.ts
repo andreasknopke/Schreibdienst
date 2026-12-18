@@ -306,16 +306,43 @@ export function startPhonemPrefetch(
       `[Phonem-Final] Langes Audio in ${chunks.length} Chunks à ${PHONEM_WAV_CHUNK_SECONDS}s aufgeteilt (Timeout ${timeoutMs}ms/Chunk)`,
     );
     const results: { chunk: WavChunk; result: PhonemResult | null }[] = [];
-    for (const chunk of chunks) {
-      const res = await fetchFn(chunk.wav, 'audio/wav', timeoutMs);
-      results.push({ chunk, result: res });
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
+      let res = await fetchFn(chunk.wav, 'audio/wav', timeoutMs);
       // Wenn schon der erste Chunk fehlschlägt (Sidecar down/503), nicht 30 Chunks lang warten.
-      if (results.length === 1 && !res) {
-        return null;
+      if (i === 0 && !res) return null;
+      // Ein einzelner fehlgeschlagener Chunk (Timeout/503) würde sonst still
+      // 30 s Phone-Kette verschlucken – genau dort kann das Dosierschema
+      // liegen. Deshalb einmal wiederholen und den Ausfall immer loggen.
+      if (!res) {
+        console.warn(`[Phonem-Final] Chunk ${i + 1}/${chunks.length} ohne Phone – Wiederholung`);
+        res = await fetchFn(chunk.wav, 'audio/wav', timeoutMs);
       }
+      if (!res) {
+        console.warn(
+          `[Phonem-Final] Chunk ${i + 1}/${chunks.length} endgültig ohne Phone ` +
+            `(ab ${chunk.offsetSec.toFixed(1)}s) – Phone-Kette dort unvollständig`,
+        );
+      }
+      results.push({ chunk, result: res });
     }
     return mergeChunkPhonemResults(results);
   })().catch(() => null);
+}
+
+/**
+ * Diagnose-Hilfe: Wenn Schema-Kandidaten im Text stehen, die Phone-Kette aber
+ * kein gesprochenes Schema enthält, ist die Kette meist zu lang für den Log.
+ * Dann wenigstens die letzten Phone zeigen – dort steht das Dosierschema
+ * (Medikation bei Entlassung) für gewöhnlich.
+ */
+function logDosagePhoneTail(phones: string[], count = 160): void {
+  if (phones.length === 0) return;
+  const tail = phones.slice(-count);
+  console.log(
+    `[Phonem-Final] Dosierschema-Hinweis: letzte ${tail.length} von ${phones.length} Phones: ` +
+      tail.join(' '),
+  );
 }
 
 /**
@@ -382,6 +409,16 @@ export async function applyFinalPhonemCorrection(
     // beides eindeutig, deshalb entscheidet die Phone-Kette. Läuft unabhängig
     // vom Wörterbuch-Gate – ohne Verwechslungswort endet die Auswertung hier.
     if (!runStages) {
+      if (diagnose || result.phones.length <= 200) {
+        console.log(
+          `[Phonem-Final] Phone (${result.phones.length}, dur=${result.dur?.toFixed(2)}s, rtf=${result.rtf?.toFixed(3) ?? '?'}): ${result.phones.join(' ')}`,
+        );
+      } else {
+        console.log(
+          `[Phonem-Final] Phone (${result.phones.length}, dur=${result.dur?.toFixed(2)}s, rtf=${result.rtf?.toFixed(3) ?? '?'})`,
+        );
+      }
+
       const slash = spokenPunctuationActive
         ? rescueSpokenSlashes(text, result.phones)
         : ({ text, replaced: 0, occurrences: 0, skipped: 'Modus detect' } as SpokenSlashRescue);
@@ -408,6 +445,14 @@ export async function applyFinalPhonemCorrection(
           `[Phonem-Final] Dosierschema gesetzt (${dosage.replaced} von ${dosage.occurrences} gesprochen): ` +
             `${JSON.stringify(rescue.text)} -> ${JSON.stringify(dosage.text)}`,
         );
+      } else if (dosage.skipped) {
+        console.log(
+          `[Phonem-Final] Dosierschema nicht gesetzt: ${dosage.skipped} ` +
+            `(${dosage.occurrences ?? 0} gesprochen, ${dosage.candidates ?? 0} im Text)`,
+        );
+        if ((dosage.candidates ?? 0) > 0 && (dosage.occurrences ?? 0) === 0) {
+          logDosagePhoneTail(result.phones);
+        }
       }
       return {
         text: dosage.text,
@@ -422,6 +467,7 @@ export async function applyFinalPhonemCorrection(
               ? `gesetzt (${dosage.replaced})`
               : `${dosage.skipped} (${dosage.occurrences ?? 0} gesprochen, ${dosage.candidates ?? 0} im Text)`
           }`,
+        phones: result.phones,
         corrections: [],
         suggestions: [],
       };
@@ -515,6 +561,14 @@ export async function applyFinalPhonemCorrection(
           `${JSON.stringify(finalText)} -> ${JSON.stringify(dosageRescue.text)}`,
       );
       finalText = dosageRescue.text;
+    } else if (dosageRescue?.skipped) {
+      console.log(
+        `[Phonem-Final] Dosierschema nicht gesetzt: ${dosageRescue.skipped} ` +
+          `(${dosageRescue.occurrences} gesprochen, ${dosageRescue.candidates ?? 0} im Text)`,
+      );
+      if ((dosageRescue.candidates ?? 0) > 0 && dosageRescue.occurrences === 0) {
+        logDosagePhoneTail(result.phones);
+      }
     }
 
     const parts = [

@@ -215,6 +215,16 @@ weil kurze Zahlwörter sonst in längeren Wörtern wie „Olmesartan" oder
 „dreißig" zufällig treffen. Phonem-Kosten werden zwischengespeichert, damit
 auch lange Offline-Ketten (mehrere Tausend Phone) schnell bleiben.
 
+Joker-Slots werden zusätzlich gegen die **erkannte Zahl im Text** abgeglichen:
+Weil `?` auf jedes Phone zu Kosten 0 passt, könnte `aɪ n s aɪ n s ? ? ?`
+sonst als `1-1-0` („null" auf drei Joker) gelesen werden, obwohl im Text
+`111` steht. Bei einer wildcard-basierten Abweichung wird der Treffer mit dem
+Hinweis aus der Textzahl (`111` → `1-1-1`, `100`/`1,00` → `1-0-0`) neu
+aufgelöst. Scheitert das, bleibt der Text unverändert
+(`erkannte Zahl widerspricht Joker-Slot im gesprochenen Schema`), statt
+falsch umzuschreiben. Mehrdeutige Kandidaten (`1,500`, `,500`, `12.000`)
+liefern keinen Hinweis; ohne Joker bleibt die Akustik maßgeblich.
+
 Greift online (Route) und offline (`applyFinalPhonemCorrection`), nur im Modus
 `full`. Log: `[Transcribe] Dosierschema aus Phonem gesetzt` bzw.
 `[Phonem-Final] Dosierschema gesetzt`. Bleibt es aus, nennt die Zeile

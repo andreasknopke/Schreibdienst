@@ -243,6 +243,34 @@ describe('rescueSpokenDosages', () => {
     expect(res.skipped).toBe('Anzahl gesprochener Schemata weicht von der Textliste ab');
     expect(res.formatted).toEqual(['1-0-0', '1/2-0-0']);
   });
+
+  it('löst Joker-Slots anhand der erkannten Zahl auf (111 bleibt 1-1-1, nicht 1-1-0)', () => {
+    const res = rescueSpokenDosages(
+      'Medikation: Novalgin 10 mg 111',
+      'aɪ n s aɪ n s ? ? ?'.split(' '),
+    );
+    expect(res.text).toBe('Medikation: Novalgin 10 mg 1-1-1');
+    expect(res.formatted).toEqual(['1-1-1']);
+  });
+
+  it('löst Joker-Slots auch für 100 und 1,00 als 1-0-0 auf', () => {
+    for (const candidate of ['100', '1,00']) {
+      const res = rescueSpokenDosages(
+        `Medikation: Novalgin 10 mg ${candidate}`,
+        'aɪ n s ? ? ? ? ? ?'.split(' '),
+      );
+      expect(res.text).toBe('Medikation: Novalgin 10 mg 1-0-0');
+    }
+  });
+
+  it('schreibt nicht um, wenn der Joker-Slot der erkannten Zahl widerspricht', () => {
+    const text = 'Medikation: Novalgin 10 mg 111';
+    const res = rescueSpokenDosages(text, 'aɪ n s aɪ n s n ?? l'.split(' '));
+    expect(res.text).toBe(text);
+    expect(res.replaced).toBe(0);
+    expect(res.skipped).toBe('erkannte Zahl widerspricht Joker-Slot im gesprochenen Schema');
+    expect(res.formatted).toEqual(['1-1-0']);
+  });
 });
 
 describe('rescueSpokenDosagesFromPrefetch', () => {

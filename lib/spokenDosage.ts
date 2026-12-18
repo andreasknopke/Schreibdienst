@@ -104,6 +104,10 @@ export const SPOKEN_DOSAGE_MAX_SLOT_COST = 0.3;
 export const SPOKEN_DOSAGE_MAX_COST = 0.1;
 
 export type DosageSlot = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '1/2';
+/** Drei aus der erkannten Zahl ableitbare Slots (z. B. „111" → 1-1-1). */
+export type DosageHint = [DosageSlot, DosageSlot, DosageSlot];
+
+const VALID_SLOTS = new Set<string>(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '1/2']);
 
 interface SlotVariant {
   slot: DosageSlot;
@@ -156,12 +160,15 @@ export interface SpokenDosageOccurrence {
   /** Formatierter Schemawert, z. B. „1-0-0". */
   formatted: string;
   cost: number;
+  /** Je Slot: true, wenn dessen Phone-Ausschnitt einen Joker (`?`) enthält. */
+  slotWildcards: [boolean, boolean, boolean];
 }
 
 interface SlotMatch {
   slot: DosageSlot;
   end: number;
   cost: number;
+  wildcard: boolean;
 }
 
 function matchSlotAt(chain: string[], index: number): SlotMatch[] {
@@ -184,7 +191,9 @@ function matchSlotAt(chain: string[], index: number): SlotMatch[] {
       const end = index + length;
       const key = `${variant.slot}|${end}`;
       const known = best.get(key);
-      if (!known || cost < known.cost) best.set(key, { slot: variant.slot, end, cost });
+      if (!known || cost < known.cost) {
+        best.set(key, { slot: variant.slot, end, cost, wildcard: slice.includes(WILDCARD_PHONE) });
+      }
     }
   }
   return [...best.values()];
@@ -194,6 +203,7 @@ interface SequenceMatch {
   end: number;
   slots: [DosageSlot, DosageSlot, DosageSlot];
   cost: number;
+  slotWildcards: [boolean, boolean, boolean];
 }
 
 function formatSlots(slots: [DosageSlot, DosageSlot, DosageSlot]): string {
@@ -204,6 +214,7 @@ function matchDosageAt(
   chain: string[],
   start: number,
   slotCache: Map<number, SlotMatch[]>,
+  hint: DosageHint | null = null,
 ): SequenceMatch | null {
   let best: SequenceMatch | null = null;
   const slotsAt = (index: number): SlotMatch[] => {
@@ -215,7 +226,13 @@ function matchDosageAt(
     return cached;
   };
 
-  const search = (index: number, depth: number, slots: DosageSlot[], cost: number): void => {
+  const search = (
+    index: number,
+    depth: number,
+    slots: DosageSlot[],
+    cost: number,
+    wildcards: boolean[],
+  ): void => {
     if (depth === 3) {
       // Auch die Gesamtkosten begrenzen – drei mittelmäßige Treffer sind kein
       // Dosierschema.
@@ -226,6 +243,7 @@ function matchDosageAt(
         end: index,
         slots: slots as [DosageSlot, DosageSlot, DosageSlot],
         cost,
+        slotWildcards: wildcards as [boolean, boolean, boolean],
       };
       if (
         !best ||
@@ -237,15 +255,17 @@ function matchDosageAt(
       return;
     }
 
+    const requiredSlot = hint?.[depth];
     for (const match of slotsAt(index)) {
+      if (requiredSlot && match.slot !== requiredSlot) continue;
       const nextCost = cost + match.cost;
       // Restkosten sind nie negativ – lohnt sich das Ziel nicht mehr, abbrechen.
       if (nextCost > 3 * SPOKEN_DOSAGE_MAX_COST) continue;
-      search(match.end, depth + 1, [...slots, match.slot], nextCost);
+      search(match.end, depth + 1, [...slots, match.slot], nextCost, [...wildcards, match.wildcard]);
     }
   };
 
-  search(start, 0, [], 0);
+  search(start, 0, [], 0, []);
   return best;
 }
 
@@ -268,6 +288,7 @@ export function findSpokenDosageOccurrences(phones: string[]): SpokenDosageOccur
       slots: match.slots,
       formatted: formatSlots(match.slots),
       cost: match.cost,
+      slotWildcards: match.slotWildcards,
     });
   }
 
@@ -281,6 +302,48 @@ export function findSpokenDosageOccurrences(phones: string[]): SpokenDosageOccur
     if (!overlaps) selected.push(candidate);
   }
   return selected.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * Sucht für einen vorhandenen Treffer einen Ersatz, dessen drei Slots exakt
+ * dem Hinweis aus der erkannten Zahl entsprechen. Nötig, weil Joker (`?`)
+ * jede Slot-Belegung zu Kosten 0 erlauben – `aɪ n s aɪ n s ? ? ?` wurde
+ * sonst als `1-1-0` („null" auf drei Joker) gelesen, obwohl die erkannte
+ * Zahl `111` auf `1-1-1` zeigt.
+ */
+function rematchWithHint(
+  chain: string[],
+  occurrence: SpokenDosageOccurrence,
+  hint: DosageHint,
+  minStart: number,
+  maxEnd: number,
+): SpokenDosageOccurrence | null {
+  const slotCache = new Map<number, SlotMatch[]>();
+  const from = Math.max(minStart, occurrence.start - 2);
+  const to = Math.min(occurrence.end + 2, chain.length - 4, maxEnd);
+  let best: SpokenDosageOccurrence | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (let start = from; start <= to; start += 1) {
+    const match = matchDosageAt(chain, start, slotCache, hint);
+    if (!match || match.end > maxEnd) continue;
+    const distance = Math.abs(start - occurrence.start);
+    if (
+      !best ||
+      match.cost < best.cost ||
+      (match.cost === best.cost && distance < bestDistance)
+    ) {
+      best = {
+        start,
+        end: match.end,
+        slots: match.slots,
+        formatted: formatSlots(match.slots),
+        cost: match.cost,
+        slotWildcards: match.slotWildcards,
+      };
+      bestDistance = distance;
+    }
+  }
+  return best;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -328,6 +391,36 @@ interface SchemeCandidate {
   start: number;
   end: number;
   corrupt: boolean;
+  /** Slots aus der erkannten Zahl; null, wenn die Zahl mehrdeutig ist. */
+  hint: DosageHint | null;
+}
+
+/**
+ * Leitet aus einer erkannten Zahl die drei Slot-Ziffern ab, soweit sie
+ * eindeutig sind: `111` → `1-1-1`, `100` → `1-0-0`, `1,00` → `1-0-0`.
+ * Bewusst mehrdeutig (null) bleiben z. B. `1,500`/`,500` (kann je nach Diktat
+ * `1/2-0-0` oder `1-0-0` meinen) und `12.000`.
+ */
+function deriveDosageHint(token: string): DosageHint | null {
+  if (SCHEME_TOKEN.test(token)) {
+    const parts = token.split('-');
+    if (parts.length === 3 && parts.every((p) => VALID_SLOTS.has(p))) {
+      return parts as DosageHint;
+    }
+    return null;
+  }
+  // Dreistellige STT-Zahl, z. B. „111" oder „100".
+  if (/^\d{3}$/.test(token)) {
+    const digits = token.split('');
+    if (digits.every((d) => VALID_SLOTS.has(d))) return digits as DosageHint;
+  }
+  // „1,00" → Ziffern 1,0,0 (das Komma stammt vom STT).
+  const comma = /^(\d),(\d{2})$/.exec(token);
+  if (comma) {
+    const digits = `${comma[1]}${comma[2]}`.split('');
+    if (digits.every((d) => VALID_SLOTS.has(d))) return digits as DosageHint;
+  }
+  return null;
 }
 
 /**
@@ -366,7 +459,13 @@ function findSchemeCandidates(text: string): SchemeCandidate[] {
       const isCorrupt = !isScheme && CORRUPT_TOKEN.test(token) && afterUnit;
       if (isScheme || isCorrupt) {
         const start = section.start + match.index;
-        candidates.push({ text: token, start, end: start + token.length, corrupt: isCorrupt });
+        candidates.push({
+          text: token,
+          start,
+          end: start + token.length,
+          corrupt: isCorrupt,
+          hint: deriveDosageHint(token),
+        });
       }
       prevToken = token;
     }
@@ -379,6 +478,7 @@ export type SpokenDosageSkipReason =
   | 'keine gesprochenen Dosierschemata in der Phone-Kette'
   | 'keine Schema-Kandidaten im Text'
   | 'Anzahl gesprochener Schemata weicht von der Textliste ab'
+  | 'erkannte Zahl widerspricht Joker-Slot im gesprochenen Schema'
   | 'Modus detect';
 
 export interface SpokenDosageRescue {
@@ -438,10 +538,45 @@ export function rescueSpokenDosages(text: string, phones: string[]): SpokenDosag
     };
   }
 
+  // Joker (`?`) lassen jede Slot-Belegung zu Kosten 0 zu. Steht im Text eine
+  // erkannte Zahl (z. B. „111"), widerspricht ein joker-basierter Slot
+  // (z. B. „0" aus drei `?`) dieser Zahl: Dann den Treffer mit Hinweis neu
+  // auflösen; scheitert das, lieber gar nicht umschreiben als falsch.
+  let chain: string[] | null = null;
+  const resolved = occurrences.slice();
+  for (let i = 0; i < candidates.length; i += 1) {
+    const hint = candidates[i].hint;
+    const occurrence = occurrences[i];
+    if (!hint || occurrence.formatted === formatSlots(hint)) continue;
+    const wildcardConflict = hint.some(
+      (slot, d) => occurrence.slots[d] !== slot && occurrence.slotWildcards[d],
+    );
+    if (!wildcardConflict) {
+      // Ohne Joker ist die Akustik eindeutig und gewinnt (STT-Zahl kann falsch sein).
+      continue;
+    }
+    chain ??= buildDosageChain(phones);
+    const minStart = i > 0 ? resolved[i - 1].end : 0;
+    const maxEnd =
+      i + 1 < occurrences.length ? occurrences[i + 1].start : chain.length;
+    const rematch = rematchWithHint(chain, occurrence, hint, minStart, maxEnd);
+    if (!rematch) {
+      return {
+        text,
+        replaced: 0,
+        occurrences: occurrences.length,
+        candidates: candidates.length,
+        formatted: occurrences.map((o) => o.formatted),
+        skipped: 'erkannte Zahl widerspricht Joker-Slot im gesprochenen Schema',
+      };
+    }
+    resolved[i] = rematch;
+  }
+
   const edits: Array<{ start: number; end: number; replacement: string }> = [];
   for (let i = 0; i < candidates.length; i += 1) {
     const candidate = candidates[i];
-    const replacement = occurrences[i].formatted;
+    const replacement = resolved[i].formatted;
     if (candidate.text !== replacement) {
       edits.push({ start: candidate.start, end: candidate.end, replacement });
     }
@@ -457,6 +592,6 @@ export function rescueSpokenDosages(text: string, phones: string[]): SpokenDosag
     replaced: edits.length,
     occurrences: occurrences.length,
     candidates: candidates.length,
-    formatted: occurrences.map((o) => o.formatted),
+    formatted: resolved.map((o) => o.formatted),
   };
 }

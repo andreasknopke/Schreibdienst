@@ -137,11 +137,30 @@ describe('rescueSpokenDosages', () => {
     expect(res.replaced).toBe(0);
   });
 
-  it('ändert nichts außerhalb eines Medikationsabschnitts', () => {
+  it('ändert nichts außerhalb eines Medikationsabschnitts ohne Einheit', () => {
     const text = 'Leukozyten 100';
     const res = rescueSpokenDosages(text, phonesOf('Leukozyten eins null null'));
     expect(res.text).toBe(text);
-    expect(res.skipped).toBe('kein Medikationsabschnitt');
+    expect(res.skipped).toBe('keine Schema-Kandidaten im Text');
+  });
+
+  it('erkennt die Medikationsliste auch ohne Zeilenumbruch (STT-Fließtext)', () => {
+    const text =
+      'Bei Auftreten von Beschwerden ist eine Wiedervorstellung möglich. Medikation bei Entlassung: ' +
+      'Pantothal 40 mg 1,00, HCT 25 mg 1,500, Amlodipin 5 mg 1,00, Olmesatan 20 mg 1,00, Dekos. Toll 1000 IE 100.';
+    const res = rescueSpokenDosages(text, phonesOf(SPOKEN_EXAMPLE));
+    expect(res.text).toContain('Pantothal 40 mg 1-0-0');
+    expect(res.text).toContain('HCT 25 mg 1/2-0-0');
+    expect(res.text).toContain('Toll 1000 IE 1-0-0');
+    expect(res.replaced).toBe(5);
+  });
+
+  it('erkennt einen einzelnen Medikamenteneintrag ohne Abschnittstitel (Online-Chunk)', () => {
+    const res = rescueSpokenDosages(
+      'Pantothal 40 mg 1,00',
+      phonesOf('Pantothal vierzig Milligramm eins null null'),
+    );
+    expect(res.text).toBe('Pantothal 40 mg 1-0-0');
   });
 
   it('ändert nichts, wenn eine Zahl im Text fehlt (Anzahl weicht ab)', () => {

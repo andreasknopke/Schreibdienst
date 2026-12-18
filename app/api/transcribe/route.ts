@@ -494,6 +494,9 @@ export async function POST(request: NextRequest) {
         );
         result.text = dosageRescue.text;
         phoneticDebug += ', Dosierschema aus Phonem gesetzt';
+      } else if (dosageRescue && dosageRescue.occurrences > 0 && dosageRescue.skipped) {
+        console.log(`[Transcribe] Gesprochenes Dosierschema erkannt, aber nicht gesetzt: ${dosageRescue.skipped}`);
+        phoneticDebug += `, gesprochenes Dosierschema nicht gesetzt (${dosageRescue.skipped})`;
       }
     }
 

@@ -19,7 +19,9 @@ import { wordToIpaVariants } from './germanG2p';
 import { phoneChain, sequenceCost } from './spokenPunctuation';
 import { preparePhones } from './ipaAlignment';
 
-/** Maximal erlaubte Alignment-Kosten pro Phone für ein Slot-Wort. */
+/** Maximal erlaubte Alignment-Kosten pro Phone für ein einzelnes Slot-Wort. */
+export const SPOKEN_DOSAGE_MAX_SLOT_COST = 0.25;
+/** Maximal erlaubte durchschnittliche Kosten über alle drei Slots. */
 export const SPOKEN_DOSAGE_MAX_COST = 0.1;
 
 export type DosageSlot = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '1/2';
@@ -74,6 +76,9 @@ function matchSlotAt(chain: string[], index: number): SlotMatch[] {
   for (const pattern of SLOT_PATTERNS) {
     let bestForSlot: SlotMatch | null = null;
     for (const variant of pattern.variants) {
+      // Billiger Vorfilter: Ohne passendes Start-Phone beginnt hier kein
+      // Slot-Wort. Ohne ihn kostet ein langes Diktat spürbar Rechenzeit.
+      if (variant[0] !== chain[index]) continue;
       // Ein Phone mehr darf belegt werden (verschmolzene Aussprache); weniger
       // nie – sonst passt ein kürzeres Wort auf das längere.
       for (const extra of [0, 1]) {
@@ -81,7 +86,7 @@ function matchSlotAt(chain: string[], index: number): SlotMatch[] {
         if (length < 2 || index + length > chain.length) continue;
         const slice = chain.slice(index, index + length);
         const cost = sequenceCost(variant, slice) / Math.max(variant.length, length);
-        if (cost > SPOKEN_DOSAGE_MAX_COST) continue;
+        if (cost > SPOKEN_DOSAGE_MAX_SLOT_COST) continue;
         if (
           !bestForSlot ||
           cost < bestForSlot.cost ||
@@ -106,8 +111,20 @@ function formatSlots(slots: [DosageSlot, DosageSlot, DosageSlot]): string {
   return slots.join('-');
 }
 
-function matchDosageAt(chain: string[], start: number): SequenceMatch | null {
+function matchDosageAt(
+  chain: string[],
+  start: number,
+  slotCache: Map<number, SlotMatch[]>,
+): SequenceMatch | null {
   let best: SequenceMatch | null = null;
+  const slotsAt = (index: number): SlotMatch[] => {
+    let cached = slotCache.get(index);
+    if (!cached) {
+      cached = matchSlotAt(chain, index);
+      slotCache.set(index, cached);
+    }
+    return cached;
+  };
 
   const search = (index: number, depth: number, slots: DosageSlot[], cost: number): void => {
     if (depth === 3) {
@@ -131,7 +148,7 @@ function matchDosageAt(chain: string[], start: number): SequenceMatch | null {
       return;
     }
 
-    for (const match of matchSlotAt(chain, index)) {
+    for (const match of slotsAt(index)) {
       search(match.end, depth + 1, [...slots, match.slot], cost + match.cost);
     }
   };
@@ -148,9 +165,10 @@ export function findSpokenDosageOccurrences(phones: string[]): SpokenDosageOccur
   // Alle Startpositionen prüfen und die günstigsten, überlappungsfreien
   // Treffer behalten. Ein früher, leicht verschobener Treffer (z. B. ein
   // Phone aus dem Nachbarwort) darf den exakten Treffer nicht verdecken.
+  const slotCache = new Map<number, SlotMatch[]>();
   const all: SpokenDosageOccurrence[] = [];
   for (let start = 0; start + 4 <= chain.length; start += 1) {
-    const match = matchDosageAt(chain, start);
+    const match = matchDosageAt(chain, start, slotCache);
     if (!match) continue;
     all.push({
       start,
@@ -182,8 +200,10 @@ interface SectionRange {
   end: number;
 }
 
-const MEDICATION_HEADING = /(?:^|\n)\s*Medikation\b[^:\n]{0,60}:\s*/gi;
-const LINE_HEADING = /^\s*[\p{L}][\p{L}\p{N}\s()\/&.-]{1,60}:\s*$/u;
+/** „Medikation …:" – auch mitten in einer Zeile (STT liefert oft Fließtext). */
+const MEDICATION_HEADING = /\bMedikation\b[^:\n]{0,60}:\s*/gi;
+/** Nächste zeilenbasierte Überschrift beendet den Abschnitt. */
+const NEXT_LINE_HEADING = /\n\s*[\p{L}][\p{L}\p{N}\s()\/&.-]{1,60}:\s*(?:\n|$)/u;
 
 /** Textbereiche nach einer „Medikation"-Überschrift bis zur nächsten Überschrift. */
 function findMedicationSections(text: string): SectionRange[] {
@@ -192,14 +212,9 @@ function findMedicationSections(text: string): SectionRange[] {
   let match: RegExpExecArray | null;
   while ((match = MEDICATION_HEADING.exec(text)) !== null) {
     const start = match.index + match[0].length;
-    let end = text.length;
-
-    // Zeilenbasierte Überschrift beendet den Abschnitt.
     const rest = text.slice(start);
-    const lineMatch = rest.match(/\n\s*[\p{L}][\p{L}\p{N}\s()\/&.-]{1,60}:\s*(?:\n|$)/u);
-    if (lineMatch && lineMatch.index !== undefined) {
-      end = start + lineMatch.index;
-    }
+    const nextHeading = rest.match(NEXT_LINE_HEADING);
+    const end = nextHeading && nextHeading.index !== undefined ? start + nextHeading.index : text.length;
     sections.push({ start, end });
   }
   return sections;
@@ -208,7 +223,7 @@ function findMedicationSections(text: string): SectionRange[] {
 /** Bereits korrektes Schema, z. B. „1-0-0" oder „1/2-0-0". */
 const SCHEME_TOKEN = /^\d{1,2}(?:\/\d{1,2})?-\d{1,2}-\d{1,2}$/;
 /** Typische STT-Verfälschungen der ziffernweisen Nennung. */
-const CORRUPT_TOKEN = /^(?:,\d{2,3}|\d{1,2},\d{2,3}|\d{3})$/;
+const CORRUPT_TOKEN = /^(?:,\d{2,3}|\d{1,2}[.,]\d{2,3}|\d{3})$/;
 /** Stärke-/Einheitentoken, nach dem das Schema steht (auch angehängt: „1000IE"). */
 const DOSE_UNIT_END = /(?:mg|ml|µg|mcg|IE|I\.?E\.?|Tropfen|Tabletten?|Kapseln?|St(?:ück)?|Sprühstöße?|Hübe?)$/i;
 
@@ -220,13 +235,18 @@ interface SchemeCandidate {
 }
 
 /**
- * Findet Schema-Kandidaten im Medikationsabschnitt. Funktioniert sowohl mit
- * Zeilenumbrüchen als auch mit einer einzeiligen, komma-getrennten Liste
- * (so liefert das STT sie oft).
+ * Findet Schema-Kandidaten: im Medikationsabschnitt unabhängig vom Kontext,
+ * außerhalb davon nur direkt nach einer Dosis-Einheit (mg, IE, Tropfen …).
+ * Die Einheiten-Regel trägt den Online-Pfad, wo der Abschnittstitel often in
+ * einem früheren Chunk steckt.
  */
 function findSchemeCandidates(text: string): SchemeCandidate[] {
+  const sections = findMedicationSections(text);
+  const ranges: SectionRange[] = sections.length > 0 ? sections : [{ start: 0, end: text.length }];
+
   const candidates: SchemeCandidate[] = [];
-  for (const section of findMedicationSections(text)) {
+  for (const section of ranges) {
+    const inSection = sections.length > 0;
     const body = text.slice(section.start, section.end);
     const tokenRe = /[^\s;]+/g;
     let prevToken = '';
@@ -240,7 +260,10 @@ function findSchemeCandidates(text: string): SchemeCandidate[] {
       }
 
       const isScheme = SCHEME_TOKEN.test(token);
-      const isCorrupt = !isScheme && CORRUPT_TOKEN.test(token) && DOSE_UNIT_END.test(prevToken);
+      const isCorrupt =
+        !isScheme &&
+        CORRUPT_TOKEN.test(token) &&
+        (inSection || DOSE_UNIT_END.test(prevToken));
       if (isScheme || isCorrupt) {
         const start = section.start + match.index;
         candidates.push({ text: token, start, end: start + token.length, corrupt: isCorrupt });
@@ -253,7 +276,6 @@ function findSchemeCandidates(text: string): SchemeCandidate[] {
 
 export type SpokenDosageSkipReason =
   | 'leerer Text'
-  | 'kein Medikationsabschnitt'
   | 'keine gesprochenen Dosierschemata in der Phone-Kette'
   | 'keine Schema-Kandidaten im Text'
   | 'Anzahl gesprochener Schemata weicht von der Textliste ab'
@@ -283,12 +305,11 @@ export function rescueSpokenDosages(text: string, phones: string[]): SpokenDosag
 
   const candidates = findSchemeCandidates(text);
   if (candidates.length === 0) {
-    const hasSection = findMedicationSections(text).length > 0;
     return {
       text,
       replaced: 0,
       occurrences: 0,
-      skipped: hasSection ? 'keine Schema-Kandidaten im Text' : 'kein Medikationsabschnitt',
+      skipped: 'keine Schema-Kandidaten im Text',
     };
   }
 

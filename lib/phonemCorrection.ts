@@ -417,7 +417,7 @@ export async function applyFinalPhonemCorrection(
           `kein Verwechslungswort im Text (${entries.length} Einträge, Wörterbuch-Abgleich übersprungen); ` +
           (slash.replaced > 0 ? 'Schrägstrich aus Phonem gesetzt; ' : '') +
           `Satzpunkt: ${rescue.appended ? 'ergänzt' : rescue.skipped}` +
-          (dosage.replaced > 0 ? `; Dosierschema aus Phonem gesetzt (${dosage.replaced})` : ''),
+          `; Dosierschema: ${dosage.replaced > 0 ? `gesetzt (${dosage.replaced})` : dosage.skipped}`, 
         corrections: [],
         suggestions: [],
       };
@@ -521,7 +521,13 @@ export async function applyFinalPhonemCorrection(
     if (diagnose && !hasKeyWord) parts.push('Diagnose-Mode');
     if (slashRescue && slashRescue.replaced > 0) parts.push('Schrägstrich aus Phonem gesetzt');
     if (periodRescue?.appended) parts.push('Satzpunkt aus Phonem ergänzt');
-    if (dosageRescue && dosageRescue.replaced > 0) parts.push(`Dosierschema aus Phonem gesetzt (${dosageRescue.replaced})`);
+    if (dosageRescue) {
+      parts.push(
+        dosageRescue.replaced > 0
+          ? `Dosierschema aus Phonem gesetzt (${dosageRescue.replaced})`
+          : `Dosierschema: ${dosageRescue.skipped}`,
+      );
+    }
 
     return {
       text: finalText,

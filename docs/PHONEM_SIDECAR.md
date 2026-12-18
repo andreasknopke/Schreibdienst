@@ -192,13 +192,14 @@ unterscheiden – in der Phone-Kette fehlt das gesprochene „komma".
 
 `lib/spokenDosage.ts` sucht drei aufeinanderfolgende Slot-Wörter (0–9 bzw.
 `einhalb`/`halb`) und formatiert sie als `1-0-0`, `1/2-0-0`, `1-1-1`. Die
-Zuordnung passiert **nur im Abschnitt „Medikation"** (Überschrift bis zur
-nächsten Überschrift) und nur, wenn die Anzahl gesprochener 3-Slot-Schemata
-der Anzahl der Schema-Kandidaten im Abschnitt entspricht (`x-y-z` bzw. die
-typischen STT-Verfälschungen). Das funktioniert sowohl mit Zeilenumbrüchen als
-auch mit einer einzeiligen, komma-getrennten Liste, wie das STT sie oft
-liefert; Kandidaten werden über die vorangestellte Einheit (`mg`, `IE`,
-`Tropfen` …) erkannt. Die Schwellen sind enger
+Zuordnung passiert nur, wenn die Anzahl gesprochener 3-Slot-Schemata der
+Anzahl der Schema-Kandidaten im Text entspricht (`x-y-z` bzw. die typischen
+STT-Verfälschungen). Im Abschnitt „Medikation" (Überschrift auch mitten in
+einer Zeile, bis zur nächsten Überschrift) gilt jedes solche Token als
+Kandidat; außerhalb des Abschnitts nur direkt nach einer Dosis-Einheit (`mg`,
+`IE`, `Tropfen` …). Die Einheiten-Regel trägt den Online-Pfad, wo der
+Abschnittstitel oft in einem früheren VAD-Chunk steckt. Einzelne
+Medikamenteneinträge ohne Titel funktionieren so ebenfalls. Die Schwellen sind enger
 (`SPOKEN_DOSAGE_MAX_COST` = 0,10), weil kurze Zahlwörter sonst in längeren
 Wörtern wie „Olmesartan" oder „dreißig" zufällig treffen.
 

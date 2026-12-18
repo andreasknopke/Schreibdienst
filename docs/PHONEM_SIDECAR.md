@@ -195,13 +195,22 @@ unterscheiden – in der Phone-Kette fehlt das gesprochene „komma".
 Zuordnung passiert nur, wenn die Anzahl gesprochener 3-Slot-Schemata der
 Anzahl der Schema-Kandidaten im Text entspricht (`x-y-z` bzw. die typischen
 STT-Verfälschungen). Im Abschnitt „Medikation" (Überschrift auch mitten in
-einer Zeile, bis zur nächsten Überschrift) gilt jedes solche Token als
-Kandidat; außerhalb des Abschnitts nur direkt nach einer Dosis-Einheit (`mg`,
-`IE`, `Tropfen` …). Die Einheiten-Regel trägt den Online-Pfad, wo der
-Abschnittstitel oft in einem früheren VAD-Chunk steckt. Einzelne
-Medikamenteneinträge ohne Titel funktionieren so ebenfalls. Die Schwellen sind enger
-(`SPOKEN_DOSAGE_MAX_COST` = 0,10), weil kurze Zahlwörter sonst in längeren
-Wörtern wie „Olmesartan" oder „dreißig" zufällig treffen.
+einer Zeile oder mit Kontrollwort „Doppelpunkt", bis zur nächsten Überschrift)
+gilt jedes solche Token als Kandidat; außerhalb des Abschnitts nur direkt nach
+einer Dosis-Einheit (`mg`, `IE`, `Tropfen` …). Die Einheiten-Regel trägt den
+Online-Pfad, wo der Abschnittstitel oft in einem früheren VAD-Chunk steckt.
+Einzelne Medikamenteneinträge ohne Titel funktionieren so ebenfalls.
+
+Die Phone-Kette wird für dieses Rettungsnetz eigenständig aufbereitet, weil
+das CTC-Modell bei seltenen Vokalen unbekannte Tokens ausgibt (`null` →
+`n ?? l`). `??` bleibt als Joker erhalten und passt auf jedes Phone zu Kosten
+0; ohne ihn schrumpfte „null" auf `n l` und die Kosten überschritten die
+Schwelle. Pro Slot werden alle passenden Längen behalten (nicht nur die
+günstigste), damit „eins" (`aɪ n s`, bei CTC auch `aɪ n ts`) neben „ein"
+(`aɪ n`) bestehen kann und „eins eins null" als `1-1-0` statt `1-1-2`
+aufgelöst wird. Die Schwellen sind eng (`SPOKEN_DOSAGE_MAX_COST` = 0,10),
+weil kurze Zahlwörter sonst in längeren Wörtern wie „Olmesartan" oder
+„dreißig" zufällig treffen.
 
 Greift online (Route) und offline (`applyFinalPhonemCorrection`), nur im Modus
 `full`. Log: `[Transcribe] Dosierschema aus Phonem gesetzt` bzw.

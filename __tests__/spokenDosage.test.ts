@@ -67,6 +67,39 @@ describe('findSpokenDosageOccurrences', () => {
     phones.splice(2, 1);
     expect(findSpokenDosageOccurrences(phones).map((o) => o.formatted)).toEqual(['1-0-0']);
   });
+
+  it('wertet unbekannte Sidecar-Tokens („??") als Joker, z. B. bei „null"', () => {
+    const occurrences = findSpokenDosageOccurrences(
+      'aɪ n s n ?? l n ?? l'.split(' '),
+    );
+    expect(occurrences.map((o) => o.formatted)).toEqual(['1-0-0']);
+  });
+});
+
+describe('echte Sidecar-Kette aus dem Online-Betrieb', () => {
+  // „Okay, ich diktiere jetzt. Medikation Doppelpunkt Novalgin 10 mg 100,
+  //  dann Dekristol 20 mg 110." – Sidecar liefert für „null" das unbekannte
+  //  Token `??` und für das zweite „eins" ein /ts/ statt /s/.
+  const SIDECAR_PHONES =
+    'oː k eː ç d ɪ k t iː r eː ɛ s t m ɛ d iː k a ts j oː n ə d ɔ b ə p ɔ ŋ t ' +
+    'n oː v aɪ l ɡ iː n ts eː n m ɪ l ɪ k ɾ a m aɪ n s n ?? l n oː l d a n d eː k ɾ ɪ s t r oː l ' +
+    'ts v a n ts ɪ ç m ɪ l ɪ k ɾ a m aɪ n s aɪ n ts n ?? l';
+  const TEXT =
+    'Okay, ich diktiere jetzt. Medikation Doppelpunkt Novalgin 10 mg 100, dann Dekristol 20 mg 110.';
+
+  it('erkennt 1-0-0 und 1-1-0 trotz „??" und /ts/-Variante', () => {
+    const phones = SIDECAR_PHONES.split(' ');
+    const occurrences = findSpokenDosageOccurrences(phones);
+    expect(occurrences.map((o) => o.formatted)).toEqual(['1-0-0', '1-1-0']);
+  });
+
+  it('schreibt beide Schemata im Text um', () => {
+    const res = rescueSpokenDosages(TEXT, SIDECAR_PHONES.split(' '));
+    expect(res.text).toBe(
+      'Okay, ich diktiere jetzt. Medikation Doppelpunkt Novalgin 10 mg 1-0-0, dann Dekristol 20 mg 1-1-0.',
+    );
+    expect(res.replaced).toBe(2);
+  });
 });
 
 describe('rescueSpokenDosages', () => {

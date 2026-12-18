@@ -16,8 +16,65 @@
  */
 
 import { wordToIpaVariants } from './germanG2p';
-import { phoneChain, sequenceCost } from './spokenPunctuation';
-import { phoneSubstitutionCost, preparePhones } from './ipaAlignment';
+import {
+  getPhoneFeatures,
+  phoneIndelCost,
+  phoneSubstitutionCost,
+  preparePhones,
+} from './ipaAlignment';
+
+/** Platzhalter für ein Phone, das der Sidecar nicht kennt (z. B. „??"). */
+const WILDCARD_PHONE = '?';
+const UNKNOWN_PHONE_TOKEN = /^\?+$/;
+
+/**
+ * Phone-Kette wie `phoneChain`, aber unbekannte Sidecar-Tokens (``??``)
+ * bleiben als Platzhalter erhalten. Sie entstehen im CTC-Modell bei seltenen
+ * Vokalen („null" → `n ?? l`) und dürfen das Slot-Wort nicht verkürzen.
+ */
+function buildDosageChain(phones: string[]): string[] {
+  const chain: string[] = [];
+  for (const raw of phones) {
+    const token = (raw || '').trim();
+    if (!token) continue;
+    if (UNKNOWN_PHONE_TOKEN.test(token)) {
+      chain.push(WILDCARD_PHONE);
+      continue;
+    }
+    for (const phone of preparePhones([token])) {
+      if (getPhoneFeatures(phone).category !== 'other') chain.push(phone);
+    }
+  }
+  return chain;
+}
+
+/**
+ * Wie `sequenceCost`, behandelt aber Platzhalter-Phone als Joker: Ein `?`
+ * passt auf jedes Referenz-Phone (und umgekehrt) zu Kosten 0.
+ */
+function sequenceCostWithWildcard(reference: string[], observed: string[]): number {
+  const subst = (a: string, b: string): number =>
+    a === WILDCARD_PHONE || b === WILDCARD_PHONE ? 0 : phoneSubstitutionCost(a, b);
+  const indel = (p: string): number =>
+    p === WILDCARD_PHONE ? 0 : phoneIndelCost(p);
+
+  let prev = new Array<number>(observed.length + 1).fill(0);
+  for (let j = 1; j <= observed.length; j++) {
+    prev[j] = prev[j - 1] + indel(observed[j - 1]);
+  }
+  for (let i = 1; i <= reference.length; i++) {
+    const cur = new Array<number>(observed.length + 1).fill(0);
+    cur[0] = prev[0] + indel(reference[i - 1]);
+    for (let j = 1; j <= observed.length; j++) {
+      const substitute = prev[j - 1] + subst(reference[i - 1], observed[j - 1]);
+      const del = prev[j] + indel(reference[i - 1]);
+      const ins = cur[j - 1] + indel(observed[j - 1]);
+      cur[j] = Math.min(substitute, del, ins);
+    }
+    prev = cur;
+  }
+  return prev[observed.length];
+}
 
 /** Maximal erlaubte Alignment-Kosten pro Phone für ein einzelnes Slot-Wort. */
 export const SPOKEN_DOSAGE_MAX_SLOT_COST = 0.3;
@@ -74,11 +131,20 @@ interface SlotMatch {
 function matchSlotAt(chain: string[], index: number): SlotMatch[] {
   const matches: SlotMatch[] = [];
   for (const pattern of SLOT_PATTERNS) {
-    let bestForSlot: SlotMatch | null = null;
+    // Pro Slot und Länge den günstigsten Treffer behalten. Nur EINEN Treffer
+    // pro Slot zu behalten wäre falsch: „eins“ (aɪ n t s) und „ein“ (aɪ n)
+    // beginnen beide bei /aɪ n/; je nach Folgeslot passt die kürzere oder die
+    // längere Variante („eins eins null“ → 1-1-0, nicht 1-1-2).
+    const bestByEnd = new Map<number, number>();
     for (const variant of pattern.variants) {
       // Billiger Vorfilter: Passt das Start-Phone nicht einmal grob, kann das
       // Slot-Wort hier nicht beginnen. Hält lange Diktate schnell.
-      if (phoneSubstitutionCost(variant[0], chain[index]) > 0.35) continue;
+      if (
+        chain[index] !== WILDCARD_PHONE &&
+        phoneSubstitutionCost(variant[0], chain[index]) > 0.35
+      ) {
+        continue;
+      }
       // Das CTC-Modell verschluckt oder verschmilzt gelegentlich ein Phone
       // („eins“ → /aɪ n/). Deshalb dürfen Varianten +1 wie -1 Phone belegen;
       // die Gesamtkosten-Schwelle bleibt trotzdem eng.
@@ -86,18 +152,17 @@ function matchSlotAt(chain: string[], index: number): SlotMatch[] {
         const length = variant.length + delta;
         if (length < 2 || index + length > chain.length) continue;
         const slice = chain.slice(index, index + length);
-        const cost = sequenceCost(variant, slice) / Math.max(variant.length, length);
+        const cost =
+          sequenceCostWithWildcard(variant, slice) / Math.max(variant.length, length);
         if (cost > SPOKEN_DOSAGE_MAX_SLOT_COST) continue;
-        if (
-          !bestForSlot ||
-          cost < bestForSlot.cost ||
-          (cost === bestForSlot.cost && length > bestForSlot.end - index)
-        ) {
-          bestForSlot = { slot: pattern.slot, end: index + length, cost };
-        }
+        const end = index + length;
+        const known = bestByEnd.get(end);
+        if (known === undefined || cost < known) bestByEnd.set(end, cost);
       }
     }
-    if (bestForSlot) matches.push(bestForSlot);
+    for (const [end, cost] of bestByEnd) {
+      matches.push({ slot: pattern.slot, end, cost });
+    }
   }
   return matches;
 }
@@ -160,7 +225,7 @@ function matchDosageAt(
 
 /** Sucht alle gesprochenen 3-Slot-Dosierschemata in der Phone-Kette. */
 export function findSpokenDosageOccurrences(phones: string[]): SpokenDosageOccurrence[] {
-  const chain = phoneChain(phones);
+  const chain = buildDosageChain(phones);
   if (chain.length < 6) return [];
 
   // Alle Startpositionen prüfen und die günstigsten, überlappungsfreien
@@ -201,8 +266,12 @@ interface SectionRange {
   end: number;
 }
 
-/** „Medikation …:" – auch mitten in einer Zeile (STT liefert oft Fließtext). */
-const MEDICATION_HEADING = /\bMedikation\b[^:\n]{0,60}:\s*/gi;
+/**
+ * „Medikation …:" – auch mitten in einer Zeile (STT liefert oft Fließtext).
+ * Online steht statt des Doppelpunkts oft noch das Kontrollwort „Doppelpunkt",
+ * weil die Ersetzung erst im Browser passiert.
+ */
+const MEDICATION_HEADING = /\bMedikation\b(?:\s+Doppelpunkt\b|[^:\n]{0,60}:)\s*/gi;
 /** Nächste zeilenbasierte Überschrift beendet den Abschnitt. */
 const NEXT_LINE_HEADING = /\n\s*[\p{L}][\p{L}\p{N}\s()\/&.-]{1,60}:\s*(?:\n|$)/u;
 
@@ -254,7 +323,11 @@ function findSchemeCandidates(text: string): SchemeCandidate[] {
     let match: RegExpExecArray | null;
     while ((match = tokenRe.exec(body)) !== null) {
       const raw = match[0];
-      const token = raw.replace(/[.,;:]+$/, '');
+      // Unsichtbare Zeichen (Zero-Width, Soft-Hyphen) entfernen und
+      // Satzzeichen am Rand abschneiden – sonst scheitert der Token-Vergleich
+      // an „100\u200B“. Führende Kommas bleiben: „,500“ ist eine STT-Form.
+      const cleaned = raw.replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '');
+      const token = cleaned.replace(/[^\p{L}\p{N}]+$/u, '');
       if (!token) {
         prevToken = raw;
         continue;
@@ -312,6 +385,7 @@ export function rescueSpokenDosages(text: string, phones: string[]): SpokenDosag
       text,
       replaced: 0,
       occurrences: 0,
+      candidates: 0,
       skipped: 'keine Schema-Kandidaten im Text',
     };
   }
